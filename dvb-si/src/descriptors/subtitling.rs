@@ -23,152 +23,57 @@ const COMPOSITION_PAGE_ID_OFFSET: usize = SUBTITLING_TYPE_OFFSET + 1;
 /// Offset of `ancillary_page_id` in an entry.
 const ANCILLARY_PAGE_ID_OFFSET: usize = COMPOSITION_PAGE_ID_OFFSET + size_of::<u16>();
 
-/// Subtitling type — ETSI EN 300 468 Table 26 (`stream_content = 0x03`).
-///
-/// Wire values `0x10`–`0x2F` are defined per §6.2.41 / Table 26.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum SubtitlingType {
-    /// 0x01 — EBU teletext subtitles.
-    EbuTeletextSubtitles,
-    /// 0x02 — associated EBU teletext.
-    AssociatedEbuTeletext,
-    /// 0x03 — VBI data.
-    VbiData,
-    /// 0x10 — DVB subtitles (normal) with no monitor aspect ratio critical.
-    DvbSubtitlesNormal,
-    /// 0x11 — DVB subtitles (normal) for display on 4:3 aspect ratio monitor.
-    DvbSubtitlesNormal4x3,
-    /// 0x12 — DVB subtitles (normal) for display on 16:9 aspect ratio monitor.
-    DvbSubtitlesNormal16x9,
-    /// 0x13 — DVB subtitles (normal) for display on 2.21:1 aspect ratio monitor.
-    DvbSubtitlesNormal2p21x1,
-    /// 0x14 — DVB subtitles (normal) for display on a high definition monitor.
-    DvbSubtitlesNormalHd,
-    /// 0x15 — DVB subtitles (normal), plano-stereoscopic disparity, HD.
-    DvbSubtitlesNormalPlanoStereoscopicHd,
-    /// 0x16 — DVB subtitles (normal) for display on an ultra high definition
-    /// monitor.
-    DvbSubtitlesNormalUhd,
-    /// 0x20 — DVB subtitles (hard of hearing) with no monitor aspect ratio
-    /// critical.
-    DvbSubtitlesHardOfHearing,
-    /// 0x21 — DVB subtitles (hard of hearing) for display on 4:3 aspect ratio
-    /// monitor.
-    DvbSubtitlesHardOfHearing4x3,
-    /// 0x22 — DVB subtitles (hard of hearing) for display on 16:9 aspect ratio
-    /// monitor.
-    DvbSubtitlesHardOfHearing16x9,
-    /// 0x23 — DVB subtitles (hard of hearing) for display on 2.21:1 aspect ratio
-    /// monitor.
-    DvbSubtitlesHardOfHearing2p21x1,
-    /// 0x24 — DVB subtitles (hard of hearing) for display on a high definition
-    /// monitor.
-    DvbSubtitlesHardOfHearingHd,
-    /// 0x25 — DVB subtitles (hard of hearing), plano-stereoscopic disparity, HD.
-    DvbSubtitlesHardOfHearingPlanoStereoscopicHd,
-    /// 0x26 — DVB subtitles (hard of hearing) for display on an ultra high
-    /// definition monitor.
-    DvbSubtitlesHardOfHearingUhd,
-    /// 0x30 — open (in-vision) sign language interpretation for the deaf.
-    OpenSignLanguage,
-    /// 0x31 — closed sign language interpretation for the deaf.
-    ClosedSignLanguage,
-    /// Reserved/unallocated wire value, preserved verbatim for round-trip.
-    Reserved(u8),
-}
-
-impl SubtitlingType {
-    #[must_use]
-    /// Creates a value from a wire byte, preserving every possible
-    /// byte value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::EbuTeletextSubtitles,
-            0x02 => Self::AssociatedEbuTeletext,
-            0x03 => Self::VbiData,
-            0x10 => Self::DvbSubtitlesNormal,
-            0x11 => Self::DvbSubtitlesNormal4x3,
-            0x12 => Self::DvbSubtitlesNormal16x9,
-            0x13 => Self::DvbSubtitlesNormal2p21x1,
-            0x14 => Self::DvbSubtitlesNormalHd,
-            0x15 => Self::DvbSubtitlesNormalPlanoStereoscopicHd,
-            0x16 => Self::DvbSubtitlesNormalUhd,
-            0x20 => Self::DvbSubtitlesHardOfHearing,
-            0x21 => Self::DvbSubtitlesHardOfHearing4x3,
-            0x22 => Self::DvbSubtitlesHardOfHearing16x9,
-            0x23 => Self::DvbSubtitlesHardOfHearing2p21x1,
-            0x24 => Self::DvbSubtitlesHardOfHearingHd,
-            0x25 => Self::DvbSubtitlesHardOfHearingPlanoStereoscopicHd,
-            0x26 => Self::DvbSubtitlesHardOfHearingUhd,
-            0x30 => Self::OpenSignLanguage,
-            0x31 => Self::ClosedSignLanguage,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the wire byte for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::EbuTeletextSubtitles => 0x01,
-            Self::AssociatedEbuTeletext => 0x02,
-            Self::VbiData => 0x03,
-            Self::DvbSubtitlesNormal => 0x10,
-            Self::DvbSubtitlesNormal4x3 => 0x11,
-            Self::DvbSubtitlesNormal16x9 => 0x12,
-            Self::DvbSubtitlesNormal2p21x1 => 0x13,
-            Self::DvbSubtitlesNormalHd => 0x14,
-            Self::DvbSubtitlesNormalPlanoStereoscopicHd => 0x15,
-            Self::DvbSubtitlesNormalUhd => 0x16,
-            Self::DvbSubtitlesHardOfHearing => 0x20,
-            Self::DvbSubtitlesHardOfHearing4x3 => 0x21,
-            Self::DvbSubtitlesHardOfHearing16x9 => 0x22,
-            Self::DvbSubtitlesHardOfHearing2p21x1 => 0x23,
-            Self::DvbSubtitlesHardOfHearingHd => 0x24,
-            Self::DvbSubtitlesHardOfHearingPlanoStereoscopicHd => 0x25,
-            Self::DvbSubtitlesHardOfHearingUhd => 0x26,
-            Self::OpenSignLanguage => 0x30,
-            Self::ClosedSignLanguage => 0x31,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns a human-readable spec name for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::EbuTeletextSubtitles => "EBU teletext subtitles",
-            Self::AssociatedEbuTeletext => "associated EBU teletext",
-            Self::VbiData => "VBI data",
-            Self::DvbSubtitlesNormal => "DVB subtitles (normal), no aspect ratio critical",
-            Self::DvbSubtitlesNormal4x3 => "DVB subtitles (normal), 4:3",
-            Self::DvbSubtitlesNormal16x9 => "DVB subtitles (normal), 16:9",
-            Self::DvbSubtitlesNormal2p21x1 => "DVB subtitles (normal), 2.21:1",
-            Self::DvbSubtitlesNormalHd => "DVB subtitles (normal), HD",
-            Self::DvbSubtitlesNormalPlanoStereoscopicHd => {
-                "DVB subtitles (normal), plano-stereoscopic disparity, HD"
-            }
-            Self::DvbSubtitlesNormalUhd => "DVB subtitles (normal), UHD",
-            Self::DvbSubtitlesHardOfHearing => {
-                "DVB subtitles (hard of hearing), no aspect ratio critical"
-            }
-            Self::DvbSubtitlesHardOfHearing4x3 => "DVB subtitles (hard of hearing), 4:3",
-            Self::DvbSubtitlesHardOfHearing16x9 => "DVB subtitles (hard of hearing), 16:9",
-            Self::DvbSubtitlesHardOfHearing2p21x1 => "DVB subtitles (hard of hearing), 2.21:1",
-            Self::DvbSubtitlesHardOfHearingHd => "DVB subtitles (hard of hearing), HD",
-            Self::DvbSubtitlesHardOfHearingPlanoStereoscopicHd => {
-                "DVB subtitles (hard of hearing), plano-stereoscopic disparity, HD"
-            }
-            Self::DvbSubtitlesHardOfHearingUhd => "DVB subtitles (hard of hearing), UHD",
-            Self::OpenSignLanguage => "open (in-vision) sign language interpretation",
-            Self::ClosedSignLanguage => "closed sign language interpretation",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Subtitling type — ETSI EN 300 468 Table 26 (`stream_content = 0x03`).
+    ///
+    /// Wire values `0x10`–`0x2F` are defined per §6.2.41 / Table 26.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum SubtitlingType: u8, name(self) {
+        0x01 => EbuTeletextSubtitles "EBU teletext subtitles",
+        0x02 => AssociatedEbuTeletext "associated EBU teletext",
+        0x03 => VbiData "VBI data",
+        /// DVB subtitles (normal) with no monitor aspect ratio critical.
+        0x10 => DvbSubtitlesNormal "DVB subtitles (normal), no aspect ratio critical",
+        /// DVB subtitles (normal) for display on 4:3 aspect ratio monitor.
+        0x11 => DvbSubtitlesNormal4x3 "DVB subtitles (normal), 4:3",
+        /// DVB subtitles (normal) for display on 16:9 aspect ratio monitor.
+        0x12 => DvbSubtitlesNormal16x9 "DVB subtitles (normal), 16:9",
+        /// DVB subtitles (normal) for display on 2.21:1 aspect ratio monitor.
+        0x13 => DvbSubtitlesNormal2p21x1 "DVB subtitles (normal), 2.21:1",
+        /// DVB subtitles (normal) for display on a high definition monitor.
+        0x14 => DvbSubtitlesNormalHd "DVB subtitles (normal), HD",
+        0x15 => DvbSubtitlesNormalPlanoStereoscopicHd "DVB subtitles (normal), plano-stereoscopic disparity, HD",
+        /// DVB subtitles (normal) for display on an ultra high definition
+        /// monitor.
+        0x16 => DvbSubtitlesNormalUhd "DVB subtitles (normal), UHD",
+        /// DVB subtitles (hard of hearing) with no monitor aspect ratio
+        /// critical.
+        0x20 => DvbSubtitlesHardOfHearing "DVB subtitles (hard of hearing), no aspect ratio critical",
+        /// DVB subtitles (hard of hearing) for display on 4:3 aspect ratio
+        /// monitor.
+        0x21 => DvbSubtitlesHardOfHearing4x3 "DVB subtitles (hard of hearing), 4:3",
+        /// DVB subtitles (hard of hearing) for display on 16:9 aspect ratio
+        /// monitor.
+        0x22 => DvbSubtitlesHardOfHearing16x9 "DVB subtitles (hard of hearing), 16:9",
+        /// DVB subtitles (hard of hearing) for display on 2.21:1 aspect ratio
+        /// monitor.
+        0x23 => DvbSubtitlesHardOfHearing2p21x1 "DVB subtitles (hard of hearing), 2.21:1",
+        /// DVB subtitles (hard of hearing) for display on a high definition
+        /// monitor.
+        0x24 => DvbSubtitlesHardOfHearingHd "DVB subtitles (hard of hearing), HD",
+        0x25 => DvbSubtitlesHardOfHearingPlanoStereoscopicHd "DVB subtitles (hard of hearing), plano-stereoscopic disparity, HD",
+        /// DVB subtitles (hard of hearing) for display on an ultra high
+        /// definition monitor.
+        0x26 => DvbSubtitlesHardOfHearingUhd "DVB subtitles (hard of hearing), UHD",
+        /// open (in-vision) sign language interpretation for the deaf.
+        0x30 => OpenSignLanguage "open (in-vision) sign language interpretation",
+        /// closed sign language interpretation for the deaf.
+        0x31 => ClosedSignLanguage "closed sign language interpretation",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(SubtitlingType, Reserved);
 
 /// Monitor class a DVB subtitle (`stream_content = 0x03`) service is intended
 /// for — ETSI EN 300 468 Table 26.

@@ -5,8 +5,13 @@ All notable changes to `rtsp-runtime` are documented here. The format follows
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+
+- The RTSP 2.0 client no longer loses a session to a `503` with a very long `Retry-After`: the hold the server asked for ends a quarter of the session timeout before the session would expire, so the next keep-alive still arrives in time (RFC 7826 §10.7, §17.5.4) (#5347).
+
 ### Changed
 
+- `v1::Client`, `v1::Server` and `v2::Probe` queue their sends and events in `broadcast_net::connection::Outbox`, which `rtmp-runtime` shares (#5348). One behaviour follows: `v2::Probe::on_closed` after the probe gave up now cancels the `Action::Close` still to be polled (no second close of a connection the host has closed), as the contract of `docs/ENGINES.md` says and `v2::Client` and the 1.0 engines already did.
 - The `rtsp2` feature (RTSP 2.0, RFC 7826, module `v2`) is now a default feature: `default = ["rtsp2"]`. `--no-default-features` builds RTSP 1.0 only, and a crate that takes the dependency with `default-features = false` names `rtsp2` itself if it wants 2.0.
 
 ### Added

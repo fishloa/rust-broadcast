@@ -329,7 +329,8 @@ pub const TABLE: &[Crate] = &[
         // `HttpDateError` and `InterfaceError`: `thiserror` errors whose
         // `#[error]` text carries the offending input; `name()` is the reason
         // without it. `Step` and `DriverError`: the driver's outcomes and
-        // errors, not wire fields.
+        // errors, not wire fields. `Phase`: where an engine's connection is in
+        // its life, state and not a label.
         skip: &[
             "HttpDateError",
             "MulticastInterface",
@@ -341,6 +342,7 @@ pub const TABLE: &[Crate] = &[
             "InterfaceError",
             "Step",
             "DriverError",
+            "Phase",
         ],
         expected: None,
         min_enums: None,

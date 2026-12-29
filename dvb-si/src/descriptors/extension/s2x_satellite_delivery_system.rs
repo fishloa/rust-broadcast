@@ -17,117 +17,33 @@ impl<'a> ExtensionBodyDef<'a> for S2XSatelliteDeliverySystem<'a> {
 //  S2X-specific enums (Tables 141-144)
 // ---------------------------------------------------------------------------
 
-/// S2X mode — ETSI EN 300 468 Table 142.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum S2XMode {
-    /// Reserved for future use.
-    Reserved0,
-    /// S2X.
-    S2X,
-    /// S2X + time slicing.
-    S2XTimeSlicing,
-    /// S2X + channel bonding.
-    S2XChannelBonding,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl S2XMode {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => S2XMode::Reserved0,
-            1 => S2XMode::S2X,
-            2 => S2XMode::S2XTimeSlicing,
-            3 => S2XMode::S2XChannelBonding,
-            other => S2XMode::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            S2XMode::Reserved0 => 0,
-            S2XMode::S2X => 1,
-            S2XMode::S2XTimeSlicing => 2,
-            S2XMode::S2XChannelBonding => 3,
-            S2XMode::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            S2XMode::Reserved0 => "reserved for future use",
-            S2XMode::S2X => "S2X",
-            S2XMode::S2XTimeSlicing => "S2X + time slicing",
-            S2XMode::S2XChannelBonding => "S2X + channel bonding",
-            S2XMode::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// S2X mode — ETSI EN 300 468 Table 142.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum S2XMode: u8, name(self) {
+        0 => Reserved0 "reserved for future use",
+        1 => S2X "S2X",
+        2 => S2XTimeSlicing "S2X + time slicing",
+        3 => S2XChannelBonding "S2X + channel bonding",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(S2XMode, Reserved);
 
-/// TS/GS S2X mode — ETSI EN 300 468 Table 143.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum TsGsS2XMode {
-    /// Generic packetized.
-    GenericPacketized,
-    /// GSE.
-    Gse,
-    /// GSE high efficiency mode.
-    GseHighEfficiency,
-    /// DVB transport stream.
-    DvbTransportStream,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl TsGsS2XMode {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => TsGsS2XMode::GenericPacketized,
-            1 => TsGsS2XMode::Gse,
-            2 => TsGsS2XMode::GseHighEfficiency,
-            3 => TsGsS2XMode::DvbTransportStream,
-            other => TsGsS2XMode::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            TsGsS2XMode::GenericPacketized => 0,
-            TsGsS2XMode::Gse => 1,
-            TsGsS2XMode::GseHighEfficiency => 2,
-            TsGsS2XMode::DvbTransportStream => 3,
-            TsGsS2XMode::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            TsGsS2XMode::GenericPacketized => "generic packetized",
-            TsGsS2XMode::Gse => "GSE",
-            TsGsS2XMode::GseHighEfficiency => "GSE high efficiency mode",
-            TsGsS2XMode::DvbTransportStream => "DVB transport stream",
-            TsGsS2XMode::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// TS/GS S2X mode — ETSI EN 300 468 Table 143.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum TsGsS2XMode: u8, name(self) {
+        0 => GenericPacketized "generic packetized",
+        1 => Gse "GSE",
+        2 => GseHighEfficiency "GSE high efficiency mode",
+        3 => DvbTransportStream "DVB transport stream",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(TsGsS2XMode, Reserved);
 
 /// `receiver_profiles` bit `b0` (Table 141): broadcast services.
 const RECEIVER_PROFILE_BROADCAST: u8 = 0x01;

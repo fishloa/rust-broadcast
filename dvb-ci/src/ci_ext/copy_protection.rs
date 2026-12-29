@@ -27,54 +27,19 @@ pub mod tag {
     pub const CP_RESPONSE: ApduTag = ApduTag::from_bytes(0x9F, 0x80, 0x03);
 }
 
-/// `Status` — copy-protection status (Table 71).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum CpStatus {
-    /// `01` — Copy Protection Inactive.
-    Inactive,
-    /// `02` — Copy Protection Active.
-    Active,
-    /// `FF` — ID mismatch.
-    IdMismatch,
-    /// Any other value (reserved).
-    Reserved(u8),
-}
-
-impl CpStatus {
-    /// Decode the `Status` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::Inactive,
-            0x02 => Self::Active,
-            0xFF => Self::IdMismatch,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Inactive => 0x01,
-            Self::Active => 0x02,
-            Self::IdMismatch => 0xFF,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Inactive => "Copy Protection Inactive",
-            Self::Active => "Copy Protection Active",
-            Self::IdMismatch => "ID mismatch",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `Status` — copy-protection status (Table 71).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum CpStatus: u8 {
+        0x01 => Inactive "Copy Protection Inactive",
+        0x02 => Active "Copy Protection Active",
+        /// `FF` — ID mismatch.
+        0xFF => IdMismatch "ID mismatch",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(CpStatus, Reserved);
 
 /// `cp_query()` (Table 69): app → host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

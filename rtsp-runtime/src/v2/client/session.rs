@@ -149,24 +149,30 @@ impl Entry {
     }
 
     /// When the next sign of life is due: half the timeout after the last one, and after one that
-    /// failed, a quarter of the timeout later, which leaves a second try before the timeout.
+    /// failed, a quarter of the timeout later, which leaves a second try before the timeout. A hold
+    /// the server asked for (RFC 7826 §10.7, §17.5.4) ends before the session would, with the same
+    /// quarter left for the request to arrive: waiting past that loses the session.
     pub(super) fn keep_alive_due(&self) -> Option<Instant> {
         self.id.as_ref()?;
         if self.unannounced {
             return self.last_sent_at;
         }
         let interval = self.timeout() / KEEPALIVE_FRACTION_DEN;
+        let margin = interval / KEEPALIVE_FRACTION_DEN;
         let in_flight = self.in_flight.values().copied().max();
         let alive_at = self.alive_at.max(in_flight).max(self.silent_at);
+        let last = alive_at.or(self.last_sent_at)?;
         let due = match alive_at {
             Some(alive_at) => alive_at.checked_add(interval)?,
-            None => self.last_sent_at?,
+            None => last,
         };
         let again = match self.tried_at {
-            Some(tried_at) => tried_at.checked_add(interval / KEEPALIVE_FRACTION_DEN)?,
+            Some(tried_at) => tried_at.checked_add(margin)?,
             None => due,
         };
-        Some(due.max(again).max(self.hold_until.unwrap_or(due)))
+        let expiry = last.checked_add(self.timeout() - margin)?;
+        let hold = self.hold_until.map_or(due, |hold| hold.min(expiry));
+        Some(due.max(again).max(hold))
     }
 
     /// The URI that stands for the session (RFC 7826 §13.1 has "the media or the aggregated control

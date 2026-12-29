@@ -299,6 +299,42 @@ impl Status {
 
 broadcast_core::impl_spec_display!(Status);
 
+/// Why a connection of a streaming source was lost: what the source knew where it ended the
+/// connection, carried by [`Event::ConnectionLost`].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LossCause {
+    /// The transport failed: the host reported an error for the connection.
+    Transport,
+    /// The connection ended, or ran out its start timeout, before it delivered any media.
+    NoMedia,
+    /// The connection delivered media, then nothing for the stall timeout.
+    Stalled,
+    /// A finite transfer ended before its declared length.
+    Truncated,
+    /// The server refused the request with a status.
+    Refused,
+    /// The connection ended after it played, with no error.
+    Ended,
+}
+
+impl LossCause {
+    /// Spec label for this cause.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Transport => "transport",
+            Self::NoMedia => "no-media",
+            Self::Stalled => "stalled",
+            Self::Truncated => "truncated",
+            Self::Refused => "refused",
+            Self::Ended => "ended",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(LossCause);
+
 /// How a request closed for inactivity is asked for again, carried by
 /// [`Status::RequestStalled`].
 #[non_exhaustive]
@@ -1206,6 +1242,14 @@ pub enum Event {
     },
     /// Status.
     Status(Status),
+    /// A connection of a streaming source (RTSP, RTMP, TS over HTTP, UDP, RTP, SRT) was lost, and
+    /// why. It comes before the [`Status::Reconnecting`] that announces the next attempt, so a
+    /// host that ends its attempt there knows the reason. The retries of a single request of a
+    /// segmented source (HLS, DASH, Smooth) are not a lost connection and report nothing.
+    ConnectionLost {
+        /// Why the connection was lost.
+        cause: LossCause,
+    },
     /// Starved.
     Starved(crate::tshttp::StarveKind),
     /// Buffer event.

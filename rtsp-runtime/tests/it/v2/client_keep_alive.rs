@@ -250,12 +250,14 @@ fn a_server_error_does_not_change_the_method() {
     assert_eq!(host.sent_one().method, "SET_PARAMETER");
 }
 
-/// §17.5.4: an agent must wait the length given in a Retry-After header when one is sent.
+/// §10.7 and §17.5.4: a server that is asked to be left alone is, but waiting past the moment the
+/// session expires has no purpose, so the keep-alive is still sent in time for it to arrive.
 #[test]
-fn an_overloaded_server_is_left_alone_as_long_as_it_asks() {
+fn an_overloaded_server_is_left_alone_but_not_past_the_session_timeout() {
     for retry_after in [
         "Retry-After: 45",
-        "Date: Fri, 20 Dec 2013 10:20:00 +0000\nRetry-After: Fri, 20 Dec 2013 10:20:45 +0000",
+        "Retry-After: 99999999",
+        "Date: Fri, 20 Dec 2013 10:20:00 +0000\nRetry-After: Fri, 31 Dec 9999 23:59:59 +0000",
     ] {
         let (mut host, _) = session();
         host.wait(HALF);
@@ -269,10 +271,12 @@ fn an_overloaded_server_is_left_alone_as_long_as_it_asks() {
                 ..
             }]
         ));
-        assert_eq!(
-            host.client.next_deadline(),
-            after(&host, Duration::from_secs(45))
-        );
+        let retry = after(&host, TIMEOUT / 4);
+        assert_eq!(host.client.next_deadline(), retry, "{retry_after}");
+        assert!(retry < after(&host, TIMEOUT - HALF));
+        host.wait(TIMEOUT / 4);
+        host.client.on_deadline(host.now);
+        assert_eq!(host.sent_one().method, "SET_PARAMETER");
     }
 }
 

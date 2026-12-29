@@ -80,6 +80,8 @@
 //!   [`xml::read_tree`], [`xml_chars::XmlLimits`]; no example yet.
 //! - Declare a `#[repr]` spec enum with checked conversions:
 //!   [`wire_enum!`]; see its documentation.
+//! - Declare a spec enum from the table of the standard, one row per code:
+//!   [`spec_enum!`]; see its documentation.
 //!
 //! # Choosing limits
 //!
@@ -209,6 +211,7 @@ pub mod lang;
 pub mod modular;
 pub mod parity;
 pub mod sdp;
+mod spec_enum;
 pub mod time;
 mod wire_enum;
 #[cfg(feature = "xml")]

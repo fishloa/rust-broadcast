@@ -600,6 +600,9 @@ impl RtmpSource {
                     .push_back(Event::Status(Status::Stalled { stalled }));
                 self.stalled = true;
             }
+            crate::tshttp::Event::ConnectionLost { cause } => {
+                self.events.push_back(Event::ConnectionLost { cause });
+            }
             crate::tshttp::Event::Reconnecting { attempt } => {
                 self.failure_announced = true;
                 self.events

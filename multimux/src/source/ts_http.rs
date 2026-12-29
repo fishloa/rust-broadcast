@@ -9,7 +9,7 @@
 //! the route supervisor owns the backoff.
 
 use broadcast_client::SourceKind;
-use media_plane::ingress::{HandshakePolicy, IngestDriver};
+use media_plane::ingress::HandshakePolicy;
 use media_plane::trunk::TrunkConfig;
 
 use crate::error::Result;
@@ -75,7 +75,7 @@ pub async fn run_ts_http(
         crate::source::ts_demux_limits(route.target.max_pes_unit_bytes, route.target.damaged_units);
     let mut config = config.with_timeouts(timeouts);
     route.target.reconnect.apply_healthy(&mut config);
-    let mut step = SessionStep::open(
+    let step = SessionStep::open(
         &route.target.url,
         config,
         route.target.auth.clone(),
@@ -83,27 +83,14 @@ pub async fn run_ts_http(
         std::sync::Arc::clone(route_handle),
         true,
     )?;
-    let driver = IngestDriver::new(
+    step.run(
         EventIngest::new(),
-        crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
-    );
-    let mut sink = tokio::io::sink();
-    let err = crate::source::driver::run_ingest_scaffold(
-        driver,
-        route_handle,
+        trunk_config,
+        handshake,
         cancel,
         timeouts,
-        &mut sink,
-        &mut step,
-        |never: std::convert::Infallible| match never {},
     )
-    .await;
-    match err {
-        crate::error::MultimuxError::Connect { reason } if reason.starts_with("session ended") => {
-            Ok(())
-        }
-        other => Err(other),
-    }
+    .await
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]

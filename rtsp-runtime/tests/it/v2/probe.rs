@@ -297,6 +297,18 @@ fn silence_is_no_answer_at_the_timeout_and_the_connection_is_closed() {
 }
 
 #[test]
+fn a_connection_that_closes_after_the_probe_gave_up_is_not_closed_again() {
+    let (mut probe, _) = fresh();
+    probe.on_deadline(start().checked_add(TIMEOUT).unwrap());
+    probe.on_closed(start());
+    assert!(matches!(
+        outcome(&mut probe),
+        Some(ProbeOutcome::NoAnswer(NoAnswerReason::TimedOut))
+    ));
+    assert!(probe.poll(start()).is_none());
+}
+
+#[test]
 fn a_connection_that_closes_is_no_answer_and_is_not_closed_again() {
     let (mut probe, _) = fresh();
     probe.on_closed(start());

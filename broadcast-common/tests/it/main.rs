@@ -6,6 +6,7 @@ mod hex_parity;
 mod modular_sequences;
 mod ordering_guard;
 mod review_mjd_after_2100;
+mod spec_enum;
 mod time_edges;
 mod wire_enum;
 mod xml_limits;
