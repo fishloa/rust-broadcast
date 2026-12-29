@@ -206,21 +206,7 @@ impl serde::Serialize for AitDescriptorLoop<'_> {
     /// surfaced, never silently dropped (r03-W13, matching
     /// [`DescriptorLoop`](crate::descriptors::DescriptorLoop)'s serde impl).
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        struct Entry<'a>(crate::error::Result<AnyAitDescriptor<'a>>);
-        impl serde::Serialize for Entry<'_> {
-            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-                match &self.0 {
-                    Ok(d) => d.serialize(s),
-                    Err(e) => {
-                        use serde::ser::SerializeMap;
-                        let mut m = s.serialize_map(Some(1))?;
-                        m.serialize_entry("parseError", &alloc::string::ToString::to_string(e))?;
-                        m.end()
-                    }
-                }
-            }
-        }
-        s.collect_seq(self.iter().map(Entry))
+        crate::descriptors::loop_serde::serialize_walk(s, self.iter())
     }
 }
 

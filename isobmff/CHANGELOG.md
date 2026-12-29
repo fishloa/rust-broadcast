@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `packed_language_code` is `const` and is `packed_language`: a character outside `a..=z` fills only its own 5-bit subfield instead of spilling into the neighbouring subfields and the pad bit (ISO/IEC 14496-12:2026 8.4.2.3, 8.10.2). Letters pack as before (#5349).
+
 ### Added
 
 - Drop-frame timecodes (#5356): with the entry's drop-frame flag set and a rate of 30 or 60 frames, `timecode_from_sample` gives the drop-frame label (`01:00:00;00` is frame 107 892 at 29.97), checked against ffmpeg's `-timecode 01:00:00;00` files around every minute and tenth minute. `sample_from_timecode` is the way back: the four sample bytes for a `Timecode`, refusing a label the drop-frame count skips.

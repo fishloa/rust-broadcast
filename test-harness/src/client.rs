@@ -363,25 +363,7 @@ pub fn srt_caller_config() -> SrtCallerConfig {
             .with_handshake_retransmit_after(Duration::from_micros(83_333))
             .with_handshake_max_retries(12)
             .with_drift_window(core::num::NonZeroU32::new(1000).expect("non-zero"))
-            .with_arq(
-                srt_runtime::arq::ArqBounds::for_profile(broadcast_core::Profile::Headend)
-                    .with_receiver(
-                        srt_runtime::arq::ReceiverBounds::for_profile(
-                            broadcast_core::Profile::Headend,
-                        )
-                        .with_max_tracked_window(1 << 18)
-                        .with_max_pending_skips(1024)
-                        .with_max_outstanding_acks(1024),
-                    )
-                    .with_sender(
-                        srt_runtime::arq::SenderBounds::for_profile(
-                            broadcast_core::Profile::Headend,
-                        )
-                        .with_max_nak_seqs_per_packet(1 << 16)
-                        .with_min_retransmit_interval(Duration::from_millis(20))
-                        .with_pacing_burst_packets(16),
-                    ),
-            ),
+            .with_arq(srt_arq_bounds()),
         broadcast_net::net::UdpOptions::new(),
     )
 }
@@ -433,8 +415,8 @@ pub fn config() -> Config {
             .with_max_passes_per_instant(DEFAULT_MAX_PASSES_PER_INSTANT),
         broadcast_client::bounds::EngineBounds::for_profile(broadcast_core::Profile::Headend)
             .with_auth_limits(DEFAULT_AUTH_LIMITS)
-            .with_hls_limits(crate::limits::hls())
-            .with_dash_limits(crate::limits::dash())
+            .with_hls_limits(test_harness::limits::hls())
+            .with_dash_limits(test_harness::limits::dash())
             .with_hls_bounds(DEFAULT_HLS_BOUNDS)
             .with_isobmff_limits(DEFAULT_ISOBMFF_LIMITS)
             .with_rtsp_limits(DEFAULT_RTSP_LIMITS)
@@ -443,31 +425,29 @@ pub fn config() -> Config {
                     .with_backward(core::time::Duration::from_secs(1))
                     .with_forward_slack(core::time::Duration::from_secs(5)),
             ))
-            .with_rtmp_play(
-                broadcast_client::bounds::RtmpPlayBounds::for_profile(
-                    broadcast_core::Profile::Headend,
-                )
-                .with_limits(
-                    rtmp_runtime::client::ClientLimits::for_profile(
-                        broadcast_core::Profile::Headend,
-                    )
-                    .with_chunk(crate::rtmp_chunk_limits())
-                    .with_amf0(crate::amf0_limits()),
-                )
-                .with_chunk_size(4096)
-                .with_window_ack_size(2_500_000)
-                .with_play_buffer(Duration::from_secs(3))
-                .with_flv_max_resync_bytes(core::num::NonZeroUsize::MAX),
-            ),
+            .with_rtmp_play(rtmp_play_bounds()),
         broadcast_client::bounds::SourceTuning::for_profile(broadcast_core::Profile::Headend)
             .with_ts_http(ts_http_config())
             .with_dash(dash_config())
-            .with_smooth(crate::limits::smooth_tuning())
+            .with_smooth(test_harness::limits::smooth_tuning())
             .with_udp(udp_config())
             .with_srt(srt_caller_config())
             .with_playout(playout_config()),
         controller_config(),
     )
+}
+
+pub fn rtmp_play_bounds() -> broadcast_client::bounds::RtmpPlayBounds {
+    broadcast_client::bounds::RtmpPlayBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(
+            rtmp_runtime::client::ClientLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_chunk(test_harness::rtmp_chunk_limits())
+                .with_amf0(test_harness::amf0_limits()),
+        )
+        .with_chunk_size(4096)
+        .with_window_ack_size(2_500_000)
+        .with_play_buffer(Duration::from_secs(3))
+        .with_flv_max_resync_bytes(core::num::NonZeroUsize::MAX)
 }
 
 pub fn controller_config() -> buffering_runtime::ControllerConfig {
