@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+
+- The parts a program segmenter serves last 85% to 100% of the part target for a stream with reordered pictures, cut inside a reorder group where no closed boundary gives that (transmux, #5355).
+
 ### Added
 
 - `Trunk::segment`: one closed segment by its sequence number, as the bounded segment log holds it — its bytes and its `timeline_position` — or `None` once it has rolled off the log (#5314).
