@@ -80,7 +80,7 @@
 //!   ISO/IEC 13818-1 §2.4.4 — PSI is periodically repeated so any access point
 //!   is self-describing.
 
-use crate::units::ROUNDING_DIVISOR;
+use crate::units::{ROUNDING_DIVISOR, target_ticks_for};
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::format;
@@ -182,14 +182,6 @@ fn placement_secs(sample: &Sample, acc_ticks: u64, timescale: Timescale, origin_
 /// is the same thing).
 fn timeline_origin_secs(anchor_first_dts: Option<i64>, anchor_scale: Timescale) -> f64 {
     anchor_first_dts.map_or(0.0, |d| d.max(0) as f64 / f64::from(anchor_scale.get()))
-}
-
-/// Convert the target duration into anchor-track timescale ticks (never
-/// zero, so a segment can always close).
-fn target_ticks_for(target: core::time::Duration, ts_scale: u32) -> u64 {
-    let ticks = target.as_nanos() * u128::from(ts_scale.max(1))
-        / u128::from(broadcast_core::units::NANOS_PER_SEC);
-    u64::try_from(ticks).unwrap_or(u64::MAX).max(1)
 }
 
 /// Segment duration, plus the RFC 8216 `#EXT-X-TARGETDURATION` ceiling

@@ -9,10 +9,8 @@
 //! semantics), §7.4.8 (reference picture lists), §7.4.9 (weighted prediction).
 
 use super::pps::VvcPps;
-use super::ps::{
-    VvcRefPicListStruct, VvcSequenceParameterSet, ceil_log2, invalid_count, split_nal,
-};
-use crate::bitreader::BitReader;
+use super::ps::{VvcRefPicListStruct, VvcSequenceParameterSet, split_nal};
+use crate::bitreader::{BitReader, ceil_log2};
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
@@ -266,7 +264,7 @@ impl VvcPictureHeader {
             "ph_pic_order_cnt_lsb",
         )? as u32;
         if ph.ph_gdr_pic_flag {
-            ph.ph_recovery_poc_cnt = read_ue_u32(r, "ph_recovery_poc_cnt")?;
+            ph.ph_recovery_poc_cnt = r.read_ue_u32("ph_recovery_poc_cnt")?;
         }
         for _ in 0..sps.num_extra_ph_bits() {
             ph.ph_extra_bit.push(r.read_flag("ph_extra_bit[i]")?);
@@ -308,15 +306,17 @@ impl VvcPictureHeader {
             ph.ph_virtual_boundaries_present_flag =
                 r.read_flag("ph_virtual_boundaries_present_flag")?;
             if ph.ph_virtual_boundaries_present_flag {
-                ph.ph_num_ver_virtual_boundaries = read_ue_u32(r, "ph_num_ver_virtual_boundaries")?;
+                ph.ph_num_ver_virtual_boundaries =
+                    r.read_ue_u32("ph_num_ver_virtual_boundaries")?;
                 for _ in 0..ph.ph_num_ver_virtual_boundaries {
                     ph.ph_virtual_boundary_pos_x_minus1
-                        .push(read_ue_u32(r, "ph_virtual_boundary_pos_x_minus1")?);
+                        .push(r.read_ue_u32("ph_virtual_boundary_pos_x_minus1")?);
                 }
-                ph.ph_num_hor_virtual_boundaries = read_ue_u32(r, "ph_num_hor_virtual_boundaries")?;
+                ph.ph_num_hor_virtual_boundaries =
+                    r.read_ue_u32("ph_num_hor_virtual_boundaries")?;
                 for _ in 0..ph.ph_num_hor_virtual_boundaries {
                     ph.ph_virtual_boundary_pos_y_minus1
-                        .push(read_ue_u32(r, "ph_virtual_boundary_pos_y_minus1")?);
+                        .push(r.read_ue_u32("ph_virtual_boundary_pos_y_minus1")?);
                 }
             }
         }
@@ -340,7 +340,7 @@ impl VvcPictureHeader {
         }
         Self::parse_ph_common_tail(r, &mut ph, sps, pps)?;
         if pps.pps_picture_header_extension_present_flag {
-            ph.ph_extension_length = read_ue_u32(r, "ph_extension_length")?;
+            ph.ph_extension_length = r.read_ue_u32("ph_extension_length")?;
             for _ in 0..ph.ph_extension_length {
                 ph.ph_extension_data_byte.push(
                     r.read_bits(PH_EXTENSION_DATA_BYTE_BITS, "ph_extension_data_byte")? as u8,
@@ -349,14 +349,6 @@ impl VvcPictureHeader {
         }
         Ok(ph)
     }
-}
-
-fn read_ue_u32(r: &mut BitReader, what: &'static str) -> Result<u32> {
-    let value = r.read_ue(what)?;
-    if value > u64::from(u32::MAX) {
-        return Err(invalid_count(what, value));
-    }
-    Ok(value as u32)
 }
 
 impl VvcPictureHeader {
@@ -398,35 +390,35 @@ impl VvcPictureHeader {
     ) -> Result<()> {
         if ph.ph_partition_constraints_override_flag {
             ph.ph_log2_diff_min_qt_min_cb_intra_slice_luma =
-                read_ue_u32(r, "ph_log2_diff_min_qt_min_cb_intra_slice_luma")?;
+                r.read_ue_u32("ph_log2_diff_min_qt_min_cb_intra_slice_luma")?;
             ph.ph_max_mtt_hierarchy_depth_intra_slice_luma =
-                read_ue_u32(r, "ph_max_mtt_hierarchy_depth_intra_slice_luma")?;
+                r.read_ue_u32("ph_max_mtt_hierarchy_depth_intra_slice_luma")?;
             if ph.ph_max_mtt_hierarchy_depth_intra_slice_luma != 0 {
                 ph.ph_log2_diff_max_bt_min_qt_intra_slice_luma =
-                    read_ue_u32(r, "ph_log2_diff_max_bt_min_qt_intra_slice_luma")?;
+                    r.read_ue_u32("ph_log2_diff_max_bt_min_qt_intra_slice_luma")?;
                 ph.ph_log2_diff_max_tt_min_qt_intra_slice_luma =
-                    read_ue_u32(r, "ph_log2_diff_max_tt_min_qt_intra_slice_luma")?;
+                    r.read_ue_u32("ph_log2_diff_max_tt_min_qt_intra_slice_luma")?;
             }
             if sps.sps_qtbtt_dual_tree_intra_flag {
                 ph.ph_log2_diff_min_qt_min_cb_intra_slice_chroma =
-                    read_ue_u32(r, "ph_log2_diff_min_qt_min_cb_intra_slice_chroma")?;
+                    r.read_ue_u32("ph_log2_diff_min_qt_min_cb_intra_slice_chroma")?;
                 ph.ph_max_mtt_hierarchy_depth_intra_slice_chroma =
-                    read_ue_u32(r, "ph_max_mtt_hierarchy_depth_intra_slice_chroma")?;
+                    r.read_ue_u32("ph_max_mtt_hierarchy_depth_intra_slice_chroma")?;
                 if ph.ph_max_mtt_hierarchy_depth_intra_slice_chroma != 0 {
                     ph.ph_log2_diff_max_bt_min_qt_intra_slice_chroma =
-                        read_ue_u32(r, "ph_log2_diff_max_bt_min_qt_intra_slice_chroma")?;
+                        r.read_ue_u32("ph_log2_diff_max_bt_min_qt_intra_slice_chroma")?;
                     ph.ph_log2_diff_max_tt_min_qt_intra_slice_chroma =
-                        read_ue_u32(r, "ph_log2_diff_max_tt_min_qt_intra_slice_chroma")?;
+                        r.read_ue_u32("ph_log2_diff_max_tt_min_qt_intra_slice_chroma")?;
                 }
             }
         }
         if pps.pps_cu_qp_delta_enabled_flag {
             ph.ph_cu_qp_delta_subdiv_intra_slice =
-                read_ue_u32(r, "ph_cu_qp_delta_subdiv_intra_slice")?;
+                r.read_ue_u32("ph_cu_qp_delta_subdiv_intra_slice")?;
         }
         if pps.pps_cu_chroma_qp_offset_list_enabled_flag {
             ph.ph_cu_chroma_qp_offset_subdiv_intra_slice =
-                read_ue_u32(r, "ph_cu_chroma_qp_offset_subdiv_intra_slice")?;
+                r.read_ue_u32("ph_cu_chroma_qp_offset_subdiv_intra_slice")?;
         }
         Ok(())
     }
@@ -482,23 +474,23 @@ impl VvcPictureHeader {
     ) -> Result<()> {
         if ph.ph_partition_constraints_override_flag {
             ph.ph_log2_diff_min_qt_min_cb_inter_slice =
-                read_ue_u32(r, "ph_log2_diff_min_qt_min_cb_inter_slice")?;
+                r.read_ue_u32("ph_log2_diff_min_qt_min_cb_inter_slice")?;
             ph.ph_max_mtt_hierarchy_depth_inter_slice =
-                read_ue_u32(r, "ph_max_mtt_hierarchy_depth_inter_slice")?;
+                r.read_ue_u32("ph_max_mtt_hierarchy_depth_inter_slice")?;
             if ph.ph_max_mtt_hierarchy_depth_inter_slice != 0 {
                 ph.ph_log2_diff_max_bt_min_qt_inter_slice =
-                    read_ue_u32(r, "ph_log2_diff_max_bt_min_qt_inter_slice")?;
+                    r.read_ue_u32("ph_log2_diff_max_bt_min_qt_inter_slice")?;
                 ph.ph_log2_diff_max_tt_min_qt_inter_slice =
-                    read_ue_u32(r, "ph_log2_diff_max_tt_min_qt_inter_slice")?;
+                    r.read_ue_u32("ph_log2_diff_max_tt_min_qt_inter_slice")?;
             }
         }
         if pps.pps_cu_qp_delta_enabled_flag {
             ph.ph_cu_qp_delta_subdiv_inter_slice =
-                read_ue_u32(r, "ph_cu_qp_delta_subdiv_inter_slice")?;
+                r.read_ue_u32("ph_cu_qp_delta_subdiv_inter_slice")?;
         }
         if pps.pps_cu_chroma_qp_offset_list_enabled_flag {
             ph.ph_cu_chroma_qp_offset_subdiv_inter_slice =
-                read_ue_u32(r, "ph_cu_chroma_qp_offset_subdiv_inter_slice")?;
+                r.read_ue_u32("ph_cu_chroma_qp_offset_subdiv_inter_slice")?;
         }
         if sps.sps_temporal_mvp_enabled_flag {
             ph.ph_temporal_mvp_enabled_flag = r.read_flag("ph_temporal_mvp_enabled_flag")?;
@@ -519,7 +511,7 @@ impl VvcPictureHeader {
                 if (ph.ph_collocated_from_l0_flag && l0 > 1)
                     || (!ph.ph_collocated_from_l0_flag && l1 > 1)
                 {
-                    ph.ph_collocated_ref_idx = read_ue_u32(r, "ph_collocated_ref_idx")?;
+                    ph.ph_collocated_ref_idx = r.read_ue_u32("ph_collocated_ref_idx")?;
                 }
             }
         }
@@ -629,7 +621,7 @@ impl VvcRefPicLists {
                 ltrp.delta_poc_msb_cycle_present_flag =
                     r.read_flag("delta_poc_msb_cycle_present_flag")?;
                 if ltrp.delta_poc_msb_cycle_present_flag {
-                    ltrp.delta_poc_msb_cycle_lt = read_ue_u32(r, "delta_poc_msb_cycle_lt")?;
+                    ltrp.delta_poc_msb_cycle_lt = r.read_ue_u32("delta_poc_msb_cycle_lt")?;
                 }
                 list.ltrp.push(ltrp);
             }
@@ -674,12 +666,12 @@ impl VvcPredWeightTable {
         num_ref_idx_active: &[u64; NUM_REF_LISTS],
     ) -> Result<()> {
         let chroma = sps.sps_chroma_format_idc != 0;
-        self.luma_log2_weight_denom = read_ue_u32(r, "luma_log2_weight_denom")?;
+        self.luma_log2_weight_denom = r.read_ue_u32("luma_log2_weight_denom")?;
         if chroma {
             self.delta_chroma_log2_weight_denom = r.read_se("delta_chroma_log2_weight_denom")?;
         }
         let num_l0 = if pps.pps_wp_info_in_ph_flag {
-            self.num_l0_weights = read_ue_u32(r, "num_l0_weights")?;
+            self.num_l0_weights = r.read_ue_u32("num_l0_weights")?;
             u64::from(self.num_l0_weights)
         } else {
             num_ref_idx_active[0]
@@ -693,7 +685,7 @@ impl VvcPredWeightTable {
         };
         let num_l1 = if pps.pps_wp_info_in_ph_flag {
             if l1_count {
-                self.num_l1_weights = read_ue_u32(r, "num_l1_weights")?;
+                self.num_l1_weights = r.read_ue_u32("num_l1_weights")?;
                 u64::from(self.num_l1_weights)
             } else {
                 0
@@ -900,7 +892,7 @@ impl VvcSliceHeader {
         }
         if !pps.pps_rect_slice_flag && derived.num_tiles_in_pic > u64::from(sh.sh_slice_address) + 1
         {
-            sh.sh_num_tiles_in_slice_minus1 = read_ue_u32(r, "sh_num_tiles_in_slice_minus1")?;
+            sh.sh_num_tiles_in_slice_minus1 = r.read_ue_u32("sh_num_tiles_in_slice_minus1")?;
         }
         if ph.ph_inter_slice_allowed_flag {
             let slice_type = r.read_ue("sh_slice_type")?;
@@ -962,7 +954,7 @@ impl VvcSliceHeader {
                     let entries = if i == 0 { rpl0 } else { rpl1 };
                     if entries > 1 {
                         sh.sh_num_ref_idx_active_minus1[i] =
-                            read_ue_u32(r, "sh_num_ref_idx_active_minus1")?;
+                            r.read_ue_u32("sh_num_ref_idx_active_minus1")?;
                     }
                 }
             }
@@ -993,7 +985,7 @@ impl VvcSliceHeader {
                 if (sh.sh_collocated_from_l0_flag && num_ref_idx_active[0] > 1)
                     || (!sh.sh_collocated_from_l0_flag && num_ref_idx_active[1] > 1)
                 {
-                    sh.sh_collocated_ref_idx = read_ue_u32(r, "sh_collocated_ref_idx")?;
+                    sh.sh_collocated_ref_idx = r.read_ue_u32("sh_collocated_ref_idx")?;
                 }
             }
             if !pps.pps_wp_info_in_ph_flag
@@ -1077,7 +1069,7 @@ impl VvcSliceHeader {
             sh.sh_reverse_last_sig_coeff_flag = r.read_flag("sh_reverse_last_sig_coeff_flag")?;
         }
         if pps.pps_slice_header_extension_present_flag {
-            let len = read_ue_u32(r, "sh_slice_header_extension_length")?;
+            let len = r.read_ue_u32("sh_slice_header_extension_length")?;
             sh.sh_slice_header_extension_length = Some(len);
             for _ in 0..len {
                 sh.sh_slice_header_extension_data_byte.push(r.read_bits(
@@ -1088,7 +1080,7 @@ impl VvcSliceHeader {
         }
         let num_entry_points = entry_point_count(r, sps, pps, ph, &sh, &derived, nal_type)?;
         if num_entry_points > 0 {
-            let len_minus1 = read_ue_u32(r, "sh_entry_offset_len_minus1")?;
+            let len_minus1 = r.read_ue_u32("sh_entry_offset_len_minus1")?;
             sh.sh_entry_offset_len_minus1 = Some(len_minus1);
             for _ in 0..num_entry_points {
                 sh.sh_entry_point_offset_minus1.push(
