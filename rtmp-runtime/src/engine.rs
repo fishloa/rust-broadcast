@@ -59,7 +59,6 @@
 //! nothing is sent or closed afterwards, and the events still wait to be read.
 
 use alloc::boxed::Box;
-use alloc::collections::VecDeque;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::time::Duration;
@@ -67,7 +66,7 @@ use core::time::Duration;
 use broadcast_core::Profile;
 use broadcast_core::damage::Damage;
 use broadcast_core::stage::Instant;
-use broadcast_net::connection::{Action, Connection};
+use broadcast_net::connection::{Action, Connection, Outbox, Phase};
 
 use crate::RtmpError;
 use crate::amf0::Amf0Value;
@@ -294,118 +293,6 @@ fn server_session_event_name(event: &SessionServerEvent) -> &'static str {
         SessionServerEvent::Eof => "eof",
         SessionServerEvent::Unsupported { .. } => "unsupported",
         SessionServerEvent::Damage(_) => "damage",
-    }
-}
-
-/// Where a connection is in its life: the one field that says whether it is over.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Phase {
-    /// Not connected yet: `on_connected` has not been called.
-    Idle,
-    /// The connection is up.
-    Open,
-    /// The connection ended and `Disconnected` is queued. `close` is true when the engine
-    /// ended it and [`Action::Close`] is still to be given; false when the host said it closed
-    /// the connection and nothing is left to close.
-    Ended { close: bool },
-    /// [`Action::Close`] was handed out: nothing more is taken, sent or told.
-    Closed,
-}
-
-impl Phase {
-    const fn is_open(self) -> bool {
-        matches!(self, Self::Open)
-    }
-
-    const fn is_over(self) -> bool {
-        !matches!(self, Self::Idle | Self::Open)
-    }
-}
-
-/// What one engine has to send and to tell, until the host takes it. One type for the client
-/// and the server.
-#[derive(Debug)]
-struct Outbox<E> {
-    sends: VecDeque<Vec<u8>>,
-    /// Bytes in `sends` that the host has not polled yet.
-    queued: usize,
-    events: VecDeque<E>,
-    phase: Phase,
-}
-
-impl<E> Outbox<E> {
-    const fn new() -> Self {
-        Self {
-            sends: VecDeque::new(),
-            queued: 0,
-            events: VecDeque::new(),
-            phase: Phase::Idle,
-        }
-    }
-
-    const fn phase(&self) -> Phase {
-        self.phase
-    }
-
-    fn push_send(&mut self, bytes: Vec<u8>) {
-        if bytes.is_empty() {
-            return;
-        }
-        self.queued += bytes.len();
-        self.sends.push_back(bytes);
-    }
-
-    fn push_event(&mut self, event: E) {
-        if self.phase.is_open() {
-            self.events.push_back(event);
-        }
-    }
-
-    /// Ends the connection once (`event` carries the reason): the last event, then
-    /// [`Action::Close`] once the host has read the events.
-    fn end(&mut self, event: E) {
-        if self.phase.is_open() {
-            self.phase = Phase::Ended { close: true };
-            self.events.push_back(event);
-        }
-    }
-
-    /// The host said the connection is closed: nothing is sent or closed any more. When the
-    /// engine had not ended it, `event` is the end, told once; when it had, the pending Close
-    /// is only cancelled. The events from before stay.
-    fn end_by_host(&mut self, event: impl FnOnce() -> E) {
-        match self.phase {
-            Phase::Idle | Phase::Open => {
-                self.phase = Phase::Ended { close: false };
-                self.events.push_back(event());
-            }
-            Phase::Ended { .. } => self.phase = Phase::Ended { close: false },
-            Phase::Closed => {}
-        }
-        self.sends.clear();
-        self.queued = 0;
-    }
-
-    fn poll(&mut self) -> Option<Action<Vec<u8>>> {
-        if let Some(bytes) = self.sends.pop_front() {
-            self.queued -= bytes.len();
-            return Some(Action::Send(bytes));
-        }
-        match self.phase {
-            Phase::Ended { close: true } if self.events.is_empty() => {
-                self.phase = Phase::Closed;
-                Some(Action::Close)
-            }
-            Phase::Ended { close: false } if self.events.is_empty() => {
-                self.phase = Phase::Closed;
-                None
-            }
-            _ => None,
-        }
-    }
-
-    fn next_event(&mut self) -> Option<E> {
-        self.events.pop_front()
     }
 }
 
@@ -688,9 +575,14 @@ impl<S: Session> Engine<S> {
     }
 
     /// The connection is up at `now`: the timers start.
-    fn connected(&mut self, now: Instant) {
-        self.outbox.set_open();
+    fn connected(&mut self, now: Instant) -> Result<(), EngineError> {
+        if !self.outbox.open() {
+            return Err(EngineError::NotAllowed {
+                what: "on_connected needs a connection this engine has not used",
+            });
+        }
         self.timers.connected(now);
+        Ok(())
     }
 
     /// Queues bytes the session already encoded (an answer, or a command that passed the
@@ -700,11 +592,11 @@ impl<S: Session> Engine<S> {
     }
 
     fn queued(&self) -> usize {
-        self.outbox.queued
+        self.outbox.queued()
     }
 
     fn data(&mut self, data: &[u8], _now: Instant) {
-        if self.outbox.phase() != Phase::Open {
+        if !self.outbox.phase().is_open() {
             return;
         }
         let media_before = self.session.media_bytes();
@@ -735,31 +627,19 @@ impl<S: Session> Engine<S> {
     }
 
     fn closed(&mut self) {
-        if self.outbox.phase().is_over() {
-            self.outbox.cancel_close();
-            return;
-        }
-        if self.outbox.phase() == Phase::Idle {
-            return;
-        }
-        if self.session.pending() > 0 {
+        let mut reason = Disconnect::Closed;
+        if self.outbox.phase().is_open() && self.session.pending() > 0 {
             let damage = crate::damage::truncated();
             match self.session.damage_policy().admit(damage) {
                 Ok(damage) => self
                     .outbox
                     .push_event(S::wrap(S::damage_event(Box::new(damage)))),
-                Err(error) => {
-                    let damage = error.into_damage();
-                    self.outbox
-                        .end_by_host(|| S::disconnected(Disconnect::Damage(Box::new(damage))));
-                    return;
-                }
+                Err(error) => reason = Disconnect::Damage(Box::new(error.into_damage())),
             }
         }
         self.timers.handshake_due = None;
         self.timers.idle_due = None;
-        self.outbox
-            .end_by_host(|| S::disconnected(Disconnect::Closed));
+        self.outbox.end_by_host(|| S::disconnected(reason));
     }
 
     fn deadline(&mut self, now: Instant) {
@@ -790,20 +670,6 @@ impl<S: Session> Engine<S> {
             }
             other => self.end(Disconnect::Protocol(other)),
         }
-    }
-}
-
-impl<S> Outbox<S> {
-    fn set_open(&mut self) {
-        self.phase = Phase::Open;
-    }
-
-    fn cancel_close(&mut self) {
-        if matches!(self.phase, Phase::Ended { close: true }) {
-            self.phase = Phase::Ended { close: false };
-        }
-        self.sends.clear();
-        self.queued = 0;
     }
 }
 
@@ -903,12 +769,7 @@ impl Client {
     /// [`EngineError::NotAllowed`] when this engine was connected before or its connection
     /// ended.
     pub fn on_connected(&mut self, now: Instant) -> Result<(), EngineError> {
-        if self.engine.phase() != Phase::Idle {
-            return Err(EngineError::NotAllowed {
-                what: "on_connected needs a connection this engine has not used",
-            });
-        }
-        self.engine.connected(now);
+        self.engine.connected(now)?;
         let c0c1 = self.engine.session.start();
         self.engine.push_send(c0c1);
         Ok(())
@@ -1129,12 +990,7 @@ impl Server {
     /// [`EngineError::NotAllowed`] when this engine was connected before or its connection
     /// ended.
     pub fn on_connected(&mut self, now: Instant) -> Result<(), EngineError> {
-        if self.engine.phase() != Phase::Idle {
-            return Err(EngineError::NotAllowed {
-                what: "on_connected needs a connection this engine has not used",
-            });
-        }
-        self.engine.connected(now);
+        self.engine.connected(now)?;
         Ok(())
     }
 

@@ -40,9 +40,8 @@
 
 use core::time::Duration;
 
-use std::collections::VecDeque;
-
 use broadcast_core::stage::Instant;
+use broadcast_net::connection::Outbox;
 use rtsp_types::headers;
 use rtsp_types::{Message, Response};
 use url::Url;
@@ -241,12 +240,7 @@ pub struct Probe {
     cseq: CSeq,
     inlet: Inlet,
     received: Vec<u8>,
-    actions: VecDeque<ProbeAction>,
-    events: VecDeque<Event>,
-    /// There is or was an outcome.
-    is_over: bool,
-    /// The close is still to be polled.
-    closing: bool,
+    outbox: Outbox<Event, RequestBytes>,
 }
 
 impl core::fmt::Debug for Probe {
@@ -254,8 +248,7 @@ impl core::fmt::Debug for Probe {
         f.debug_struct("Probe")
             .field("deadline", &self.deadline)
             .field("received_bytes", &self.received.len())
-            .field("actions", &self.actions)
-            .field("events", &self.events)
+            .field("outbox", &self.outbox)
             .finish_non_exhaustive()
     }
 }
@@ -283,10 +276,11 @@ impl Probe {
         let mut client = Client::new(config.client);
         client.on_connected(config.security, now)?;
         let request = client.options(None, &config.resource, now)?;
-        let mut actions = VecDeque::new();
+        let mut outbox = Outbox::new();
+        outbox.open();
         while let Some(action) = client.poll(now) {
             if let broadcast_net::connection::Action::Send(bytes) = action {
-                actions.push_back(broadcast_net::connection::Action::Send(bytes));
+                outbox.push_send(bytes);
             }
         }
         Ok(Self {
@@ -298,10 +292,7 @@ impl Probe {
             options: request,
             cseq,
             received: Vec::new(),
-            actions,
-            events: VecDeque::new(),
-            is_over: false,
-            closing: false,
+            outbox,
         })
     }
 
@@ -314,34 +305,25 @@ impl Probe {
     /// The next thing to do to the connection. [`Action::Close`](broadcast_net::connection::Action::Close)
     /// follows the outcome once every event is read, when the probe gave the connection up.
     pub fn poll(&mut self, _now: Instant) -> Option<ProbeAction> {
-        if let Some(action) = self.actions.pop_front() {
-            return Some(action);
-        }
-        if self.closing && self.events.is_empty() {
-            self.closing = false;
-            return Some(broadcast_net::connection::Action::Close);
-        }
-        None
+        self.outbox.poll()
     }
 
     /// The outcome, once it is there: one [`Event::Outcome`].
     pub fn next_event(&mut self) -> Option<Event> {
-        self.events.pop_front()
+        self.outbox.next_event()
     }
 
     /// The host reached [`next_deadline`](Self::next_deadline). Too early does nothing.
     pub fn on_deadline(&mut self, now: Instant) {
         if self.deadline.is_some_and(|due| due <= now) {
-            self.give_up(NoAnswerReason::TimedOut, true);
+            self.give_up(NoAnswerReason::TimedOut);
         }
     }
 
     /// The connection ended: a read of zero bytes, or an error. Nothing happens once there is an
     /// outcome, which has the connection.
     pub fn on_closed(&mut self, _now: Instant) {
-        if !self.is_over {
-            self.give_up(NoAnswerReason::Closed, false);
-        }
+        self.finish(ProbeOutcome::NoAnswer(NoAnswerReason::Closed));
     }
 
     /// Bytes arrived, in a piece of any size. An empty piece says nothing: the end of the connection is
@@ -354,7 +336,7 @@ impl Probe {
     /// [`ProbeError::Over`] once there is an outcome, also after it was taken: the bytes are for the
     /// client or the 1.0 session.
     pub fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), ProbeError> {
-        if self.is_over {
+        if self.outbox.phase().is_over() {
             return Err(ProbeError::Over);
         }
         let room = self.max_inbound_bytes.saturating_sub(self.received.len());
@@ -375,7 +357,7 @@ impl Probe {
                             return Ok(());
                         }
                         Verdict::OtherVersion => {
-                            self.give_up(NoAnswerReason::Unreadable, true);
+                            self.give_up(NoAnswerReason::Unreadable);
                             return Ok(());
                         }
                     }
@@ -383,13 +365,13 @@ impl Probe {
                 Ok(Some(_)) => {}
                 Ok(None) => break,
                 Err(_) => {
-                    self.give_up(NoAnswerReason::Unreadable, true);
+                    self.give_up(NoAnswerReason::Unreadable);
                     return Ok(());
                 }
             }
         }
         if !unseen.is_empty() {
-            self.give_up(NoAnswerReason::TooMuch, true);
+            self.give_up(NoAnswerReason::TooMuch);
         }
         Ok(())
     }
@@ -433,15 +415,12 @@ impl Probe {
 
     fn decide_v1(&mut self, status: StatusCode, cause: V1Cause, unseen: &[u8]) {
         let leftover = self.behind_the_answer(unseen);
-        self.finish(
-            ProbeOutcome::V1 {
-                status,
-                cause,
-                next_cseq: self.cseq.get().saturating_add(1),
-                leftover,
-            },
-            false,
-        );
+        self.finish(ProbeOutcome::V1 {
+            status,
+            cause,
+            next_cseq: self.cseq.get().saturating_add(1),
+            leftover,
+        });
     }
 
     fn decide_v2(&mut self, unseen: &[u8], now: Instant) {
@@ -451,7 +430,7 @@ impl Probe {
         let after = self.behind_the_answer(unseen);
         let answer = &self.received[..self.answer_end()];
         if client.on_data(answer, now).is_err() {
-            return self.give_up(NoAnswerReason::Unreadable, true);
+            return self.give_up(NoAnswerReason::Unreadable);
         }
         let mut events = Vec::new();
         while let Some(event) = client.next_event() {
@@ -464,30 +443,33 @@ impl Probe {
             if let ClientEvent::Response { answer, .. } = event {
                 // What is wrong behind the answer is in the events of the client.
                 let _ = client.on_data(&after, now);
-                return self.finish(
-                    ProbeOutcome::V2 {
-                        client: Box::new(client),
-                        options: answer,
-                        events,
-                    },
-                    false,
-                );
+                return self.finish(ProbeOutcome::V2 {
+                    client: Box::new(client),
+                    options: answer,
+                    events,
+                });
             }
         }
-        self.give_up(NoAnswerReason::Unreadable, true);
+        self.give_up(NoAnswerReason::Unreadable);
     }
 
-    fn give_up(&mut self, why: NoAnswerReason, close: bool) {
-        self.finish(ProbeOutcome::NoAnswer(why), close);
+    fn give_up(&mut self, why: NoAnswerReason) {
+        self.settle();
+        let outcome = ProbeOutcome::NoAnswer(why);
+        self.outbox.end(Event::Outcome(Box::new(outcome)));
     }
 
-    fn finish(&mut self, outcome: ProbeOutcome, close: bool) {
+    /// The connection is handed on, or the host closed it: there is nothing to close.
+    fn finish(&mut self, outcome: ProbeOutcome) {
+        self.settle();
+        self.outbox
+            .end_by_host(|| Event::Outcome(Box::new(outcome)));
+    }
+
+    fn settle(&mut self) {
         self.client = None;
         self.received = Vec::new();
         self.deadline = None;
-        self.is_over = true;
-        self.closing = close;
-        self.events.push_back(Event::Outcome(Box::new(outcome)));
     }
 }
 
@@ -526,12 +508,6 @@ impl broadcast_net::connection::Connection for Probe {
     }
 
     fn queued(&self) -> usize {
-        self.actions
-            .iter()
-            .map(|action| match action {
-                broadcast_net::connection::Action::Send(bytes) => bytes.len(),
-                _ => 0,
-            })
-            .sum()
+        self.outbox.queued()
     }
 }
