@@ -8,7 +8,6 @@
 //! retry pacing stay with the host.
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
-use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
@@ -25,9 +24,13 @@ use crate::client::action::{KeyId, ResourceId};
 
 const STATUS_FORBIDDEN: u16 = 403;
 
+/// Embedded: 4 failures in a row; a small device gives up early.
 const SESSION_MAX_FAILURES_EMBEDDED: u32 = 4;
+/// Device: 4 failures in a row.
 const SESSION_MAX_FAILURES_DEVICE: u32 = 4;
+/// Server: 8, an origin rides out a longer key outage.
 const SESSION_MAX_FAILURES_SERVER: u32 = 8;
+/// Headend: 8 failures in a row.
 const SESSION_MAX_FAILURES_HEADEND: u32 = 8;
 
 /// The session's bounds: the caller starts from [`Self::for_profile`] and replaces single values
@@ -43,16 +46,17 @@ pub struct SessionLimits {
 }
 
 impl SessionLimits {
-    /// The [`broadcast_core::Profile`] preset: every field is one of the documented constants of
-    /// this module, replaceable through its `with_*` setter.
+    /// The [`broadcast_core::Profile`] preset: one resource in flight at a time, and 4 (embedded,
+    /// device) or 8 failures in a row.
     pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
-        let embedded = SESSION_MAX_FAILURES_EMBEDDED;
-        let device = SESSION_MAX_FAILURES_DEVICE;
-        let server = SESSION_MAX_FAILURES_SERVER;
-        let headend = SESSION_MAX_FAILURES_HEADEND;
         Self {
             max_in_flight: NonZeroUsize::MIN,
-            max_failures: profile.select(embedded, device, server, headend),
+            max_failures: profile.select(
+                SESSION_MAX_FAILURES_EMBEDDED,
+                SESSION_MAX_FAILURES_DEVICE,
+                SESSION_MAX_FAILURES_SERVER,
+                SESSION_MAX_FAILURES_HEADEND,
+            ),
         }
     }
 
@@ -198,6 +202,17 @@ impl SessionError {
 
 broadcast_core::impl_spec_display!(SessionError);
 
+impl SessionError {
+    /// What is said once: the two failures of a key's segment are two kinds.
+    fn kind(&self) -> &'static str {
+        match self {
+            SessionError::Client(Error::DecryptFailed { .. }) => "decrypt_failed",
+            SessionError::Client(Error::BadKeyLength { .. }) => "bad_key",
+            _ => self.name(),
+        }
+    }
+}
+
 /// One [`HlsSession`]: an [`HlsClient`] and the protocol logic around it.
 pub struct HlsSession {
     client: HlsClient,
@@ -281,18 +296,18 @@ impl HlsSession {
                 if let Some(base) = base.or_else(|| original.clone()) {
                     self.client.set_playlist_base(base);
                 }
-                self.deliver_now(
-                    FetchId::Playlist,
-                    &body,
-                    original.map(|u| u.to_string()),
-                    now,
-                );
+                let result = self.client.on_playlist_at(&body, now);
+                self.drop_unawaited();
+                self.delivered(id, result, original);
             }
             FetchId::Resource(resource) if resource != ResourceId::Init => {
                 self.window.hold(resource, body);
-                self.release_ready(now);
+                self.release_ready();
             }
-            FetchId::Resource(_) => self.deliver_now(id, &body, None, now),
+            FetchId::Resource(init) => {
+                let result = self.client.on_resource(init, &body);
+                self.delivered(id, result, None);
+            }
             FetchId::Key(key) => self.deliver_key(key, &body),
         }
     }
@@ -300,7 +315,7 @@ impl HlsSession {
     /// Fetch `id` failed: the host saw an error status, a transport error, a timeout or an
     /// oversized body.
     pub fn on_failure(&mut self, id: FetchId, failure: Failure) {
-        let retry_url = self.in_flight.remove(&id).map(|url| url.to_string());
+        let retry_url = self.in_flight.remove(&id);
         self.fail(id, retry_url, failure);
     }
 
@@ -361,7 +376,6 @@ impl HlsSession {
             return Ok(());
         }
         self.reset();
-        self.failures.reset();
         self.pump_core();
         self.drain_outputs();
         Ok(())
@@ -379,7 +393,6 @@ impl HlsSession {
             self.release_fetch(id);
         }
         self.reset();
-        self.failures.reset();
         self.retry_refetch = Some(self.client.playlist_url().clone());
         self.pump_core();
         self.drain_outputs();
@@ -458,7 +471,6 @@ impl HlsSession {
     fn deliver_key(&mut self, key: KeyId, body: &[u8]) {
         let error = match self.client.on_key(key, body) {
             Ok(()) => {
-                self.failures.reset();
                 self.notices.push_back(Notice::Progress);
                 self.pump_core();
                 self.drain_outputs();
@@ -497,15 +509,8 @@ impl HlsSession {
         self.fail_purpose(FetchId::Key(key), None, Failure::Transport);
     }
 
-    fn deliver_now(&mut self, id: FetchId, body: &[u8], retry_url: Option<String>, now: Instant) {
-        let result = match id {
-            FetchId::Playlist => self.client.on_playlist_at(body, now),
-            FetchId::Resource(resource) => self.client.on_resource(resource, body),
-            _ => Ok(()),
-        };
-        if id == FetchId::Playlist {
-            self.drop_unawaited();
-        }
+    /// What follows the client's answer to a playlist or resource that arrived.
+    fn delivered(&mut self, id: FetchId, result: Result<(), Error>, retry_url: Option<Url>) {
         let waited = result
             .as_ref()
             .err()
@@ -534,7 +539,7 @@ impl HlsSession {
             if id == FetchId::Playlist {
                 self.delta_refused = false;
                 self.purge_unrequested();
-                self.release_ready(now);
+                self.release_ready();
             }
             return;
         }
@@ -567,9 +572,10 @@ impl HlsSession {
         self.fail_purpose(id, retry_url, Failure::Transport);
     }
 
-    fn release_ready(&mut self, now: Instant) {
+    fn release_ready(&mut self) {
         while let Some((resource, body)) = self.window.pop_ready() {
-            self.deliver_now(FetchId::Resource(resource), &body, None, now);
+            let result = self.client.on_resource(resource, &body);
+            self.delivered(FetchId::Resource(resource), result, None);
         }
     }
 
@@ -588,7 +594,7 @@ impl HlsSession {
         self.report(error, fatal)
     }
 
-    fn fail(&mut self, id: FetchId, retry_url: Option<String>, failure: Failure) {
+    fn fail(&mut self, id: FetchId, retry_url: Option<Url>, failure: Failure) {
         let status = status_of(failure);
         if let FetchId::Key(_) = id
             && status != Some(STATUS_FORBIDDEN)
@@ -618,11 +624,11 @@ impl HlsSession {
     fn retry_init_later(&mut self) {
         self.init_retry = true;
         let refetch = (!self.chain_alive() && !self.client.endlist_seen())
-            .then(|| self.client.playlist_url().to_string());
+            .then(|| self.client.playlist_url().clone());
         self.schedule_retry(refetch, None);
     }
 
-    fn fail_purpose(&mut self, id: FetchId, retry_url: Option<String>, failure: Failure) {
+    fn fail_purpose(&mut self, id: FetchId, retry_url: Option<Url>, failure: Failure) {
         let verdict = match id {
             FetchId::Key(key) => {
                 self.client.on_key_failure(key);
@@ -663,7 +669,7 @@ impl HlsSession {
         let refetch = match id {
             _ if self.chain_alive() => None,
             FetchId::Playlist => retry_url,
-            FetchId::Resource(_) | FetchId::Key(_) => Some(self.client.playlist_url().to_string()),
+            FetchId::Resource(_) | FetchId::Key(_) => Some(self.client.playlist_url().clone()),
         };
         self.schedule_retry(refetch, None);
     }
@@ -671,7 +677,7 @@ impl HlsSession {
     fn segment_skipped(&mut self, id: ResourceId) {
         self.retire_resource(id);
         self.seg_retry.remove(&id);
-        self.release_ready(Instant::ZERO);
+        self.release_ready();
     }
 
     fn retry_segment(&mut self, id: ResourceId, attempt: u32) {
@@ -681,7 +687,7 @@ impl HlsSession {
         } else if self.chain_alive() {
             None
         } else {
-            Some(self.client.playlist_url().to_string())
+            Some(self.client.playlist_url().clone())
         };
         self.schedule_retry(refetch, Some(attempt));
     }
@@ -702,15 +708,10 @@ impl HlsSession {
             || self.in_flight.contains_key(&FetchId::Playlist)
     }
 
-    fn schedule_retry(&mut self, refetch: Option<String>, segment_attempt: Option<u32>) {
-        self.notices.push_back(Notice::Retry {
-            attempt: segment_attempt,
-        });
-        if let Some(url) = refetch
-            && self.retry_refetch.is_none()
-            && let Ok(url) = Url::parse(&url)
-        {
-            self.retry_refetch = Some(url);
+    fn schedule_retry(&mut self, refetch: Option<Url>, attempt: Option<u32>) {
+        self.notices.push_back(Notice::Retry { attempt });
+        if self.retry_refetch.is_none() {
+            self.retry_refetch = refetch;
         }
     }
 
@@ -778,7 +779,7 @@ impl HlsSession {
             self.go_fatal(error);
             return true;
         }
-        if self.reported.insert(error.name()) {
+        if self.reported.insert(error.kind()) {
             self.notices.push_back(Notice::Error { error, fatal });
         }
         false

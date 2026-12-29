@@ -454,3 +454,71 @@ fn held_bytes_count_the_segments_waiting_for_their_turn() {
     let _ = init;
     let _ = (&*INIT, &*FRAG0);
 }
+
+/// Four live segments, each with a key of its own whose bytes come back as `key`.
+fn live_with_a_key_each(key: impl Fn(usize) -> Vec<u8>) -> Host {
+    let mut host = Host::new(URL, 1, 8);
+    let mut text = String::from(
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n",
+    );
+    for n in 0..4 {
+        text.push_str(&format!(
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"key{n}.bin\"\n#EXTINF:10.0,\nseg{n}.ts\n"
+        ));
+        host.body(&format!("{ORIGIN}key{n}.bin"), key(n));
+        host.body(&format!("{ORIGIN}seg{n}.ts"), vec![0x5A; 16 * 94]);
+    }
+    host.text(URL, &text);
+    host.drain_requests();
+    host.answer(URL);
+    for n in 0..4 {
+        for name in ["key", "seg"] {
+            let url = format!(
+                "{ORIGIN}{name}{n}.{}",
+                if name == "key" { "bin" } else { "ts" }
+            );
+            if host.open.iter().any(|(_, open)| open.as_str() == url) {
+                host.answer(&url);
+            }
+        }
+    }
+    host
+}
+
+/// A key that arrives is no media: what counts against the caller's limit is that nothing
+/// decodes, however many keys are served.
+#[test]
+fn keys_that_arrive_and_never_decrypt_end_the_session() {
+    let host = live_with_a_key_each(|n| vec![n as u8; 16]);
+    assert!(host.session.is_fatal(), "{:?}", host.events);
+    let fatal = host.events.iter().filter(|e| e.ends_with("fatal=true"));
+    assert_eq!(fatal.count(), 1, "{:?}", host.events);
+}
+
+/// Each kind of failure is said once: a key of the wrong length and a segment that does not
+/// decrypt are two kinds.
+#[test]
+fn a_bad_key_and_a_failed_decrypt_are_each_reported() {
+    let mut host = Host::new(URL, 3, 8);
+    let list = playlist(&["seg0.ts"], true).replace(
+        "#EXTINF",
+        "#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXTINF",
+    );
+    let (key, segment) = (format!("{ORIGIN}key.bin"), format!("{ORIGIN}seg0.ts"));
+    host.text(URL, &list);
+    host.body(&key, vec![1; 5]);
+    host.body(&key, vec![1; 16]);
+    host.body(&segment, vec![0x5A; 16 * 94]);
+    host.drain_requests();
+    host.answer(URL);
+    host.answer(&segment);
+    host.answer(&key);
+    let said = |host: &Host| {
+        let errors = host.events.iter().filter(|e| e.starts_with("error"));
+        errors.cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(said(&host), ["error client fatal=false"]);
+    host.answer(URL);
+    host.answer(&key);
+    assert_eq!(said(&host), ["error client fatal=false"; 2]);
+}

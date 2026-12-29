@@ -501,7 +501,7 @@ impl HlsSource {
     fn handle_notice(&mut self, now: Instant, notice: Notice) {
         match notice {
             Notice::Error { error, fatal } => {
-                let kind = crate_error_kind(error, self.role);
+                let kind = error_kind(error);
                 self.events.push_back(Event::Error { kind, fatal });
             }
             Notice::Retry { attempt } => self.schedule_retry(now, attempt),
@@ -617,20 +617,8 @@ impl HlsSource {
         now: Instant,
         auth: &mut AuthState,
     ) {
-        let purpose = match id {
-            FetchId::Playlist => FetchId::Playlist,
-            FetchId::Resource(resource) => FetchId::Resource(resource),
-            FetchId::Key(key) => FetchId::Key(key),
-            _ => return,
-        };
-        let mut req = Req::new(
-            purpose,
-            url.clone(),
-            byte_range,
-            self.body_limit(purpose),
-            (),
-        );
-        if let Some(parked) = self.stash.take(&purpose, &req.original_url, byte_range) {
+        let mut req = Req::new(id, url.clone(), byte_range, self.body_limit(id), ());
+        if let Some(parked) = self.stash.take(&id, &req.original_url, byte_range) {
             req.resume_from = Some(u64::try_from(parked.body.len()).unwrap_or(u64::MAX));
             req.body = parked.body;
             req.basis = Some(parked.basis);
@@ -801,8 +789,7 @@ fn skipped_kind(track_id: Option<u32>, fourcc: String) -> ErrorKind {
 }
 
 /// The one place the session's errors become the client's.
-fn crate_error_kind(error: SessionError, role: Role) -> ErrorKind {
-    let _ = role;
+fn error_kind(error: SessionError) -> ErrorKind {
     let status = |failure: Failure| match failure {
         Failure::Status(code) => StatusCode::from_u16(code).ok(),
         _ => None,
@@ -851,6 +838,8 @@ fn crate_error_kind(error: SessionError, role: Role) -> ErrorKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::source::fetch::body::BodyAcc;
+    use crate::source::fetch::resume::{Basis, Parked};
 
     /// A fixed jitter seed, so a test asserting an exact retry delay is reproducible.
     const TEST_SEED: u64 = 0x5EED;
@@ -967,5 +956,49 @@ mod tests {
         source.expire(at(0).checked_add(timeout).unwrap());
         assert!(source.take_actions().is_empty());
         assert!(source.flight.reqs.contains_key(&conn));
+    }
+
+    fn parked_prefix(url: &Url) -> Parked {
+        let mut headers = HeaderMap::new();
+        headers.insert(http::header::ETAG, http::HeaderValue::from_static("\"v1\""));
+        headers.insert(
+            http::header::ACCEPT_RANGES,
+            http::HeaderValue::from_static("bytes"),
+        );
+        headers.insert(
+            http::header::CONTENT_LENGTH,
+            http::HeaderValue::from_static("100"),
+        );
+        let mut body = BodyAcc::new(MAX_TEST_BODY);
+        body.push(&[0u8; 10]).unwrap();
+        Parked {
+            url: url.to_string(),
+            byte_range: None,
+            body,
+            basis: Basis::of(StatusCode::OK, &headers).unwrap(),
+        }
+    }
+
+    /// The session hands back what it gave up on or no longer waits for, and the part of its body
+    /// kept for a resumed request goes with it.
+    #[test]
+    fn a_cancelled_resource_drops_its_parked_prefix() {
+        let (mut source, _auth, url) = source_with_auth();
+        let part = |msn| {
+            FetchId::Resource(ResourceId::Part {
+                msn: broadcast_hls::MediaSequence::new(msn),
+                part: broadcast_hls::PartIndex::new(0),
+            })
+        };
+        for msn in [7, 8] {
+            source.stash.put(part(msn), parked_prefix(&url));
+        }
+        source.handle_notice(at(0), Notice::Cancel(part(7)));
+        let mut parked = |id| source.stash.take(&id, url.as_str(), None);
+        assert!(parked(part(7)).is_none());
+        assert!(
+            parked(part(8)).is_some(),
+            "only the cancelled one is dropped"
+        );
     }
 }
