@@ -23,7 +23,7 @@ use tokio::sync::Notify;
 
 use broadcast_core::stage;
 
-use crate::ice_fragment::{self, RestartPlan};
+use crate::ice_fragment::RestartPlan;
 use crate::media::{Datagram, MediaEvent, MediaTransport};
 
 /// One ICE restart as a `PATCH` planned it: the driver applies `plan` to its
@@ -180,27 +180,6 @@ fn apply_ice_ops(
             },
         }
     }
-}
-
-/// Plans an ICE restart from a `PATCH` fragment; `token` is the caller's
-/// random-token source of the given length.
-///
-/// # Errors
-///
-/// [`crate::Error::InvalidSdpFragment`] when the fragment is not an ICE
-/// restart.
-pub fn plan_restart(
-    fragment: &[u8],
-    current_remote_ufrag: &str,
-    local_candidates: &[String],
-    token: impl Fn(usize) -> String,
-) -> Result<Restart, crate::Error> {
-    let plan =
-        ice_fragment::plan_restart(fragment, current_remote_ufrag, local_candidates, &token)?;
-    Ok(Restart {
-        plan,
-        etag: token(crate::offer::ETAG_BYTES),
-    })
 }
 
 /// How a session task ends.
@@ -551,8 +530,8 @@ where
                 }
                 () = control.notified() => Step::Control,
                 () = sleep_until(wake_at) => Step::Wake,
-                () = poll_event(&mut event), if event.is_some() => Step::Wake,
-                () = poll_cancel(&mut cancel), if cancel.is_some() => Step::Ended(EndReason::Cancelled),
+                () = poll_once(&mut event), if event.is_some() => Step::Wake,
+                () = poll_once(&mut cancel), if cancel.is_some() => Step::Ended(EndReason::Cancelled),
             }
         };
         match step {
@@ -583,7 +562,7 @@ fn end_idle(establish: bool, protocol: &'static str) -> EndReason {
     if establish {
         tracing::info!(
             protocol,
-            "webrtc: session ended: no DTLS handshake within the establish timeout"
+            "webrtc: no DTLS handshake within the establish timeout"
         );
         EndReason::EstablishTimeout
     } else {
@@ -595,18 +574,11 @@ fn end_idle(establish: bool, protocol: &'static str) -> EndReason {
     }
 }
 
-async fn poll_event(event: &mut Option<Pin<Box<dyn Future<Output = ()> + Send>>>) {
-    if let Some(future) = event.as_mut() {
-        future.await;
+async fn poll_once(future: &mut Option<Pin<Box<dyn Future<Output = ()> + Send>>>) {
+    if let Some(f) = future.as_mut() {
+        f.await;
     }
-    *event = None;
-}
-
-async fn poll_cancel(cancel: &mut Option<Pin<Box<dyn Future<Output = ()> + Send>>>) {
-    if let Some(future) = cancel.as_mut() {
-        future.await;
-    }
-    *cancel = None;
+    *future = None;
 }
 
 fn unsupported_curve(err: &crate::Error) -> Option<String> {

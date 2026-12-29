@@ -17,8 +17,8 @@ use webrtc_runtime::media::{
     certificate_fingerprint,
 };
 use webrtc_runtime::session_driver::{
-    Control, ControlSender, EndReason, SessionConfig, SessionHandler, control_channel,
-    plan_restart, run_session,
+    Control, ControlSender, EndReason, Restart, SessionConfig, SessionHandler, control_channel,
+    run_session,
 };
 
 const ESTABLISH: Duration = Duration::from_millis(400);
@@ -773,8 +773,13 @@ async fn apply_ice_ops_counts_only_applied_changes() {
     let good = "1 1 udp 2130706431 127.0.0.1 5000 typ host".to_string();
     assert!(tx.candidates(vec![good, "not a candidate".to_string()]));
     let fragment = b"a=ice-ufrag:newufrag\r\na=ice-pwd:newpwd0123456789abcdefghijk\r\n";
-    let restart = plan_restart(fragment, "peerufra", &[], |len| "k".repeat(len))
-        .expect("a valid restart fragment");
+    let restart = Restart {
+        plan: webrtc_runtime::ice_fragment::plan_restart(fragment, "peerufra", &[], |len| {
+            "k".repeat(len)
+        })
+        .expect("a valid restart fragment"),
+        etag: "etag".into(),
+    };
     let expected_ufrag = restart.plan.restart.local_ufrag.clone();
     let expected_pwd = restart.plan.restart.local_pwd().to_string();
     assert!(tx.restart(restart, Vec::new()));
@@ -811,8 +816,13 @@ async fn apply_ice_ops_counts_only_applied_changes() {
 #[test]
 fn ice_restart_and_fragment_debug_hide_the_passwords() {
     let fragment = b"a=ice-ufrag:lu\r\na=ice-pwd:local-pwd-secret-0123456789\r\n";
-    let restart = plan_restart(fragment, "oldufrag", &[], |len| "x".repeat(len))
-        .expect("a valid restart fragment");
+    let restart = Restart {
+        plan: webrtc_runtime::ice_fragment::plan_restart(fragment, "oldufrag", &[], |len| {
+            "x".repeat(len)
+        })
+        .expect("a valid restart fragment"),
+        etag: "etag".into(),
+    };
     for text in [
         format!("{restart:?}"),
         format!("{:?}", restart.plan),
