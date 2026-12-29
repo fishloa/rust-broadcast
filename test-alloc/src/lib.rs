@@ -198,9 +198,19 @@ impl ProcessPeak {
         SIZES_ARMED.store(true, Ordering::SeqCst);
     }
 
+    /// Stop counting by size class; the counts stand as they are until the next
+    /// [`Self::arm_sizes`].
+    pub fn disarm_sizes(&self) {
+        SIZES_ARMED.store(false, Ordering::SeqCst);
+    }
+
     /// `(upper bound in bytes, live bytes, live blocks)` for every size class
     /// that holds anything, armed by [`Self::arm_sizes`]. Class `k > 0` holds
     /// requests of `(2^(k-1), 2^k]` bytes.
+    ///
+    /// A block allocated before [`Self::arm_sizes`] and freed after it would
+    /// count as a free without its allocation; the update keeps the counters
+    /// from wrapping by counting only blocks freed up to the armed blocks.
     pub fn size_classes(&self) -> Vec<(usize, usize, usize)> {
         (0..SIZE_CLASSES)
             .filter_map(|class| {
@@ -223,23 +233,33 @@ fn size_class(size: usize) -> usize {
     if size <= 1 {
         0
     } else {
-        SIZE_CLASSES - (size - 1).leading_zeros() as usize
+        (SIZE_CLASSES - (size - 1).leading_zeros() as usize).min(SIZE_CLASSES - 1)
     }
+}
+
+fn size_update(counter: &AtomicUsize, add: bool, delta: usize) {
+    let _ = counter.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |old| {
+        Some(if add {
+            old.saturating_add(delta)
+        } else {
+            old.saturating_sub(delta)
+        })
+    });
 }
 
 fn record_size_alloc(size: usize) {
     if SIZES_ARMED.load(Ordering::Relaxed) {
         let class = size_class(size);
-        SIZE_LIVE[class].fetch_add(size, Ordering::SeqCst);
-        SIZE_COUNT[class].fetch_add(1, Ordering::SeqCst);
+        size_update(&SIZE_LIVE[class], true, size);
+        size_update(&SIZE_COUNT[class], true, 1);
     }
 }
 
 fn record_size_free(size: usize) {
     if SIZES_ARMED.load(Ordering::Relaxed) {
         let class = size_class(size);
-        SIZE_LIVE[class].fetch_sub(size, Ordering::SeqCst);
-        SIZE_COUNT[class].fetch_sub(1, Ordering::SeqCst);
+        size_update(&SIZE_LIVE[class], false, size);
+        size_update(&SIZE_COUNT[class], false, 1);
     }
 }
 
