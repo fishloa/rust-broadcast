@@ -219,54 +219,21 @@ impl CodecId {
 
 broadcast_core::impl_spec_display!(CodecId, Reserved, Unknown);
 
-/// `AVCPacketType` of an AVC `AVCVIDEOPACKET` (§E.4.3.2).
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum AvcPacketType {
-    /// 0: AVC sequence header — the `AVCDecoderConfigurationRecord` (`avcC`).
-    SequenceHeader,
-    /// 1: AVC NALU — one or more length-prefixed NAL units.
-    Nalu,
-    /// 2: AVC end of sequence (the body carries no data).
-    EndOfSequence,
-    /// 3 or above: outside the table, carried as written.
-    Unknown(u8),
-}
-
-impl AvcPacketType {
-    /// The code this packet type carries on the wire.
-    pub fn to_code(self) -> u8 {
-        match self {
-            Self::SequenceHeader => 0,
-            Self::Nalu => 1,
-            Self::EndOfSequence => 2,
-            Self::Unknown(code) => code,
-        }
-    }
-
-    /// The packet type a wire byte names.
-    pub fn from_code(code: u8) -> Self {
-        match code {
-            0 => Self::SequenceHeader,
-            1 => Self::Nalu,
-            2 => Self::EndOfSequence,
-            other => Self::Unknown(other),
-        }
-    }
-
-    /// The specification token for the tabled values (§E.4.3.2).
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::SequenceHeader => "sequence header",
-            Self::Nalu => "NALU",
-            Self::EndOfSequence => "end of sequence",
-            Self::Unknown(_) => "unknown",
-        }
+broadcast_common::spec_enum! {
+    /// `AVCPacketType` of an AVC `AVCVIDEOPACKET` (§E.4.3.2).
+    #[non_exhaustive]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    pub enum AvcPacketType: u8 = pub from_code / pub to_code {
+        /// AVC sequence header — the `AVCDecoderConfigurationRecord` (`avcC`).
+        0 => SequenceHeader "sequence header",
+        /// AVC NALU — one or more length-prefixed NAL units.
+        1 => Nalu "NALU",
+        /// AVC end of sequence (the body carries no data).
+        2 => EndOfSequence "end of sequence",
+        _ => Unknown "unknown",
     }
 }
-
-broadcast_core::impl_spec_display!(AvcPacketType, Unknown);
 
 /// The `VideoTagHeader` (§E.4.3) and, for the codecs that carry one, the
 /// packet header of its `VIDEODATA` body.
@@ -696,49 +663,19 @@ impl SoundType {
 
 broadcast_core::impl_spec_display!(SoundType);
 
-/// `AACPacketType` of an AAC `AACAUDIODATA` (§E.4.2.2).
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum AacPacketType {
-    /// 0: AAC sequence header — the `AudioSpecificConfig`.
-    SequenceHeader,
-    /// 1: AAC raw — one raw AAC access unit.
-    Raw,
-    /// 2 or above: outside the table, carried as written.
-    Unknown(u8),
-}
-
-impl AacPacketType {
-    /// The code this packet type carries on the wire.
-    pub fn to_code(self) -> u8 {
-        match self {
-            Self::SequenceHeader => 0,
-            Self::Raw => 1,
-            Self::Unknown(code) => code,
-        }
-    }
-
-    /// The packet type a wire byte names.
-    pub fn from_code(code: u8) -> Self {
-        match code {
-            0 => Self::SequenceHeader,
-            1 => Self::Raw,
-            other => Self::Unknown(other),
-        }
-    }
-
-    /// The specification token for the tabled values (§E.4.2.2).
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::SequenceHeader => "sequence header",
-            Self::Raw => "raw",
-            Self::Unknown(_) => "unknown",
-        }
+broadcast_common::spec_enum! {
+    /// `AACPacketType` of an AAC `AACAUDIODATA` (§E.4.2.2).
+    #[non_exhaustive]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    pub enum AacPacketType: u8 = pub from_code / pub to_code {
+        /// AAC sequence header — the `AudioSpecificConfig`.
+        0 => SequenceHeader "sequence header",
+        /// AAC raw — one raw AAC access unit.
+        1 => Raw "raw",
+        _ => Unknown "unknown",
     }
 }
-
-broadcast_core::impl_spec_display!(AacPacketType, Unknown);
 
 /// The `AudioTagHeader` (§E.4.2) and, for AAC, the packet header of its
 /// `AACAUDIODATA` body (§E.4.2.2).

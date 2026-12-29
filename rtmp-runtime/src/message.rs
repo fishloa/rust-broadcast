@@ -25,44 +25,45 @@ type Result<T> = core::result::Result<T, RtmpError>;
 
 // ── Message type ids (§6 / §7.1) ────────────────────────────────────────
 
-/// RTMP message type id (§6, RTMP Message Types §7.1; the `Message Type ID`
-/// field of the chunk message header, §5.3.1). Ids `1..=6` are
-/// Chunk-Stream-layer protocol control (§5.4); the rest are streaming-layer
-/// message types (§6/§7.1). A value §7.1 does not define is kept in
-/// [`MessageTypeId::Other`], since a peer may send one and the payload is
-/// still carried.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[non_exhaustive]
-pub enum MessageTypeId {
-    /// `1` — Set Chunk Size (§5.4.1).
-    SetChunkSize,
-    /// `2` — Abort Message (§5.4.2).
-    Abort,
-    /// `3` — Acknowledgement (§5.4.3).
-    Acknowledgement,
-    /// `4` — User Control Message (§6.2/§7.1.7).
-    UserControl,
-    /// `5` — Window Acknowledgement Size (§5.4.4).
-    WindowAckSize,
-    /// `6` — Set Peer Bandwidth (§5.4.5).
-    SetPeerBandwidth,
-    /// `8` — Audio Message (§7.1.4).
-    Audio,
-    /// `9` — Video Message (§7.1.5).
-    Video,
-    /// `15` — Data Message, AMF3-encoded (§7.1.2).
-    DataAmf3,
-    /// `17` — Command Message, AMF3-encoded (§7.1.1).
-    CommandAmf3,
-    /// `18` — Data Message, AMF0-encoded (§7.1.2).
-    DataAmf0,
-    /// `20` — Command Message, AMF0-encoded (§7.1.1).
-    CommandAmf0,
-    /// `22` — Aggregate Message (§7.1.6).
-    Aggregate,
-    /// A message type id §7.1 does not define.
-    Other(u8),
+broadcast_common::spec_enum! {
+    /// RTMP message type id (§6, RTMP Message Types §7.1; the `Message Type ID`
+    /// field of the chunk message header, §5.3.1). Ids `1..=6` are
+    /// Chunk-Stream-layer protocol control (§5.4); the rest are streaming-layer
+    /// message types (§6/§7.1). A value §7.1 does not define is kept in
+    /// [`MessageTypeId::Other`], since a peer may send one and the payload is
+    /// still carried.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    #[non_exhaustive]
+    pub enum MessageTypeId: u8 = pub from_u8 / pub to_u8 {
+        /// Set Chunk Size (§5.4.1).
+        1 => SetChunkSize "set chunk size",
+        /// Abort Message (§5.4.2).
+        2 => Abort "abort",
+        /// Acknowledgement (§5.4.3).
+        3 => Acknowledgement "acknowledgement",
+        /// User Control Message (§6.2/§7.1.7).
+        4 => UserControl "user control",
+        /// Window Acknowledgement Size (§5.4.4).
+        5 => WindowAckSize "window acknowledgement size",
+        /// Set Peer Bandwidth (§5.4.5).
+        6 => SetPeerBandwidth "set peer bandwidth",
+        /// Audio Message (§7.1.4).
+        8 => Audio "audio",
+        /// Video Message (§7.1.5).
+        9 => Video "video",
+        /// Data Message, AMF3-encoded (§7.1.2).
+        15 => DataAmf3 "data (AMF3)",
+        /// Command Message, AMF3-encoded (§7.1.1).
+        17 => CommandAmf3 "command (AMF3)",
+        /// Data Message, AMF0-encoded (§7.1.2).
+        18 => DataAmf0 "data (AMF0)",
+        /// Command Message, AMF0-encoded (§7.1.1).
+        20 => CommandAmf0 "command (AMF0)",
+        /// Aggregate Message (§7.1.6).
+        22 => Aggregate "aggregate",
+        _ => Other "other",
+    }
 }
 
 impl MessageTypeId {
@@ -78,70 +79,6 @@ impl MessageTypeId {
                 | MessageTypeId::Aggregate
         )
     }
-
-    /// Decode a wire message type id (lossless: an undefined id becomes
-    /// [`MessageTypeId::Other`]).
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            1 => MessageTypeId::SetChunkSize,
-            2 => MessageTypeId::Abort,
-            3 => MessageTypeId::Acknowledgement,
-            4 => MessageTypeId::UserControl,
-            5 => MessageTypeId::WindowAckSize,
-            6 => MessageTypeId::SetPeerBandwidth,
-            8 => MessageTypeId::Audio,
-            9 => MessageTypeId::Video,
-            15 => MessageTypeId::DataAmf3,
-            17 => MessageTypeId::CommandAmf3,
-            18 => MessageTypeId::DataAmf0,
-            20 => MessageTypeId::CommandAmf0,
-            22 => MessageTypeId::Aggregate,
-            other => MessageTypeId::Other(other),
-        }
-    }
-
-    /// The wire value.
-    #[must_use]
-    pub fn to_u8(self) -> u8 {
-        match self {
-            MessageTypeId::SetChunkSize => 1,
-            MessageTypeId::Abort => 2,
-            MessageTypeId::Acknowledgement => 3,
-            MessageTypeId::UserControl => 4,
-            MessageTypeId::WindowAckSize => 5,
-            MessageTypeId::SetPeerBandwidth => 6,
-            MessageTypeId::Audio => 8,
-            MessageTypeId::Video => 9,
-            MessageTypeId::DataAmf3 => 15,
-            MessageTypeId::CommandAmf3 => 17,
-            MessageTypeId::DataAmf0 => 18,
-            MessageTypeId::CommandAmf0 => 20,
-            MessageTypeId::Aggregate => 22,
-            MessageTypeId::Other(v) => v,
-        }
-    }
-
-    /// Spec label.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            MessageTypeId::SetChunkSize => "set chunk size",
-            MessageTypeId::Abort => "abort",
-            MessageTypeId::Acknowledgement => "acknowledgement",
-            MessageTypeId::UserControl => "user control",
-            MessageTypeId::WindowAckSize => "window acknowledgement size",
-            MessageTypeId::SetPeerBandwidth => "set peer bandwidth",
-            MessageTypeId::Audio => "audio",
-            MessageTypeId::Video => "video",
-            MessageTypeId::DataAmf3 => "data (AMF3)",
-            MessageTypeId::CommandAmf3 => "command (AMF3)",
-            MessageTypeId::DataAmf0 => "data (AMF0)",
-            MessageTypeId::CommandAmf0 => "command (AMF0)",
-            MessageTypeId::Aggregate => "aggregate",
-            MessageTypeId::Other(_) => "other",
-        }
-    }
 }
 
 impl From<u8> for MessageTypeId {
@@ -155,8 +92,6 @@ impl From<MessageTypeId> for u8 {
         id.to_u8()
     }
 }
-
-broadcast_core::impl_spec_display!(MessageTypeId, Other);
 
 /// Chunk stream id protocol control messages and user control messages
 /// MUST/SHOULD be sent on (§4, §5.3).
