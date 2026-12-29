@@ -1940,14 +1940,18 @@ impl LlHlsSegmenter {
     }
 
     /// The anchor has media again at `resumes`, a time on the clock of its
-    /// samples in its ticks, after time without any: the parts cut without it
-    /// ([`Self::lead_without_anchor`]) reach up to there, the last one shorter
-    /// than the part target, and their segment ends. Call before
-    /// [`Self::leave_gap`] for the anchor.
+    /// samples in its ticks, after `gap` ticks without any: the parts cut
+    /// without it ([`Self::lead_without_anchor`]) reach up to there, the last
+    /// one shorter than the part target, and their segment ends. An anchor
+    /// that starts with the gap, later than the other tracks, is led from
+    /// where they start. Call before [`Self::leave_gap`] for the anchor.
     ///
     /// # Errors
     /// A part or segment build failure.
-    pub fn lead_until_anchor(&mut self, resumes: i64) -> Result<()> {
+    pub fn lead_until_anchor(&mut self, resumes: i64, gap: u64) -> Result<()> {
+        if self.anchor_end_dts.is_none() && !self.tracks[self.anchor].started {
+            self.anchor_end_dts = Some(resumes.saturating_sub(ticks_to_i64(gap)));
+        }
         self.lead_without_anchor(resumes)?;
         let (Some(end_dts), true) = (self.anchor_end_dts, self.led_segment) else {
             return Ok(());

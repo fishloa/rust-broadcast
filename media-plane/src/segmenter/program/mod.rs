@@ -681,8 +681,8 @@ impl AnySegmenter {
         }
     }
 
-    /// The track that the segments are cut by has media again at `resumes`
-    /// on the clock of its samples, after time without any.
+    /// The programme has media up to `until` on the clock of the samples of
+    /// the track that the segments are cut by, and that track has none there.
     fn lead_without_anchor(&mut self, until: i64) -> transmux::Result<()> {
         match self {
             AnySegmenter::Fmp4(seg) => seg.lead_without_anchor(until),
@@ -690,9 +690,11 @@ impl AnySegmenter {
         }
     }
 
-    fn lead_until_anchor(&mut self, resumes: i64) -> transmux::Result<()> {
+    /// The track that the segments are cut by has media again at `resumes`
+    /// on the clock of its samples, after `gap` ticks without any.
+    fn lead_until_anchor(&mut self, resumes: i64, gap: u64) -> transmux::Result<()> {
         match self {
-            AnySegmenter::Fmp4(seg) => seg.lead_until_anchor(resumes),
+            AnySegmenter::Fmp4(seg) => seg.lead_until_anchor(resumes, gap),
             AnySegmenter::Ts(_) => Ok(()),
         }
     }
@@ -2394,7 +2396,7 @@ impl ProgramSegmenter {
             let moved = rescale_i64(gap.past_anchor, scale, PTS_TIMESCALE, Rounding::Nearest);
             let before = self.seg.open_segment();
             if let Some(resumes) = resumes.map(declared) {
-                self.seg.lead_until_anchor(resumes)?;
+                self.seg.lead_until_anchor(resumes, u64::try_from(ticks).unwrap_or(0))?;
             }
             let open = self.seg.open_segment();
             if open > before {
