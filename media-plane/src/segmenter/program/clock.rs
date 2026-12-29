@@ -180,6 +180,14 @@ impl Track {
         self.plain_us(self.off)
     }
 
+    /// Where the track is, `dev_us` before its place, is its place from now on.
+    fn stay(&mut self, dev_us: i128) {
+        let ticks = self.ticks(dev_us, Rounding::Nearest);
+        self.base = self.base.saturating_add(ticks);
+        self.early_us += dev_us;
+        self.window.moved(-dev_us);
+    }
+
     /// The same track counted in another timescale.
     fn in_timescale(&self, timescale: Timescale) -> Self {
         let moved = |ticks: i64| {
@@ -435,6 +443,12 @@ impl ProgramClock {
         let no_gap = |o: &Other| step < 0 || broke(o);
         if let Some(other) = other.filter(|o| near(o) && !(stays(o) && no_gap(o))) {
             track.epoch = other.epoch;
+            // Tracks rarely step by the same to a sample: what is within a step is where the
+            // track is on this epoch, and is not carried from one epoch to the next.
+            let dev_us = track.served_us() - self.shift_us(track.epoch);
+            if dev_us.abs() <= STEP_US {
+                track.stay(dev_us);
+            }
             return;
         }
         if let Some(other) = other.filter(|o| stays(o) && step > 0) {
@@ -483,9 +497,7 @@ impl ProgramClock {
         // time out: its first sample was put beside the other track's, wherever the source had it.
         let early_us = other.map_or(0, |o| track.early_us - o.early_us);
         if early_us.abs() >= (early_us + dev_us).abs() {
-            track.base = track.base.saturating_add(ticks);
-            track.early_us += dev_us;
-            track.window.moved(-dev_us);
+            track.stay(dev_us);
             return None;
         }
         track.off = track.off.saturating_sub(ticks);
@@ -669,6 +681,21 @@ mod tests {
             assert_eq!(rig.at(VIDEO, 131), gap_ms);
             assert!(rig.one(VIDEO, 132..140).is_empty());
             assert_eq!(rig.placed[&VIDEO], 10_900 + gap_ms);
+        }
+    }
+
+    /// A source that starts again and again, its audio a little longer than its video each time:
+    /// neither track leaves anything out for it.
+    #[test]
+    fn tracks_that_step_by_nearly_the_same_leave_nothing_out_however_often() {
+        let mut rig = Rig::playing();
+        for turn in 0..8 {
+            assert_eq!(rig.at(AUDIO, 100), 0, "{turn}");
+            for at in 0..100 {
+                for id in [VIDEO, AUDIO] {
+                    assert_eq!(rig.at(id, at), 0, "{turn} {id} {at}");
+                }
+            }
         }
     }
 
