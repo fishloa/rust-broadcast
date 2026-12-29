@@ -5,6 +5,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- `Error::LoginRefused`: the server refused the credentials, or asked for some when there are none (#5276).
+- `Verifier::user`: who sent a request that `verify` accepted, for a server that keeps something per user (the sessions of `rtsp_runtime::v2::Server`, #5136).
+
 ### Changed
 
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
@@ -12,11 +17,6 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Digest: a server offering `qop="auth,auth-int"` is answered with `auth`, whatever the request body (#5152). `http-auth` 0.1 took `auth-int` over `auth` whenever it was given a body, which `RequestContext::new` always did (`Some(&[])`), and then hashed the body itself where RFC 7616 §3.4.3 puts `H(entity-body)` into `H(A2)`; the response never verified. When only `auth-int` is offered it is now computed correctly (MD5, SHA-256, SHA-512-256; an absent body is empty).
-
-### Added
-
-- `Error::LoginRefused`: the server refused the credentials, or asked for some when there are none (#5276).
-- `Verifier::user`: who sent a request that `verify` accepted, for a server that keeps something per user (the sessions of `rtsp_runtime::v2::Server`, #5136).
 
 ## [0.11.0] - 2026-12-08
 ### Changed

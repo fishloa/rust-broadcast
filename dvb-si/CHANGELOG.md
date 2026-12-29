@@ -14,17 +14,17 @@
 - `DsmccSection::stream_descriptors` and `stream_descriptor_selector`; `StreamDescriptorSelector` types the `table_id_extension` per TS 102 727 Table B.32 (do-it-now event id, NPT references, other stream descriptors, reserved), lossless from and to `u16`.
 - Example `stream_events`.
 
+### Changed
+
+- The notes on `IOD_descriptor`, `ODUpdate_descriptor`, the M4Mux descriptors, `MPEG-4_audio_extension_descriptor` and the ISO/IEC 14496 sections no longer call ISO/IEC 14496-1 and 14496-3 unavailable; they say what keeps the remaining parts as bytes.
+- Coverage counts: 118 auto-dispatched descriptors; the descriptor 0x16-0x1A allocation row is split per tag.
+
 ### Deprecated
 
 - `LinkageData::Other` (since 17.5.0): read through `LinkageDescriptor::typed_data`, build with the typed variants or `LinkageData::UserDefined`. Removed in the next breaking version (#5270).
 - `DataBroadcastDescriptor::selector`, `DataBroadcastIdDescriptor::id_selector`, `DataBroadcastIdDescriptor::id_selector_decoded` and `IdSelector::parse` (since 17.5.0): read through `typed_selector` (or `IdSelector::read`) and build with `with_selector`. The old readings are unchanged until they are removed in the next breaking version (#5270).
 - `MuxcodeDescriptor::mux_code_table_entries`, `FmxBufferSizeDescriptor::{default_flex_mux_buffer_descriptor, flex_mux_buffer_descriptors}` and `Mpeg4AudioExtensionDescriptor::audio_specific_config` (since 17.5.0): use the typed accessors and constructors above. Removed in the next breaking version (#5270).
 - `Ac4::toc` (since 17.5.0): read the run through `Ac4::dsi`; the field is removed in the next breaking version (#5270).
-
-### Documentation
-
-- The notes on `IOD_descriptor`, `ODUpdate_descriptor`, the M4Mux descriptors, `MPEG-4_audio_extension_descriptor` and the ISO/IEC 14496 sections no longer call ISO/IEC 14496-1 and 14496-3 unavailable; they say what keeps the remaining parts as bytes.
-- Coverage counts: 118 auto-dispatched descriptors; the descriptor 0x16-0x1A allocation row is split per tag.
 
 ## [17.4.0] - 2026-12-19
 ### Added

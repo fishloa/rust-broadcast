@@ -4,21 +4,20 @@
 ### Added
 
 - `dts-hd` track fact (`DtsHdFact`): the DTS Specific box's sampling rate, sample depth, stream construction and whether the XLL lossless extension is present (ETSI TS 102 114 Table E-2) (#5283).
-
 - `TrackFactsCheck` (and `check_mp4_file`) report the header facts a track states as `Info` findings in the text report and `--json`: HDR (HLG, HDR10 static metadata, HDR10+ presence), video profile and level (`H.264 High profile, level 4.0`; H.265 and H.266 with tier), the field order of the picture (`interlaced, top field first`), a time code (`time code 12:23:29:10`), the AC-3 / E-AC-3 dialogue level and the HRD bit rate and buffer size (`stated bit rate 1.6 Mbit/s, buffer 0.1 MB (NAL HRD)`). The JSON report carries the same facts as typed fields beside the findings, in `facts` (`TrackFact`, `TrackFactValue`; names, numbers and units). A track that states none yields no finding (#5283).
-
 - `--warnings-as-errors` on `check`, `check-hls` and `check-dash`: a warning fails the run too. `Report::count(Severity)` and `Report::fails(warnings_as_errors)` count findings a cap folded into a summary as well (#5277).
 
-### Fixed
-- A closed output pipe ends the tool quietly with success instead of panicking in `println!` (#5277).
-- `check_dash_mpd`: `dash-period-id-duplicate` (Error), two Periods with the same `@id`. It was a `dash-parse-error`, and the rest of the MPD was not checked (#5258).
-
 ### Changed
-- Dependencies: `metrics` 0.25 and `metrics-exporter-prometheus` 0.19. A host that installs its own `metrics` recorder needs `metrics` 0.25; the exposition golden and every metric name, label and value are unchanged.
 
+- Dependencies: `metrics` 0.25 and `metrics-exporter-prometheus` 0.19. A host that installs its own `metrics` recorder needs `metrics` 0.25; the exposition golden and every metric name, label and value are unchanged.
 - **Scripts see a change:** `media-doctor check`, `check-hls` and `check-dash` now exit 1 when the report holds an error, `--json` included (the report is still printed in full first); they exited 0 whatever they found. A tool failure (unreadable input) still exits 1 with an `error:` line on stderr. `watch` and its exporter are unchanged (#5277).
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+
+### Fixed
+
+- A closed output pipe ends the tool quietly with success instead of panicking in `println!` (#5277).
+- `check_dash_mpd`: `dash-period-id-duplicate` (Error), two Periods with the same `@id`. It was a `dash-parse-error`, and the rest of the MPD was not checked (#5258).
 
 ## [0.20.2] - 2026-12-19
 ### Changed

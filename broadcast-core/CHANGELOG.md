@@ -1,7 +1,6 @@
 # Changelog
 
 ## [Unreleased]
-
 ### Changed
 
 - `bits::BitReader::read_bits` reads a byte at a time instead of a bit at a time; the values, positions and errors are unchanged (#5220).

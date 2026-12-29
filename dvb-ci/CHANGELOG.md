@@ -5,10 +5,9 @@ All notable changes to `dvb-ci` are documented here. The format follows
 versioning.
 
 ## [Unreleased]
-
 ### Changed
-- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 
 ## [0.16.0] - 2026-12-08
 

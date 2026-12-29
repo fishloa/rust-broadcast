@@ -6,16 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-### Changed
-
-- Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
-- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
-
 ### Added
 
 - `MediaPlaylist::render_segments(range)`: the segments of a range in one pass; `render_segment` works out what the segments before it leave in effect, which costs as much as they are many (#5294).
 - `PreloadHint`, `LowLatencyConfig::other_preload_hints` (`with_other_preload_hints`) and `LowLatencyConfig::preload_hints`; `SkipInfo::states_removed_dateranges`; `ParseDiagnosticKind::{InvalidPreloadHint, InvalidRenditionReport}` (#5286).
 - `ParseDiagnosticKind::DuplicateVersion`, `TolerantMasterPlaylist::diagnostics` and `MasterPlaylist::parse_with_diagnostics`: a second `#EXT-X-VERSION` is still parsed and reported (RFC 8216bis §4.4.1.2) (#5294).
+
+### Changed
+
+- Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ### Fixed
 

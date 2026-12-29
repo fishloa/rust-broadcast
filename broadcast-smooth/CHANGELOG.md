@@ -10,14 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The attributes MS-SSTR §2.2.2 lists and the model dropped: `ProtectionHeader@SystemID` (`Protection::system_id`, and `Protection::further_headers` for the second and later `ProtectionHeader` of a `Protection`), `StreamIndex@MaxWidth`/`MaxHeight`/`DisplayWidth`/`DisplayHeight`/`ParentStreamIndex`/`ManifestOutput`, and `QualityLevel@NALUnitLengthField`. An unprefixed attribute the specification does not define (`VendorExtensionAttribute`) on `SmoothStreamingMedia`, `StreamIndex` or `QualityLevel` is kept in `extra_attributes` and written back; foreign-namespace attributes are still dropped (#5284).
 
+### Changed
+
+- Dependencies: `quick-xml` 0.43; the XML error message of a malformed manifest keeps its wording and position.
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
+
 ### Fixed
 
 - `SmoothStreamingMedia@LookaheadCount`, the name the specification gives, is read as well as `LookAheadFragmentCount`, which servers write; the writer keeps `LookAheadFragmentCount` (#5284).
-
-### Changed
-- Dependencies: `quick-xml` 0.43; the XML error message of a malformed manifest keeps its wording and position.
-
-- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ### Security
 

@@ -6,10 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-### Breaking
-
-- `Event` no longer implements `PartialEq`: the hand-written implementation compared most fields by printing them and had to be kept in step with every new variant and field. Compare with `matches!` on the variants you expect, or compare the `Debug` text where two events are only checked to be alike. `Status`, `ErrorKind`, `BufferEvent` and the other payload types of an event keep their equality.
-- `TsHttpConfig::damage_policy` and `TsHttpConfig::with_damage_policy` are removed (#5170). In 0.10.3 that field was the policy of the reports of the TS demuxer in the TS-over-HTTP, UDP, RTP and SRT sources, of RTSP junk and of RTMP, while `Config::damage_policy` governed the other sources; `Config::damage_policy` now governs every report of every source. Replace `config.ts_http = config.ts_http.with_damage_policy(p)` with `config = config.with_damage_policy(p)`, and `config.ts_http.damage_policy = p` with `config.damage_policy = p`. A policy left on `TsHttpConfig` no longer exists to be read, so a caller that set only that one and not `Config::damage_policy` gets the default policy on those sources.
 ### Added
 
 - Every HTTP pull (HLS, DASH, Smooth, TS over HTTP) sends `Accept-Encoding: identity` (unless `Config::extra_headers` carries its own; a host that may not set it, such as a browser, drops it and nothing depends on it) and refuses a 2xx answer, a `206` too, that declares a `Content-Encoding` other than `identity` and whose body really is in it (#5228). The header alone refuses nothing, because hosts whose HTTP client decodes gzip or br leave it on bytes already decoded. The decision is taken in `Session` from the first bytes of the body: a gzip or zstd header, or (for `deflate`) a zlib header, is encoded; for any other coding the body is encoded when it does not begin like a playlist, XML document, TS, ISO BMFF, ID3, ADTS, WebVTT or the like; a first piece too short to tell waits for the next. A wrong guess ends in the normal parse failure, preceded by the error that names the coding. `ErrorKind::ContentEncoding { encoding }` names the first coding other than `identity` (lower case, `x-gzip` as `gzip`; lists, repeated fields and upper case as RFC 9110 §8.4). A refused answer is closed and retried as a transport fault, never parsed; the error is non-fatal, reported once per run of such answers (it ends with the next delivered sample), and a session that played before goes on.
@@ -19,12 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An RTSP source, or an RTP source with an SDP, whose only video is H.265 (RFC 7798) now plays, with parameter sets from the SDP or in band.
 - `ErrorKind::UnsupportedRtpMode` and `Error::UnsupportedRtpMode`: an H.265 section with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused and named. It is fatal when nothing else plays.
 
-### Documentation
-
-- The reference pages moved from the README into one page per subject under `docs/` (`SOURCES.md`, `HOST.md`, `CONTROL.md`, `MUTATION-TABLES.md`), shown in the rustdoc through `pages`; the README is now a short guide with a compiling quick start (#5269).
-
 ### Changed
 
+- Technically breaking: `Event` no longer implements `PartialEq`: the hand-written implementation compared most fields by printing them and had to be kept in step with every new variant and field. Compare with `matches!` on the variants you expect, or compare the `Debug` text where two events are only checked to be alike. `Status`, `ErrorKind`, `BufferEvent` and the other payload types of an event keep their equality.
+- Technically breaking: `TsHttpConfig::damage_policy` and `TsHttpConfig::with_damage_policy` are removed (#5170). In 0.10.3 that field was the policy of the reports of the TS demuxer in the TS-over-HTTP, UDP, RTP and SRT sources, of RTSP junk and of RTMP, while `Config::damage_policy` governed the other sources; `Config::damage_policy` now governs every report of every source. Replace `config.ts_http = config.ts_http.with_damage_policy(p)` with `config = config.with_damage_policy(p)`, and `config.ts_http.damage_policy = p` with `config.damage_policy = p`. A policy left on `TsHttpConfig` no longer exists to be read, so a caller that set only that one and not `Config::damage_policy` gets the default policy on those sources.
+- The reference pages moved from the README into one page per subject under `docs/` (`SOURCES.md`, `HOST.md`, `CONTROL.md`, `MUTATION-TABLES.md`), shown in the rustdoc through `pages`; the README is now a short guide with a compiling quick start (#5269).
 - The RTSP 1.0 engine's own events are used instead of re-reading the session: the answer details (`ClientEvent::Answer`), the 401 replay (`ClientEvent::AuthRetry`), and the keep-alive armed from the last answer inside the engine. `RtspSource` keeps one value per connection (`Live`) that everything of the connection's lifetime lives in; the read-ahead of a flood of frames is drained in batches.
 - The RTMP source runs on `rtmp_runtime::engine::Client` (#5315), driven through the engine contract (`broadcast_net::connection`): the handshake, FLV tags and the answers to the server's commands are the engine's; the stall, start, backoff and reconnect rules stay those of the TS-over-HTTP policy. The bytes sent and events told are unchanged (`tests/it/engine_sessions.rs`, `tests/it/rtmp.rs`).
 - The RTSP 1.0 source runs on `rtsp_runtime::v1::Client` (#5315): each connection is one value that owns the engine (RTSP 1.0, or RTSP 2.0 with its version probe) and dies with it. Keep-alive, the 401 retry, CSeq matching and the session timeout are the engine's; the reconnect, stall, redirect, track and depacketiser policy stays the source's. The bytes sent and events told are unchanged (`tests/it/rtsp_wire_transcript.rs`, `tests/it/engine_sessions.rs`).
@@ -67,9 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Video access units dropped while the parameter sets a decoder needs have not arrived (an RTP source with an SDP, or an RTSP source, that states none) are reported once per track as `Damage`, not silently.
 - An RTP source with an SDP reports each access unit it received and could not deliver as `Damage`, with its track and presentation time, and at a lower severity each one that may lack what precedes its first slice; only the lost packets were reported (#5141).
 - An RTP source with an SDP that states no video parameter sets no longer announces the track with an empty `avcC` for the whole session: the track is announced, with its size, once they arrive.
-
 - RTSP keepalive: a response to a request sent while playing no longer counts as session activity. Only requests refresh the session (RFC 2326 §12.37), so a slow keepalive reply used to push the next keepalive back by the reply's latency; with a reply later than half the declared session timeout the spacing could pass the timeout (#5140).
-
 
 ## [0.10.3] - 2026-12-19
 ### Changed

@@ -6,11 +6,6 @@ documented here. The format follows
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-### Changed
-
-- Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
-- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
-
 ### Added
 
 - `SUPPLEMENTAL-CODECS` with the `cdm4` brand is announced for an AV1 HDR10+ track (`av01.../cdm4`) as for an HEVC one; the AV1 video range comes from the track's display colour, which the AV1 sequence header now fills (#5283).
@@ -20,6 +15,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `ClientBounds::max_delta_refusals` (`with_max_delta_refusals`; 2 on every profile): playlist deltas refused in a row after which only full playlists are asked for (#5222).
 - `HlsClient::on_playlist_at(bytes, now)`: `on_playlist` for a caller with a clock. Only then is an old copy of a playlist without dates left alone; without a clock it is played as before (#5222).
 - `HlsClient::awaits(id)`: whether a Part or Segment was asked for and has not come, so that a host can drop the fetches an origin restart withdrew (#5222).
+
+### Changed
+
+- Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ### Fixed
 
