@@ -30,8 +30,11 @@ use crate::source::{default_timeouts, handshake_policy};
 const GOLDEN: &str = include_str!("operator_recording.golden.txt");
 const BLESS_ENV: &str = "OPERATOR_RECORDING_BLESS";
 const CONNECT: Duration = Duration::from_secs(5);
+/// For the cases that test what follows media: however late a busy machine delivers it.
+const MEDIA_COMES: Duration = Duration::from_secs(60);
 const SHORT_CONNECT: Duration = Duration::from_secs(1);
 const READ: Duration = Duration::from_secs(2);
+const STALL_AFTER_MEDIA: Duration = Duration::from_secs(10);
 const LONG_READ: Duration = Duration::from_secs(60);
 const CEILING: Duration = Duration::from_secs(600);
 const TS_UNITS: u32 = 10;
@@ -70,7 +73,10 @@ fn scrub(text: &str) -> String {
         rest = &tail[digits..];
     }
     out.push_str(rest);
-    out
+    out.replace(
+        &format!("no data within {STALL_AFTER_MEDIA:?}"),
+        "no data within <stall>",
+    )
 }
 
 async fn record(kind: &str, cause: &str, run: Run) -> String {
@@ -151,16 +157,6 @@ fn na(kind: &str, cause: &str, why: &str) -> Case {
     Case::Na(format!("[{kind}] {cause}\n  not applicable: {why}\n"))
 }
 
-async fn closed_tcp_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    listener.local_addr().expect("addr").port()
-}
-
-async fn closed_udp_port() -> u16 {
-    let socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
-    socket.local_addr().expect("addr").port()
-}
-
 async fn tcp_peer<F, Fut>(script: F) -> u16
 where
     F: FnOnce(TcpStream) -> Fut + Send + 'static,
@@ -225,7 +221,11 @@ async fn ts_http_cases() -> Vec<Case> {
 
     add(
         "connect refused",
-        ts_http(url(closed_tcp_port().await, "http"), CONNECT, READ),
+        ts_http(
+            url(test_fixtures::process::refusing_tcp_port(), "http"),
+            CONNECT,
+            READ,
+        ),
     );
     let port = tcp_peer(|mut s| async move {
         read_some(&mut s).await;
@@ -277,7 +277,7 @@ async fn ts_http_cases() -> Vec<Case> {
     .await;
     add(
         "stalled after media",
-        ts_http(url(port, "http"), CONNECT, READ),
+        ts_http(url(port, "http"), MEDIA_COMES, STALL_AFTER_MEDIA),
     );
     let body = media.clone();
     let port = tcp_peer(move |mut s| async move {
@@ -291,7 +291,10 @@ async fn ts_http_cases() -> Vec<Case> {
         tokio::time::sleep(PEER_SETTLE).await;
     })
     .await;
-    add("cut short", ts_http(url(port, "http"), CONNECT, LONG_READ));
+    add(
+        "cut short",
+        ts_http(url(port, "http"), MEDIA_COMES, LONG_READ),
+    );
     for (cause, status) in [
         ("refused with a status 503", "503 Service Unavailable"),
         ("refused with a status 404", "404 Not Found"),
@@ -316,7 +319,7 @@ async fn ts_http_cases() -> Vec<Case> {
     .await;
     add(
         "ended by the server",
-        ts_http(url(port, "http"), CONNECT, LONG_READ),
+        ts_http(url(port, "http"), MEDIA_COMES, LONG_READ),
     );
     let mut lines = Vec::new();
     for (cause, run) in out {
@@ -417,7 +420,11 @@ async fn rtsp_cases() -> Vec<Case> {
 
     add(
         "connect refused",
-        rtsp(url(closed_tcp_port().await, "rtsp"), CONNECT, READ),
+        rtsp(
+            url(test_fixtures::process::refusing_tcp_port(), "rtsp"),
+            CONNECT,
+            READ,
+        ),
     );
     let port = tcp_peer(|mut s| async move {
         read_some(&mut s).await;
@@ -458,7 +465,7 @@ async fn rtsp_cases() -> Vec<Case> {
     .await;
     add(
         "stalled after media",
-        rtsp(url(port, "rtsp"), CONNECT, READ),
+        rtsp(url(port, "rtsp"), MEDIA_COMES, STALL_AFTER_MEDIA),
     );
     for (cause, status) in [
         ("refused with a status 503", "503 Service Unavailable"),
@@ -481,7 +488,7 @@ async fn rtsp_cases() -> Vec<Case> {
     .await;
     add(
         "ended by the server",
-        rtsp(url(port, "rtsp"), CONNECT, LONG_READ),
+        rtsp(url(port, "rtsp"), MEDIA_COMES, LONG_READ),
     );
     let mut lines = Vec::new();
     for (cause, run) in out {
@@ -531,9 +538,8 @@ fn rtp_udp(addr: String, connect: Duration, read: Duration) -> Run {
     })
 }
 
-async fn free_udp_addr() -> std::net::SocketAddr {
-    let socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
-    socket.local_addr().expect("addr")
+fn free_udp_addr() -> std::net::SocketAddr {
+    ([127, 0, 0, 1], test_fixtures::process::free_udp_port()).into()
 }
 
 /// `run` with a peer that starts to send to `addr` when the run starts, not while the other cases
@@ -560,13 +566,13 @@ fn send_for_a_while(addr: std::net::SocketAddr, datagrams: Vec<Vec<u8>>) {
 async fn udp_cases() -> Vec<Case> {
     use crate::source::rtp_udp::tests::h264_rtp_packet;
     let mut lines = Vec::new();
-    let addr = free_udp_addr().await;
+    let addr = free_udp_addr();
     lines.push(Case::Run(
         "ts_udp",
         "no media within the connect timeout",
         ts_udp(addr.to_string(), SHORT_CONNECT, LONG_READ),
     ));
-    let addr = free_udp_addr().await;
+    let addr = free_udp_addr();
     let datagrams = ts_media()
         .chunks(TS_DATAGRAM_PACKETS * TS_PACKET)
         .map(<[u8]>::to_vec)
@@ -574,15 +580,19 @@ async fn udp_cases() -> Vec<Case> {
     lines.push(Case::Run(
         "ts_udp",
         "stalled after media",
-        fed(addr, datagrams, ts_udp(addr.to_string(), CONNECT, READ)),
+        fed(
+            addr,
+            datagrams,
+            ts_udp(addr.to_string(), MEDIA_COMES, STALL_AFTER_MEDIA),
+        ),
     ));
-    let addr = free_udp_addr().await;
+    let addr = free_udp_addr();
     lines.push(Case::Run(
         "rtp_udp",
         "no media within the connect timeout",
         rtp_udp(addr.to_string(), SHORT_CONNECT, LONG_READ),
     ));
-    let addr = free_udp_addr().await;
+    let addr = free_udp_addr();
     let (idr, non1, non2) = (
         [0x65u8, 0xAA, 0xBB],
         [0x41u8, 0xAA, 0xBB],
@@ -596,7 +606,11 @@ async fn udp_cases() -> Vec<Case> {
     lines.push(Case::Run(
         "rtp_udp",
         "stalled after media",
-        fed(addr, packets, rtp_udp(addr.to_string(), CONNECT, READ)),
+        fed(
+            addr,
+            packets,
+            rtp_udp(addr.to_string(), MEDIA_COMES, STALL_AFTER_MEDIA),
+        ),
     ));
     for kind in ["ts_udp", "rtp_udp"] {
         for cause in [
@@ -664,7 +678,7 @@ async fn srt_send_media(socket: &mut srt_runtime::io::SrtSocket) {
 
 async fn srt_cases() -> Vec<Case> {
     let mut lines = Vec::new();
-    let refused = closed_udp_port().await;
+    let refused = test_fixtures::process::free_udp_port();
     lines.push(Case::Run(
         "srt",
         "connect refused",
@@ -702,7 +716,7 @@ async fn srt_cases() -> Vec<Case> {
     lines.push(Case::Run(
         "srt",
         "stalled after media",
-        srt(addr.to_string(), CONNECT, READ),
+        srt(addr.to_string(), MEDIA_COMES, STALL_AFTER_MEDIA),
     ));
     lines.push(na("srt", "cut short", "an SRT stream has no length"));
     lines.push(na(
@@ -720,7 +734,7 @@ async fn srt_cases() -> Vec<Case> {
     lines.push(Case::Run(
         "srt",
         "ended by the server",
-        srt(addr.to_string(), CONNECT, LONG_READ),
+        srt(addr.to_string(), MEDIA_COMES, LONG_READ),
     ));
     lines
 }
@@ -743,5 +757,34 @@ async fn what_an_operator_reads_for_each_input_kind_and_cause() {
         std::fs::write(path, &recording).expect("write the recording");
         return;
     }
-    assert_eq!(recording, GOLDEN);
+    let differing = differing_cases(&recording, GOLDEN);
+    assert!(differing.is_empty(), "{}", differing.join("\n"));
+}
+
+fn cases_of(recording: &str) -> Vec<&str> {
+    let mut starts: Vec<usize> = recording
+        .match_indices("\n[")
+        .map(|(at, _)| at + 1)
+        .collect();
+    starts.insert(0, 0);
+    starts.push(recording.len());
+    starts.windows(2).map(|w| &recording[w[0]..w[1]]).collect()
+}
+
+fn differing_cases(recording: &str, golden: &str) -> Vec<String> {
+    let (got, want) = (cases_of(recording), cases_of(golden));
+    let mut out = Vec::new();
+    if got.len() != want.len() {
+        out.push(format!(
+            "{} cases recorded, {} in the golden",
+            got.len(),
+            want.len()
+        ));
+    }
+    for (got, want) in got.iter().zip(&want) {
+        if got != want {
+            out.push(format!("--- golden\n{want}+++ recorded\n{got}"));
+        }
+    }
+    out
 }

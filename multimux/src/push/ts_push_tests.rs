@@ -1381,10 +1381,8 @@ async fn a_udp_push_reports_its_counts_to_its_status() {
 #[tokio::test]
 async fn a_push_to_a_dead_tcp_port_shows_as_backing_off() {
     crate::prometheus::install();
-    let closed = std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("bind")
-        .local_addr()
-        .expect("addr");
+    let closed =
+        std::net::SocketAddr::from(([127, 0, 0, 1], test_fixtures::process::refusing_tcp_port()));
     let (video, _) = fixture_specs();
     let rtsp_url = format!("rtsp://admin:hunter2@{closed}/STREAMKEY123?token=abc");
     let rtmp_url = format!("rtmp://admin:hunter2@{closed}/live/STREAMKEY123?token=abc");

@@ -24,7 +24,7 @@
   failures_total: cause=other count=1
   health: Connecting
 [ts_http] stalled after media
-  error: connect failed: ts/http stream read: no data within 2s
+  error: connect failed: ts/http stream read: no data within <stall>
   source_error: none
   failures_total: none
   health: Live
@@ -84,7 +84,7 @@
   failures_total: none
   health: Live
 [rtsp] stalled after media
-  error: connect failed: rtsp stream read: no data within 2s
+  error: connect failed: rtsp stream read: no data within <stall>
   source_error: none
   failures_total: none
   health: Live
@@ -175,7 +175,7 @@
   failures_total: cause=other count=1
   health: Connecting
 [srt] stalled after media
-  error: connect failed: srt stream read: no data within 2s
+  error: connect failed: srt stream read: no data within <stall>
   source_error: none
   failures_total: none
   health: Live

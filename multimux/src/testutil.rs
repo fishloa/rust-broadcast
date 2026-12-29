@@ -28,7 +28,7 @@ use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use broadcast_auth::{AuthResult, Credentials, RequestContext, Verifier};
+use broadcast_auth::{Credentials, Verifier};
 
 /// Which scheme a [`require_auth`]-wrapped router demands, and the
 /// credentials it demands them for.
@@ -99,32 +99,10 @@ pub(crate) fn require_auth(router: Router, scheme: MockAuthScheme) -> Router {
 }
 
 async fn auth_gate(State(verifier): State<Arc<Verifier>>, req: Request, next: Next) -> Response {
-    let method = req.method().as_str().to_string();
-    let uri = req
-        .uri()
-        .path_and_query()
-        .map(|pq| pq.as_str().to_string())
-        .unwrap_or_else(|| req.uri().path().to_string());
-    let headers: Vec<(&str, &str)> = req
-        .headers()
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.to_str().unwrap_or_default()))
-        .collect();
-    let ctx = RequestContext::new(&method, &uri).with_headers(&headers);
-    match verifier.verify(&ctx) {
-        AuthResult::Ok => return next.run(req).await,
-        AuthResult::BadRequest => return StatusCode::BAD_REQUEST.into_response(),
-        _ => {}
+    match crate::origin::verify_request(&verifier, &req) {
+        None => next.run(req).await,
+        Some(refusal) => refusal,
     }
-    // `challenge_for` (not `challenge`): matches the real production gate
-    // (`crate::origin::output_auth_gate`) this mock stands in for, so an
-    // expired nonce is answered `stale=true` here too.
-    (
-        StatusCode::UNAUTHORIZED,
-        [(header::WWW_AUTHENTICATE, verifier.challenge_for(&ctx))],
-        Body::empty(),
-    )
-        .into_response()
 }
 
 pub(crate) async fn body_string(resp: Response) -> String {

@@ -2190,36 +2190,26 @@ mod tests {
 
     /// The gauge of genuine blocking waits rises while one is in flight and
     /// returns when the wait ends: a guard that never decrements leaks upward
-    /// for the life of the process.
+    /// for the life of the process. The recorder is the test's own, so waits of
+    /// other tests do not move it.
     #[test]
     fn the_blocking_request_gauge_tracks_its_guard() {
+        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+        let handle = recorder.handle();
         let gauge = || {
-            crate::prometheus::install()
+            handle
                 .render()
                 .lines()
-                .find(|line| {
-                    line.starts_with(crate::prometheus::ACTIVE_BLOCKING_REQUESTS)
-                        && !line.starts_with('#')
-                })
-                .and_then(|line| line.rsplit(' ').next())
-                .and_then(|value| value.parse::<f64>().ok())
-                .unwrap_or(0.0)
+                .find(|line| line.starts_with(crate::prometheus::ACTIVE_BLOCKING_REQUESTS))
+                .and_then(|line| line.rsplit(' ').next()?.parse::<f64>().ok())
+                .expect("the gauge is rendered")
         };
-        let mut returned = false;
-        for _ in 0..3 {
-            let before = gauge();
+        metrics::with_local_recorder(&recorder, || {
             let guard = BlockingRequestGuard::new();
-            assert!(gauge() >= before + 1.0, "the guard must raise the gauge");
+            assert_eq!(gauge(), 1.0);
             drop(guard);
-            if gauge() == before {
-                returned = true;
-                break;
-            }
-        }
-        assert!(
-            returned,
-            "the gauge never returned to its pre-wait value (the guard leaked)"
-        );
+            assert_eq!(gauge(), 0.0);
+        });
     }
 
     /// `latest_progress` names the open segment (the one with parts), not the

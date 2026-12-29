@@ -263,3 +263,10 @@ changed row is that new field, `None`.
 `dash-mpd.golden`, `dash-mpd-window60.golden`, `dash-mpd-frac.golden` and `ll-dash-mpd.golden` were
 re-recorded when `Representation@bandwidth` began to state the segments' rate (#5276): that attribute
 is the only change. The `*-main.golden` files keep main's `1`; the tests fold the rate back to it.
+
+## `dash-mpd-*-main.golden` attribute order
+
+The three `*-main.golden` files are historical `origin/main` output. #5349 moved the
+`mimeType`, `codecs`, `bandwidth` attributes of their `AdaptationSet` and `Representation`
+to the one attribute order `Mpd::to_xml` now writes; no other byte of them changed, so the
+tests that compare against them still differ from our output by the time token only.
