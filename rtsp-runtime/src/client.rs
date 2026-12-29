@@ -384,11 +384,6 @@ impl ClientSession {
         self.pending.remove(&cseq);
     }
 
-    /// The damage policy the session was built with.
-    pub(crate) fn damage_policy(&self) -> &broadcast_core::damage::DamagePolicy {
-        &self.damage_policy
-    }
-
     fn record_session_warning(&mut self, w: String) {
         self.session_warning_total += 1;
         if self.session_warnings.len() >= self.limits.max_session_warnings {

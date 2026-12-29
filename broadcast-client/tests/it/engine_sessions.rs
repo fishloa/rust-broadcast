@@ -170,6 +170,8 @@ struct Reply {
     close: bool,
     close_before_answer: bool,
     one_byte: bool,
+    /// The same close as `close`, reported after the next poll, as a separate host call.
+    close_later: bool,
 }
 
 impl From<Vec<u8>> for Reply {
@@ -179,7 +181,20 @@ impl From<Vec<u8>> for Reply {
             close: false,
             close_before_answer: false,
             one_byte: false,
+            close_later: false,
         }
+    }
+}
+
+impl Reply {
+    fn then_close(mut self) -> Self {
+        self.close = true;
+        self
+    }
+
+    fn then_close_later(mut self) -> Self {
+        self.close_later = true;
+        self
     }
 }
 
@@ -190,6 +205,7 @@ impl Reply {
             close: true,
             close_before_answer: true,
             one_byte: false,
+            close_later: false,
         }
     }
 
@@ -204,6 +220,7 @@ impl Reply {
             close: false,
             close_before_answer: false,
             one_byte: false,
+            close_later: false,
         }
     }
 
@@ -228,6 +245,7 @@ struct Runner {
     paused: bool,
     held: Vec<u8>,
     fail_next_connect: bool,
+    close_after_turn: bool,
 }
 
 impl Runner {
@@ -251,6 +269,7 @@ impl Runner {
             paused: false,
             held: Vec::new(),
             fail_next_connect: false,
+            close_after_turn: false,
         }
     }
 
@@ -280,6 +299,11 @@ impl Runner {
                 if self.apply(action) {
                     progress = true;
                 }
+            }
+            if self.close_after_turn {
+                self.close_after_turn = false;
+                self.peer_close(None);
+                progress = true;
             }
             if !progress {
                 break;
@@ -351,6 +375,9 @@ impl Runner {
                     }
                     if reply.close {
                         self.peer_close(None);
+                    }
+                    if reply.close_later {
+                        self.close_after_turn = true;
                     }
                 }
                 answered
@@ -1000,6 +1027,12 @@ impl RtmpRunner {
             );
         }
     }
+
+    fn send_user_control_bytes(&mut self, bytes: &[u8]) {
+        let now = self.now;
+        self.deliver(bytes, now);
+        self.drain();
+    }
 }
 
 const RTMP_URL: &str = "rtmp://origin.test/live/cam1";
@@ -1080,6 +1113,35 @@ fn rtmp_media_stops(out: &mut String) {
     out.push_str(&r.out);
     let _ = writeln!(out, "## end\n");
 }
+fn rtmp_error_status_then_close(out: &mut String) {
+    for later in [false, true] {
+        let which = if later {
+            "close one call later"
+        } else {
+            "answer and close in one read"
+        };
+        let _ = writeln!(out, "## rtmp: error status then close, {which}");
+        let mut r = RtmpRunner::new(RTMP_URL);
+        r.advance_to(0);
+        r.send_tags(4);
+        let bytes = r
+            .peer
+            .as_mut()
+            .expect("a peer")
+            .on_status("error", "NetStream.Play.Failed")
+            .expect("status");
+        r.send_user_control_bytes(&bytes);
+        if later {
+            r.advance_to(r.now + 1);
+        }
+        r.peer_close(None);
+        r.advance_to(r.now + SEC);
+        r.advance_to(r.now + 10 * SEC);
+        out.push_str(&r.out);
+        let _ = writeln!(out, "## end\n");
+    }
+}
+
 fn rtsp2_probe_hangup(out: &mut String) {
     let script = |connects: usize, head: &str, cseq: u32| -> Reply {
         if connects == 1 {
@@ -1281,6 +1343,153 @@ fn rtsp2_one_byte(out: &mut String) {
     );
 }
 
+/// A scripted server whose answer to one request is `answer_for` and that then closes the
+/// connection: the answer and the close in the same read (`later == false`) or the close
+/// reported by the host in a call of its own after it (`later == true`).
+fn close_after(
+    answer_for: impl Fn(&str, u32, bool) -> Option<Vec<u8>> + 'static,
+    later: bool,
+) -> impl FnMut(usize, &str, u32) -> Reply + 'static {
+    move |connects, head, cseq| {
+        let is_2_0 = head.lines().next().is_some_and(|l| l.ends_with("RTSP/2.0"));
+        if let Some(bytes) = answer_for(head, cseq, is_2_0) {
+            let reply = Reply::from(bytes);
+            return if later {
+                reply.then_close_later()
+            } else {
+                reply.then_close()
+            };
+        }
+        healthy_script(60)(connects, head, cseq)
+    }
+}
+
+fn close_after_answer(out: &mut String) {
+    let basic = "WWW-Authenticate: Basic realm=\"cam\"\r\n";
+    for later in [false, true] {
+        let which = if later {
+            "close one call later"
+        } else {
+            "answer and close in one read"
+        };
+        for (label, config) in [("rtsp 1.0", v1()), ("rtsp 2.0 only", only())] {
+            for (case, creds, reply) in close_after_cases(basic) {
+                let config = config.clone();
+                let mut creds = creds;
+                let name = format!("{label}: {case}, {which}");
+                scenario_with(
+                    &name,
+                    &format!("{BASE_URL}close"),
+                    config,
+                    close_after(reply, later),
+                    out,
+                    move |r| {
+                        if let Some(c) = creds.take() {
+                            r.session.set_credentials(c, at(0)).expect("credentials");
+                        }
+                        r.advance_to(0);
+                        r.advance_to(SEC);
+                        r.advance_to(2 * SEC);
+                        r.advance_to(10 * SEC);
+                        r.advance_to(20 * SEC);
+                    },
+                );
+            }
+        }
+    }
+}
+
+type AnswerFor = Box<dyn Fn(&str, u32, bool) -> Option<Vec<u8>>>;
+
+fn close_after_cases(basic: &'static str) -> Vec<(&'static str, Option<Credentials>, AnswerFor)> {
+    let status = |code: u16, headers: &'static str| -> AnswerFor {
+        Box::new(move |_h, cseq, two| {
+            let v = if two { "RTSP/2.0" } else { "RTSP/1.0" };
+            Some(answer(v, code, cseq, headers, ""))
+        })
+    };
+    let on_describe = |code: u16, headers: &'static str| -> AnswerFor {
+        Box::new(move |h, cseq, two| {
+            h.starts_with("DESCRIBE").then(|| {
+                let v = if two { "RTSP/2.0" } else { "RTSP/1.0" };
+                answer(v, code, cseq, headers, "")
+            })
+        })
+    };
+    let on_setup: AnswerFor = Box::new(move |h, cseq, two| {
+        h.starts_with("SETUP").then(|| {
+            let v = if two { "RTSP/2.0" } else { "RTSP/1.0" };
+            let ch = header_of(h, "Transport")
+                .and_then(|t| {
+                    t.split(';')
+                        .find_map(|p| p.trim_matches('"').strip_prefix("interleaved="))
+                })
+                .unwrap_or("0-1");
+            answer(
+                v,
+                200,
+                cseq,
+                &format!(
+                    "Transport: RTP/AVP/TCP;unicast;interleaved={ch}\r\nSession: A1B2C3D4;timeout=60\r\n"
+                ),
+                "",
+            )
+        })
+    });
+    let on_play: AnswerFor = Box::new(move |h, cseq, two| {
+        h.starts_with("PLAY").then(|| {
+            let v = if two { "RTSP/2.0" } else { "RTSP/1.0" };
+            answer(
+                v,
+                200,
+                cseq,
+                "Session: A1B2C3D4\r\nRange: npt=0.000-\r\n",
+                "",
+            )
+        })
+    });
+    let short_body: AnswerFor = Box::new(move |h, cseq, two| {
+        h.starts_with("DESCRIBE").then(|| {
+            let v = if two { "RTSP/2.0" } else { "RTSP/1.0" };
+            format!(
+                "{v} 200 OK\r\nCSeq: {cseq}\r\nContent-Base: {BASE_URL}\r\nContent-Type: application/sdp\r\nContent-Length: 100000\r\n\r\ncut short"
+            )
+            .into_bytes()
+        })
+    });
+    let redirect = "Location: rtsp://moved.test:8554/live2/\r\n";
+    vec![
+        (
+            "401 Basic, credentials set, then close",
+            Some(Credentials::new("admin", "s3cret")),
+            status(401, basic),
+        ),
+        (
+            "401 Basic, credentials set but wrong, then close",
+            Some(Credentials::new("admin", "wrong")),
+            status(401, basic),
+        ),
+        (
+            "401 Basic, no credentials, then close",
+            None,
+            status(401, basic),
+        ),
+        ("404 on DESCRIBE, then close", None, on_describe(404, "")),
+        (
+            "302 on DESCRIBE, then close",
+            None,
+            on_describe(302, redirect),
+        ),
+        (
+            "200 to DESCRIBE with a short body, then close",
+            None,
+            short_body,
+        ),
+        ("200 to SETUP, then close", None, on_setup),
+        ("200 to PLAY, then close", None, on_play),
+    ]
+}
+
 fn transcript() -> String {
     let mut out = String::new();
     rtsp_play_to_end(&mut out);
@@ -1304,6 +1513,8 @@ fn transcript() -> String {
     rtmp_reconnect(&mut out);
     rtmp_garbage(&mut out);
     rtmp_media_stops(&mut out);
+    rtmp_error_status_then_close(&mut out);
+    close_after_answer(&mut out);
     out
 }
 

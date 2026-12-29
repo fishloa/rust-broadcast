@@ -28,3 +28,14 @@ and `rtsp_runtime::v2::Client`:
 - RTSP 2.0, a 401 answered once credentials are set: the engine's `set_credentials` lets the
   next DESCRIBE carry the `Authorization` at once, instead of first sending it without and then
   replaying it (one request fewer in "401 Digest on DESCRIBE, then success with credentials").
+
+### Added scenarios: a server that answers and closes at once (#5315)
+
+The sections from `## rtmp: error status then close, answer and close in one read` to the end
+were recorded from the RTSP and RTMP sources before the move onto the engines, at commit
+`d42a6c048`, with the same command (`REGENERATE_CLIENT_SESSIONS=1`, `--all-features`). They
+record a server that sends its answer and closes the connection: the answer and the close in
+one read, and the close reported in a call of its own afterwards; for RTSP 1.0 and 2.0 a 401
+Basic (credentials right, wrong, absent), a 404 and a 302 on DESCRIBE, a 200 with a short body, a
+200 to SETUP and a 200 to PLAY; for RTMP an error status. A 1.0 close after a partial message is
+a plain close, with no `InputTruncated` damage report; the RTSP 2.0 engine reports it, as before.

@@ -3,7 +3,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use broadcast_core::damage::Damage;
 use broadcast_core::stage::Instant;
 use broadcast_net::connection::{Action, Connection};
 
@@ -470,23 +469,6 @@ impl Connection for Client {
         if self.outbox.phase() == Phase::Idle {
             return;
         }
-        if self.session.has_buffered_input() {
-            let damage = cut_off();
-            match self.session.damage_policy().admit(damage) {
-                Ok(damage) => self
-                    .outbox
-                    .push_event(ClientEvent::Damage(Box::new(damage))),
-                Err(error) => {
-                    let damage = error.into_damage();
-                    self.read_due = None;
-                    self.session_due = None;
-                    self.outbox.end_by_host(|| {
-                        ClientEvent::Disconnected(Disconnect::Damage(Box::new(damage)))
-                    });
-                    return;
-                }
-            }
-        }
         self.read_due = None;
         self.session_due = None;
         self.outbox
@@ -561,13 +543,4 @@ impl Client {
             other => self.end(Disconnect::Protocol(other)),
         }
     }
-}
-
-/// The damage for input that ended inside a message.
-fn cut_off() -> Damage {
-    Damage::new(
-        broadcast_core::damage::DamageKind::InputTruncated,
-        broadcast_core::damage::Severity::Degraded,
-        "RTSP message",
-    )
 }

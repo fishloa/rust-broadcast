@@ -84,13 +84,6 @@ pub(crate) fn io_err(context: IoContext, source: std::io::Error) -> Error {
     Error::Io { context, source }
 }
 
-/// The engine's report for input that ended inside a message: the old adapter gave that as
-/// `Error::Io` with `UnexpectedEof` (a peer that closed mid-frame).
-fn is_cut_off(damage: &broadcast_core::damage::Damage) -> bool {
-    damage.kind() == broadcast_core::damage::DamageKind::InputTruncated
-        && damage.what() == "RTSP message"
-}
-
 // ===========================================================================
 // Client
 // ===========================================================================
@@ -912,17 +905,6 @@ where
     pub async fn recv_interleaved(&mut self) -> Result<Option<ClientEvent>> {
         loop {
             if let Some(event) = self.pending_media.pop_front() {
-                if let ClientEvent::Damage(damage) = &event
-                    && is_cut_off(damage)
-                {
-                    return Err(io_err(
-                        IoContext::Read,
-                        std::io::Error::new(
-                            std::io::ErrorKind::UnexpectedEof,
-                            "peer closed connection mid-message",
-                        ),
-                    ));
-                }
                 return Ok(Some(event));
             }
             self.poll_keepalive().await?;

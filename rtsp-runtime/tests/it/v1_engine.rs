@@ -760,7 +760,7 @@ fn a_damage_the_policy_refuses_ends_the_connection_as_damage() {
 }
 
 #[test]
-fn a_damage_the_policy_refuses_at_the_end_of_input_ends_the_connection_as_damage() {
+fn a_partial_message_when_the_connection_ends_is_a_plain_close() {
     let now = at(0);
     let policy = broadcast_core::damage::DamagePolicy::default()
         .fail_on(broadcast_core::damage::Severity::Degraded);
@@ -770,18 +770,21 @@ fn a_damage_the_policy_refuses_at_the_end_of_input_ends_the_connection_as_damage
     client.options(URI, now).unwrap();
     let mut out = Vec::new();
     drain(&mut client, now, &mut out, &mut Vec::new());
-    // A partial message when the connection ends.
+    // A partial message when the connection ends: no damage report, the caller sees it through
+    // `has_buffered_input` (as the RTSP 1.0 session does), and no policy fails the connection.
     client.on_data(
         b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: 10\r\n\r\nabc",
         now,
     );
+    assert!(client.session().has_buffered_input());
     client.on_closed(now);
     let mut events = Vec::new();
     drain(&mut client, now, &mut out, &mut events);
     assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, ClientEvent::Disconnected(Disconnect::Damage(_)))),
+        matches!(
+            events.as_slice(),
+            [ClientEvent::Disconnected(Disconnect::Closed)]
+        ),
         "{events:?}"
     );
 }
