@@ -38,7 +38,10 @@
 //! already taken is fed before the next wait.
 
 use std::collections::VecDeque;
+use std::future::Future;
 use std::io;
+use std::pin::pin;
+use std::task::Poll;
 use std::time::Duration;
 
 use broadcast_core::Profile;
@@ -390,41 +393,12 @@ where
             }
             if is_writing && self.reads_since_write >= READ_TURNS {
                 self.reads_since_write = 0;
-                match self.write_now().await {
-                    None => {}
-                    Some(Ok(0)) => {
-                        self.write_zero();
-                        return Ok(Step::Progress);
-                    }
-                    Some(Ok(count)) => return Ok(self.wrote(count)),
-                    Some(Err(error)) => {
-                        self.write_failed(error);
-                        return Ok(Step::Progress);
-                    }
+                if let Some(step) = self.try_write().await {
+                    return Ok(step);
                 }
             }
-            let stalled = self.stalled_due();
-            if is_writing && stalled {
-                match self.write_now().await {
-                    None => {}
-                    Some(Ok(0)) => {
-                        self.write_zero();
-                        return Ok(Step::Progress);
-                    }
-                    Some(Ok(count)) => return Ok(self.wrote(count)),
-                    Some(Err(error)) => {
-                        self.write_failed(error);
-                        return Ok(Step::Progress);
-                    }
-                }
-                if stalled {
-                    self.end_read();
-                    self.failed.take();
-                    return Err(DriverError::WriteTimeout);
-                }
-            }
-            let wake = self.engine.next_deadline().map(|due| self.deadline(due));
             let stall = self.stalled.map(|at| at + self.config.write);
+            let wake = self.engine.next_deadline().map(|due| self.deadline(due));
             let turn = {
                 let Driver {
                     stream,
@@ -433,14 +407,27 @@ where
                     ..
                 } = self;
                 let rest = writing.as_ref().map(Writing::rest).unwrap_or(&[]);
-                let (mut reader, mut writer) = tokio::io::split(stream);
-                tokio::select! {
-                    biased;
-                    () = sleep_until(stall) => Turn::Deadline,
-                    () = sleep_until(wake) => Turn::Deadline,
-                    result = reader.read(read), if reading => Turn::Read(result),
-                    result = writer.write(rest), if is_writing => Turn::Wrote(result),
-                }
+                let mut stream = pin!(stream);
+                let mut buf = ReadBuf::new(read);
+                let mut stall_due = pin!(sleep_until(stall));
+                let mut engine_due = pin!(sleep_until(wake));
+                std::future::poll_fn(|cx| {
+                    if stall_due.as_mut().poll(cx).is_ready()
+                        || engine_due.as_mut().poll(cx).is_ready()
+                    {
+                        return Poll::Ready(Turn::Deadline);
+                    }
+                    if reading && let Poll::Ready(result) = stream.as_mut().poll_read(cx, &mut buf)
+                    {
+                        return Poll::Ready(Turn::Read(result.map(|()| buf.filled().len())));
+                    }
+                    if is_writing && let Poll::Ready(result) = stream.as_mut().poll_write(cx, rest)
+                    {
+                        return Poll::Ready(Turn::Wrote(result));
+                    }
+                    Poll::Pending
+                })
+                .await
             };
             match turn {
                 Turn::Read(Ok(0)) => self.read_end(),
@@ -449,17 +436,11 @@ where
                     self.reads_since_write = self.reads_since_write.saturating_add(1);
                     if is_writing && self.reads_since_write >= READ_TURNS {
                         self.reads_since_write = 0;
-                        if let Some(taken) = self.write_now().await {
-                            self.fed(count);
-                            match taken {
-                                Ok(0) => self.write_zero(),
-                                Ok(written) => {
-                                    self.wrote(written);
-                                }
-                                Err(error) => self.write_failed(error),
-                            }
-                            return Ok(Step::Progress);
+                        self.fed(count);
+                        if let Some(step) = self.try_write().await {
+                            return Ok(step);
                         }
+                        return Ok(Step::Progress);
                     }
                     Ok(self.fed(count))
                 }
@@ -487,17 +468,8 @@ where
         is_writing: bool,
     ) -> Result<Step, DriverError> {
         if self.stalled_due() && is_writing {
-            match self.write_now().await {
-                Some(Ok(0)) => {
-                    self.write_zero();
-                    return Ok(Step::Progress);
-                }
-                Some(Ok(count)) => return Ok(self.wrote(count)),
-                Some(Err(error)) => {
-                    self.write_failed(error);
-                    return Ok(Step::Progress);
-                }
-                None => {}
+            if let Some(step) = self.try_write().await {
+                return Ok(step);
             }
             if self.stalled_due() {
                 self.end_read();
@@ -656,6 +628,18 @@ where
     /// A read of zero bytes after the stream was polled ready: the stream ended.
     fn read_end(&mut self) -> Result<Step, DriverError> {
         self.after_read_end()
+    }
+
+    /// One write attempt without waiting: takes bytes, fails the write, or finds the stream not
+    /// ready (or nothing pending) and gives `None`. What the attempt gave is told to the driver
+    /// as a step in progress.
+    async fn try_write(&mut self) -> Option<Step> {
+        match self.write_now().await? {
+            Ok(0) => self.write_zero(),
+            Ok(count) => return Some(self.wrote(count)),
+            Err(error) => self.write_failed(error),
+        }
+        Some(Step::Progress)
     }
 
     /// One write attempt without waiting: `None` if the stream is not ready or nothing is
