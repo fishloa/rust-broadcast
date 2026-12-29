@@ -8,49 +8,19 @@ use crate::tag::{self, ApduTag};
 use crate::traits::ApduDef;
 use broadcast_core::{Parse, Serialize};
 
-/// `close_mmi_cmd_id` values (Table, p. 36).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum CloseMmiCmdId {
-    /// `00` — return to the previous display immediately.
-    Immediate,
-    /// `01` — delay the return; the `delay` byte gives the delay in seconds.
-    Delay,
-    /// Any other value (reserved).
-    Reserved(u8),
-}
-
-impl CloseMmiCmdId {
-    /// Decode a `close_mmi_cmd_id` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Immediate,
-            0x01 => Self::Delay,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte for this command id.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Immediate => 0x00,
-            Self::Delay => 0x01,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Immediate => "immediate",
-            Self::Delay => "delay",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `close_mmi_cmd_id` values (Table, p. 36).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum CloseMmiCmdId: u8 {
+        /// return to the previous display immediately.
+        0b00 => Immediate "immediate",
+        /// delay the return; the `delay` byte gives the delay in seconds.
+        0b01 => Delay "delay",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(CloseMmiCmdId, Reserved);
 
 /// `close_mmi()` object (Table 33).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -18,57 +18,22 @@ const BODY_LEN: usize = 3;
 /// Offset of `moduleId` in the descriptor body.
 const MODULE_ID_OFFSET: usize = 1;
 
-/// `position` of a module / group description in its chain
-/// (EN 301 192 §10.2.5 / §10.2.9).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum LinkPosition {
-    /// 0x00 — first of the list.
-    First,
-    /// 0x01 — an intermediate entry.
-    Intermediate,
-    /// 0x02 — last of the list.
-    Last,
-    /// Any other value (reserved).
-    Reserved(u8),
-}
-
-impl LinkPosition {
-    /// Decode from the 8-bit wire value.
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::First,
-            0x01 => Self::Intermediate,
-            0x02 => Self::Last,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// Encode to the 8-bit wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::First => 0x00,
-            Self::Intermediate => 0x01,
-            Self::Last => 0x02,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::First => "first",
-            Self::Intermediate => "intermediate",
-            Self::Last => "last",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `position` of a module / group description in its chain
+    /// (EN 301 192 §10.2.5 / §10.2.9).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum LinkPosition: u8 {
+        /// first of the list.
+        0x00 => First "first",
+        /// an intermediate entry.
+        0x01 => Intermediate "intermediate",
+        /// last of the list.
+        0x02 => Last "last",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(LinkPosition, Reserved);
 
 /// Module Link Descriptor (carousel tag 0x04).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

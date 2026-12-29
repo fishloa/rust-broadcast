@@ -191,6 +191,7 @@ def label_enums():
     for f in sorted(SRC.rglob("*.rs")):
         t = f.read_text(encoding="utf-8")
         names.update(re.findall(r"impl_spec_display!\(\s*(\w+)", t))
+        names.update(re.findall(r"^\s*pub enum (\w+): \w+(?: &| =|, name\(| \{)", t, re.M))
         for m in re.finditer(r"^impl (\w+) \{(.*?)^\}", t, re.S | re.M):
             if re.search(r"pub (?:const )?fn name\(&?self\)", m.group(2)):
                 names.add(m.group(1))

@@ -31,66 +31,25 @@ const PHY_STREAM_ID_OFFSET: usize = 5;
 /// Body offset of `selector_byte`.
 const SELECTOR_BYTE_OFFSET: usize = 7;
 
-/// `modulation_system_type` — ETSI EN 301 192 §8.4.5.15 Table 34.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ModulationSystemType {
-    /// 0x00 — DVB-S2 (EN 302 307-1).
-    Dvbs2,
-    /// 0x01 — DVB-T2 (EN 302 755).
-    Dvbt2,
-    /// 0x02 — DVB-C2 (EN 302 769).
-    Dvbc2,
-    /// 0x03 — DVB-NGH (DVB BlueBook A160).
-    DvbNgh,
-    /// 0x04 — DVB-S2X (EN 302 307-2).
-    Dvbs2x,
-    /// 0x05..=0xFF — reserved for future use.
-    Reserved(u8),
-}
-
-impl ModulationSystemType {
-    /// Decode from the wire value. Every value maps (lossless).
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Dvbs2,
-            0x01 => Self::Dvbt2,
-            0x02 => Self::Dvbc2,
-            0x03 => Self::DvbNgh,
-            0x04 => Self::Dvbs2x,
-            _ => Self::Reserved(v),
-        }
-    }
-
-    /// Encode to the wire value. Inverse of [`from_u8`](Self::from_u8).
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Dvbs2 => 0x00,
-            Self::Dvbt2 => 0x01,
-            Self::Dvbc2 => 0x02,
-            Self::DvbNgh => 0x03,
-            Self::Dvbs2x => 0x04,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label (Table 34).
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Dvbs2 => "DVB-S2",
-            Self::Dvbt2 => "DVB-T2",
-            Self::Dvbc2 => "DVB-C2",
-            Self::DvbNgh => "DVB-NGH",
-            Self::Dvbs2x => "DVB-S2X",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `modulation_system_type` — ETSI EN 301 192 §8.4.5.15 Table 34.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ModulationSystemType: u8, name(self) {
+        /// DVB-S2 (EN 302 307-1).
+        0x00 => Dvbs2 "DVB-S2",
+        /// DVB-T2 (EN 302 755).
+        0x01 => Dvbt2 "DVB-T2",
+        /// DVB-C2 (EN 302 769).
+        0x02 => Dvbc2 "DVB-C2",
+        /// DVB-NGH (DVB BlueBook A160).
+        0x03 => DvbNgh "DVB-NGH",
+        /// DVB-S2X (EN 302 307-2).
+        0x04 => Dvbs2x "DVB-S2X",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ModulationSystemType, Reserved);
 
 /// Bit shift of the high sub-field of a two-sub-field `PHY_stream_id`.
 const PHY_HIGH_SHIFT: u32 = 8;

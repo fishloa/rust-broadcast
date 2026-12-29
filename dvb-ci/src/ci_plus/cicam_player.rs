@@ -84,243 +84,88 @@ pub mod tag {
 
 // --- player_verify_status (Table 51) ---
 
-/// `player_verify_status` values (Table 51).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum PlayerVerifyStatus {
-    /// `0x00` — OK, service playback is possible.
-    Ok,
-    /// `0x01` — Error, service playback is not possible.
-    Error,
-    /// Reserved (`0x02`–`0xFF`).
-    Reserved(u8),
-}
-impl PlayerVerifyStatus {
-    /// Decode a `player_verify_status` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Ok,
-            0x01 => Self::Error,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Ok => 0x00,
-            Self::Error => 0x01,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Ok => "ok",
-            Self::Error => "error",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `player_verify_status` values (Table 51).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum PlayerVerifyStatus: u8 {
+        /// OK, service playback is possible.
+        0x00 => Ok "ok",
+        /// Error, service playback is not possible.
+        0x01 => Error "error",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(PlayerVerifyStatus, Reserved);
 
 // --- input_status (Table 56) ---
 
-/// `input_status` values (Table 56).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum InputStatus {
-    /// `0x00` — OK, a Local TS has switched to Input Mode.
-    Ok,
-    /// `0x01` — Request refused.
-    RequestRefused,
-    /// `0x02` — Insufficient bitrate available.
-    InsufficientBitrate,
-    /// `0x03` — No remaining player sessions available.
-    NoSessionsAvailable,
-    /// Reserved (`0x04`–`0xFF`).
-    Reserved(u8),
-}
-impl InputStatus {
-    /// Decode an `input_status` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Ok,
-            0x01 => Self::RequestRefused,
-            0x02 => Self::InsufficientBitrate,
-            0x03 => Self::NoSessionsAvailable,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Ok => 0x00,
-            Self::RequestRefused => 0x01,
-            Self::InsufficientBitrate => 0x02,
-            Self::NoSessionsAvailable => 0x03,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Ok => "ok",
-            Self::RequestRefused => "request_refused",
-            Self::InsufficientBitrate => "insufficient_bitrate",
-            Self::NoSessionsAvailable => "no_sessions_available",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `input_status` values (Table 56).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum InputStatus: u8 {
+        /// OK, a Local TS has switched to Input Mode.
+        0x00 => Ok "ok",
+        /// Request refused.
+        0x01 => RequestRefused "request_refused",
+        /// Insufficient bitrate available.
+        0x02 => InsufficientBitrate "insufficient_bitrate",
+        /// No remaining player sessions available.
+        0x03 => NoSessionsAvailable "no_sessions_available",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(InputStatus, Reserved);
 
 // --- play_status (Table 59) ---
 
-/// `play_status` values (Table 59), carried in `CICAM_player_status_error`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum PlayStatus {
-    /// `0x01` — Error, content play is not possible (unsupported format/protocol).
-    PlayNotPossible,
-    /// `0x02` — Error, unrecoverable error.
-    Unrecoverable,
-    /// `0x03` — Error, content blocked (no content license available).
-    ContentBlocked,
-    /// Reserved (`0x00`, `0x04`–`0xFF`).
-    Reserved(u8),
-}
-impl PlayStatus {
-    /// Decode a `play_status` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::PlayNotPossible,
-            0x02 => Self::Unrecoverable,
-            0x03 => Self::ContentBlocked,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::PlayNotPossible => 0x01,
-            Self::Unrecoverable => 0x02,
-            Self::ContentBlocked => 0x03,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::PlayNotPossible => "play_not_possible",
-            Self::Unrecoverable => "unrecoverable_error",
-            Self::ContentBlocked => "content_blocked",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `play_status` values (Table 59), carried in `CICAM_player_status_error`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum PlayStatus: u8 {
+        /// Error, content play is not possible (unsupported format/protocol).
+        0x01 => PlayNotPossible "play_not_possible",
+        /// Error, unrecoverable error.
+        0x02 => Unrecoverable "unrecoverable_error",
+        /// Error, content blocked (no content license available).
+        0x03 => ContentBlocked "content_blocked",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(PlayStatus, Reserved);
 
 // --- Command (Table 61) / seek_mode (Table 62) ---
 
-/// `seek_mode` values (Table 62).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum SeekMode {
-    /// `0x00` — Absolute.
-    Absolute,
-    /// `0x01` — Relative to current position.
-    Relative,
-    /// Reserved (`0x02`–`0xFF`).
-    Reserved(u8),
-}
-impl SeekMode {
-    /// Decode a `seek_mode` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Absolute,
-            0x01 => Self::Relative,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Absolute => 0x00,
-            Self::Relative => 0x01,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Absolute => "absolute",
-            Self::Relative => "relative",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `seek_mode` values (Table 62).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum SeekMode: u8 {
+        0x00 => Absolute "absolute",
+        /// Relative to current position.
+        0x01 => Relative "relative",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(SeekMode, Reserved);
 
 // --- update_status (Table 70) ---
 
-/// `update_status` values (Table 70).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum UpdateStatus {
-    /// `0x00` — OK, Host processed the updated PMT and is ready to receive the Local TS.
-    Ok,
-    /// `0x01` — Request refused.
-    RequestRefused,
-    /// Reserved (`0x02`–`0xFF`).
-    Reserved(u8),
-}
-impl UpdateStatus {
-    /// Decode an `update_status` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Ok,
-            0x01 => Self::RequestRefused,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Ok => 0x00,
-            Self::RequestRefused => 0x01,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Ok => "ok",
-            Self::RequestRefused => "request_refused",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `update_status` values (Table 70).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum UpdateStatus: u8 {
+        /// OK, Host processed the updated PMT and is ready to receive the Local TS.
+        0x00 => Ok "ok",
+        /// Request refused.
+        0x01 => RequestRefused "request_refused",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(UpdateStatus, Reserved);
 
 // ---------------------------------------------------------------------------
 // CICAM_player_verify_req (Table 49)

@@ -159,58 +159,22 @@ impl ModulationType {
 }
 broadcast_core::impl_spec_display!(ModulationType);
 
-/// Roll-off factor (§6.2.13.2 Table 39, DVB-S2 only; also used by S2X
-/// with extended values per Table 144).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum RollOff {
-    /// 0.35 (DVB-S default).
-    Alpha035,
-    /// 0.25 (DVB-S2 common).
-    Alpha025,
-    /// 0.20 (DVB-S2 narrow).
-    Alpha020,
-    /// Reserved — carries the raw value for forward compatibility (2-bit for
-    /// DVB-S/S2, 3-bit for S2X).
-    Reserved(u8),
-}
-
-impl RollOff {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => RollOff::Alpha035,
-            1 => RollOff::Alpha025,
-            2 => RollOff::Alpha020,
-            other => RollOff::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            RollOff::Alpha035 => 0,
-            RollOff::Alpha025 => 1,
-            RollOff::Alpha020 => 2,
-            RollOff::Reserved(v) => v,
-        }
-    }
-
-    /// Human-readable spec label (ETSI EN 300 468 §6.2.13.2 Table 39).
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Alpha035 => "α=0.35",
-            Self::Alpha025 => "α=0.25",
-            Self::Alpha020 => "α=0.20",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Roll-off factor (§6.2.13.2 Table 39, DVB-S2 only; also used by S2X
+    /// with extended values per Table 144).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum RollOff: u8, name(self) {
+        /// 0.35 (DVB-S default).
+        0 => Alpha035 "α=0.35",
+        /// 0.25 (DVB-S2 common).
+        1 => Alpha025 "α=0.25",
+        /// 0.20 (DVB-S2 narrow).
+        2 => Alpha020 "α=0.20",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(RollOff, Reserved);
 
 /// Satellite Delivery System Descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -35,7 +35,7 @@ Each item is tagged with how it is enforced:
 - [REVIEW] Public **structs** stay bare/constructable (matches the existing set —
   downstream builds them for the serialize path); do NOT add `#[non_exhaustive]`
   to a descriptor struct unless the spec genuinely reserves growth there.
-- [CI] Every public enum has `name()` + `impl_spec_display!` (`workspace-guards` `label` table);
+- [CI] Every public enum has `name()` + `Display` (`spec_enum!` or `impl_spec_display!`) (`workspace-guards` `label` table);
   data-carrying ADTs go in its SKIP list.
 
 ## 4. Typing (minimise untyped surface)

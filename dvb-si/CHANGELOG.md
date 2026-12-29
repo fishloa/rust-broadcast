@@ -26,6 +26,10 @@
 - The notes on `IOD_descriptor`, `ODUpdate_descriptor`, the M4Mux descriptors, `MPEG-4_audio_extension_descriptor` and the ISO/IEC 14496 sections no longer call ISO/IEC 14496-1 and 14496-3 unavailable; they say what keeps the remaining parts as bytes.
 - Coverage counts: 118 auto-dispatched descriptors; the descriptor 0x16-0x1A allocation row is split per tag.
 
+### Changed
+
+- Code tables are declared once with `broadcast_common::spec_enum!`, one row per code; no change for users except that `name()` of these enums is now a `const fn`.
+
 ## [17.4.0] - 2026-12-19
 ### Added
 
