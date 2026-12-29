@@ -1827,6 +1827,237 @@ mod tests {
         );
     }
 
+    #[cfg(all(feature = "whip", feature = "whep"))]
+    mod auth_table {
+        use super::*;
+        use broadcast_auth::{Credentials, RequestContext, respond};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use tower::ServiceExt;
+
+        type Build = fn(Option<Arc<Verifier>>) -> Router;
+
+        struct Surface {
+            name: &'static str,
+            method: &'static str,
+            path: &'static str,
+            build: Build,
+            optional_verifier: bool,
+        }
+
+        fn media(verifier: Option<Arc<Verifier>>) -> Router {
+            let store = Arc::new(RouteHandle::new(RouteConfig::default()));
+            let outputs: Vec<Arc<dyn Output>> =
+                vec![Arc::new(crate::output::hls::HlsOutput::low_latency(
+                    crate::output::hls::DEFAULT_PLAYLIST_NAME,
+                ))];
+            let mut state = AppState::new(HashMap::from([("cam1".to_string(), (store, outputs))]));
+            if let Some(verifier) = verifier {
+                state = state.with_output_auth(verifier);
+            }
+            crate::origin::router(Arc::new(state))
+        }
+
+        fn admin(verifier: Option<Arc<Verifier>>) -> Router {
+            let registry = RouteRegistry::new(ctx_for_tests(), None);
+            admin_router(registry, verifier.expect("admin always has a verifier"))
+        }
+
+        fn whep(verifier: Option<Arc<Verifier>>) -> Router {
+            crate::output::whep::whep_router_for_test(verifier, 8)
+        }
+
+        const SURFACES: [Surface; 3] = [
+            Surface {
+                name: "media",
+                method: "GET",
+                path: "/cam1/master.m3u8",
+                build: media,
+                optional_verifier: true,
+            },
+            Surface {
+                name: "admin",
+                method: "GET",
+                path: "/admin/routes",
+                build: admin,
+                optional_verifier: false,
+            },
+            Surface {
+                name: "whep",
+                method: "POST",
+                path: "/whep",
+                build: whep,
+                optional_verifier: true,
+            },
+        ];
+
+        fn basic() -> Arc<Verifier> {
+            Arc::new(
+                Verifier::new(
+                    Credentials::Basic {
+                        username: "admin".into(),
+                        password: "hunter2".into(),
+                    },
+                    crate::origin::OUTPUT_AUTH_REALM,
+                )
+                .expect("OS random source"),
+            )
+        }
+
+        fn digest(now: &Arc<AtomicU64>) -> Arc<Verifier> {
+            let clock = Arc::clone(now);
+            Arc::new(
+                Verifier::digest(
+                    "admin",
+                    "hunter2",
+                    crate::origin::OUTPUT_AUTH_REALM,
+                    crate::config::DEFAULT_DIGEST_LIMITS,
+                    move || {
+                        jiff::Timestamp::from_second(
+                            i64::try_from(clock.load(Ordering::SeqCst)).unwrap(),
+                        )
+                        .unwrap()
+                    },
+                )
+                .expect("OS random source"),
+            )
+        }
+
+        async fn probe(
+            router: Router,
+            method: &str,
+            path: &str,
+            authorization: Option<&str>,
+        ) -> String {
+            let mut request = Request::builder().method(method).uri(path);
+            if let Some(authorization) = authorization {
+                request = request.header(header::AUTHORIZATION, authorization);
+            }
+            let response = router
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let challenge = response
+                .headers()
+                .get(header::WWW_AUTHENTICATE)
+                .map(|value| {
+                    let value = value.to_str().unwrap();
+                    let scheme = value.split(' ').next().unwrap();
+                    let stale = if value.ends_with(", stale=true") {
+                        " stale"
+                    } else {
+                        ""
+                    };
+                    format!(" {scheme}{stale}")
+                })
+                .unwrap_or_default();
+            format!("{}{challenge}", response.status().as_u16())
+        }
+
+        fn digest_answer(verifier: &Verifier, method: &str, path: &str) -> String {
+            respond(
+                &verifier.challenge(),
+                &RequestContext::new(method, path),
+                Credentials::new("admin", "hunter2"),
+            )
+            .unwrap()
+        }
+
+        #[tokio::test]
+        async fn every_gate_answers_each_request_the_same_way() {
+            let basic_answer = |password: &str, method: &str, path: &str| {
+                respond(
+                    &basic().challenge(),
+                    &RequestContext::new(method, path),
+                    Credentials::new("admin", password),
+                )
+                .unwrap()
+            };
+            let mut seen = Vec::new();
+            for surface in SURFACES {
+                let build = surface.build;
+                let (method, path) = (surface.method, surface.path);
+                let basic = basic();
+                let mut record = |case: &str, outcome: String| {
+                    seen.push(format!("{}/{case}: {outcome}", surface.name));
+                };
+                record(
+                    "none",
+                    probe(build(Some(basic.clone())), method, path, None).await,
+                );
+                record(
+                    "wrong",
+                    probe(
+                        build(Some(basic.clone())),
+                        method,
+                        path,
+                        Some(&basic_answer("wrong", method, path)),
+                    )
+                    .await,
+                );
+                record(
+                    "right",
+                    probe(
+                        build(Some(basic.clone())),
+                        method,
+                        path,
+                        Some(&basic_answer("hunter2", method, path)),
+                    )
+                    .await,
+                );
+                record(
+                    "options",
+                    probe(build(Some(basic.clone())), "OPTIONS", path, None).await,
+                );
+                let now = Arc::new(AtomicU64::new(1_800_000_000));
+                let digest = digest(&now);
+                let answer = digest_answer(&digest, method, path);
+                record(
+                    "digest",
+                    probe(build(Some(digest.clone())), method, path, Some(&answer)).await,
+                );
+                now.fetch_add(
+                    crate::config::DEFAULT_DIGEST_LIMITS
+                        .nonce_lifetime
+                        .as_secs()
+                        + 1,
+                    Ordering::SeqCst,
+                );
+                record(
+                    "stale",
+                    probe(build(Some(digest)), method, path, Some(&answer)).await,
+                );
+                if surface.optional_verifier {
+                    record("no-verifier", probe(build(None), method, path, None).await);
+                }
+            }
+            let expected: Vec<String> = EXPECTED.iter().map(|line| line.to_string()).collect();
+            assert_eq!(seen, expected, "{seen:#?}");
+        }
+
+        const EXPECTED: [&str; 20] = [
+            "media/none: 401 Basic",
+            "media/wrong: 401 Basic",
+            "media/right: 503",
+            "media/options: 204",
+            "media/digest: 503",
+            "media/stale: 401 Digest stale",
+            "media/no-verifier: 503",
+            "admin/none: 401 Basic",
+            "admin/wrong: 401 Basic",
+            "admin/right: 200",
+            "admin/options: 401 Basic",
+            "admin/digest: 200",
+            "admin/stale: 401 Digest stale",
+            "whep/none: 401 Basic",
+            "whep/wrong: 401 Basic",
+            "whep/right: 400",
+            "whep/options: 204",
+            "whep/digest: 400",
+            "whep/stale: 401 Digest stale",
+            "whep/no-verifier: 400",
+        ];
+    }
+
     fn floors(entries: &[(u16, u32)]) -> crate::dvr::ArchiveFloors {
         entries
             .iter()
