@@ -346,7 +346,7 @@ fn a_delta_that_cannot_be_merged_asks_for_the_full_playlist_once() {
     let delta = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:5\n\
                  #EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=12.0\n#EXT-X-SKIP:SKIPPED-SEGMENTS=20\n\
                  #EXTINF:10.0,\nseg5.ts\n";
-    host.text(URL, &full);
+    host.text(URL, full);
     host.text(URL, delta);
     host.body(&format!("{ORIGIN}seg0.ts"), SEG0.clone());
     host.drain_requests();

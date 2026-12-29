@@ -431,6 +431,11 @@ fn check_runtimes(run: &mut Run) {
     run.non_media("ClientBounds::max_init_bytes", &client, |l| {
         l.max_init_bytes
     });
+    let session = run.all(hls_runtime::client::SessionLimits::for_profile);
+    run.non_media("SessionLimits::max_in_flight", &session, |l| {
+        l.max_in_flight
+    });
+    run.non_decreasing("SessionLimits::max_failures", &session, |l| l.max_failures);
     run.all(|p| {
         hls_runtime::server::HlsOriginConfig::for_profile(
             p,
