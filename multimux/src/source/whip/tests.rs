@@ -1,5 +1,12 @@
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod whip_tests {
+    fn test_keyframe_policy() -> KeyframePolicy {
+        KeyframePolicy {
+            minimum_spacing: crate::defaults::WHIP_KEYFRAME_REQUEST_MIN_SPACING,
+            segment_target: crate::config::default_target_duration(),
+        }
+    }
+
     #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[tokio::test]
     async fn the_session_drains_the_depacketisers_loss_events_after_every_packet() {
@@ -227,6 +234,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
             idle_deadline,
             None,
             SessionControl::new(),
+            None,
             shared,
         );
 
@@ -325,6 +333,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
                 idle_deadline,
                 last_fire,
                 Arc::clone(&control),
+                None,
                 shared.clone(),
             )
             .await;
@@ -620,10 +629,11 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                 payload_type: 96,
                 clock_rate: timescale(90_000),
             }],
+            pli_negotiated: true,
             control,
             resource,
         };
-        let mut session = WhipIngestSession::new(admitted);
+        let mut session = WhipIngestSession::new(admitted, test_keyframe_policy());
 
         // SPS only (type 7): NAL header, profile/compat/level and a
         // `seq_parameter_set_id` of 0 (`1` as `ue(v)`), the least a set needs
@@ -701,10 +711,11 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                 payload_type: 96,
                 clock_rate: timescale(90_000),
             }],
+            pli_negotiated: true,
             control,
             resource,
         };
-        let mut session = WhipIngestSession::new(admitted);
+        let mut session = WhipIngestSession::new(admitted, test_keyframe_policy());
         let rtp = |seq: u16, ts: u32, marker: bool, nal: &[u8]| {
             let mut p = vec![0x80, if marker { 0x80 | 96 } else { 96 }];
             p.extend_from_slice(&seq.to_be_bytes());
@@ -1153,6 +1164,8 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             Arc::new(SilentSocket),
             idle_media(),
             SessionControl::new(),
+            Arc::new(KeyframeRequests::default()),
+            Duration::ZERO,
             test_shared(),
             Duration::from_secs(600),
             read_timeout,

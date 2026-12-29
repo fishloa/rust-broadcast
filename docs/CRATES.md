@@ -586,7 +586,7 @@ Turns chunk arrivals, PCR and the PTS-domain media position into a target buffer
 
 Spec-complete parse and serialize of the RTP packet header and its extension and (module `rtcp`) every RFC 3550 RTCP packet type and the compound packet, with optional one-byte/two-byte extension multiplexing and the AVS3 audio (Audio Vivid) RTP payload.
 
-- **Standards:** RFC 3550 §5.1 / §5.3.1 and §6 (RTCP, `rtcp`); RFC 4585 §6.2.1 (`rtcp::GenericNack`); RFC 6184, RFC 3640, RFC 6597, RFC 2250 (`payload`); RFC 8285 (`rfc8285`); T/AI 109.7-2024 §10.1 AV3A-AATF payload (`payload::av3a`)
+- **Standards:** RFC 3550 §5.1 / §5.3.1 and §6 (RTCP, `rtcp`); RFC 4585 §6.2.1 (`rtcp::GenericNack`) and §6.3.1 (`rtcp::PictureLossIndication`, `keyframe_request`); RFC 6184, RFC 3640, RFC 6597, RFC 2250 (`payload`); RFC 8285 (`rfc8285`); T/AI 109.7-2024 §10.1 AV3A-AATF payload (`payload::av3a`)
 - **Cargo description:** RTP fixed header + CSRC list + generic header extension (RFC 3550 §5.1/§5.3.1) and RTCP control packets (§6), plus RTP payload formats (H.264, AAC, KLV, MPEG-2 TS, SMPTE ST 2110-20 video and ST 2110-30 audio) — spec-complete parse/serialize, no_std.
 - **Version (in-tree):** 0.11.1 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 3
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`mpeg-ts`](#mpeg-ts)

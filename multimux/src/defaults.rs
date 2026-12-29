@@ -139,3 +139,11 @@ pub(crate) fn push_interleave_limits() -> transmux::mux_stage::InterleaveLimits 
         .with_max_held_bytes(PUSH_INTERLEAVE_HELD_BYTES)
         .with_max_lead(PUSH_INTERLEAVE_MAX_LEAD)
 }
+
+/// Shortest time between two Picture Loss Indications a WHIP ingest sends its
+/// publisher. RFC 4585 §6.3.1.4 notes an intra-picture is several times a
+/// predicted picture in size, so asking more often than once a second only
+/// adds load; the value holds a keyframe request back even when a viewer's own
+/// PLI or a loss asks for one sooner.
+#[cfg(feature = "whip")]
+pub(crate) const WHIP_KEYFRAME_REQUEST_MIN_SPACING: Duration = Duration::from_secs(1);

@@ -42,7 +42,14 @@ const CONNECT_TIMEOUT_MS: u64 = 15_000;
 /// The longest the harness waits for the viewer's first decoded frame before it gives up
 /// and reports `no decoded frame within ...`. The viewer's play() and every other wait in the
 /// harness are bounded too, so a stream the viewer never receives cannot hang the run.
-const FIRST_FRAME_TIMEOUT_MS: u64 = 240_000;
+/// With the WHIP ingest asking its publisher for a keyframe (Picture Loss Indication) the
+/// first picture comes within a few hundred milliseconds of the viewer connecting; the bound
+/// is only a hang guard well above that.
+const FIRST_FRAME_TIMEOUT_MS: u64 = 30_000;
+
+/// The viewer's first decoded picture must arrive within this many milliseconds of it
+/// connecting: well inside the 3 s the WHIP keyframe request makes it (measured ~100 ms).
+const FIRST_PICTURE_BOUND_MS: u64 = 3_000;
 
 fn assets_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets"))
@@ -71,6 +78,9 @@ struct Sample {
     packets_lost: u64,
     #[serde(rename = "videoCurrentTime")]
     video_current_time: f64,
+    /// Key frames the publisher's encoder has sent on this connection so far.
+    #[serde(rename = "keyFramesEncoded", default)]
+    key_frames_encoded: u64,
 }
 
 /// The measured result `tests/assets/whep_playback_flood.mjs` prints.
@@ -203,8 +213,19 @@ impl Harness {
         self.collected.lock().expect("lines lock").clone()
     }
 
-    /// Wait for the harness to exit and return its measured result.
-    async fn finish(mut self) -> FloodPlayback {
+    /// The `at` of the first line in `lines` announcing `stage`.
+    fn stage_at(lines: &[Line], stage: &str) -> Option<u64> {
+        lines
+            .iter()
+            .filter_map(|line| parse_stage(&line.text))
+            .find(|parsed| parsed.stage == stage)
+            .map(|parsed| parsed.at)
+    }
+
+    /// Wait for the harness to exit and return its measured result, with the
+    /// epoch-ms instants of the `viewer-connected` and `first-frame-decoded`
+    /// stages.
+    async fn finish(mut self) -> (FloodPlayback, Option<u64>, Option<u64>) {
         let stdout = (&mut self.stdout)
             .await
             .expect("the harness thread must deliver its stdout");
@@ -224,9 +245,14 @@ impl Harness {
             status.success(),
             "whep_playback_flood.mjs must exit 0: {stderr_text}"
         );
-        serde_json::from_str(stdout.trim()).unwrap_or_else(|e| {
+        let playback = serde_json::from_str(stdout.trim()).unwrap_or_else(|e| {
             panic!("whep_playback_flood.mjs must print one JSON object: {e}\nstdout: {stdout}")
-        })
+        });
+        (
+            playback,
+            Self::stage_at(&lines, "viewer-connected"),
+            Self::stage_at(&lines, "first-frame-decoded"),
+        )
     }
 }
 
@@ -326,7 +352,9 @@ fn spawn_flood(
 /// What one run of the harness measured, with the window the flood occupied.
 struct Run {
     playback: FloodPlayback,
-    /// When the harness announced the first decoded frame (epoch ms).
+    /// When the harness announced the viewer connected and its first decoded
+    /// frame (epoch ms).
+    viewer_connected_at: Option<u64>,
     first_frame_at: Option<u64>,
     /// When the flood's datagrams started and the last datagram went (epoch ms).
     flood_start_at: Option<u64>,
@@ -368,7 +396,8 @@ async fn play(
     } else {
         None
     };
-    let playback = harness.finish().await;
+    let (playback, viewer_connected_at, finished_first_frame_at) = harness.finish().await;
+    let first_frame_at = first_frame_at.or(finished_first_frame_at);
     let (flood_datagrams, flood_end_at) = match flood_done {
         Some(done) => {
             let (total, end) = done.await.expect("the flood tasks must finish");
@@ -378,6 +407,7 @@ async fn play(
     };
     Run {
         playback,
+        viewer_connected_at,
         first_frame_at,
         flood_start_at,
         flood_end_at,
@@ -539,6 +569,17 @@ async fn real_browser_whep_playback_decodes_under_flood() {
         "the viewer must connect: {:?}",
         result.error
     );
+    let connected = run.viewer_connected_at.expect("the viewer connected");
+    let first_frame = run.first_frame_at.expect("the viewer decoded a frame");
+    eprintln!(
+        "first picture {} ms after the viewer connected",
+        first_frame.saturating_sub(connected)
+    );
+    assert!(
+        first_frame.saturating_sub(connected) <= FIRST_PICTURE_BOUND_MS,
+        "the viewer's first picture came {} ms after it connected (bound {FIRST_PICTURE_BOUND_MS} ms)",
+        first_frame.saturating_sub(connected)
+    );
     let during = window_of(
         &result.samples,
         run.flood_start_at.expect("the flood started"),
@@ -568,6 +609,48 @@ async fn real_browser_whep_playback_decodes_under_flood() {
     assert!(
         during.frames_received >= during.frames_decoded && during.frames_received > 0,
         "frames stopped arriving under the flood: {during:?}"
+    );
+}
+
+/// The WHIP ingest's keyframe requests set the publisher's keyframe interval to about the
+/// route's target duration (500 ms here): over 20 s of publishing the encoder sends one keyframe
+/// per target duration rather than the ~3000 frames a browser sends on its own. Not run in the
+/// suite (a 20 s browser run): the regression test above is the suite gate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "measurement: 20 s browser publish"]
+async fn measure_keyframe_interval() {
+    if !browser_ready() {
+        return;
+    }
+    const HOLD_MS: u64 = 22_000;
+    let (server, whip_addr, whep_addr, _media) = start_origin();
+    let run = play(whep_addr, whip_addr, HOLD_MS, 0).await;
+    server.abort();
+    print_summary("keyframe interval", &run);
+    let samples = &run.playback.samples;
+    let connected = run.viewer_connected_at.expect("the viewer connected");
+    let first_frame = run.first_frame_at.expect("the viewer decoded a frame");
+    eprintln!(
+        "first picture {} ms after the viewer connected",
+        first_frame.saturating_sub(connected)
+    );
+    let first = samples.first().expect("a sample");
+    let last = samples.last().expect("a sample");
+    let seconds = (last.at - first.at) as f64 / 1000.0;
+    let keyframes = last
+        .key_frames_encoded
+        .saturating_sub(first.key_frames_encoded);
+    let interval = if keyframes > 0 {
+        seconds / keyframes as f64
+    } else {
+        f64::INFINITY
+    };
+    eprintln!(
+        "{keyframes} keyframes in {seconds:.1} s: one every {interval:.2} s (route target 0.5 s)"
+    );
+    assert!(
+        interval > 0.2 && interval < 1.2,
+        "the keyframe interval is {interval:.2} s, not near the 0.5 s target"
     );
 }
 

@@ -188,8 +188,8 @@ fn stamp_packet(
 
 /// Whether one [`MediaEvent`] proves the viewer is still there: a decrypted
 /// RTP or RTCP packet (its decoder and receiver reports are live, RFC 3550
-/// §6.2; RFC 4585 PLI/NACK/REMB feedback arrives as
-/// [`MediaEvent::Rtcp`] carrying `RtcpPacket::Unknown`) — including an
+/// §6.2; RFC 4585 PLI/NACK and REMB feedback arrives as
+/// [`MediaEvent::Rtcp`]) — including an
 /// authenticated SRTCP packet `rtp-packet` rejects as malformed
 /// ([`MediaEvent::RtcpUnsupported`]) — or the one-time DTLS handshake
 /// completion.

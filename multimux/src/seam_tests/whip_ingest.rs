@@ -216,6 +216,7 @@ async fn real_browser_whip_publish_produces_llhls_segments() {
     let client = http::client();
     let playlist_url = format!("http://{bind_addr}/cam/media.m3u8");
     let playlist = poll_until_extinf(&client, &playlist_url).await;
+    eprintln!("whip_ingest playlist:\n{playlist}");
     server.abort();
 
     assert!(

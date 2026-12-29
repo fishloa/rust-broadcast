@@ -38,9 +38,12 @@
 //!   name, application-dependent data (32-bit aligned).
 //! - **[`CompoundPacket`]** (§6.1): a sequence of RTCP packets that **must**
 //!   begin with an SR or RR, or (RFC 5506 §4.1) an unrecognized-PT packet.
-//! - **`RtcpPacket::Unknown`**: any PT outside 200-204 (e.g. RTPFB=205/
-//!   PSFB=206 [RFC 4585], XR=207 [RFC 3611]) — common-header framing only,
-//!   body opaque, round-trips byte-identical.
+//! - **RTPFB** (RFC 4585 §6.1, PT 205): [`TransportFeedback`] — Generic NACK
+//!   (§6.2.1) typed, any other `FMT` an [`OtherFeedback`] with an opaque body.
+//! - **PSFB** (RFC 4585 §6.1, PT 206): [`PayloadFeedback`] — Picture Loss
+//!   Indication (§6.3.1) typed, any other `FMT` an [`OtherPayloadFeedback`].
+//! - **`RtcpPacket::Unknown`**: any other PT (e.g. XR=207 [RFC 3611]) —
+//!   common-header framing only, body opaque, round-trips byte-identical.
 //!
 //! # Reserved-bit / version policy
 //!
@@ -91,8 +94,12 @@ pub const PT_BYE: u8 = 203;
 pub const PT_APP: u8 = 204;
 /// Packet type: Transport-layer feedback, RTPFB (RFC 4585 §6.1).
 pub const PT_RTPFB: u8 = 205;
+/// Packet type: Payload-specific feedback, PSFB (RFC 4585 §6.1).
+pub const PT_PSFB: u8 = 206;
 /// RTPFB `FMT` of a Generic NACK (RFC 4585 §6.2.1).
 pub const FMT_GENERIC_NACK: u8 = 1;
+/// PSFB `FMT` of a Picture Loss Indication (RFC 4585 §6.3).
+pub const FMT_PLI: u8 = 1;
 /// Length of a Generic NACK's fixed part: the common header and the two SSRCs.
 const GENERIC_NACK_FIXED_LEN: usize = RTCP_HEADER_LEN + 2 * WORD_LEN;
 /// Length of one Generic NACK feedback control information entry: `PID` and

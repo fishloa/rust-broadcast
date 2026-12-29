@@ -1,9 +1,10 @@
 # Changelog
 
 ## [Unreleased]
-- The RTSP push (`RtspTransport`) ends its connection gracefully within the close's deadline when it sent interleaved media: the TEARDOWN goes out, the write side is shut and what the server still sends is read and thrown away until it closes (#5315).
-
+### Added
+- The WHIP input asks its publisher for a keyframe with a Picture Loss Indication (RFC 4585 §6.3.1) when the stream needs one: as soon as video arrives without a keyframe, when a lost picture breaks the prediction chain, and when no keyframe arrived for the route's `target_duration_secs` (HLS and DASH segments cut at keyframes are then that long at most). Two requests are at least one second apart (repeated while unanswered) and each video SSRC has its own; a publisher that sends keyframes often enough gets none, and one that restarts under another SSRC is asked for the new one. The request goes only when the publisher's offer negotiated `a=rtcp-fb` `nack pli` for the payload type (or `*`); the WHIP answer already echoes that line exactly when offered. A WHEP viewer starts on the next keyframe after it connected (it used to be sent pictures from the middle of a GOP), and a viewer's own PLI is not passed to the publisher.
 ### Changed
+- The RTSP push (`RtspTransport`) ends its connection gracefully within the close's deadline when it sent interleaved media: the TEARDOWN goes out, the write side is shut and what the server still sends is read and thrown away until it closes (#5315).
 - The RTMP ingest feeds a read's events to the session in slices of the trunk's timed capacity, advancing the segmenter between slices: a transport reading a large chunk at once no longer overflows the bounded sample ring and loses the start of the publish (#5315).
 - Dependencies: `metrics` 0.25 and `metrics-exporter-prometheus` 0.19, `quick-xml` 0.43. A host that installs its own `metrics` recorder needs `metrics` 0.25; metric names, labels and values are unchanged. Tests only: the rtsps private-CA fixture issues P-256 keys explicitly (rcgen 0.14.12's `KeyPair::generate` defaults to P-384).
 

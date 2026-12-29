@@ -5,6 +5,8 @@ All notable changes to this crate will be documented in this file.
 ## [Unreleased]
 ### Added
 
+- `MediaTransport::queue_rtcp`: encrypts a compound RTCP packet for the selected remote address and queues it for `poll_transmit`, which sends it ahead of anything ICE or DTLS queued; `false` and nothing queued before the handshake or a selected pair. The WHIP ingest sends its keyframe requests (Picture Loss Indications) through it.
+- `sdp::offer_allows_pli`: whether an offer's `a=rtcp-fb` lines offer the Picture Loss Indication (`nack pli`) for the chosen payload type, or the wildcard `*` (RFC 4585 §4.2).
 - `whip::check_offer_content_type` (and `whep::`) and `Session::on_post_with_headers`: a `POST` that states a content type other than `application/sdp` is refused with `Error::UnsupportedMediaType`, as RFC 9725 §4.2 demands. Parameters (`charset`) and letter case do not matter, and a missing header or `text/plain`, which `fetch` puts on a string body by itself, counts as not stated. `on_post` is as before (#5286).
 - `MediaTransport::selected_remote_addr`: the remote address of the candidate pair ICE selected, the one place to send media (#5184).
 - `MediaTransportBounds::max_remote_candidates_per_ip` (`with_max_remote_candidates_per_ip`; 8 Embedded, 14 Device, 20 Server and Headend): how many addresses checked over a session may be ports of one IP address, an IPv6 /64 counting as one (#5184). Further ones are ignored. The most a browser has on one address is six at a time, the relays of one TURN server over UDP, TCP and TLS from two interfaces; 20 holds them for a connection and two network changes.

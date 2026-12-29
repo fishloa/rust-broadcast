@@ -18,8 +18,10 @@ pub enum RtcpPacket {
     App(App),
     /// A transport-layer feedback packet (PT 205, RFC 4585 §6.1).
     TransportFeedback(TransportFeedback),
+    /// A payload-specific feedback packet (PT 206, RFC 4585 §6.1).
+    PayloadFeedback(PayloadFeedback),
     /// A packet this crate keeps verbatim: a type it does not model (e.g.
-    /// PSFB=206 [RFC 4585], XR=207 [RFC 3611]) or, inside a lenient compound
+    /// XR=207 [RFC 3611]) or, inside a lenient compound
     /// packet, a modelled type whose body is malformed. Common header framing
     /// is generic to every RTCP packet, so this parses instead of rejecting
     /// the whole datagram, keeping the body opaque and round-tripping it
@@ -51,6 +53,7 @@ impl RtcpPacket {
             RtcpPacket::Bye(_) => RtcpPacketType::Bye,
             RtcpPacket::App(_) => RtcpPacketType::App,
             RtcpPacket::TransportFeedback(_) => RtcpPacketType::TransportFeedback,
+            RtcpPacket::PayloadFeedback(_) => RtcpPacketType::PayloadFeedback,
             RtcpPacket::Unknown { packet_type, .. } => RtcpPacketType::from_pt(*packet_type),
         }
     }
@@ -91,6 +94,9 @@ impl<'a> Parse<'a> for RtcpPacket {
             RtcpPacketType::TransportFeedback => {
                 RtcpPacket::TransportFeedback(TransportFeedback::parse(bytes)?)
             }
+            RtcpPacketType::PayloadFeedback => {
+                RtcpPacket::PayloadFeedback(PayloadFeedback::parse(bytes)?)
+            }
             RtcpPacketType::Unknown(packet_type) => {
                 let total = hdr.total_len();
                 need_in(bytes, total, "RTCP packet (unrecognized PT)")?;
@@ -116,6 +122,7 @@ impl Serialize for RtcpPacket {
             RtcpPacket::Bye(p) => p.serialized_len(),
             RtcpPacket::App(p) => p.serialized_len(),
             RtcpPacket::TransportFeedback(p) => p.serialized_len(),
+            RtcpPacket::PayloadFeedback(p) => p.serialized_len(),
             RtcpPacket::Unknown { payload, .. } => RTCP_HEADER_LEN + payload.len(),
         }
     }
@@ -128,6 +135,7 @@ impl Serialize for RtcpPacket {
             RtcpPacket::Bye(p) => p.serialize_into(buf),
             RtcpPacket::App(p) => p.serialize_into(buf),
             RtcpPacket::TransportFeedback(p) => p.serialize_into(buf),
+            RtcpPacket::PayloadFeedback(p) => p.serialize_into(buf),
             RtcpPacket::Unknown {
                 packet_type,
                 count,
@@ -198,7 +206,9 @@ impl CompoundPacket {
                 if p.is_report()
                     || matches!(
                         p,
-                        RtcpPacket::Unknown { .. } | RtcpPacket::TransportFeedback(_)
+                        RtcpPacket::Unknown { .. }
+                            | RtcpPacket::TransportFeedback(_)
+                            | RtcpPacket::PayloadFeedback(_)
                     ) =>
             {
                 Ok(())

@@ -1392,7 +1392,7 @@ fn decrypted_rtp_preserves_the_header_extension() {
 /// r14-RTCP-C1 (#1071): a browser WHEP viewer's SRTCP is mostly RFC 4585
 /// feedback (here a bare PSFB PLI, RFC 4585 §6.3.1, PT=206 FMT=1, sent
 /// alone as Reduced-Size RTCP per RFC 5506 §4.1) — `rtp_packet::rtcp` now
-/// decodes it as `RtcpPacket::Unknown` inside `MediaEvent::Rtcp`, not
+/// decodes it as `RtcpPacket::PayloadFeedback` inside `MediaEvent::Rtcp`, not
 /// `RtcpUnsupported`, since `CompoundPacket` no longer requires an
 /// unrecognized leading PT to be SR/RR. Still surfaces as an event, not
 /// the `Err` a forged/stray datagram gets (which multimux's WHEP silence
@@ -1427,15 +1427,13 @@ fn authenticated_bare_feedback_srtcp_decodes_as_rtcp_unknown_forged_is_an_error(
         [MediaEvent::Rtcp(compound)] => {
             assert_eq!(compound.packets.len(), 1);
             match &compound.packets[0] {
-                rtp_packet::rtcp::RtcpPacket::Unknown {
-                    packet_type,
-                    payload,
-                    ..
-                } => {
-                    assert_eq!(*packet_type, 206);
-                    assert_eq!(payload, &[0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]);
+                rtp_packet::rtcp::RtcpPacket::PayloadFeedback(
+                    rtp_packet::rtcp::PayloadFeedback::PictureLossIndication(pli),
+                ) => {
+                    assert_eq!(pli.sender_ssrc.get(), 0x1122_3344);
+                    assert_eq!(pli.media_ssrc.get(), 0x5566_7788);
                 }
-                other => panic!("expected RtcpPacket::Unknown, got {other:?}"),
+                other => panic!("expected the typed PictureLossIndication, got {other:?}"),
             }
         }
         other => panic!("expected exactly one MediaEvent::Rtcp, got {other:?}"),
@@ -1448,8 +1446,8 @@ fn authenticated_bare_feedback_srtcp_decodes_as_rtcp_unknown_forged_is_an_error(
 /// `CompoundPacket::parse` on the unrecognized PT and surfaced as
 /// `RtcpUnsupported`, discarding the parsed SR along with it — the caller
 /// never saw the sender's own stats, only proof of life. After the fix,
-/// the SR is delivered intact and the PSFB packet decodes as
-/// `RtcpPacket::Unknown`, both inside one `MediaEvent::Rtcp`.
+/// the SR is delivered intact and the PSFB PLI decodes as
+/// `RtcpPacket::PayloadFeedback`, both inside one `MediaEvent::Rtcp`.
 #[test]
 fn compound_sr_then_unrecognized_feedback_still_delivers_the_sr() {
     #[rustfmt::skip]
@@ -1483,10 +1481,13 @@ fn compound_sr_then_unrecognized_feedback_still_delivers_the_sr() {
         other => panic!("expected the SR to survive, got {other:?}"),
     }
     match &compound.packets[1] {
-        rtp_packet::rtcp::RtcpPacket::Unknown { packet_type, .. } => {
-            assert_eq!(*packet_type, 206);
+        rtp_packet::rtcp::RtcpPacket::PayloadFeedback(
+            rtp_packet::rtcp::PayloadFeedback::PictureLossIndication(pli),
+        ) => {
+            assert_eq!(pli.sender_ssrc.get(), 0x1122_3344);
+            assert_eq!(pli.media_ssrc.get(), 0x5566_7788);
         }
-        other => panic!("expected the PSFB as Unknown, got {other:?}"),
+        other => panic!("expected the PSFB PLI as typed feedback, got {other:?}"),
     }
 }
 
@@ -3426,4 +3427,46 @@ fn a_nomination_during_the_handshake_moves_the_handshake() {
     pair.a_addr = second;
     pump_until_both_complete(&mut pair, Duration::from_secs(20));
     assert_eq!(pair.b.selected_remote_addr(), Some(second));
+}
+
+/// `queue_rtcp` encrypts the compound for the selected remote address and
+/// `poll_transmit` writes it out before anything ICE or DTLS queued; before
+/// the handshake or a selected pair nothing is queued.
+#[test]
+fn queue_rtcp_writes_a_pli_for_the_selected_peer_after_the_handshake() {
+    use rtp_packet::rtcp::{CompoundPacket, PayloadFeedback, PictureLossIndication, RtcpPacket};
+    let compound = CompoundPacket::new(vec![RtcpPacket::PayloadFeedback(
+        PayloadFeedback::PictureLossIndication(PictureLossIndication::new(
+            rtp_packet::Ssrc::new(0x0BAD_CAFE),
+            rtp_packet::Ssrc::new(0x1122_3344),
+        )),
+    )])
+    .expect("compound");
+
+    let mut bare =
+        MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds()).unwrap();
+    assert!(!bare.queue_rtcp(&compound).unwrap());
+    assert!(
+        bare.poll_transmit().is_none(),
+        "nothing queued, nothing sent"
+    );
+
+    let (mut mt, peer) = transport_with_completed_handshake(SetupRole::Passive);
+    assert!(mt.queue_rtcp(&compound).unwrap());
+    let datagram = mt.poll_transmit().expect("the queued PLI");
+    assert_eq!(datagram.peer, peer);
+    let mut reader = b3_srtp_reader();
+    let now = mt.now_at(test_now());
+    let plaintext = reader
+        .decrypt(now, &HashSet::new(), true, &datagram.bytes)
+        .expect("the peer's read key decrypts it");
+    let parsed = CompoundPacket::parse(&plaintext).expect("a compound packet");
+    match &parsed.packets[..] {
+        [RtcpPacket::PayloadFeedback(PayloadFeedback::PictureLossIndication(pli))] => {
+            assert_eq!(pli.sender_ssrc.get(), 0x0BAD_CAFE);
+            assert_eq!(pli.media_ssrc.get(), 0x1122_3344);
+        }
+        other => panic!("expected one PLI, got {other:?}"),
+    }
+    assert!(mt.poll_transmit().is_none(), "sent once");
 }

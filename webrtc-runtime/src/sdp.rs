@@ -205,6 +205,32 @@ pub fn offer_codec_attributes(media: &SdpMedia, payload_type: u8) -> Vec<CodecAt
         .collect()
 }
 
+/// Whether `media` (the offer's chosen section) offers the Picture Loss
+/// Indication for `payload_type`: an `a=rtcp-fb:` line naming that payload type
+/// or the wildcard `*` and carrying `nack` with the `pli` parameter (RFC 4585
+/// §4.2; `rtcp-fb-nack-param` in its grammar). The feedback types and
+/// parameters are case sensitive.
+pub fn offer_allows_pli(media: &SdpMedia, payload_type: u8) -> bool {
+    let pt = payload_type.to_string();
+    media.attributes.iter().any(|attribute| {
+        if attribute.name != "rtcp-fb" {
+            return false;
+        }
+        let Some(value) = attribute.value.as_deref() else {
+            return false;
+        };
+        let mut words = value.split_whitespace();
+        let Some(target) = words.next() else {
+            return false;
+        };
+        if target != pt && target != "*" {
+            return false;
+        }
+        let tokens: Vec<&str> = words.collect();
+        tokens.first() == Some(&"nack") && tokens.contains(&"pli")
+    })
+}
+
 /// The offer's media section narrowed to `formats`: its media type, port and transport protocol,
 /// with none of its attributes, connections, bandwidths or key.
 fn media_to_wire(media: &SdpMedia, formats: String) -> Media {

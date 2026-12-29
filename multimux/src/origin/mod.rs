@@ -2628,7 +2628,8 @@ fn spawn_ingest(
                 None => crate::source::whip::WhipRoute::new(name, listen.clone())
                     .with_timeouts(timeouts),
             }
-            .with_signalling_limits(config.signalling_limits());
+            .with_signalling_limits(config.signalling_limits())
+            .with_segment_target(config.target_duration);
             spawn_supervised(
                 route_cfg,
                 ctx,

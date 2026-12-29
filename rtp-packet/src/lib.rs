@@ -1,7 +1,8 @@
 //! RTP and RTCP wire formats (RFC 3550): the RTP fixed header, CSRC list,
 //! padding and generic header extension (§5.1, §5.3.1), the RTCP Sender and
 //! Receiver Reports, SDES, BYE, APP and compound packets (§6), RFC 4585
-//! Generic NACK, and optionally the RFC 8285 one-byte and two-byte extension
+//! Generic NACK and Picture Loss Indication (and the keyframe request policy
+//! built on it, [`keyframe_request`]), and optionally the RFC 8285 one-byte and two-byte extension
 //! elements. Every structure parses and serializes byte for byte. Beside the
 //! headers it holds the RTP payload formats as bytes in and bytes out (H.264
 //! per RFC 6184, H.265 per RFC 7798, AAC per RFC 3640, KLV per RFC 6597, MPEG-2 TS per RFC 2250,
@@ -121,7 +122,7 @@
 //! `private/specs-verified/rtp/rtp-packet/rtp-header.md` and
 //! `private/specs-verified/rtp/rtcp-packet/rtcp.md`); RFC 8285 §4.2 and §4.3
 //! (`private/specs-verified/rtp/rtp-packet/rfc8285_header_ext.md`); RFC 4585
-//! §6.2.1; RFC 5506; RFC 6184; RFC 7798; RFC 3640; RFC 6597; RFC 2250 §2; SMPTE ST
+//! §6.2.1 and §6.3.1 (`private/specs-verified/ietf/specs/rfc4585_rtcp_feedback.txt`); RFC 5506; RFC 6184; RFC 7798; RFC 3640; RFC 6597; RFC 2250 §2; SMPTE ST
 //! 2110-20:2022 and RFC 4175; SMPTE ST 2110-30:2025, RFC 3190 and RFC 3551; T/AI
 //! 109.7-2024 clause 10.1 and T/AI 109.3-2023 Annex A for AV3A.
 #![cfg_attr(not(feature = "std"), no_std)]
@@ -137,6 +138,7 @@ extern crate alloc;
 mod error;
 mod header;
 mod ids;
+pub mod keyframe_request;
 pub mod payload;
 pub mod reorder;
 #[cfg(feature = "rfc8285")]
@@ -151,6 +153,9 @@ pub use header::{
     RTP_VERSION, RtpPacket,
 };
 pub use ids::{ExtendedSeqNo, SeqNo, Ssrc};
+pub use keyframe_request::{
+    KeyframeEvent, KeyframeRequest, KeyframeRequester, RequestPolicy, RequestReason,
+};
 pub use reorder::{ReorderBuffer, Skipped};
 pub use seq::{
     MAX_DROPOUT, MAX_MISORDER, MAX_WILD_JUMP_U16, MIN_SEQUENTIAL, RTP_SEQ_MOD,
