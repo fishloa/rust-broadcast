@@ -65,10 +65,6 @@ const MILLIS_DIGITS: usize = 3;
 /// seconds.
 const FIELD_DIGITS: usize = 2;
 
-/// Minutes (and seconds) in one hour: the exclusive upper bound of both
-/// fields.
-const SECONDS_PER_MINUTE: u64 = 60;
-
 /// Longest character reference this unescaper looks ahead for: `&amp;`'s
 /// four characters after the `&`.
 const MAX_ENTITY_LEN: usize = 4;
@@ -108,7 +104,7 @@ pub fn parse_timestamp(s: &str, ms_sep: char) -> Result<MediaTime, TimestampErro
     }
     let m: u64 = m.parse().map_err(|_| TimestampError)?;
     let s: u64 = sec.parse().map_err(|_| TimestampError)?;
-    if m >= SECONDS_PER_MINUTE || s >= SECONDS_PER_MINUTE {
+    if m >= 60 || s >= 60 {
         return Err(TimestampError);
     }
     // WebVTT's hour field has no digit-count cap (W3C WebVTT §4.3.1: "one or
