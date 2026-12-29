@@ -137,6 +137,7 @@ extern crate alloc;
 mod error;
 mod header;
 mod ids;
+pub mod keyframe_request;
 pub mod payload;
 pub mod reorder;
 #[cfg(feature = "rfc8285")]
@@ -151,6 +152,9 @@ pub use header::{
     RTP_VERSION, RtpPacket,
 };
 pub use ids::{ExtendedSeqNo, SeqNo, Ssrc};
+pub use keyframe_request::{
+    KeyframeEvent, KeyframeRequest, KeyframeRequester, RequestPolicy, RequestReason,
+};
 pub use reorder::{ReorderBuffer, Skipped};
 pub use seq::{
     MAX_DROPOUT, MAX_MISORDER, MAX_WILD_JUMP_U16, MIN_SEQUENTIAL, RTP_SEQ_MOD,
