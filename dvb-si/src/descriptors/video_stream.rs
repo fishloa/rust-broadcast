@@ -56,92 +56,36 @@ const CONSTRAINED_PARAMETER_FLAG_SHIFT: u8 = 1;
 /// Shift of `frame_rate_extension_flag` in the second MPEG-2 byte.
 const FRAME_RATE_EXTENSION_FLAG_SHIFT: u8 = 5;
 
-/// Frame rate code — ISO/IEC 13818-1 Table 2-47.
-///
-/// 4-bit code in the video_stream_descriptor. The "also includes" column
-/// (`multiple_frame_rate_flag = 1`) is handled by the descriptor-level
-/// `multiple_frame_rate_flag` field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum FrameRateCode {
-    /// 0x0 — Forbidden.
-    Forbidden,
-    /// 0x1 — 23.976 Hz.
-    Frame23_976,
-    /// 0x2 — 24.0 Hz (includes 23.976).
-    Frame24_0,
-    /// 0x3 — 25.0 Hz.
-    Frame25_0,
-    /// 0x4 — 29.97 Hz (includes 23.976).
-    Frame29_97,
-    /// 0x5 — 30.0 Hz (includes 23.976, 24.0, 29.97).
-    Frame30_0,
-    /// 0x6 — 50.0 Hz (includes 25.0).
-    Frame50_0,
-    /// 0x7 — 59.94 Hz (includes 23.976, 29.97).
-    Frame59_94,
-    /// 0x8 — 60.0 Hz (includes 23.976, 24.0, 29.97, 30.0, 59.94).
-    Frame60_0,
-    /// 0x9–0xF — Reserved / unrecognised value, preserved verbatim
-    /// for byte-identical round-trip.
-    Reserved(u8),
-}
-
-impl FrameRateCode {
-    /// Construct from a raw byte; unknown values are preserved as `Reserved`
-    /// for byte-identical round-trip.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x0 => Self::Forbidden,
-            0x1 => Self::Frame23_976,
-            0x2 => Self::Frame24_0,
-            0x3 => Self::Frame25_0,
-            0x4 => Self::Frame29_97,
-            0x5 => Self::Frame30_0,
-            0x6 => Self::Frame50_0,
-            0x7 => Self::Frame59_94,
-            0x8 => Self::Frame60_0,
-            v => Self::Reserved(v),
-        }
-    }
-
-    /// Return the raw byte value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Forbidden => 0x0,
-            Self::Frame23_976 => 0x1,
-            Self::Frame24_0 => 0x2,
-            Self::Frame25_0 => 0x3,
-            Self::Frame29_97 => 0x4,
-            Self::Frame30_0 => 0x5,
-            Self::Frame50_0 => 0x6,
-            Self::Frame59_94 => 0x7,
-            Self::Frame60_0 => 0x8,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Returns a human-readable spec name for this value.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Forbidden => "forbidden",
-            Self::Frame23_976 => "23.976",
-            Self::Frame24_0 => "24.0",
-            Self::Frame25_0 => "25.0",
-            Self::Frame29_97 => "29.97",
-            Self::Frame30_0 => "30.0",
-            Self::Frame50_0 => "50.0",
-            Self::Frame59_94 => "59.94",
-            Self::Frame60_0 => "60.0",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Frame rate code — ISO/IEC 13818-1 Table 2-47.
+    ///
+    /// 4-bit code in the video_stream_descriptor. The "also includes" column
+    /// (`multiple_frame_rate_flag = 1`) is handled by the descriptor-level
+    /// `multiple_frame_rate_flag` field.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum FrameRateCode: u8, name(self) {
+        0x0 => Forbidden "forbidden",
+        /// 23.976 Hz.
+        0x1 => Frame23_976 "23.976",
+        /// 24.0 Hz (includes 23.976).
+        0x2 => Frame24_0 "24.0",
+        /// 25.0 Hz.
+        0x3 => Frame25_0 "25.0",
+        /// 29.97 Hz (includes 23.976).
+        0x4 => Frame29_97 "29.97",
+        /// 30.0 Hz (includes 23.976, 24.0, 29.97).
+        0x5 => Frame30_0 "30.0",
+        /// 50.0 Hz (includes 25.0).
+        0x6 => Frame50_0 "50.0",
+        /// 59.94 Hz (includes 23.976, 29.97).
+        0x7 => Frame59_94 "59.94",
+        /// 60.0 Hz (includes 23.976, 24.0, 29.97, 30.0, 59.94).
+        0x8 => Frame60_0 "60.0",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(FrameRateCode, Reserved);
 
 /// Video Stream Descriptor.
 ///

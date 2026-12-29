@@ -3,55 +3,22 @@ use super::*;
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
 
-/// Range type — ETSI EN 300 468 §6.4.16.1 Table 161
-/// (`private/specs-verified/dvb/dvb-si/enums/en_300_468/161-range-type-coding.md`).
-///
-/// 8-bit field. Selects the interpretation of the `range_selector` bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum RangeType {
-    /// `0x00` — production disparity hint (`production_disparity_hint_info()`).
-    ProductionDisparityHint,
-    /// `0x01` — multi-region disparity Supplemental Enhancement Information (SEI) present.
-    MultiRegionSei,
-    /// `0x02`–`0xFF` — reserved for future use.
-    Reserved(u8),
-}
-
-impl RangeType {
-    #[must_use]
-    /// Creates a value from a wire byte, preserving every possible
-    /// byte value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::ProductionDisparityHint,
-            0x01 => Self::MultiRegionSei,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the wire byte for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::ProductionDisparityHint => 0x00,
-            Self::MultiRegionSei => 0x01,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns the spec token for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::ProductionDisparityHint => "production disparity hint",
-            Self::MultiRegionSei => "multi-region SEI",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Range type — ETSI EN 300 468 §6.4.16.1 Table 161
+    /// (`private/specs-verified/dvb/dvb-si/enums/en_300_468/161-range-type-coding.md`).
+    ///
+    /// 8-bit field. Selects the interpretation of the `range_selector` bytes.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum RangeType: u8, name(self) {
+        /// production disparity hint (`production_disparity_hint_info()`).
+        0x00 => ProductionDisparityHint "production disparity hint",
+        /// multi-region disparity Supplemental Enhancement Information (SEI) present.
+        0x01 => MultiRegionSei "multi-region SEI",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(RangeType, Reserved);
 
 impl<'a> ExtensionBodyDef<'a> for VideoDepthRange<'a> {
     const TAG_EXTENSION: u8 = 0x10;

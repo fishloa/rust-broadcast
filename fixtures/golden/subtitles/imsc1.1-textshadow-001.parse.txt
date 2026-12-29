@@ -1,11 +1,13 @@
 Document {
     tt: TtElement {
-        xml_lang: Some(
-            "en",
-        ),
-        xml_id: None,
-        xml_space: None,
-        xml_base: None,
+        core: CoreAttributes {
+            xml_id: None,
+            xml_lang: Some(
+                "en",
+            ),
+            xml_space: None,
+            xml_base: None,
+        },
         ttp_time_base: None,
         ttp_frame_rate: None,
         ttp_frame_rate_multiplier: None,
@@ -37,27 +39,33 @@ Document {
         foreign_attributes: [],
         head: Some(
             HeadElement {
-                xml_id: None,
-                xml_lang: None,
-                xml_space: None,
-                xml_base: None,
+                core: CoreAttributes {
+                    xml_id: None,
+                    xml_lang: None,
+                    xml_space: None,
+                    xml_base: None,
+                },
                 foreign_attributes: [],
                 metadata: [],
                 styling: Some(
                     StylingElement {
-                        xml_id: None,
-                        xml_lang: None,
-                        xml_space: None,
-                        xml_base: None,
+                        core: CoreAttributes {
+                            xml_id: None,
+                            xml_lang: None,
+                            xml_space: None,
+                            xml_base: None,
+                        },
                         initials: [],
                         styles: [
                             StyleElement {
-                                xml_id: Some(
-                                    "r1",
-                                ),
-                                xml_lang: None,
-                                xml_space: None,
-                                xml_base: None,
+                                core: CoreAttributes {
+                                    xml_id: Some(
+                                        "r1",
+                                    ),
+                                    xml_lang: None,
+                                    xml_space: None,
+                                    xml_base: None,
+                                },
                                 condition: None,
                                 style: None,
                                 style_attributes: StyleAttributes {
@@ -133,12 +141,14 @@ Document {
                                 unknown_children: [],
                             },
                             StyleElement {
-                                xml_id: Some(
-                                    "p1",
-                                ),
-                                xml_lang: None,
-                                xml_space: None,
-                                xml_base: None,
+                                core: CoreAttributes {
+                                    xml_id: Some(
+                                        "p1",
+                                    ),
+                                    xml_lang: None,
+                                    xml_space: None,
+                                    xml_base: None,
+                                },
                                 condition: None,
                                 style: None,
                                 style_attributes: StyleAttributes {
@@ -214,31 +224,39 @@ Document {
                 ),
                 layout: Some(
                     LayoutElement {
-                        xml_id: None,
-                        xml_lang: None,
-                        xml_space: None,
-                        xml_base: None,
+                        core: CoreAttributes {
+                            xml_id: None,
+                            xml_lang: None,
+                            xml_space: None,
+                            xml_base: None,
+                        },
                         foreign_attributes: [],
                         unknown_children: [],
                         regions: [
                             RegionElement {
-                                xml_id: Some(
-                                    "r",
-                                ),
-                                xml_lang: None,
-                                xml_space: None,
-                                xml_base: None,
-                                begin: None,
-                                dur: None,
-                                end: None,
-                                time_container: None,
+                                core: CoreAttributes {
+                                    xml_id: Some(
+                                        "r",
+                                    ),
+                                    xml_lang: None,
+                                    xml_space: None,
+                                    xml_base: None,
+                                },
+                                timing: TimingAttributes {
+                                    begin: None,
+                                    dur: None,
+                                    end: None,
+                                    time_container: None,
+                                },
                                 style: Some(
                                     "r1",
                                 ),
                                 animate: None,
                                 condition: None,
-                                ttm_role: None,
-                                ttm_role_source: None,
+                                ttm: TtmAttributes {
+                                    role: None,
+                                    role_source: None,
+                                },
                                 style_attributes: StyleAttributes {
                                     tts_background_color: None,
                                     tts_background_clip: None,
@@ -319,20 +337,26 @@ Document {
         ),
         body: Some(
             BodyElement {
-                xml_id: None,
-                xml_lang: None,
-                xml_space: None,
-                xml_base: None,
-                begin: None,
-                dur: None,
-                end: None,
-                time_container: None,
-                region: Some(
-                    "r",
-                ),
-                style: None,
-                animate: None,
-                condition: None,
+                core: CoreAttributes {
+                    xml_id: None,
+                    xml_lang: None,
+                    xml_space: None,
+                    xml_base: None,
+                },
+                timing: TimingAttributes {
+                    begin: None,
+                    dur: None,
+                    end: None,
+                    time_container: None,
+                },
+                binding: BindingAttributes {
+                    region: Some(
+                        "r",
+                    ),
+                    style: None,
+                    animate: None,
+                    condition: None,
+                },
                 style_attributes: StyleAttributes {
                     tts_background_color: None,
                     tts_background_clip: None,
@@ -397,18 +421,24 @@ Document {
                 foreign_attributes: [],
                 divs: [
                     DivElement {
-                        xml_id: None,
-                        xml_lang: None,
-                        xml_space: None,
-                        xml_base: None,
-                        begin: None,
-                        dur: None,
-                        end: None,
-                        time_container: None,
-                        region: None,
-                        style: None,
-                        animate: None,
-                        condition: None,
+                        core: CoreAttributes {
+                            xml_id: None,
+                            xml_lang: None,
+                            xml_space: None,
+                            xml_base: None,
+                        },
+                        timing: TimingAttributes {
+                            begin: None,
+                            dur: None,
+                            end: None,
+                            time_container: None,
+                        },
+                        binding: BindingAttributes {
+                            region: None,
+                            style: None,
+                            animate: None,
+                            condition: None,
+                        },
                         style_attributes: StyleAttributes {
                             tts_background_color: None,
                             tts_background_clip: None,
@@ -475,20 +505,26 @@ Document {
                         audio: [],
                         paragraphs: [
                             PElement {
-                                xml_id: None,
-                                xml_lang: None,
-                                xml_space: None,
-                                xml_base: None,
-                                begin: None,
-                                dur: None,
-                                end: None,
-                                time_container: None,
-                                region: None,
-                                style: Some(
-                                    "p1",
-                                ),
-                                animate: None,
-                                condition: None,
+                                core: CoreAttributes {
+                                    xml_id: None,
+                                    xml_lang: None,
+                                    xml_space: None,
+                                    xml_base: None,
+                                },
+                                timing: TimingAttributes {
+                                    begin: None,
+                                    dur: None,
+                                    end: None,
+                                    time_container: None,
+                                },
+                                binding: BindingAttributes {
+                                    region: None,
+                                    style: Some(
+                                        "p1",
+                                    ),
+                                    animate: None,
+                                    condition: None,
+                                },
                                 style_attributes: StyleAttributes {
                                     tts_background_color: None,
                                     tts_background_clip: None,
@@ -557,18 +593,24 @@ Document {
                                     ),
                                     Span(
                                         SpanElement {
-                                            xml_id: None,
-                                            xml_lang: None,
-                                            xml_space: None,
-                                            xml_base: None,
-                                            begin: None,
-                                            dur: None,
-                                            end: None,
-                                            time_container: None,
-                                            region: None,
-                                            style: None,
-                                            animate: None,
-                                            condition: None,
+                                            core: CoreAttributes {
+                                                xml_id: None,
+                                                xml_lang: None,
+                                                xml_space: None,
+                                                xml_base: None,
+                                            },
+                                            timing: TimingAttributes {
+                                                begin: None,
+                                                dur: None,
+                                                end: None,
+                                                time_container: None,
+                                            },
+                                            binding: BindingAttributes {
+                                                region: None,
+                                                style: None,
+                                                animate: None,
+                                                condition: None,
+                                            },
                                             style_attributes: StyleAttributes {
                                                 tts_background_color: None,
                                                 tts_background_clip: None,
@@ -648,14 +690,18 @@ Document {
                                     ),
                                     Br(
                                         BrElement {
-                                            xml_id: None,
-                                            xml_lang: None,
-                                            xml_space: None,
-                                            xml_base: None,
+                                            core: CoreAttributes {
+                                                xml_id: None,
+                                                xml_lang: None,
+                                                xml_space: None,
+                                                xml_base: None,
+                                            },
                                             style: None,
                                             condition: None,
-                                            ttm_role: None,
-                                            ttm_role_source: None,
+                                            ttm: TtmAttributes {
+                                                role: None,
+                                                role_source: None,
+                                            },
                                             style_attributes: StyleAttributes {
                                                 tts_background_color: None,
                                                 tts_background_clip: None,

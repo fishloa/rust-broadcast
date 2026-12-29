@@ -40,48 +40,19 @@ pub mod tag {
 
 // --- AckCode (Table 74) ---
 
-/// `AckCode` values (Table 74), the Host's response to a [`FileSystemOffer`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum AckCode {
-    /// `0x01` — OK, the application environment is supported by the Host.
-    Ok,
-    /// `0x02` — Unknown DomainIdentifier, not supported by the Host.
-    UnknownDomainIdentifier,
-    /// Reserved (`0x00`, `0x03`–`0xFF`).
-    Reserved(u8),
-}
-impl AckCode {
-    /// Decode an `AckCode` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::Ok,
-            0x02 => Self::UnknownDomainIdentifier,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Ok => 0x01,
-            Self::UnknownDomainIdentifier => 0x02,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Ok => "ok",
-            Self::UnknownDomainIdentifier => "unknown_domain_identifier",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `AckCode` values (Table 74), the Host's response to a [`FileSystemOffer`].
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum AckCode: u8 {
+        /// OK, the application environment is supported by the Host.
+        0x01 => Ok "ok",
+        /// Unknown DomainIdentifier, not supported by the Host.
+        0x02 => UnknownDomainIdentifier "unknown_domain_identifier",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(AckCode, Reserved);
 
 // ---------------------------------------------------------------------------
 // FileSystemOffer (Table 72)

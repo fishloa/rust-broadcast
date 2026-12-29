@@ -84,6 +84,17 @@ the offset the stream took. `Step` is `Progress` or `Over`. A host awaits a requ
 `step()` and the pacer's own time. `Driver::poll_now` polls the engine once at the driver's clock without reading or
 writing; `Driver::flush` is a write step with reading switched off.
 
+## The queue every connection engine needs
+
+`broadcast_net::connection::Outbox<E, B>` holds what an engine has to send (`B`, the `Connection::Bytes`) and to tell
+(`E`, its event) and the `Phase` of its connection (`Idle`, `Open`, `Ended { close }`, `Closed`). It carries rules 3,
+5 and 7 and the `on_closed` rule above: `end` is the engine ending the connection (its last event, then `Close`),
+`end_by_host` is `on_closed` (the end told once, the queue dropped, a pending `Close` cancelled), `poll` gives the
+sends and then the `Close` once the events are read, and `queued` is what `Connection::queued` answers. An engine that
+needs one writes its protocol around it and does not keep a phase or a close flag of its own. `rtmp-runtime`'s
+`engine`, `rtsp-runtime`'s `v1` and `v2::Probe` use it. `v2::Client` and `v2::Router` do not: the client outlives its
+connections and keeps the order of answers among its writes, and the router puts `Close` in its one action queue.
+
 ## Where it lives
 
 In `broadcast-net`, which only the runtimes use: a change of the trait then concerns them and not every parser crate.

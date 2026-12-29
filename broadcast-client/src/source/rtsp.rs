@@ -17,7 +17,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::ConnId;
-use crate::events::{Action, ErrorKind, Event, RequestPhase, Status};
+use crate::events::{Action, ErrorKind, Event, LossCause, RequestPhase, Status};
 use crate::redirect;
 use crate::source::fetch::retry::ReconnectTimer;
 use crate::source::rtp_sdp::loss_damage;
@@ -447,7 +447,7 @@ impl RtspSource {
         live.last_sample_at = now;
         if live.conn.host_describes() == Some(true) {
             if !self.send(Req::Describe, now) {
-                self.fail_connection(now);
+                self.fail_connection(now, LossCause::Transport);
                 return;
             }
         } else {
@@ -540,7 +540,7 @@ impl RtspSource {
         live.last_byte_at = now;
         live.last_sample_at = now;
         if !self.send(req, now) {
-            self.fail_connection(now);
+            self.fail_connection(now, LossCause::Transport);
         }
     }
 
@@ -925,6 +925,9 @@ impl RtspSource {
                 if let Some(reason) = again {
                     self.drop_connection(false, now);
                     self.version.switch = Some(reason);
+                    self.events.push_back(Event::ConnectionLost {
+                        cause: LossCause::NoMedia,
+                    });
                     self.events
                         .push_back(Event::Status(Status::Reconnecting { attempt: 0 }));
                     self.standby = Standby::Backoff(Some(now));
@@ -969,7 +972,7 @@ impl RtspSource {
                         fatal: false,
                     });
                     self.drop_connection(false, now);
-                    self.fail_before_playing(now);
+                    self.fail_before_playing(now, LossCause::NoMedia);
                     *keep = false;
                 }
             }
@@ -1024,7 +1027,7 @@ impl RtspSource {
         }
         if code == STATUS_UNAUTHORIZED || code == STATUS_PROXY_AUTH_REQUIRED {
             if !self.credentials_in_scope {
-                self.fail_connection(now);
+                self.fail_connection(now, LossCause::Refused);
                 return;
             }
             self.on_unauthorized(code, req, answer.challenge(), now, auth);
@@ -1034,12 +1037,12 @@ impl RtspSource {
             self.events.push_back(Event::Forbidden {
                 status: http::StatusCode::FORBIDDEN,
             });
-            self.fail_connection(now);
+            self.fail_connection(now, LossCause::Refused);
             return;
         }
         if code == STATUS_NOT_FOUND && req == Req::Describe {
             self.events.push_back(Event::Status(Status::NotFound));
-            self.fail_connection(now);
+            self.fail_connection(now, LossCause::Refused);
             return;
         }
         if !status.is_success() {
@@ -1055,7 +1058,7 @@ impl RtspSource {
                 },
                 fatal: false,
             });
-            self.fail_connection(now);
+            self.fail_connection(now, LossCause::Refused);
             return;
         }
         live.stale_replayed = false;
@@ -1069,7 +1072,7 @@ impl RtspSource {
         };
         let _ = method;
         if !proceeded {
-            self.fail_connection(now);
+            self.fail_connection(now, LossCause::Refused);
         }
     }
 
@@ -1088,7 +1091,7 @@ impl RtspSource {
             )
         });
         let Some(target) = target else {
-            self.fail_connection(now);
+            self.fail_connection(now, LossCause::Refused);
             return;
         };
         self.drop_connection(false, now);
@@ -1115,7 +1118,7 @@ impl RtspSource {
         }
         let headers = challenge_headers(self.challenge.iter().map(String::as_str));
         let Ok(status) = http::StatusCode::from_u16(code) else {
-            self.fail_connection(now);
+            self.fail_connection(now, LossCause::Refused);
             return;
         };
         let Some(live) = self.live.as_mut() else {
@@ -1129,7 +1132,7 @@ impl RtspSource {
             AuthDecision::ReplayStale if !live.stale_replayed => {
                 live.stale_replayed = true;
                 if !self.send(req, now) {
-                    self.fail_connection(now);
+                    self.fail_connection(now, LossCause::Transport);
                 }
             }
             _ => {}
@@ -1748,7 +1751,7 @@ impl RtspSource {
                     return;
                 }
             } else if now.saturating_duration_since(connected_at) >= self.cfg.start_timeout {
-                self.fail_connection(now);
+                self.fail_connection(now, LossCause::NoMedia);
                 return;
             }
         }
@@ -1798,15 +1801,18 @@ impl RtspSource {
             let ended = self.end_of();
             self.flush_depacketiser(now);
             self.drop_connection(true, now);
+            self.events.push_back(Event::ConnectionLost {
+                cause: LossCause::Stalled,
+            });
             self.backoff_after_played(ended.connected_at, now);
             return true;
         }
         false
     }
 
-    fn fail_connection(&mut self, now: Instant) {
+    fn fail_connection(&mut self, now: Instant, cause: LossCause) {
         self.drop_connection(true, now);
-        self.fail_before_playing(now);
+        self.fail_before_playing(now, cause);
     }
 
     fn connection_lost(&mut self, now: Instant) {
@@ -1820,9 +1826,12 @@ impl RtspSource {
     /// by the short reconnect; one that did not is a failed attempt.
     fn after_connection_end(&mut self, ended: Ended, now: Instant) {
         if ended.played {
+            self.events.push_back(Event::ConnectionLost {
+                cause: LossCause::Ended,
+            });
             self.backoff_after_played(ended.connected_at, now);
         } else {
-            self.fail_before_playing(now);
+            self.fail_before_playing(now, LossCause::NoMedia);
         }
     }
 
@@ -1848,7 +1857,7 @@ impl RtspSource {
         }
     }
 
-    fn fail_before_playing(&mut self, now: Instant) {
+    fn fail_before_playing(&mut self, now: Instant, cause: LossCause) {
         {
             self.forget_server();
             if self.redirect_ends_pull() {
@@ -1871,6 +1880,7 @@ impl RtspSource {
             return;
         }
         let wait = self.retry.on_disconnected(now);
+        self.events.push_back(Event::ConnectionLost { cause });
         self.events.push_back(Event::Status(Status::Reconnecting {
             attempt: self.retry.attempts(),
         }));

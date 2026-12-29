@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Code tables are declared once with `broadcast_common::spec_enum!`, one row per code; no change for users except that `name()` of these enums is now a `const fn`.
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 
 ## [0.10.0] - 2026-12-04

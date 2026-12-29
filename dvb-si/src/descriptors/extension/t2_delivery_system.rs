@@ -56,254 +56,74 @@ pub const T2_RESERVED_FUTURE_USE_DEFAULT: u8 = 0b11;
 //  T2-specific enums (Tables 134-137)
 // ---------------------------------------------------------------------------
 
-/// SISO/MISO mode — ETSI EN 300 468 Table 134.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum T2SisoMiso {
-    /// Single Input, Single Output (SISO).
-    Siso,
-    /// Multiple Input, Single Output (MISO).
-    Miso,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl T2SisoMiso {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => T2SisoMiso::Siso,
-            1 => T2SisoMiso::Miso,
-            other => T2SisoMiso::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            T2SisoMiso::Siso => 0,
-            T2SisoMiso::Miso => 1,
-            T2SisoMiso::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            T2SisoMiso::Siso => "SISO",
-            T2SisoMiso::Miso => "MISO",
-            T2SisoMiso::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// SISO/MISO mode — ETSI EN 300 468 Table 134.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum T2SisoMiso: u8, name(self) {
+        /// Single Input, Single Output (SISO).
+        0 => Siso "SISO",
+        /// Multiple Input, Single Output (MISO).
+        1 => Miso "MISO",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(T2SisoMiso, Reserved);
 
-/// Bandwidth — ETSI EN 300 468 Table 135.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum T2Bandwidth {
-    /// 8 MHz.
-    Mhz8,
-    /// 7 MHz.
-    Mhz7,
-    /// 6 MHz.
-    Mhz6,
-    /// 5 MHz.
-    Mhz5,
-    /// 10 MHz.
-    Mhz10,
-    /// 1.712 MHz.
-    Mhz1_712,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl T2Bandwidth {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => T2Bandwidth::Mhz8,
-            1 => T2Bandwidth::Mhz7,
-            2 => T2Bandwidth::Mhz6,
-            3 => T2Bandwidth::Mhz5,
-            4 => T2Bandwidth::Mhz10,
-            5 => T2Bandwidth::Mhz1_712,
-            other => T2Bandwidth::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            T2Bandwidth::Mhz8 => 0,
-            T2Bandwidth::Mhz7 => 1,
-            T2Bandwidth::Mhz6 => 2,
-            T2Bandwidth::Mhz5 => 3,
-            T2Bandwidth::Mhz10 => 4,
-            T2Bandwidth::Mhz1_712 => 5,
-            T2Bandwidth::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            T2Bandwidth::Mhz8 => "8 MHz",
-            T2Bandwidth::Mhz7 => "7 MHz",
-            T2Bandwidth::Mhz6 => "6 MHz",
-            T2Bandwidth::Mhz5 => "5 MHz",
-            T2Bandwidth::Mhz10 => "10 MHz",
-            T2Bandwidth::Mhz1_712 => "1.712 MHz",
-            T2Bandwidth::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Bandwidth — ETSI EN 300 468 Table 135.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum T2Bandwidth: u8, name(self) {
+        0 => Mhz8 "8 MHz",
+        1 => Mhz7 "7 MHz",
+        2 => Mhz6 "6 MHz",
+        3 => Mhz5 "5 MHz",
+        4 => Mhz10 "10 MHz",
+        5 => Mhz1_712 "1.712 MHz",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(T2Bandwidth, Reserved);
 
-/// Guard interval — ETSI EN 300 468 Table 136.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum T2GuardInterval {
-    /// 1/32.
-    G1_32,
-    /// 1/16.
-    G1_16,
-    /// 1/8.
-    G1_8,
-    /// 1/4.
-    G1_4,
-    /// 1/128.
-    G1_128,
-    /// 19/128.
-    G19_128,
-    /// 19/256.
-    G19_256,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl T2GuardInterval {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => T2GuardInterval::G1_32,
-            1 => T2GuardInterval::G1_16,
-            2 => T2GuardInterval::G1_8,
-            3 => T2GuardInterval::G1_4,
-            4 => T2GuardInterval::G1_128,
-            5 => T2GuardInterval::G19_128,
-            6 => T2GuardInterval::G19_256,
-            other => T2GuardInterval::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            T2GuardInterval::G1_32 => 0,
-            T2GuardInterval::G1_16 => 1,
-            T2GuardInterval::G1_8 => 2,
-            T2GuardInterval::G1_4 => 3,
-            T2GuardInterval::G1_128 => 4,
-            T2GuardInterval::G19_128 => 5,
-            T2GuardInterval::G19_256 => 6,
-            T2GuardInterval::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            T2GuardInterval::G1_32 => "1/32",
-            T2GuardInterval::G1_16 => "1/16",
-            T2GuardInterval::G1_8 => "1/8",
-            T2GuardInterval::G1_4 => "1/4",
-            T2GuardInterval::G1_128 => "1/128",
-            T2GuardInterval::G19_128 => "19/128",
-            T2GuardInterval::G19_256 => "19/256",
-            T2GuardInterval::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Guard interval — ETSI EN 300 468 Table 136.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum T2GuardInterval: u8, name(self) {
+        0 => G1_32 "1/32",
+        1 => G1_16 "1/16",
+        2 => G1_8 "1/8",
+        3 => G1_4 "1/4",
+        4 => G1_128 "1/128",
+        5 => G19_128 "19/128",
+        6 => G19_256 "19/256",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(T2GuardInterval, Reserved);
 
-/// Transmission mode — ETSI EN 300 468 Table 137.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum T2TransmissionMode {
-    /// 2k mode.
-    Mode2k,
-    /// 8k mode.
-    Mode8k,
-    /// 4k mode.
-    Mode4k,
-    /// 1k mode.
-    Mode1k,
-    /// 16k mode.
-    Mode16k,
-    /// 32k mode.
-    Mode32k,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl T2TransmissionMode {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => T2TransmissionMode::Mode2k,
-            1 => T2TransmissionMode::Mode8k,
-            2 => T2TransmissionMode::Mode4k,
-            3 => T2TransmissionMode::Mode1k,
-            4 => T2TransmissionMode::Mode16k,
-            5 => T2TransmissionMode::Mode32k,
-            other => T2TransmissionMode::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            T2TransmissionMode::Mode2k => 0,
-            T2TransmissionMode::Mode8k => 1,
-            T2TransmissionMode::Mode4k => 2,
-            T2TransmissionMode::Mode1k => 3,
-            T2TransmissionMode::Mode16k => 4,
-            T2TransmissionMode::Mode32k => 5,
-            T2TransmissionMode::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            T2TransmissionMode::Mode2k => "2k",
-            T2TransmissionMode::Mode8k => "8k",
-            T2TransmissionMode::Mode4k => "4k",
-            T2TransmissionMode::Mode1k => "1k",
-            T2TransmissionMode::Mode16k => "16k",
-            T2TransmissionMode::Mode32k => "32k",
-            T2TransmissionMode::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Transmission mode — ETSI EN 300 468 Table 137.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum T2TransmissionMode: u8, name(self) {
+        /// 2k mode.
+        0 => Mode2k "2k",
+        /// 8k mode.
+        1 => Mode8k "8k",
+        /// 4k mode.
+        2 => Mode4k "4k",
+        /// 1k mode.
+        3 => Mode1k "1k",
+        /// 16k mode.
+        4 => Mode16k "16k",
+        /// 32k mode.
+        5 => Mode32k "32k",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(T2TransmissionMode, Reserved);
 
 // ---------------------------------------------------------------------------
 //  Structs

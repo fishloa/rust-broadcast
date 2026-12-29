@@ -72,118 +72,44 @@ pub const RESERVED_TAIL_BITS: u32 = 8;
 const RESERVED2_ONES: ReservedOnes<RESERVED_BITS> = ReservedOnes::<RESERVED_BITS>::FILL;
 const RESERVED8_ONES: ReservedOnes<RESERVED_TAIL_BITS> = ReservedOnes::<RESERVED_TAIL_BITS>::FILL;
 
-/// `frame_rate_code` (4 bits, GY/T 420 Table 7 / T/AI 109.6 Table 10).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum Avs3FrameRateCode {
-    /// `0b0000` - forbidden.
-    Forbidden,
-    /// `0b0001` - 23.976 Hz.
-    Fps23_976,
-    /// `0b0010` - 24 Hz (also allows 23.976 when `multiple_frame_rate_flag`).
-    Fps24,
-    /// `0b0011` - 25 Hz.
-    Fps25,
-    /// `0b0100` - 29.97 Hz (also allows 23.976).
-    Fps29_97,
-    /// `0b0101` - 30 Hz (also allows 23.976, 24, 29.97).
-    Fps30,
-    /// `0b0110` - 50 Hz (also allows 25).
-    Fps50,
-    /// `0b0111` - 59.94 Hz (also allows 23.976, 29.97).
-    Fps59_94,
-    /// `0b1000` - 60 Hz (also allows 23.976, 24, 29.97, 30, 59.94).
-    Fps60,
-    /// `0b1001` - 100 Hz (also allows 50).
-    Fps100,
-    /// `0b1010` - 120 Hz (also allows 59.94, 60, 119.88).
-    Fps120,
-    /// `0b1110` - 119.88 Hz (120000/1001; T/AI 109.2-2021 `frame_rate_code`
-    /// table, listed as a frame rate in T/AI 109.6 Table 10; also allows 59.94).
-    Fps119_88,
-    /// `0b1011` - 200 Hz (T/AI 109.2-2021 `frame_rate_code` table; **not**
-    /// listed in the TS descriptor table T/AI 109.6 Table 10 / GY/T 420 Table 7).
-    Fps200,
-    /// `0b1100` - 240 Hz (T/AI 109.2-2021; not listed in T/AI 109.6 Table 10).
-    Fps240,
-    /// `0b1101` - 300 Hz (T/AI 109.2-2021; not listed in T/AI 109.6 Table 10).
-    Fps300,
-    /// `0b1111` - reserved; carries the value.
-    Reserved(u8),
-}
-
-impl Avs3FrameRateCode {
-    /// Decode from the 4-bit wire value (every value maps, lossless).
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v & 0x0F {
-            0 => Self::Forbidden,
-            1 => Self::Fps23_976,
-            2 => Self::Fps24,
-            3 => Self::Fps25,
-            4 => Self::Fps29_97,
-            5 => Self::Fps30,
-            6 => Self::Fps50,
-            7 => Self::Fps59_94,
-            8 => Self::Fps60,
-            9 => Self::Fps100,
-            10 => Self::Fps120,
-            11 => Self::Fps200,
-            12 => Self::Fps240,
-            13 => Self::Fps300,
-            14 => Self::Fps119_88,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The 4-bit wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Forbidden => 0,
-            Self::Fps23_976 => 1,
-            Self::Fps24 => 2,
-            Self::Fps25 => 3,
-            Self::Fps29_97 => 4,
-            Self::Fps30 => 5,
-            Self::Fps50 => 6,
-            Self::Fps59_94 => 7,
-            Self::Fps60 => 8,
-            Self::Fps100 => 9,
-            Self::Fps120 => 10,
-            Self::Fps200 => 11,
-            Self::Fps240 => 12,
-            Self::Fps300 => 13,
-            Self::Fps119_88 => 14,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label (frame rate in Hz).
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Forbidden => "forbidden",
-            Self::Fps23_976 => "23.976 Hz",
-            Self::Fps24 => "24 Hz",
-            Self::Fps25 => "25 Hz",
-            Self::Fps29_97 => "29.97 Hz",
-            Self::Fps30 => "30 Hz",
-            Self::Fps50 => "50 Hz",
-            Self::Fps59_94 => "59.94 Hz",
-            Self::Fps60 => "60 Hz",
-            Self::Fps100 => "100 Hz",
-            Self::Fps120 => "120 Hz",
-            Self::Fps200 => "200 Hz",
-            Self::Fps240 => "240 Hz",
-            Self::Fps300 => "300 Hz",
-            Self::Fps119_88 => "119.88 Hz",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `frame_rate_code` (4 bits, GY/T 420 Table 7 / T/AI 109.6 Table 10).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum Avs3FrameRateCode: u8 & FRAME_RATE_CODE_MASK {
+        0b0000 => Forbidden "forbidden",
+        0b0001 => Fps23_976 "23.976 Hz",
+        /// 24 Hz (also allows 23.976 when `multiple_frame_rate_flag`).
+        0b0010 => Fps24 "24 Hz",
+        0b0011 => Fps25 "25 Hz",
+        /// 29.97 Hz (also allows 23.976).
+        0b0100 => Fps29_97 "29.97 Hz",
+        /// 30 Hz (also allows 23.976, 24, 29.97).
+        0b0101 => Fps30 "30 Hz",
+        /// 50 Hz (also allows 25).
+        0b0110 => Fps50 "50 Hz",
+        /// 59.94 Hz (also allows 23.976, 29.97).
+        0b0111 => Fps59_94 "59.94 Hz",
+        /// 60 Hz (also allows 23.976, 24, 29.97, 30, 59.94).
+        0b1000 => Fps60 "60 Hz",
+        /// 100 Hz (also allows 50).
+        0b1001 => Fps100 "100 Hz",
+        /// 120 Hz (also allows 59.94, 60, 119.88).
+        0b1010 => Fps120 "120 Hz",
+        /// 119.88 Hz (120000/1001; T/AI 109.2-2021 `frame_rate_code`
+        /// table, listed as a frame rate in T/AI 109.6 Table 10; also allows 59.94).
+        0b1110 => Fps119_88 "119.88 Hz",
+        /// 200 Hz (T/AI 109.2-2021 `frame_rate_code` table; **not**
+        /// listed in the TS descriptor table T/AI 109.6 Table 10 / GY/T 420 Table 7).
+        0b1011 => Fps200 "200 Hz",
+        /// 240 Hz (T/AI 109.2-2021; not listed in T/AI 109.6 Table 10).
+        0b1100 => Fps240 "240 Hz",
+        /// 300 Hz (T/AI 109.2-2021; not listed in T/AI 109.6 Table 10).
+        0b1101 => Fps300 "300 Hz",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(Avs3FrameRateCode, Reserved);
 
 /// AVS3_video_descriptor (T/AI 109.6 Table 9 / GY/T 420 Table 6).
 ///

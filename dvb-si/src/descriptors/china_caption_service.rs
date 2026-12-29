@@ -71,56 +71,20 @@ const RESERVED2_ONES: ReservedOnes<RESERVED_A_BITS> = ReservedOnes::<RESERVED_A_
 const RESERVED1_ONES: ReservedOnes<1> = ReservedOnes::<1>::FILL;
 const RESERVED8_ONES: ReservedOnes<RESERVED_C_BITS> = ReservedOnes::<RESERVED_C_BITS>::FILL;
 
-/// `char_set` — GY/T 270-2013 Table 9 (6 bits).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ChinaCaptionCharSet {
-    /// 0 - GB 2312-1980.
-    Gb2312,
-    /// 1 - GB 13000.1-2010.
-    Gb13000_1,
-    /// 2 - GB 18030-2005.
-    Gb18030,
-    /// 3..=63 - reserved; carries the value.
-    Reserved(u8),
-}
+const CHINA_CAPTION_CHAR_SET_MASK: u8 = 0x3F;
 
-impl ChinaCaptionCharSet {
-    /// Decode from the 6-bit wire value (lossless).
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v & 0x3F {
-            0 => Self::Gb2312,
-            1 => Self::Gb13000_1,
-            2 => Self::Gb18030,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The 6-bit wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Gb2312 => 0,
-            Self::Gb13000_1 => 1,
-            Self::Gb18030 => 2,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label (Table 9).
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Gb2312 => "GB 2312-1980",
-            Self::Gb13000_1 => "GB 13000.1-2010",
-            Self::Gb18030 => "GB 18030-2005",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `char_set` — GY/T 270-2013 Table 9 (6 bits).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ChinaCaptionCharSet: u8 & CHINA_CAPTION_CHAR_SET_MASK {
+        0 => Gb2312 "GB 2312-1980",
+        1 => Gb13000_1 "GB 13000.1-2010",
+        2 => Gb18030 "GB 18030-2005",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ChinaCaptionCharSet, Reserved);
 
 /// One caption service entry of the descriptor loop (Table 8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

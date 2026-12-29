@@ -16,108 +16,39 @@ use crate::traits::ApduDef;
 use broadcast_core::len::need_in;
 use broadcast_core::{Parse, ParsePrefix, Serialize};
 
-/// `comms_command_id` values (Table 52, p. 52).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum CommsCommandId {
-    /// `01` — establish communication on the comms resource.
-    ConnectOnChannel,
-    /// `02` — terminate the connection.
-    DisconnectOnChannel,
-    /// `03` — set buffer size / timeout.
-    SetParams,
-    /// `04` — request the current connection status.
-    EnquireStatus,
-    /// `05` — receive-side flow control.
-    GetNextBuffer,
-    /// Any other value (reserved).
-    Reserved(u8),
+broadcast_common::spec_enum! {
+    /// `comms_command_id` values (Table 52, p. 52).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum CommsCommandId: u8 {
+        /// establish communication on the comms resource.
+        0x01 => ConnectOnChannel "Connect_on_Channel",
+        /// terminate the connection.
+        0x02 => DisconnectOnChannel "Disconnect_on_Channel",
+        /// set buffer size / timeout.
+        0x03 => SetParams "Set_Params",
+        /// request the current connection status.
+        0x04 => EnquireStatus "Enquire_Status",
+        /// receive-side flow control.
+        0x05 => GetNextBuffer "Get_Next_Buffer",
+        _ => Reserved,
+    }
 }
 
-impl CommsCommandId {
-    /// Decode a `comms_command_id` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::ConnectOnChannel,
-            0x02 => Self::DisconnectOnChannel,
-            0x03 => Self::SetParams,
-            0x04 => Self::EnquireStatus,
-            0x05 => Self::GetNextBuffer,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::ConnectOnChannel => 0x01,
-            Self::DisconnectOnChannel => 0x02,
-            Self::SetParams => 0x03,
-            Self::EnquireStatus => 0x04,
-            Self::GetNextBuffer => 0x05,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::ConnectOnChannel => "Connect_on_Channel",
-            Self::DisconnectOnChannel => "Disconnect_on_Channel",
-            Self::SetParams => "Set_Params",
-            Self::EnquireStatus => "Enquire_Status",
-            Self::GetNextBuffer => "Get_Next_Buffer",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `connection_descriptor_type` values (Table 53, p. 52).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ConnectionDescriptorType: u8 {
+        /// an SI telephone_descriptor() follows.
+        0x01 => SiTelephoneDescriptor "SI_Telephone_Descriptor",
+        /// a cable-return-channel `channel_id` follows.
+        0x02 => CableReturnChannelDescriptor "Cable_Return_Channel_Descriptor",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(CommsCommandId, Reserved);
-
-/// `connection_descriptor_type` values (Table 53, p. 52).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ConnectionDescriptorType {
-    /// `01` — an SI telephone_descriptor() follows.
-    SiTelephoneDescriptor,
-    /// `02` — a cable-return-channel `channel_id` follows.
-    CableReturnChannelDescriptor,
-    /// Any other value (reserved).
-    Reserved(u8),
-}
-
-impl ConnectionDescriptorType {
-    /// Decode a `connection_descriptor_type` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::SiTelephoneDescriptor,
-            0x02 => Self::CableReturnChannelDescriptor,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::SiTelephoneDescriptor => 0x01,
-            Self::CableReturnChannelDescriptor => 0x02,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::SiTelephoneDescriptor => "SI_Telephone_Descriptor",
-            Self::CableReturnChannelDescriptor => "Cable_Return_Channel_Descriptor",
-            Self::Reserved(_) => "reserved",
-        }
-    }
-}
-broadcast_core::impl_spec_display!(ConnectionDescriptorType, Reserved);
 
 /// `connection_descriptor()` object (Table 53): carries the connection info.
 ///
@@ -439,69 +370,27 @@ impl<'a> ApduDef<'a> for CommsCmd<'a> {
     const NAME: &'static str = "COMMS_CMD";
 }
 
-/// `comms_reply_id` values (Table 54, p. 53).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum CommsReplyId {
-    /// `01` — Connect acknowledgement.
-    ConnectAck,
-    /// `02` — Disconnect acknowledgement.
-    DisconnectAck,
-    /// `03` — Set Params acknowledgement.
-    SetParamsAck,
-    /// `04` — Status reply (return_value 0 = Disconnected, 1 = Connected).
-    StatusReply,
-    /// `05` — Get Next Buffer acknowledgement.
-    GetNextBufferAck,
-    /// `06` — Send acknowledgement (return_value = acknowledged phase).
-    SendAck,
-    /// Any other value (reserved).
-    Reserved(u8),
-}
-
-impl CommsReplyId {
-    /// Decode a `comms_reply_id` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::ConnectAck,
-            0x02 => Self::DisconnectAck,
-            0x03 => Self::SetParamsAck,
-            0x04 => Self::StatusReply,
-            0x05 => Self::GetNextBufferAck,
-            0x06 => Self::SendAck,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::ConnectAck => 0x01,
-            Self::DisconnectAck => 0x02,
-            Self::SetParamsAck => 0x03,
-            Self::StatusReply => 0x04,
-            Self::GetNextBufferAck => 0x05,
-            Self::SendAck => 0x06,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::ConnectAck => "Connect_Ack",
-            Self::DisconnectAck => "Disconnect_Ack",
-            Self::SetParamsAck => "Set_Params_Ack",
-            Self::StatusReply => "Status_Reply",
-            Self::GetNextBufferAck => "Get_Next_Buffer_Ack",
-            Self::SendAck => "Send_Ack",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `comms_reply_id` values (Table 54, p. 53).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum CommsReplyId: u8 {
+        /// Connect acknowledgement.
+        0x01 => ConnectAck "Connect_Ack",
+        /// Disconnect acknowledgement.
+        0x02 => DisconnectAck "Disconnect_Ack",
+        /// Set Params acknowledgement.
+        0x03 => SetParamsAck "Set_Params_Ack",
+        /// Status reply (return_value 0 = Disconnected, 1 = Connected).
+        0x04 => StatusReply "Status_Reply",
+        /// Get Next Buffer acknowledgement.
+        0x05 => GetNextBufferAck "Get_Next_Buffer_Ack",
+        /// Send acknowledgement (return_value = acknowledged phase).
+        0x06 => SendAck "Send_Ack",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(CommsReplyId, Reserved);
 
 /// `comms_reply()` object (Table 54): id + signed return_value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

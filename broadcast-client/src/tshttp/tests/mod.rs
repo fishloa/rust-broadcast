@@ -11,6 +11,7 @@ mod damage;
 mod edge_cases;
 mod event_serde;
 mod flush;
+mod loss_causes;
 mod policy_core;
 mod policy_tests;
 mod real_stream;

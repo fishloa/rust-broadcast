@@ -147,20 +147,40 @@ fn pub_enums(src: &str) -> BTreeSet<String> {
     enums
 }
 
+/// `pub enum Name: u8 {`, `... & MASK {`, `... = from_x / to_x {` or
+/// `..., name(self) {`: the `broadcast_common::spec_enum!` header, which
+/// generates `name()` and `Display` for every row. A plain enum has no `:` after
+/// its name, and `wire_enum!` continues with `, error(`.
+fn declared_by_spec_enum(src: &str, name: &str) -> bool {
+    let header = format!("pub enum {name}:");
+    src.lines().any(|l| {
+        l.trim_start().strip_prefix(&header).is_some_and(|rest| {
+            let after_repr = rest
+                .trim_start()
+                .trim_start_matches(|c: char| c.is_alphanumeric());
+            let next = after_repr.trim_start();
+            ["{", "&", "=", ", name("]
+                .iter()
+                .any(|t| next.starts_with(t))
+        })
+    })
+}
+
 fn labelled(matcher: Matcher, src: &str, name: &str) -> bool {
-    match matcher {
-        Matcher::Strict => {
-            has_impl(src, "impl_spec_display!(", name)
-                || has_impl(src, "impl ::core::fmt::Display for ", name)
-                || has_impl(src, "impl core::fmt::Display for ", name)
-                || has_impl(src, "impl std::fmt::Display for ", name)
-                || has_impl(src, "impl fmt::Display for ", name)
+    declared_by_spec_enum(src, name)
+        || match matcher {
+            Matcher::Strict => {
+                has_impl(src, "impl_spec_display!(", name)
+                    || has_impl(src, "impl ::core::fmt::Display for ", name)
+                    || has_impl(src, "impl core::fmt::Display for ", name)
+                    || has_impl(src, "impl std::fmt::Display for ", name)
+                    || has_impl(src, "impl fmt::Display for ", name)
+            }
+            Matcher::Loose => {
+                has_impl(src, "impl_spec_display!(", name) || has_impl(src, "Display for ", name)
+            }
+            Matcher::Dash => has_display(src, name),
         }
-        Matcher::Loose => {
-            has_impl(src, "impl_spec_display!(", name) || has_impl(src, "Display for ", name)
-        }
-        Matcher::Dash => has_display(src, name),
-    }
 }
 
 /// `"crate: enum (in path)"` for each non-skipped enum without a label, and
@@ -225,7 +245,7 @@ fn every_public_spec_enum_has_a_display_impl() {
     assert!(
         missing.is_empty(),
         "public enum(s) missing a #204 Display/name() label (or a skip entry in label_data.rs):\n{}\n\
-         Add `broadcast_core::impl_spec_display!(Name)` plus an inherent `name()`, \
+         Declare the table with `broadcast_common::spec_enum!`, or add `impl_spec_display!(Name)` plus an inherent `name()`, \
          or add the enum to the crate's skip list if it is not a spec/field label.",
         missing.join("\n")
     );

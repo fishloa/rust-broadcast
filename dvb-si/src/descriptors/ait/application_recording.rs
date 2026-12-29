@@ -47,57 +47,19 @@ pub const RESERVED_DEFAULT: ReservedOnes<RESERVED_BITS> = ReservedOnes::<RESERVE
 pub const LABEL_RESERVED_DEFAULT: ReservedOnes<LABEL_RESERVED_BITS> =
     ReservedOnes::<LABEL_RESERVED_BITS>::FILL;
 
-/// `storage_properties` (TS 102 809 §5.3.5.4 Table 22): importance of storing
-/// a labelled part of the application.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum StorageProperties {
-    /// 0 — should not be stored.
-    ShouldNotBeStored,
-    /// 1 — critical to store.
-    CriticalToStore,
-    /// 2 — optional to store.
-    OptionalToStore,
-    /// 3 — reserved.
-    Reserved(u8),
-}
-
-impl StorageProperties {
-    /// Decode from the 2-bit wire value.
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::ShouldNotBeStored,
-            1 => Self::CriticalToStore,
-            2 => Self::OptionalToStore,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// Encode to the 2-bit wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::ShouldNotBeStored => 0,
-            Self::CriticalToStore => 1,
-            Self::OptionalToStore => 2,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::ShouldNotBeStored => "should not be stored",
-            Self::CriticalToStore => "critical to store",
-            Self::OptionalToStore => "optional to store",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `storage_properties` (TS 102 809 §5.3.5.4 Table 22): importance of storing
+    /// a labelled part of the application.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum StorageProperties: u8 {
+        0 => ShouldNotBeStored "should not be stored",
+        1 => CriticalToStore "critical to store",
+        2 => OptionalToStore "optional to store",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(StorageProperties, Reserved);
 
 /// One labelled part of the application and its storage importance.
 #[derive(Debug, Clone, PartialEq, Eq)]

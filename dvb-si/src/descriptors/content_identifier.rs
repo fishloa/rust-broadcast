@@ -35,63 +35,23 @@ const CRID_DATA_OFFSET: usize = CRID_HEADER_LEN + CRID_LENGTH_LEN;
 /// `crid_location` value selecting an indirect (reference) CRID.
 const CRID_LOCATION_REFERENCE: u8 = 0x01;
 
-/// CRID type — ETSI TS 102 323 Table 117.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum CridType {
-    /// 0x00 — no type defined.
-    NoTypeDefined,
-    /// 0x01 — CRID references the item of content that this event is an
-    /// instance of.
-    ItemOfContent,
-    /// 0x02 — CRID references a series that this event belongs to.
-    Series,
-    /// 0x03 — CRID references a recommendation.
-    Recommendation,
-    /// Reserved/unallocated wire value, preserved verbatim for round-trip.
-    Reserved(u8),
-}
-
-impl CridType {
-    #[must_use]
-    /// Creates a value from a wire byte, preserving every possible
-    /// byte value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::NoTypeDefined,
-            0x01 => Self::ItemOfContent,
-            0x02 => Self::Series,
-            0x03 => Self::Recommendation,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the wire byte for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::NoTypeDefined => 0x00,
-            Self::ItemOfContent => 0x01,
-            Self::Series => 0x02,
-            Self::Recommendation => 0x03,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns a human-readable spec name for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::NoTypeDefined => "no type defined",
-            Self::ItemOfContent => "item of content",
-            Self::Series => "series",
-            Self::Recommendation => "recommendation",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// CRID type — ETSI TS 102 323 Table 117.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum CridType: u8, name(self) {
+        0x00 => NoTypeDefined "no type defined",
+        /// CRID references the item of content that this event is an
+        /// instance of.
+        0x01 => ItemOfContent "item of content",
+        /// CRID references a series that this event belongs to.
+        0x02 => Series "series",
+        /// CRID references a recommendation.
+        0x03 => Recommendation "recommendation",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(CridType, Reserved);
 
 /// CRID location per TS 102 323 Table 10.
 ///

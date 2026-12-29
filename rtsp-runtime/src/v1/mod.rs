@@ -80,6 +80,7 @@ use core::time::Duration;
 use broadcast_core::Profile;
 use broadcast_core::damage::Damage;
 use broadcast_core::stage::Instant;
+#[cfg(doc)]
 use broadcast_net::connection::Action;
 
 use crate::error::Error;
@@ -394,137 +395,9 @@ impl ServerEvent {
     }
 }
 
-/// Where a connection is in its life: the one field that says whether it is over.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Phase {
-    /// Not connected yet: `on_connected` has not been called.
-    Idle,
-    /// The connection is up.
-    Open,
-    /// The connection ended and `Disconnected` is queued. `close` is true when the engine
-    /// ended it and [`Action::Close`] is still to be given; false when the host said it closed
-    /// the connection ([`Connection::on_closed`](broadcast_net::connection::Connection::on_closed))
-    /// and nothing is left to close.
-    Ended { close: bool },
-    /// [`Action::Close`] was handed out: nothing more is taken, sent or told.
-    Closed,
-}
-
-impl Phase {
-    pub(crate) const fn is_open(self) -> bool {
-        matches!(self, Self::Open)
-    }
-
-    pub(crate) const fn is_closed(self) -> bool {
-        matches!(self, Self::Closed)
-    }
-
-    pub(crate) const fn is_over(self) -> bool {
-        !matches!(self, Self::Idle | Self::Open)
-    }
-}
-
-/// Bytes a connection has queued, the events it has to tell and where it is in its life. One
-/// type for the client and the server.
-#[derive(Debug)]
-pub(crate) struct Outbox<E> {
-    sends: std::collections::VecDeque<crate::RequestBytes>,
-    queued: usize,
-    events: std::collections::VecDeque<E>,
-    phase: Phase,
-}
-
-impl<E> Outbox<E> {
-    pub(crate) const fn new() -> Self {
-        Self {
-            sends: std::collections::VecDeque::new(),
-            queued: 0,
-            events: std::collections::VecDeque::new(),
-            phase: Phase::Idle,
-        }
-    }
-
-    pub(crate) const fn phase(&self) -> Phase {
-        self.phase
-    }
-
-    pub(crate) const fn set_phase(&mut self, phase: Phase) {
-        self.phase = phase;
-    }
-
-    pub(crate) fn push_send(&mut self, bytes: Vec<u8>) {
-        if bytes.is_empty() {
-            return;
-        }
-        self.queued += bytes.len();
-        self.sends.push_back(crate::RequestBytes::new(bytes));
-    }
-
-    pub(crate) fn push_event(&mut self, event: E) {
-        if self.phase.is_open() {
-            self.events.push_back(event);
-        }
-    }
-
-    /// Ends the connection once (`event` is its [`Disconnect`] as the event type of this
-    /// outbox). [`Action::Close`] follows once the events are read.
-    pub(crate) fn end(&mut self, event: E) {
-        if self.phase.is_open() {
-            self.phase = Phase::Ended { close: true };
-            self.events.push_back(event);
-        }
-    }
-
-    /// The host said the connection is closed: nothing is sent or closed any more. When the
-    /// engine had not ended it, `event` is the end, told once; when it had, the pending Close
-    /// is only cancelled. The events from before stay.
-    pub(crate) fn end_by_host(&mut self, event: impl FnOnce() -> E) {
-        match self.phase {
-            Phase::Idle | Phase::Open => {
-                self.phase = Phase::Ended { close: false };
-                self.events.push_back(event());
-            }
-            Phase::Ended { .. } => {
-                self.phase = Phase::Ended { close: false };
-            }
-            Phase::Closed => {}
-        }
-        self.drop_sends();
-    }
-
-    fn drop_sends(&mut self) {
-        self.sends.clear();
-        self.queued = 0;
-    }
-
-    pub(crate) fn queued(&self) -> usize {
-        self.queued
-    }
-
-    /// The next thing the host has to do: the queued bytes first, then [`Action::Close`] once
-    /// the events are read and the engine ended the connection.
-    pub(crate) fn poll(&mut self) -> Option<Action<crate::RequestBytes>> {
-        if let Some(bytes) = self.sends.pop_front() {
-            self.queued -= bytes.len();
-            return Some(Action::Send(bytes));
-        }
-        match self.phase {
-            Phase::Ended { close: true } if self.events.is_empty() => {
-                self.phase = Phase::Closed;
-                Some(Action::Close)
-            }
-            Phase::Ended { close: false } if self.events.is_empty() => {
-                self.phase = Phase::Closed;
-                None
-            }
-            _ => None,
-        }
-    }
-
-    pub(crate) fn next_event(&mut self) -> Option<E> {
-        self.events.pop_front()
-    }
-}
+/// What a v1 engine has to send and to tell: its sends are [`crate::RequestBytes`], which keep a
+/// credential out of `Debug`.
+pub(crate) type Outbox<E> = broadcast_net::connection::Outbox<E, crate::RequestBytes>;
 
 /// Arms `now + duration` unless it is zero (a timer off).
 pub(crate) fn arm(now: Instant, duration: Duration) -> Option<Instant> {

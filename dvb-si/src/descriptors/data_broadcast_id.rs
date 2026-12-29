@@ -55,70 +55,27 @@ use broadcast_core::len::need_out;
 use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
 
-/// SSU `update_type` — ETSI TS 102 006 §7.1 Table 5
-/// (`private/specs-verified/dvb/dvb-si/`, Table 5 — Update_type coding).
-///
-/// 4-bit field in each OUI entry of the SSU `id_selector`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum UpdateType {
-    /// `0x0` — proprietary update solution.
-    ProprietaryUpdateSolution,
-    /// `0x1` — standard update carousel (i.e. without notification table) via broadcast.
-    StandardUpdateCarousel,
-    /// `0x2` — system software update carousel with notification table (UNT) both available via broadcast.
-    UntCarousel,
-    /// `0x3` — system software update signalled via broadcast UNT, update available from the return channel.
-    UntReturnChannel,
-    /// `0x4` — system software update signalled via broadcast UNT, update available from the Internet.
-    UntInternet,
-    /// `0x5`–`0xF` — reserved for future use.
-    Reserved(u8),
-}
-
-impl UpdateType {
-    #[must_use]
-    /// Creates a value from a 4-bit wire nibble, preserving every possible
-    /// value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v & SSU_UPDATE_TYPE_MASK {
-            0x0 => Self::ProprietaryUpdateSolution,
-            0x1 => Self::StandardUpdateCarousel,
-            0x2 => Self::UntCarousel,
-            0x3 => Self::UntReturnChannel,
-            0x4 => Self::UntInternet,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the 4-bit wire nibble for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::ProprietaryUpdateSolution => 0x0,
-            Self::StandardUpdateCarousel => 0x1,
-            Self::UntCarousel => 0x2,
-            Self::UntReturnChannel => 0x3,
-            Self::UntInternet => 0x4,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns the spec token for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::ProprietaryUpdateSolution => "proprietary update solution",
-            Self::StandardUpdateCarousel => "standard update carousel",
-            Self::UntCarousel => "SSU carousel with UNT",
-            Self::UntReturnChannel => "SSU UNT (return channel)",
-            Self::UntInternet => "SSU UNT (Internet)",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// SSU `update_type` — ETSI TS 102 006 §7.1 Table 5
+    /// (`private/specs-verified/dvb/dvb-si/`, Table 5 — Update_type coding).
+    ///
+    /// 4-bit field in each OUI entry of the SSU `id_selector`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum UpdateType: u8 & SSU_UPDATE_TYPE_MASK, name(self) {
+        0x0 => ProprietaryUpdateSolution "proprietary update solution",
+        /// standard update carousel (i.e. without notification table) via broadcast.
+        0x1 => StandardUpdateCarousel "standard update carousel",
+        /// system software update carousel with notification table (UNT) both available via broadcast.
+        0x2 => UntCarousel "SSU carousel with UNT",
+        /// system software update signalled via broadcast UNT, update available from the return channel.
+        0x3 => UntReturnChannel "SSU UNT (return channel)",
+        /// system software update signalled via broadcast UNT, update available from the Internet.
+        0x4 => UntInternet "SSU UNT (Internet)",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(UpdateType, Reserved);
 
 /// Descriptor tag for data_broadcast_id_descriptor.
 pub const TAG: u8 = 0x66;

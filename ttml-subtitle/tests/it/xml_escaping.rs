@@ -13,11 +13,11 @@ const SPECIALS_ESCAPED: &str = "a&amp;b&lt;c&gt;d&quot;e&apos;f";
 
 fn document_with(region: &str, text: &str) -> Document {
     let mut doc = Document::default();
-    doc.tt.xml_lang = Some("en".into());
+    doc.tt.core.xml_lang = Some("en".into());
     let mut p = PElement::default();
-    p.begin = Some("0s".into());
-    p.end = Some("1s".into());
-    p.region = Some(region.into());
+    p.timing.begin = Some("0s".into());
+    p.timing.end = Some("1s".into());
+    p.binding.region = Some(region.into());
     p.content.push(InlineContent::Text(text.into()));
     let mut div = DivElement::default();
     div.paragraphs.push(p);
@@ -46,7 +46,7 @@ fn specials_in_attributes_and_text_are_escaped_and_round_trip() {
 
     let reparsed = Document::parse_str(&xml, crate::test_limits()).expect("re-parse");
     let p = first_paragraph(&reparsed);
-    assert_eq!(p.region.as_deref(), Some(SPECIALS));
+    assert_eq!(p.binding.region.as_deref(), Some(SPECIALS));
     assert_eq!(p.content, vec![InlineContent::Text(SPECIALS.into())]);
 }
 
@@ -59,7 +59,10 @@ fn whitespace_characters_in_attributes_round_trip() {
     let xml = doc.to_xml().expect("render");
     assert!(xml.contains("region=\"x&#9;y&#10;z&#13;w\""), "{xml}");
     let reparsed = Document::parse_str(&xml, crate::test_limits()).expect("re-parse");
-    assert_eq!(first_paragraph(&reparsed).region.as_deref(), Some(value));
+    assert_eq!(
+        first_paragraph(&reparsed).binding.region.as_deref(),
+        Some(value)
+    );
 }
 
 #[test]
@@ -67,7 +70,7 @@ fn numeric_character_references_and_cdata_decode() {
     let xml = r#"<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="en"><body><div><p begin="0s" end="1s" region="a&#38;b&#x3C;c">x&#65;<![CDATA[<&>]]></p></div></body></tt>"#;
     let doc = Document::parse_str(xml, crate::test_limits()).expect("parse");
     let p = first_paragraph(&doc);
-    assert_eq!(p.region.as_deref(), Some("a&b<c"));
+    assert_eq!(p.binding.region.as_deref(), Some("a&b<c"));
     let text: String = p
         .content
         .iter()
@@ -165,7 +168,10 @@ fn control_characters_are_rejected() {
         assert_xml_parse_error(&doc(bad, "t"), &format!("attribute {bad:?}"));
     }
     let parsed = Document::parse_str(&doc("a&#9;b", "&#10;x"), crate::test_limits()).unwrap();
-    assert_eq!(first_paragraph(&parsed).region.as_deref(), Some("a\tb"));
+    assert_eq!(
+        first_paragraph(&parsed).binding.region.as_deref(),
+        Some("a\tb")
+    );
 }
 
 /// Content before the root other than whitespace/comments is rejected, including

@@ -211,6 +211,9 @@
 use alloc::vec::Vec;
 use core::fmt;
 
+mod outbox;
+pub use outbox::{Outbox, Phase};
+
 use broadcast_core::stage::Instant;
 
 #[cfg(test)]
