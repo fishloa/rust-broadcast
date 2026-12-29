@@ -234,7 +234,6 @@ impl LlSegmenter {
         if target_duration.is_zero() {
             return Err(Error::invalid_config("target_duration", "must be positive"));
         }
-        let target_duration_secs = target_duration.as_secs_f64();
         if chunk_samples == 0 {
             return Err(Error::invalid_config(
                 "chunk_samples",
@@ -265,8 +264,8 @@ impl LlSegmenter {
         // the *audio* track and its segments did not begin on an IRAP.
         let anchor = choose_anchor(tracks.iter().map(|t| &t.config))?;
 
-        let anchor_timescale = tracks[anchor].timescale.get() as f64;
-        let target_ticks = ((target_duration_secs * anchor_timescale) as u64).max(1);
+        let target_ticks =
+            crate::units::target_ticks_for(target_duration, tracks[anchor].timescale.get());
 
         let tracks = tracks
             .into_iter()
@@ -623,3 +622,23 @@ impl Stage for LlSegmenter {
 mod mpd;
 #[cfg(feature = "std")]
 pub use mpd::*;
+
+#[cfg(test)]
+mod target_ticks_tests {
+    use super::*;
+    use crate::units::{avc_track_spec, target_ticks_cases as case};
+
+    #[test]
+    fn the_target_is_the_exact_tick_count_of_the_duration() {
+        let seg = LlSegmenter::new(
+            alloc::vec![avc_track_spec(case::TIMESCALE)],
+            case::timescale(),
+            case::target(),
+            1,
+            crate::segment_log::LogCapacity::Unbounded,
+            crate::segmenter::test_pending_limits(),
+        )
+        .expect("segmenter");
+        assert_eq!(seg.target_ticks, case::TICKS);
+    }
+}

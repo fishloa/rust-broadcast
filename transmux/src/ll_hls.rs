@@ -571,7 +571,6 @@ impl LlHlsSegmenter {
         if part_target.is_zero() {
             return Err(Error::invalid_config("part_target", "must be positive"));
         }
-        let target_duration_secs = target_duration.as_secs_f64();
         let part_target_ms = u32::try_from(part_target.as_millis()).unwrap_or(u32::MAX);
         for (i, a) in tracks.iter().enumerate() {
             if tracks[i + 1..].iter().any(|b| b.track_id == a.track_id) {
@@ -598,8 +597,8 @@ impl LlHlsSegmenter {
         // `INDEPENDENT=YES` on parts that actually start mid-GOP.
         let anchor = choose_anchor(tracks.iter().map(|t| &t.config))?;
 
-        let anchor_timescale = tracks[anchor].timescale.get() as f64;
-        let target_ticks = ((target_duration_secs * anchor_timescale) as u64).max(1);
+        let target_ticks =
+            crate::units::target_ticks_for(target_duration, tracks[anchor].timescale.get());
         // part_target_ms / 1000 * timescale, integer-safe.
         let part_target_ticks = ((part_target_ms as u64 * tracks[anchor].timescale.get() as u64)
             / MILLIS_PER_SEC)
@@ -3053,5 +3052,24 @@ mod discontinuity_tests {
             "EXTINF {} s exceeds its samples' 2.0 s by over one frame",
             cut[0].duration.as_secs_f64()
         );
+    }
+}
+
+#[cfg(test)]
+mod target_ticks_tests {
+    use super::*;
+    use crate::units::{avc_track_spec, target_ticks_cases as case};
+
+    #[test]
+    fn the_target_is_the_exact_tick_count_of_the_duration() {
+        let seg = LlHlsSegmenter::with_part_target(
+            alloc::vec![avc_track_spec(case::TIMESCALE)],
+            case::timescale(),
+            case::target(),
+            Duration::from_millis(100),
+            crate::segmenter::test_pending_limits(),
+        )
+        .expect("segmenter");
+        assert_eq!(seg.target_ticks, case::TICKS);
     }
 }
