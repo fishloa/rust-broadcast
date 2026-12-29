@@ -383,7 +383,7 @@
 @10000000 Close { conn: ConnId(1) }
 @10000000 WakeAt(Instant(12000000000))
 @10000000 error kind=rtsp_version_unavailable fatal=false detail="RtspVersionUnavailable { reason: NoAnswer(TimedOut) }"
-@10000000 event ConnectionLost { cause: Refused }
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 1 })
 @13000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @13000000 send ConnId(2) OPTIONS rtsp://cam.test/live/silent2 RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -392,7 +392,7 @@
 @20000000 Close { conn: ConnId(2) }
 @20000000 WakeAt(Instant(23485855381))
 @20000000 error kind=rtsp_version_unavailable fatal=false detail="RtspVersionUnavailable { reason: NoAnswer(TimedOut) }"
-@20000000 event ConnectionLost { cause: Refused }
+@20000000 event ConnectionLost { cause: NoMedia }
 @20000000 event Status(Reconnecting { attempt: 2 })
 @30000000 TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
 @30000000 send ConnId(3) OPTIONS rtsp://cam.test/live/silent2 RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -407,7 +407,7 @@
 @0 event Status(Establishing)
 @0 Close { conn: ConnId(1) }
 @0 error kind=rtsp_version_unavailable fatal=false detail="RtspVersionUnavailable { reason: NoAnswer(Closed) }"
-@0 event ConnectionLost { cause: Refused }
+@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
 @3000000 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @3000000 send ConnId(2) OPTIONS rtsp://cam.test/live/hangup2 RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
@@ -450,7 +450,7 @@
 @10000000 Close { conn: ConnId(1) }
 @10000000 WakeAt(Instant(12000000000))
 @10000000 error kind=rtsp_version_unavailable fatal=false detail="RtspVersionUnavailable { reason: NoAnswer(TimedOut) }"
-@10000000 event ConnectionLost { cause: Refused }
+@10000000 event ConnectionLost { cause: NoMedia }
 @10000000 event Status(Reconnecting { attempt: 1 })
 ## end
 

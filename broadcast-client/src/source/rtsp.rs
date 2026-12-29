@@ -972,7 +972,7 @@ impl RtspSource {
                         fatal: false,
                     });
                     self.drop_connection(false, now);
-                    self.fail_before_playing(now, LossCause::Refused);
+                    self.fail_before_playing(now, LossCause::NoMedia);
                     *keep = false;
                 }
             }
