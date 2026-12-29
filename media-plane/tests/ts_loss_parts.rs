@@ -390,6 +390,22 @@ fn a_live_stream_that_loses_video_goes_on_in_parts_of_sound() {
     );
 }
 
+/// A loss of video makes no short segment: the parts cut without video
+/// fill the segments to the target, and the video's return ends none (real
+/// players stall on the short ones).
+#[test]
+fn a_loss_of_video_makes_no_short_segment() {
+    for live in [false, true] {
+        let lossy = serve(&without_video(&whole(), LOST_FROM_S, LOST_TO_S), live);
+        let (_last, before) = lossy.segments.split_last().expect("segments");
+        assert!(
+            before.iter().all(|s| s.duration >= TARGET),
+            "live {live}: {:?}",
+            lossy.segments.iter().map(|s| s.duration).collect::<Vec<_>>()
+        );
+    }
+}
+
 /// A recording off air whose every track loses packets.
 #[test]
 fn a_damaged_recording_has_no_part_longer_than_the_part_target() {
