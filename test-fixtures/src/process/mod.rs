@@ -751,10 +751,20 @@ pub fn free_udp_port() -> u16 {
 /// [`free_udp_port`]'s: outside every OS ephemeral range and never handed out
 /// twice, so no sibling's `bind(0)` can be given it and answer with an accept.
 /// (A socket bound but not listening is no substitute: macOS drops the
-/// connect instead of resetting it.)
+/// connect instead of resetting it.) Another process's listener on a port
+/// handed out here is skipped by connecting once to see the refusal.
+///
+/// # Panics
+/// If no port of the range can be bound.
 #[must_use]
 pub fn refusing_tcp_port() -> u16 {
-    free_udp_port()
+    loop {
+        let port = free_udp_port();
+        let probe = std::net::TcpStream::connect(("127.0.0.1", port));
+        if probe.is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused) {
+            return port;
+        }
+    }
 }
 
 /// The first port of the range [`free_udp_port_pair`] hands out: the even
