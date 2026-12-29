@@ -28,7 +28,6 @@ use crate::rtsp_version::{
 const CONTROL: &str = "control";
 const NEXT_CHANNEL: u8 = 1;
 
-/// The server a version was found for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Server {
     scheme: String,
@@ -48,15 +47,10 @@ impl Server {
 
 pub(super) struct Version {
     policy: RtspVersionPolicy,
-    /// What servers answered, the latest last. As many as one chain of redirects can visit.
     remembered: VecDeque<(Server, RtspVersion)>,
-    /// The next connection goes to the same server at once and is 1.0, for this reason.
     switch: Option<RtspVersionReason>,
-    /// The credentials the pull holds, for a fresh 2.0 session that is opened.
     credentials: Option<Credentials>,
-    /// The server has announced that it moves the session: however the connection ends, the pull does.
     redirected: bool,
-    /// The connection's engine is RTSP 2.0 (the version probe answered 2.0).
     two: bool,
 }
 
@@ -109,7 +103,6 @@ impl Version {
 }
 
 impl RtspSource {
-    /// The connection's engine runs RTSP 2.0.
     pub(super) fn is_2_0(&self) -> bool {
         self.version.two
     }
@@ -146,12 +139,10 @@ impl RtspSource {
         self.version.remember(server, version, most);
     }
 
-    /// The connection failed before a sample: the server is asked again, and by the backoff.
     pub(super) fn forget_server(&mut self) {
         self.version.forget(&Server::of(&self.request_url));
     }
 
-    /// Ends the pull when the server has redirected it.
     pub(super) fn redirect_ends_pull(&mut self) -> bool {
         let redirected = self.version.redirected;
         if redirected {
@@ -168,9 +159,6 @@ impl RtspSource {
         });
     }
 
-    /// The connection is up: ask which version (a 2.0 probe where the policy allows 2.0), or go
-    /// on with the one an earlier connection found. `true` when this took over from the 1.0
-    /// request the caller would send next.
     pub(super) fn begin_version(&mut self, now: Instant) -> bool {
         self.version.redirected = false;
         let Some(settings) = self.version.policy.settings().copied() else {
@@ -224,8 +212,6 @@ impl RtspSource {
         }
     }
 
-    /// A probe was started on the connection: its bytes go out and the source waits for its
-    /// answer under its own start timeout.
     fn probe_sent(&mut self, now: Instant) {
         self.phase = Phase::Awaiting(Req::Describe);
         if let Some(conn) = self.conn {
@@ -233,7 +219,6 @@ impl RtspSource {
         }
     }
 
-    /// The probe's own time (the source's start timeout) ran out: it reports `NoAnswer`.
     pub(super) fn probe_deadline(&mut self, now: Instant) -> bool {
         let Some(live) = self.live.as_ref() else {
             return false;
@@ -253,7 +238,6 @@ impl RtspSource {
         true
     }
 
-    /// The host connection closed while a probe ran: the probe's own outcome is its `NoAnswer`.
     pub(super) fn probe_closed(&mut self, now: Instant) -> bool {
         let Some(live) = self.live.as_ref() else {
             return false;
@@ -267,7 +251,6 @@ impl RtspSource {
         true
     }
 
-    /// The probe found no answer.
     pub(super) fn probe_no_answer(&mut self, reason: NoAnswerReason, now: Instant) {
         let reason = RtspVersionReason::NoAnswer(reason);
         if self.version.is_only() {
@@ -286,7 +269,6 @@ impl RtspSource {
         }
     }
 
-    /// The probe was answered in RTSP 1.0.
     pub(super) fn probe_answered_1(
         &mut self,
         reason: RtspVersionReason,
@@ -329,7 +311,6 @@ impl RtspSource {
         }
     }
 
-    /// The probe was answered in RTSP 2.0: try the connection as 2.0.
     pub(super) fn probe_answered_2(
         &mut self,
         client: Box<Client>,
@@ -358,8 +339,6 @@ impl RtspSource {
         }
     }
 
-    /// The 2.0 engine answered a request in 1.0: the connection goes on as 1.0, or the pull ends
-    /// when the policy is 2.0 only.
     pub(super) fn answered_in_1_x(&mut self, now: Instant) {
         if self.version.is_only() {
             self.fatal(ErrorKind::RtspVersionUnavailable {
@@ -375,8 +354,6 @@ impl RtspSource {
         self.phase = Phase::Backoff(Some(now));
     }
 
-    /// A 2.0 server ended the connection or asked for it: act as on a 1.0 server's close or
-    /// redirect.
     pub(super) fn on_notice(&mut self, notice: RtspNotice, now: Instant) {
         let ends_the_stream = matches!(notice, RtspNotice::EndOfStream);
         if matches!(notice, RtspNotice::Redirect { .. }) {
@@ -390,8 +367,6 @@ impl RtspSource {
         }
     }
 
-    /// The 2.0 answer to DESCRIBE gave the control URIs: the aggregate URI the PLAY goes to and
-    /// each track's setup URI. `false` when the answer carries no readable description.
     pub(super) fn describe_uris_2_0(&mut self, answer: &Answer) -> bool {
         let Some(live) = self.live.as_mut() else {
             return false;
@@ -425,7 +400,6 @@ impl RtspSource {
         true
     }
 
-    /// The 2.0 interleaved channels of a SETUP answer, if it has a usable pair.
     pub(super) fn channels_2_0(answer: &Answer) -> Option<(u8, u8)> {
         let Some(Route::Interleaved(channels)) = answer.transport().map(TransportSpec::route)
         else {
@@ -436,7 +410,6 @@ impl RtspSource {
         Some((rtp, rtcp))
     }
 
-    /// The `RTP-Info` of a 2.0 PLAY answer, as `(stream URL, rtptime)`.
     pub(super) fn rtp_info_2_0(answer: &Answer) -> Vec<(String, u32)> {
         if let Some(info) = answer.rtp_info() {
             return info
@@ -461,8 +434,6 @@ impl RtspSource {
 }
 
 impl RtspSource {
-    /// The 2.0 description is in: take the control URIs out of it, drop the sections that have
-    /// none, and send the first SETUP on its stream URI.
     pub(super) fn begin_setups_2_0(&mut self, now: Instant) -> bool {
         let Some(live) = self.live.as_ref() else {
             return false;
@@ -493,7 +464,6 @@ impl RtspSource {
         first < self.tracks().len() && self.send(Req::Setup(first), now)
     }
 
-    /// The 2.0 SETUP answer: its interleaved channels, if no track took them yet.
     pub(super) fn on_setup_ok_2_0(&mut self, index: usize, now: Instant) -> bool {
         let Some(answer) = self.live.as_ref().and_then(|l| l.answer.clone()) else {
             return false;
@@ -520,7 +490,6 @@ impl RtspSource {
         self.advance_setup(index, now)
     }
 
-    /// The 2.0 RTP-Info of the PLAY answer: the tracks' rtptime by their setup URI.
     pub(super) fn note_rtp_info_2_0(&mut self) {
         let Some(answer) = self.live.as_ref().and_then(|l| l.answer.clone()) else {
             return;

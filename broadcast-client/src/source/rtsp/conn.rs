@@ -17,74 +17,52 @@ use rtsp_runtime::Method;
 use rtsp_runtime::v1::ClientEvent;
 use url::Url;
 
-/// What one engine event means to the source, in one shape for RTSP 1.0 and 2.0.
 pub(super) enum Out {
-    /// Bytes for the host connection.
     Send(Vec<u8>),
-    /// The answer to the request that was out.
     Answer(Answer),
-    /// Interleaved media.
-    Media { channel: u8, data: Vec<u8> },
-    /// A report the engine made about what the peer sent.
+    Media {
+        channel: u8,
+        data: Vec<u8>,
+    },
     Damage(Box<broadcast_core::damage::Damage>),
-    /// The 2.0 engine could not send its keep-alive: the session may be gone on the server.
     #[cfg(feature = "rtsp2")]
     KeepAliveNotSent,
-    /// The 2.0 engine's connection ended with the peer's input unreadable (or over a limit, or a
-    /// refused report): the connection is lost and the next one plays on.
     #[cfg(feature = "rtsp2")]
     ConnectionLost,
-    /// The 2.0 engine's connection ended in an orderly way (the peer closed, a session ended).
     #[cfg(feature = "rtsp2")]
     ConnectionOver,
-    /// A 2.0 server asked for something the pull only tells the host: it does not end the
-    /// connection by itself.
     #[cfg(feature = "rtsp2")]
     Notice(crate::rtsp_version::RtspNotice),
-    /// The engine ended the connection. `notice` is what a 2.0 server asked (end of stream,
-    /// redirect, teardown); `close` says the engine still asks the host to close the connection.
     Ended {
         #[cfg(feature = "rtsp2")]
         notice: Option<crate::rtsp_version::RtspNotice>,
         close: bool,
     },
-    /// The 2.0 engine answered a request in 1.0: the request had no effect and the connection
-    /// goes on as 1.0.
     #[cfg(feature = "rtsp2")]
     AnsweredInRtsp1,
-    /// The 2.0 probe found no answer.
     #[cfg(feature = "rtsp2")]
     ProbeNoAnswer(rtsp_runtime::v2::NoAnswerReason),
-    /// The 2.0 probe was answered in 1.0; the connection goes on as 1.0 at `next_cseq`, with
-    /// `leftover` bytes to read first.
     #[cfg(feature = "rtsp2")]
     ProbeAnswered1 {
         reason: crate::rtsp_version::RtspVersionReason,
         next_cseq: u32,
         leftover: Vec<u8>,
     },
-    /// The 2.0 probe was answered in 2.0; the engine runs on this connection.
     #[cfg(feature = "rtsp2")]
     ProbeAnswered2(Box<rtsp_runtime::v2::Client>),
 }
 
-/// What the engines of the source are built from: the caller's limits and, with `rtsp2`, the
-/// version policy.
 #[derive(Clone, Copy)]
 pub(super) struct Build {
     pub(super) limits: rtsp_runtime::RtspLimits,
-    /// The caller's [`broadcast_core::Profile`], for the engine's own presets.
     pub(super) profile: broadcast_core::Profile,
     #[cfg(feature = "rtsp2")]
     pub(super) policy: crate::rtsp_version::RtspVersionPolicy,
 }
 
-/// One RTSP connection and the engine that runs it.
 pub(super) struct Conn {
     engine: Engine,
-    /// The 1.0 engine holds credentials a 401 is answered with: its own retry replays the request.
     authed: bool,
-    /// The engine gave the connection up and the host is still to close it (2.0's `Close`).
     #[cfg(feature = "rtsp2")]
     pub(super) closing: bool,
 }
@@ -99,23 +77,18 @@ enum Engine {
 
 #[cfg(feature = "rtsp2")]
 impl V2 {
-    /// The command asked `id`: the source waits for its answer.
     fn awaited(&mut self, id: Option<rtsp_runtime::v2::RequestId>) -> bool {
         self.awaited = id;
         id.is_some()
     }
 }
 
-/// The RTSP 2.0 engine of a connection and what the source keeps of it.
 #[cfg(feature = "rtsp2")]
 pub(super) struct V2 {
     pub(super) client: rtsp_runtime::v2::Client,
     pub(super) session: rtsp_runtime::v2::SessionKey,
-    /// The request the source waits for.
     pub(super) awaited: Option<rtsp_runtime::v2::RequestId>,
-    /// The `Location` a 2.0 answer last named, for the source's redirect.
     pub(super) location: Option<Url>,
-    /// The credentials the server asked for that the engine would not send.
     pub(super) withheld: Option<crate::rtsp_version::RtspWithheld>,
 }
 
@@ -123,8 +96,6 @@ pub(super) struct V2 {
 #[cfg(feature = "rtsp2")]
 const SDP_TYPE: &str = "application/sdp";
 
-/// Gives a 2.0 client the credentials, answering `challenge` first when one was shown before. A
-/// challenge they cannot answer leaves them set for the next one.
 #[cfg(feature = "rtsp2")]
 fn apply_v2_credentials(
     client: &mut rtsp_runtime::v2::Client,
@@ -141,7 +112,6 @@ fn apply_v2_credentials(
 }
 
 impl Build {
-    /// A 1.0 engine on a connection not yet started, whose first request is `CSeq: initial_cseq`.
     fn v1(&self, now: Instant, initial_cseq: u32) -> Result<rtsp_runtime::v1::Client, ()> {
         let config =
             rtsp_runtime::RtspClientConfig::new(self.limits).with_initial_cseq(initial_cseq);
@@ -155,7 +125,6 @@ impl Build {
         Ok(client)
     }
 
-    /// A probe that asks `server` which RTSP version it speaks, with the 2.0 client it becomes.
     #[cfg(feature = "rtsp2")]
     fn probe(
         &self,
@@ -180,14 +149,12 @@ impl Build {
         rtsp_runtime::v2::Probe::new(probe, patience, now).map_err(|_| ())
     }
 
-    /// The 2.0 client config for `server`.
     #[cfg(feature = "rtsp2")]
     fn v2_config(&self, server: &Url) -> Option<rtsp_runtime::v2::ClientConfig> {
         let settings = self.policy.settings()?;
         rtsp_runtime::v2::ClientConfig::new(server, settings.limits, settings.timings).ok()
     }
 
-    /// A 2.0 engine for a client that is connected: a session opened, the credentials applied.
     #[cfg(feature = "rtsp2")]
     fn v2(
         &self,
@@ -210,7 +177,6 @@ impl Build {
 }
 
 impl Conn {
-    /// A connection whose engine is a fresh RTSP 1.0 engine, connected at `now`.
     pub(super) fn v1(build: &Build, now: Instant) -> Result<Self, ()> {
         Ok(Self {
             engine: Engine::V1(build.v1(now, rtsp_runtime::FIRST_CSEQ)?),
@@ -229,7 +195,6 @@ impl Conn {
         false
     }
 
-    /// The connection's engine is the version probe, still waiting for its answer.
     #[cfg(feature = "rtsp2")]
     pub(super) const fn is_probing(&self) -> bool {
         matches!(self.engine, Engine::Probing(_))
@@ -243,8 +208,6 @@ impl Conn {
         }
     }
 
-    /// Gives the 1.0 engine credentials: answers `challenge` first when one was shown before, and
-    /// holds them for the next challenge.
     pub(super) fn authenticate(
         &mut self,
         creds: broadcast_auth::Credentials,
@@ -273,13 +236,10 @@ impl Conn {
         client.set_credentials(creds);
     }
 
-    /// Whether the 1.0 engine holds credentials a 401 is answered with.
     pub(super) const fn authed(&self) -> bool {
         self.authed
     }
 
-    /// Starts RTSP 2.0 on this connection at once, without a probe (the server answered 2.0 on
-    /// a connection before): a connected 2.0 client with a session opened.
     #[cfg(feature = "rtsp2")]
     pub(super) fn start_v2(
         &mut self,
@@ -308,7 +268,6 @@ impl Conn {
         true
     }
 
-    /// Starts asking the server which RTSP version it speaks.
     #[cfg(feature = "rtsp2")]
     pub(super) fn probe(
         &mut self,
@@ -325,7 +284,6 @@ impl Conn {
         true
     }
 
-    /// Turns the 2.0 client the probe handed over into this connection's engine.
     #[cfg(feature = "rtsp2")]
     pub(super) fn adopt_v2(
         &mut self,
@@ -340,7 +298,6 @@ impl Conn {
         true
     }
 
-    /// Replaces the engine by a 1.0 one on the same connection, whose `CSeq` starts at 1.
     #[cfg(feature = "rtsp2")]
     pub(super) fn downgrade(
         &mut self,
@@ -368,7 +325,6 @@ impl Conn {
         true
     }
 
-    /// The host stopped or resumed reading the connection.
     pub(super) fn set_reading(&mut self, reading: bool, now: Instant) {
         #[cfg(feature = "rtsp2")]
         if let Engine::V2(v2) = &mut self.engine {
@@ -377,8 +333,6 @@ impl Conn {
         let _ = (reading, now);
     }
 
-    /// When the engine's own timer (keep-alive, session timeout, answer timeout, probe deadline)
-    /// falls due.
     pub(super) fn next_deadline(&self) -> Option<Instant> {
         match &self.engine {
             Engine::V1(client) => broadcast_net::connection::Connection::next_deadline(client),
@@ -391,7 +345,6 @@ impl Conn {
         }
     }
 
-    /// The host's clock reached `now`: the engine's timers are due.
     pub(super) fn on_deadline(&mut self, now: Instant) {
         match &mut self.engine {
             Engine::V1(client) => broadcast_net::connection::Connection::on_deadline(client, now),
@@ -404,7 +357,6 @@ impl Conn {
         }
     }
 
-    /// The host's connection ended.
     pub(super) fn on_closed(&mut self, now: Instant) {
         match &mut self.engine {
             Engine::V1(client) => broadcast_net::connection::Connection::on_closed(client, now),
@@ -417,7 +369,6 @@ impl Conn {
         }
     }
 
-    /// Bytes from the server.
     pub(super) fn on_data(&mut self, bytes: &[u8], now: Instant) {
         match &mut self.engine {
             Engine::V1(client) => {
@@ -434,7 +385,6 @@ impl Conn {
         }
     }
 
-    /// Sends a DESCRIBE.
     pub(super) fn send_describe(&mut self, uri: &str, now: Instant) -> bool {
         match &mut self.engine {
             Engine::V1(client) => client.describe(uri, now).is_ok(),
@@ -454,8 +404,6 @@ impl Conn {
         }
     }
 
-    /// Sends a SETUP: in 1.0 the request with its transport, in 2.0 the offer of the interleaved
-    /// channels on the track's control URI `stream` (which is `uri` there).
     pub(super) fn send_setup(
         &mut self,
         uri: &str,
@@ -504,7 +452,6 @@ impl Conn {
         }
     }
 
-    /// Sends a PLAY.
     pub(super) fn send_play(&mut self, uri: &str, aggregate: &Url, now: Instant) -> bool {
         let _ = aggregate;
         match &mut self.engine {
@@ -525,7 +472,6 @@ impl Conn {
         }
     }
 
-    /// Asks the engine to end the session with a TEARDOWN: the engine queues the bytes.
     pub(super) fn teardown(&mut self, uri: &str, aggregate: &Url, now: Instant) -> bool {
         let _ = aggregate;
         match &mut self.engine {
@@ -547,7 +493,6 @@ impl Conn {
         }
     }
 
-    /// Reads what the engine produced: its bytes, then its events.
     pub(super) fn drain(&mut self, now: Instant) -> Vec<Out> {
         let mut out = Vec::new();
         match &mut self.engine {
@@ -618,30 +563,21 @@ impl Conn {
     }
 }
 
-/// An answer to the request that was out, as one shape for RTSP 1.0 and 2.0.
 pub(super) struct Answer {
     pub(super) method: Method,
     pub(super) status: rtsp_runtime::StatusCode,
     pub(super) body: Vec<u8>,
-    /// The `Location` of a 3xx answer.
     pub(super) location: Option<alloc::string::String>,
-    /// The `Content-Base` of a 200 to DESCRIBE (1.0).
     pub(super) content_base: Option<alloc::string::String>,
-    /// The `WWW-Authenticate` challenge of a 401.
     pub(super) challenge: Option<alloc::string::String>,
-    /// The 2.0 401 the engine would not answer with its credentials: why.
     #[cfg(feature = "rtsp2")]
     pub(super) withheld: Option<crate::rtsp_version::RtspWithheld>,
-    /// The `RTP-Info` entries of a 200 to PLAY, in the 1.0 form (2.0 reads its own).
     pub(super) rtp_info: Vec<rtsp_runtime::RtpInfoEntry>,
-    /// The transport a 1.0 200 to SETUP picked.
     pub(super) transport: Option<rtsp_runtime::Transport>,
-    /// The 2.0 answer, for its control URIs, RTP-Info and transport.
     #[cfg(feature = "rtsp2")]
     pub(super) v2: Option<Box<rtsp_runtime::v2::Answer>>,
 }
 
-/// What one event of the 1.0 engine means to the source.
 fn v1_event(
     client: &mut rtsp_runtime::v1::Client,
     event: rtsp_runtime::v1::ClientEvent,
@@ -691,7 +627,6 @@ fn v1_event(
     }
 }
 
-/// What one event of the 2.0 engine means to the source.
 #[cfg(feature = "rtsp2")]
 fn v2_event(v2: &mut V2, event: rtsp_runtime::v2::Event, out: &mut Vec<Out>) {
     use rtsp_runtime::v2::{Disconnect, Event, NotifyReason, RedirectDue, Withheld};
