@@ -2267,14 +2267,16 @@ impl ProgramSegmenter {
         ))
     }
 
-    /// `waiting` is of the track that times the segments, after a gap, in
-    /// segments that hold other tracks too.
+    /// `waiting` is of the track that times the segments, after a gap in a
+    /// track that is on the programme's timeline already, in segments that
+    /// hold other tracks too.
     fn returns_among_others(&self, waiting: &Waiting) -> bool {
         let follows = |id: TrackId| self.followers.iter().any(|f| f.source_track_id == id);
         let clocked =
             |t: &&TrackSpec| t.config.is_video() || t.config.audio_sample_rate().is_some();
         let mut others = self.published_tracks.iter().filter(clocked);
         waiting.gap.is_some()
+            && self.rebase.placed.contains(&waiting.track_id)
             && matches!(self.seg, AnySegmenter::Fmp4(_))
             && others.any(|t| t.track_id != waiting.track_id && !follows(t.track_id))
     }
