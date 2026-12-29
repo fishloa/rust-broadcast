@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `rtp_sdp::media_sections` (`MediaSections`, `ServedSection`, `SkippedSection`, `NotServed`): one reading of the media sections of a parsed SDP for the ports a receiver feeds, up to its track limit; a section on a port not received or in an RTP mode not read is itemised, one over the limit is counted, and a codec not played or an unparsable payload type is left out silently (#5338).
+
 - DTS-HD: the TS demuxer reads the extension substream header after the core frame and builds the `ddts` box and `dtsh` sample entry from it (sampling rate, sample depth, frame duration, stream construction, multi-asset flag); the track's timescale and channel count follow the extension substream (#5283).
 
 ### Documentation

@@ -90,6 +90,8 @@ mod rtmp_mediamtx;
 mod rtmp_ping_stall;
 mod rtmp_pull;
 mod rtp_sdp;
+#[cfg(feature = "test-seams")]
+mod rtp_sessions;
 mod rtsp;
 mod rtsp2_faults;
 mod rtsp2_gstreamer;

@@ -39,3 +39,14 @@ one read, and the close reported in a call of its own afterwards; for RTSP 1.0 a
 Basic (credentials right, wrong, absent), a 404 and a 302 on DESCRIBE, a 200 with a short body, a
 200 to SETUP and a 200 to PLAY; for RTMP an error status. A 1.0 close after a partial message is
 a plain close, with no `InputTruncated` damage report; the RTSP 2.0 engine reports it, as before.
+## `rtp-sessions.txt`
+
+What the UDP, RTP and RTP-with-SDP sources of `broadcast-client` did at every step of scripted
+sessions, before the RTP reception moved to `rtp_packet::Ingest` and the SDP media-section reading
+moved to `transmux` (#5338). Recorded from commit `3a14a5d7c` with `REGENERATE_RTP_SESSIONS=1
+cargo test -p broadcast-client --all-features --locked --test it rtp_sessions::recorded` (refuses
+to write in CI). Each section is one session: `@<microseconds> <action>` for actions the session
+gave the host, `@<microseconds> <event>` for events, and the final datagram counters and payload
+byte count. The packets are synthesized TS packets and RTP packets with H.264 and AAC payloads; the
+RTSP section uses the real `ts/h264-aac.ts` capture through the RTSP test harness. The file is a
+stability record: it must pass unmodified across the move.
