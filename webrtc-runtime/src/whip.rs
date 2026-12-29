@@ -10,6 +10,9 @@ pub mod server;
 pub use crate::session::content_type;
 
 pub use crate::http_util::check_offer_content_type;
+/// True when `headers` carries exactly one `Content-Type` whose essence is
+/// `expected` (parameters and case ignored, RFC 9110 §8.3.1).
+pub use crate::http_util::content_type_is;
 
 /// HTTP status codes used in WHIP.
 pub mod status {

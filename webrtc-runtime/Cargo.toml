@@ -67,11 +67,17 @@ subtle      = { version = "2", default-features = false, optional = true }
 # The peer certificate's public-key curve (issue #4610); the version `rtc-dtls`
 # already builds, so the graph keeps one.
 x509-parser = { version = "0.18", default-features = false, optional = true }
+tokio       = { version = "1", optional = true, features = ["net", "time", "sync", "rt", "macros"] }
+tracing     = { version = "0.1", optional = true }
 
 [features]
 default = ["std"]
 std     = ["broadcast-net/std", "broadcast-core/std", "thiserror/std"]
 serde   = ["dep:serde"]
+# The tokio session driver: `session_driver::run_session` drives one
+# `MediaTransport` over a UDP socket (WHIP ingest and WHEP egress), with the
+# transport handed to the protocol's `SessionHandler` for its turns.
+tokio   = ["std", "media", "dep:tokio", "dep:tracing"]
 # Hidden fault-injection / loopback-test hooks on `media::MediaTransport`
 # (`with_certificate_for_test`, `force_next_timer_error`, `force_stuck_timer`,
 # `media::certificate_fingerprint`). NOT part of the public API and never on by

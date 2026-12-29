@@ -158,6 +158,9 @@ pub mod media;
 #[cfg(feature = "media")]
 #[cfg_attr(docsrs, doc(cfg(feature = "media")))]
 pub mod offer;
+#[cfg(feature = "tokio")]
+#[cfg_attr(docsrs, doc(cfg(feature = "tokio")))]
+pub mod session_driver;
 pub mod sdp;
 pub mod session;
 mod session_common;

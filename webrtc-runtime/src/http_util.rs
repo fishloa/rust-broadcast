@@ -227,7 +227,8 @@ pub(crate) fn retry_after(delay: Duration) -> RetryAfter {
 
 /// True if the request's `Content-Type` is `expected` by essence (parameters
 /// ignored, RFC 9110 §8.3.1) and sent exactly once.
-pub(crate) fn content_type_is(h: &HeaderMap, expected: &str) -> bool {
+#[must_use]
+pub fn content_type_is(h: &HeaderMap, expected: &str) -> bool {
     h.get_all(http::header::CONTENT_TYPE).iter().count() == 1
         && h.typed_get::<ContentType>()
             .map(headers::Mime::from)
