@@ -212,15 +212,33 @@ fn join_group(socket: &Socket, join: &MulticastJoin) -> io::Result<()> {
     }
 }
 
+/// Linux's `ENOPROTOOPT` (asm-generic/errno.h): an older kernel that does not know the
+/// `IP_MULTICAST_ALL` / `IPV6_MULTICAST_ALL` option answers the `setsockopt` with it.
+#[cfg(target_os = "linux")]
+const ENOPROTOOPT: i32 = 92;
+
 /// Turns `IP_MULTICAST_ALL` (IPv4) or `IPV6_MULTICAST_ALL` (IPv6) off on a
 /// socket that has just joined a group, where the OS has the option (Linux);
-/// elsewhere this is a no-op. See [`join_group`].
+/// elsewhere this is a no-op. See [`join_group`]. A kernel too old to know the
+/// option (`ENOPROTOOPT`) is treated as one without it: the join itself worked
+/// before it existed.
 #[cfg(target_os = "linux")]
 fn without_multicast_all(socket: &Socket, ipv4: bool) -> io::Result<()> {
-    if ipv4 {
+    let result = if ipv4 {
         socket.set_multicast_all_v4(false)
     } else {
         socket.set_multicast_all_v6(false)
+    };
+    multicast_all_set(result)
+}
+
+/// The verdict on a `set_multicast_all` call: `ENOPROTOOPT` (an older kernel
+/// without the option) is accepted, any other error is returned.
+#[cfg(target_os = "linux")]
+fn multicast_all_set(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(error) if error.raw_os_error() == Some(ENOPROTOOPT) => Ok(()),
+        other => other,
     }
 }
 
@@ -234,6 +252,24 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::net::Ipv4Addr;
+
+    /// An older kernel that does not know `IP_MULTICAST_ALL` answers `ENOPROTOOPT`: the
+    /// join must still succeed (the option is treated as absent), and any other error is
+    /// still returned.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn enoprotoopt_on_multicast_all_is_absence_and_other_errors_pass() {
+        assert!(
+            multicast_all_set(Err(io::Error::from_raw_os_error(ENOPROTOOPT))).is_ok(),
+            "a kernel without the option is not a failed join"
+        );
+        let denied = multicast_all_set(Err(io::Error::from_raw_os_error(1)));
+        assert_eq!(
+            denied.expect_err("EPERM is still an error").raw_os_error(),
+            Some(1)
+        );
+        assert!(multicast_all_set(Ok(())).is_ok());
+    }
 
     /// A refused `SO_RCVBUF` request must be retried without it: the socket is
     /// still returned, and the first failure is not propagated (audit a23cp

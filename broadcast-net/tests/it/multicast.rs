@@ -22,41 +22,8 @@ fn port_of(socket: &std::net::UdpSocket) -> u16 {
     socket.local_addr().unwrap().port()
 }
 
-/// Start a sender for `group:port` leaving by loopback.
-fn sender_for(group: Ipv4Addr, port: u16) -> Option<std::net::UdpSocket> {
-    let options = UdpOptions::new().with_send_interface(
-        broadcast_net::net::MulticastInterface::V4(Ipv4Addr::LOCALHOST),
-    );
-    let socket = bind_udp(
-        SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0)),
-        &options,
-    )
-    .ok()?;
-    let _ = (group, port);
-    Some(socket)
-}
-
 fn ip_of(group: Ipv4Addr) -> IpAddr {
     IpAddr::V4(group)
-}
-
-fn join_socket(group: Ipv4Addr, port: u16) -> Option<std::net::UdpSocket> {
-    let options = UdpOptions::new()
-        .with_reuse_address(true)
-        .with_reuse_port(true)
-        .with_join(MulticastJoin::new(ip_of(group)).with_interface(
-            broadcast_net::net::MulticastInterface::V4(Ipv4Addr::LOCALHOST),
-        ));
-    match bind_udp(
-        SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port)),
-        &options,
-    ) {
-        Ok(socket) => Some(socket),
-        Err(e) => {
-            eprintln!("multicast unavailable ({e}): test did not run");
-            None
-        }
-    }
 }
 
 fn read_for(socket: &std::net::UdpSocket, wait: Duration) -> Vec<Vec<u8>> {
@@ -93,14 +60,14 @@ fn read_for(socket: &std::net::UdpSocket, wait: Duration) -> Vec<Vec<u8>> {
 fn two_groups_on_one_port_are_not_mixed() {
     let a = group(1);
     let b = group(2);
-    let Some(reader_a) = join_socket(a, TS_PORT) else {
+    let Some(reader_a) = joined(a, TS_PORT, true) else {
         return;
     };
     let port = port_of(&reader_a);
-    let Some(reader_b) = join_socket(b, port) else {
+    let Some(reader_b) = joined(b, port, true) else {
         return;
     };
-    let Some(sender) = sender_for(a, port) else {
+    let Some(sender) = loopback_sender() else {
         return;
     };
     let send_a = |payload: &[u8]| {
