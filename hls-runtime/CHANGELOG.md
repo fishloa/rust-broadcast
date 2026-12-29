@@ -13,6 +13,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `client::HlsSession` over `HlsClient`: the HLS half of a pull host, owning one `HlsClient`. It takes what a host hands over (a body or a failure per fetch) and answers with `Request`s/`Request::Wait` to perform and with `Notice`s in the order things happened (`Error`, `Retry`, `Cancel(FetchId)`, `Progress`, `Output`). It holds the in-flight window and lanes of ordered resources (`window`, moved here from `broadcast-client`), delivery order, what follows a failed playlist, segment or key (retry, skip, give up, the AES-128 key 403 rule, init retry, the refused delta), and the bytes held for a resource whose turn has not come (`held_bytes`). `SessionLimits` (`for_profile`, `with_max_in_flight`, `with_max_failures`) bounds it. `HlsClient` keeps its API and its drivers (#5338).
 - `SUPPLEMENTAL-CODECS` with the `cdm4` brand is announced for an AV1 HDR10+ track (`av01.../cdm4`) as for an HEVC one; the AV1 video range comes from the track's display colour, which the AV1 sequence header now fills (#5283).
 - `ClientBounds::max_copy_lag` (`with_max_copy_lag`; 2 minutes on every profile): the most a cached copy of a live playlist may be behind (#5193).
 - `ClientBounds::max_remembered_segments` (`with_max_remembered_segments`; 256 on Embedded and Device, 1024 on Server and Headend): most segments remembered after they left a live playlist, none for longer than `max_copy_lag` of media (#5222).

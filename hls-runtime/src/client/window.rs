@@ -6,16 +6,15 @@
 //! sequence they were produced in while letting only fresh requests be held back by a full window,
 //! so a retry inside the window is never blocked.
 
-use alloc::collections::{BTreeSet, VecDeque};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 use core::hash::Hash;
-use std::collections::HashMap;
 
 #[derive(Debug)]
 pub(crate) struct Window<K> {
     cap: usize,
     order: VecDeque<K>,
-    held: HashMap<K, Vec<u8>>,
+    held: BTreeMap<K, Vec<u8>>,
     failed: BTreeSet<K>,
 }
 
@@ -25,7 +24,7 @@ impl<K: Copy + Eq + Ord + Hash> Window<K> {
         Self {
             cap: cap.get(),
             order: VecDeque::new(),
-            held: HashMap::new(),
+            held: BTreeMap::new(),
             failed: BTreeSet::new(),
         }
     }
@@ -234,7 +233,7 @@ mod tests {
         window.hold(2, vec![2]);
         assert!(window.pop_ready().is_none(), "1 has not arrived");
         window.hold(1, vec![1]);
-        let delivered: Vec<(u32, Vec<u8>)> = std::iter::from_fn(|| window.pop_ready()).collect();
+        let delivered: Vec<(u32, Vec<u8>)> = core::iter::from_fn(|| window.pop_ready()).collect();
         assert_eq!(delivered, vec![(1, vec![1]), (2, vec![2]), (3, vec![3])]);
         assert!(window.pop_ready().is_none());
     }
@@ -322,7 +321,7 @@ mod tests {
     }
 
     fn drain(lanes: &mut Lanes<u32>, window_open: bool) -> Vec<u32> {
-        std::iter::from_fn(|| lanes.next(window_open, true)).collect()
+        core::iter::from_fn(|| lanes.next(window_open, true)).collect()
     }
 
     #[test]
