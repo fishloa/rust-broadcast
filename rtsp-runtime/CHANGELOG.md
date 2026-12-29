@@ -7,6 +7,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 ### Fixed
 
+- `rtsps://` keeps working with rustls 0.23.49, which deprecates the ring provider the crate used: the crate builds the same ring provider itself (`tls_provider`, hidden from the documentation, for `multimux`), with rustls' own cipher suites and key-exchange groups. The crate negotiates as it did, with one change that comes from rustls 0.23.48 and 0.23.49: P-384 is now the preferred key-exchange group, ahead of X25519 and P-256, so a server that accepts only X25519 costs one more round trip at the start of a connection (#5317).
 - The RTSP 2.0 client no longer loses a session to a `503` with a very long `Retry-After`: the hold the server asked for ends a quarter of the session timeout before the session would expire, so the next keep-alive still arrives in time (RFC 7826 §10.7, §17.5.4) (#5347).
 
 ### Changed
