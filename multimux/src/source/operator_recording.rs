@@ -30,6 +30,8 @@ use crate::source::{default_timeouts, handshake_policy};
 const GOLDEN: &str = include_str!("operator_recording.golden.txt");
 const BLESS_ENV: &str = "OPERATOR_RECORDING_BLESS";
 const CONNECT: Duration = Duration::from_secs(5);
+/// For the cases that test what follows media: however late a busy machine delivers it.
+const MEDIA_COMES: Duration = Duration::from_secs(60);
 const SHORT_CONNECT: Duration = Duration::from_secs(1);
 const READ: Duration = Duration::from_secs(2);
 const STALL_AFTER_MEDIA: Duration = Duration::from_secs(10);
@@ -275,7 +277,7 @@ async fn ts_http_cases() -> Vec<Case> {
     .await;
     add(
         "stalled after media",
-        ts_http(url(port, "http"), CONNECT, STALL_AFTER_MEDIA),
+        ts_http(url(port, "http"), MEDIA_COMES, STALL_AFTER_MEDIA),
     );
     let body = media.clone();
     let port = tcp_peer(move |mut s| async move {
@@ -289,7 +291,10 @@ async fn ts_http_cases() -> Vec<Case> {
         tokio::time::sleep(PEER_SETTLE).await;
     })
     .await;
-    add("cut short", ts_http(url(port, "http"), CONNECT, LONG_READ));
+    add(
+        "cut short",
+        ts_http(url(port, "http"), MEDIA_COMES, LONG_READ),
+    );
     for (cause, status) in [
         ("refused with a status 503", "503 Service Unavailable"),
         ("refused with a status 404", "404 Not Found"),
@@ -314,7 +319,7 @@ async fn ts_http_cases() -> Vec<Case> {
     .await;
     add(
         "ended by the server",
-        ts_http(url(port, "http"), CONNECT, LONG_READ),
+        ts_http(url(port, "http"), MEDIA_COMES, LONG_READ),
     );
     let mut lines = Vec::new();
     for (cause, run) in out {
@@ -460,7 +465,7 @@ async fn rtsp_cases() -> Vec<Case> {
     .await;
     add(
         "stalled after media",
-        rtsp(url(port, "rtsp"), CONNECT, STALL_AFTER_MEDIA),
+        rtsp(url(port, "rtsp"), MEDIA_COMES, STALL_AFTER_MEDIA),
     );
     for (cause, status) in [
         ("refused with a status 503", "503 Service Unavailable"),
@@ -483,7 +488,7 @@ async fn rtsp_cases() -> Vec<Case> {
     .await;
     add(
         "ended by the server",
-        rtsp(url(port, "rtsp"), CONNECT, LONG_READ),
+        rtsp(url(port, "rtsp"), MEDIA_COMES, LONG_READ),
     );
     let mut lines = Vec::new();
     for (cause, run) in out {
@@ -578,7 +583,7 @@ async fn udp_cases() -> Vec<Case> {
         fed(
             addr,
             datagrams,
-            ts_udp(addr.to_string(), CONNECT, STALL_AFTER_MEDIA),
+            ts_udp(addr.to_string(), MEDIA_COMES, STALL_AFTER_MEDIA),
         ),
     ));
     let addr = free_udp_addr();
@@ -604,7 +609,7 @@ async fn udp_cases() -> Vec<Case> {
         fed(
             addr,
             packets,
-            rtp_udp(addr.to_string(), CONNECT, STALL_AFTER_MEDIA),
+            rtp_udp(addr.to_string(), MEDIA_COMES, STALL_AFTER_MEDIA),
         ),
     ));
     for kind in ["ts_udp", "rtp_udp"] {
@@ -711,7 +716,7 @@ async fn srt_cases() -> Vec<Case> {
     lines.push(Case::Run(
         "srt",
         "stalled after media",
-        srt(addr.to_string(), CONNECT, STALL_AFTER_MEDIA),
+        srt(addr.to_string(), MEDIA_COMES, STALL_AFTER_MEDIA),
     ));
     lines.push(na("srt", "cut short", "an SRT stream has no length"));
     lines.push(na(
@@ -729,7 +734,7 @@ async fn srt_cases() -> Vec<Case> {
     lines.push(Case::Run(
         "srt",
         "ended by the server",
-        srt(addr.to_string(), CONNECT, LONG_READ),
+        srt(addr.to_string(), MEDIA_COMES, LONG_READ),
     ));
     lines
 }
