@@ -375,6 +375,7 @@ fn unreachable_rtsp_route(name: &str, unique: &str) -> Route {
         input: InputSpec::Rtsp {
             url: format!("rtsp://127.0.0.1:1/{unique}"),
             auth: None,
+            rtsp_version: Default::default(),
             tls: Default::default(),
         },
         outputs: vec![OutputKind::LlHls],

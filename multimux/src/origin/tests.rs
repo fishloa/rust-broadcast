@@ -2214,6 +2214,7 @@ mod origin_tests {
                 input: crate::config::InputSpec::Rtsp {
                     url: "rtsp://host/stream".into(),
                     auth: None,
+                    rtsp_version: Default::default(),
                     tls: Default::default(),
                 },
                 outputs: vec![crate::output::OutputKind::Custom {
@@ -2256,6 +2257,7 @@ mod origin_tests {
                 input: crate::config::InputSpec::Rtsp {
                     url: "rtsp://host/stream".into(),
                     auth: None,
+                    rtsp_version: Default::default(),
                     tls: Default::default(),
                 },
                 outputs: vec![crate::output::OutputKind::LlHls],
@@ -2587,6 +2589,7 @@ mod origin_tests {
             crate::config::InputSpec::Rtsp {
                 url: format!("rtsp://{refused_addr}/x"),
                 auth: None,
+                rtsp_version: Default::default(),
                 tls: Default::default(),
             },
             crate::config::InputSpec::Rtp {

@@ -771,6 +771,7 @@ mod config_tests {
                     input: InputSpec::Rtsp {
                         url: "rtsp://a".into(),
                         auth: None,
+                        rtsp_version: Default::default(),
                         tls: Default::default(),
                     },
                     outputs: default_outputs(),
@@ -806,6 +807,7 @@ mod config_tests {
                 input: InputSpec::Rtsp {
                     url: "rtsp://a".into(),
                     auth: None,
+                    rtsp_version: Default::default(),
                     tls: Default::default(),
                 },
                 outputs: default_outputs(),
@@ -837,6 +839,7 @@ mod config_tests {
                 input: InputSpec::Rtsp {
                     url: "rtsp://a".into(),
                     auth: None,
+                    rtsp_version: Default::default(),
                     tls: Default::default(),
                 },
                 outputs: default_outputs(),
@@ -939,6 +942,7 @@ mod config_tests {
                 input: InputSpec::Rtsp {
                     url: "rtsp://a".into(),
                     auth: None,
+                    rtsp_version: Default::default(),
                     tls: Default::default(),
                 },
                 outputs: vec![OutputKind::SrtPush {
@@ -996,6 +1000,7 @@ mod config_tests {
                 input: InputSpec::Rtsp {
                     url: "rtsp://a".into(),
                     auth: None,
+                    rtsp_version: Default::default(),
                     tls: Default::default(),
                 },
                 outputs: vec![OutputKind::RtspPush {
@@ -1054,6 +1059,7 @@ mod config_tests {
                     input: InputSpec::Rtsp {
                         url: "rtsp://a".into(),
                         auth: None,
+                        rtsp_version: Default::default(),
                         tls: Default::default(),
                     },
                     outputs: vec![OutputKind::RtmpPush {
@@ -1118,6 +1124,7 @@ mod config_tests {
                     input: InputSpec::Rtsp {
                         url: "rtsp://a".into(),
                         auth: None,
+                        rtsp_version: Default::default(),
                         tls: Default::default(),
                     },
                     outputs: vec![kind],
@@ -2106,6 +2113,7 @@ mod config_tests {
                 input: InputSpec::Rtsp {
                     url: "http://host/stream".into(),
                     auth: None,
+                    rtsp_version: Default::default(),
                     tls: Default::default(),
                 },
                 outputs: default_outputs(),
@@ -2287,6 +2295,7 @@ mod config_tests {
                     input: InputSpec::Rtsp {
                         url: "rtsp://a".into(),
                         auth: None,
+                        rtsp_version: Default::default(),
                         tls: Default::default(),
                     },
                     outputs: default_outputs(),
@@ -2306,6 +2315,7 @@ mod config_tests {
                     input: InputSpec::Rtsp {
                         url: "rtsp://b".into(),
                         auth: None,
+                        rtsp_version: Default::default(),
                         tls: Default::default(),
                     },
                     outputs: default_outputs(),
@@ -2384,6 +2394,7 @@ mod config_tests {
             input: InputSpec::Rtsp {
                 url: "rtsp://user:secretpass@host/s".into(),
                 auth: None,
+                rtsp_version: Default::default(),
                 tls: Default::default(),
             },
             outputs: default_outputs(),
@@ -2418,6 +2429,7 @@ mod config_tests {
                 input: InputSpec::Rtsp {
                     url: "rtsp://user:secretpass@host/s".into(),
                     auth: None,
+                    rtsp_version: Default::default(),
                     tls: Default::default(),
                 },
                 outputs: default_outputs(),
@@ -2487,6 +2499,7 @@ mod config_tests {
                 input: InputSpec::Rtsp {
                     url: "rtsp://host/stream".into(),
                     auth: None,
+                    rtsp_version: Default::default(),
                     tls: Default::default(),
                 },
                 outputs: default_outputs(),
@@ -3857,6 +3870,7 @@ mod pinned_limits {
             input: InputSpec::Rtsp {
                 url: "rtsp://a".into(),
                 auth: None,
+                rtsp_version: Default::default(),
                 tls: Default::default(),
             },
             outputs: default_outputs(),
@@ -4318,6 +4332,7 @@ mod udp_push_config_tests {
                 input: InputSpec::Rtsp {
                     url: "rtsp://a".into(),
                     auth: None,
+                    rtsp_version: Default::default(),
                     tls: Default::default(),
                 },
                 outputs: vec![output],

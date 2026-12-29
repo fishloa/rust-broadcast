@@ -1128,6 +1128,10 @@ pub struct RouteStatus {
     /// ([`crate::route::RouteHandle::ts_idr_status`]); `null` while the output
     /// is IDR-aligned.
     pub ts_hls_idr: Option<&'static str>,
+    /// The RTSP version an `rtsp` input last chose for its connection, why, and whether it is
+    /// a downgrade ([`crate::route::RouteHandle::rtsp_version`]); `null` for other inputs and
+    /// before the first connection chose.
+    pub rtsp_version: Option<RtspVersionReport>,
     /// Unix timestamp (**nanoseconds**) this route's [`RouteHandle`] was
     /// constructed — [`crate::route::RouteHandle::created_at`]. The proof
     /// that `RouteRegistry::reload` left an *unchanged* route's serving
@@ -1146,6 +1150,27 @@ pub struct RouteStatus {
     pub push_outputs: Vec<crate::push::status::PushOutputReport>,
 }
 
+/// The RTSP version an `rtsp` input chose, in [`RouteStatus`].
+#[derive(Debug, serde::Serialize)]
+pub struct RtspVersionReport {
+    /// `"RTSP/1.0"` or `"RTSP/2.0"`.
+    pub version: &'static str,
+    /// Why the connection plays in it.
+    pub reason: &'static str,
+    /// Whether the input preferred RTSP 2.0 and the connection plays in 1.0.
+    pub downgrade: bool,
+}
+
+impl From<crate::route::RtspVersionStatus> for RtspVersionReport {
+    fn from(status: crate::route::RtspVersionStatus) -> Self {
+        Self {
+            version: status.version,
+            reason: status.reason,
+            downgrade: status.downgrade,
+        }
+    }
+}
+
 impl RouteStatus {
     fn from_runtime(rt: &RouteRuntime) -> Self {
         RouteStatus {
@@ -1155,6 +1180,7 @@ impl RouteStatus {
             health: rt.store.health().name().to_string(),
             output_error: rt.store.output_error(),
             ts_hls_idr: rt.store.ts_idr_status().map(|status| status.name()),
+            rtsp_version: rt.store.rtsp_version().map(RtspVersionReport::from),
             created_at_unix_nanos: rt
                 .store
                 .created_at()
@@ -1820,6 +1846,7 @@ mod tests {
             input: InputSpec::Rtsp {
                 url: url.to_string(),
                 auth: None,
+                rtsp_version: Default::default(),
                 tls: Default::default(),
             },
             outputs: vec![OutputKind::LlHls],
@@ -2728,6 +2755,7 @@ mod tests {
             input: InputSpec::Rtsp {
                 url: "rtsp://host/a".to_string(),
                 auth: None,
+                rtsp_version: Default::default(),
                 tls: Default::default(),
             },
             outputs: Vec::new(),
