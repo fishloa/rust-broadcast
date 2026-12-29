@@ -1876,6 +1876,13 @@ impl LlHlsSegmenter {
     /// # Errors
     /// A part or segment build failure.
     pub fn lead_without_anchor(&mut self, until: i64) -> Result<()> {
+        self.lead_towards(until, false)
+    }
+
+    /// [`Self::lead_without_anchor`]; `ends` when the anchor has media again
+    /// at `until`: a segment that is full less than a part target before
+    /// there stays open for the last, shorter part.
+    fn lead_towards(&mut self, until: i64, ends: bool) -> Result<()> {
         let Some(end_dts) = self.anchor_end_dts.filter(|_| !self.external_cuts) else {
             return Ok(());
         };
@@ -1933,7 +1940,11 @@ impl LlHlsSegmenter {
             self.publish_part(&take_ends, duration, independent, None, (cut_start, scale))?;
             let full =
                 self.anchor_seg_dur.saturating_add(self.part_target_ticks) > self.target_ticks;
-            if first || full {
+            let left = u64::try_from(reach.saturating_sub(ticks_to_i64(next))).unwrap_or(0);
+            let last_fits = ends
+                && (1..self.part_target_ticks).contains(&left)
+                && self.rounds_as_the_target(left);
+            if first || (full && !last_fits) {
                 self.close_led_segment()?;
             }
         }
@@ -1942,7 +1953,8 @@ impl LlHlsSegmenter {
     /// The anchor has media again at `resumes`, a time on the clock of its
     /// samples in its ticks, after `gap` ticks without any: the parts cut
     /// without it ([`Self::lead_without_anchor`]) reach up to there, the last
-    /// one shorter than the part target, and their segment ends. An anchor
+    /// one shorter than the part target, and their segment ends, with it
+    /// where it would be a segment of its own. An anchor
     /// that starts with the gap, later than the other tracks, is led from
     /// where they start. Call before [`Self::leave_gap`] for the anchor.
     ///
@@ -1952,7 +1964,7 @@ impl LlHlsSegmenter {
         if self.anchor_end_dts.is_none() && !self.tracks[self.anchor].started {
             self.anchor_end_dts = Some(resumes.saturating_sub(ticks_to_i64(gap)));
         }
-        self.lead_without_anchor(resumes)?;
+        self.lead_towards(resumes, true)?;
         let (Some(end_dts), true) = (self.anchor_end_dts, self.led_segment) else {
             return Ok(());
         };
@@ -1982,6 +1994,15 @@ impl LlHlsSegmenter {
             self.publish_part(&take_ends, duration, independent, None, (cut_start, scale))?;
         }
         self.end_led_segment()
+    }
+
+    /// Whether a segment that lasts `more` ticks of the anchor beyond the target
+    /// rounds to the same whole seconds as the target does (RFC 8216bis section
+    /// 4.4.3.1: `EXTINF`, rounded, is no more than the target duration).
+    fn rounds_as_the_target(&self, more: u64) -> bool {
+        let scale = u64::from(self.tracks[self.anchor].spec.timescale.get());
+        let whole = |ticks: u64| ticks.saturating_add(scale / ROUNDING_DIVISOR) / scale;
+        whole(self.target_ticks.saturating_add(more)) <= whole(self.target_ticks)
     }
 
     /// The anchor goes on: a segment of parts cut without it ends.

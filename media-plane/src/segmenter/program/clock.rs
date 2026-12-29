@@ -329,13 +329,21 @@ impl ProgramClock {
     /// when that is more than `more_us` beyond where it is.
     pub(super) fn others_ahead_of(&self, id: TrackId, more_us: i128) -> Option<i64> {
         let own = self.tracks.get(&id)?;
-        let at_us = |t: &Track| Some(t.us(t.end?.saturating_sub(t.off)));
-        let others = self.tracks.iter().filter(|(other, _)| **other != id);
-        let beside = others.filter(|(_, t)| t.epoch == own.epoch);
-        let ahead_us = beside.filter_map(|(_, t)| at_us(t)).max()?;
+        let ahead_us = self.beside_us(id)?;
         let usual_us = own.window.spans().map(|(low, _)| low).min()?;
         let due_us = ahead_us + usual_us.min(0);
-        (at_us(own)? < due_us - more_us).then(|| own.ticks(due_us, Rounding::Floor))
+        let at_us = own.us(own.end?.saturating_sub(own.off));
+        (at_us < due_us - more_us).then(|| own.ticks(due_us, Rounding::Floor))
+    }
+
+    /// Where the track furthest ahead on the epoch of `id`, other than `id`, is on the
+    /// programme's timeline, in microseconds.
+    pub(super) fn beside_us(&self, id: TrackId) -> Option<i128> {
+        let own = self.tracks.get(&id)?;
+        let others = self.tracks.iter().filter(|(other, _)| **other != id);
+        let beside = others.filter(|(_, t)| t.epoch == own.epoch);
+        let at_us = |t: &Track| Some(t.us(t.end?.saturating_sub(t.off)));
+        beside.filter_map(|(_, t)| at_us(t)).max()
     }
 
     /// The track that `id` is compared with: one of the other kind, else of its own; among them

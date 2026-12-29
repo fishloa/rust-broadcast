@@ -1229,6 +1229,62 @@ async fn split_audio_validator_findings() {
     }
 }
 
+/// Apple's validator finds nothing in an output with two segments of video
+/// missing that it does not find in the output of the same source with all
+/// its video, with the sound in the video's segments and in a rendition of
+/// its own (#5267).
+#[tokio::test]
+async fn a_video_gap_adds_no_validator_finding() {
+    if !test_fixtures::process::msv::available() {
+        eprintln!("SKIP a_video_gap_adds_no_validator_finding: `mediastreamvalidator` not on PATH");
+        return;
+    }
+    let sources = by_role(load("ts/h264-aac-40s.ts"));
+    let first_sync = sources[0]
+        .samples
+        .iter()
+        .find(|s| s.flags.is_sync)
+        .and_then(|s| s.timing.and_then(|t| t.dts()))
+        .expect("video sync sample");
+    let origin = sources[0].secs(first_sync);
+    let whole = rig(&sources, decls(&["eng"]), index_selectors(1), &|_, _| true);
+    let video = whole.playlist("media.m3u8").await;
+    let starts: Vec<f64> = video
+        .segments
+        .iter()
+        .scan(origin, |at, seg| {
+            *at += seg.duration.get();
+            Some(*at)
+        })
+        .collect();
+    let (from, to) = (starts[1], starts[3]);
+    let video_ts = f64::from(sources[0].spec.timescale.get());
+    let lost = |ti: usize, s: &Sample| {
+        let t = s.timing.and_then(|t| t.dts()).unwrap_or(0) as f64 / video_ts;
+        ti == 0 && t >= from && t < to
+    };
+    for renditions in [0, 1] {
+        let build = |keep: &dyn Fn(usize, &Sample) -> bool| match renditions {
+            0 => rig(&sources, Vec::new(), Vec::new(), keep),
+            _ => rig(&sources, decls(&["eng"]), index_selectors(1), keep),
+        };
+        let kinds = |findings: Vec<(String, String)>| -> std::collections::BTreeSet<String> {
+            findings.into_iter().map(|(_, message)| message).collect()
+        };
+        let reordered = reorders(&sources);
+        let whole = build(&|_, _| true);
+        let without = kinds(validator_must_findings(&whole, reordered, renditions).await);
+        let gapped = build(&|ti, s| !lost(ti, s));
+        let with = kinds(validator_must_findings(&gapped, reordered, renditions).await);
+        eprintln!("KINDS[{renditions}] gap {with:?} whole {without:?}");
+        let new: Vec<_> = with.difference(&without).collect();
+        assert!(
+            new.is_empty(),
+            "{renditions} audio renditions: findings that the gap adds: {new:?}"
+        );
+    }
+}
+
 fn derived_decls(n: usize) -> Vec<AudioRenditionDecl> {
     (0..n)
         .map(|i| AudioRenditionDecl {

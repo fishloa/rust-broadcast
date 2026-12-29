@@ -8,6 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 ### Changed
 
+- The I-frame playlist stays when a segment after its first entry holds no picture (the time of a video gap that the segmenter cut without the video, or a segment without bytes): that segment is an entry with `EXT-X-GAP` and no byte range. A segment that has pictures but does not start with a key frame still takes the playlist away, as before (#5267).
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
 - Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 

@@ -1093,6 +1093,9 @@ pub struct ProgramSegmenter {
     off_grid: BTreeSet<u32>,
     /// When a sample of the track that times the segments last arrived.
     anchor_seen: Option<stage::Instant>,
+    /// Samples of the track that times the segments from the one that came
+    /// back after a gap, while the other tracks have not come that far.
+    returning: Vec<Waiting>,
     /// Each segment's earliest presentation time among the leading track's
     /// samples, on the source's 90 kHz clock: the segment's start on the source
     /// clock that [`SegmentWriter::note_segment_start`] reports for it.
@@ -1795,6 +1798,7 @@ impl ProgramSegmenter {
             anchor_moves: BTreeMap::new(),
             off_grid: BTreeSet::new(),
             anchor_seen: None,
+            returning: Vec::new(),
             segment_earliest_pts: BTreeMap::new(),
             clock: clock::ProgramClock::default(),
             rebase: Rebase::at(0),
@@ -2155,6 +2159,7 @@ impl ProgramSegmenter {
             self.segment_placed(waiting);
         }
         self.release_start();
+        self.release_returning();
     }
 
     fn segment_placed(&mut self, waiting: Waiting) {
@@ -2246,7 +2251,72 @@ impl ProgramSegmenter {
         }
     }
 
+    /// Where `waiting` is on the programme's timeline, in microseconds.
+    fn at_us(&self, waiting: &Waiting) -> Option<i128> {
+        let spec = self
+            .published_tracks
+            .iter()
+            .find(|t| t.track_id == waiting.track_id)?;
+        let dts = waiting.sample.timing.and_then(|t| t.dts())?;
+        let at = i128::from(dts.saturating_sub(waiting.shift));
+        Some(rescale(
+            at,
+            spec.timescale,
+            Timescale::MICROS,
+            Rounding::Nearest,
+        ))
+    }
+
+    /// `waiting` is of the track that times the segments, after a gap, in
+    /// segments that hold other tracks too.
+    fn returns_among_others(&self, waiting: &Waiting) -> bool {
+        let follows = |id: TrackId| self.followers.iter().any(|f| f.source_track_id == id);
+        let clocked =
+            |t: &&TrackSpec| t.config.is_video() || t.config.audio_sample_rate().is_some();
+        let mut others = self.published_tracks.iter().filter(clocked);
+        waiting.gap.is_some()
+            && matches!(self.seg, AnySegmenter::Fmp4(_))
+            && others.any(|t| t.track_id != waiting.track_id && !follows(t.track_id))
+    }
+
+    /// The other tracks have come as far as the first sample that waits for
+    /// them, or the samples that wait span a segment: what the other tracks
+    /// have for the time of the gap is all here, or does not come.
+    fn returning_is_due(&self) -> bool {
+        let (Some(first), Some(last)) = (self.returning.first(), self.returning.last()) else {
+            return false;
+        };
+        let (Some(resumes), Some(newest)) = (self.at_us(first), self.at_us(last)) else {
+            return true;
+        };
+        let target = i128::try_from(self.config.target_duration.as_micros()).unwrap_or(i128::MAX);
+        let reach = self.clock.beside_us(first.track_id);
+        reach.is_none_or(|reach| reach >= resumes) || newest.saturating_sub(resumes) >= target
+    }
+
+    fn release_returning(&mut self) {
+        for waiting in std::mem::take(&mut self.returning) {
+            self.segment_now(waiting);
+        }
+    }
+
+    /// A sample of the track that times the segments that comes back after a
+    /// gap waits until the other tracks have come as far: the parts for the
+    /// time of the gap hold what those have for it (#5267).
     fn segment_started(&mut self, waiting: Waiting) {
+        let timed = self.timed_by().map(|t| t.track_id) == Some(waiting.track_id);
+        let waits = !self.returning.is_empty() || self.returns_among_others(&waiting);
+        if timed && waits {
+            self.returning.push(waiting);
+        } else {
+            self.segment_now(waiting);
+        }
+        if self.returning_is_due() {
+            self.release_returning();
+        }
+    }
+
+    fn segment_now(&mut self, waiting: Waiting) {
         let Waiting {
             track_id,
             sample,

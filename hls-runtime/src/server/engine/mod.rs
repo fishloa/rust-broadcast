@@ -373,6 +373,9 @@ struct WindowSegment {
     /// `None` otherwise (audio-first, non-sync first sample, parse failure,
     /// or no video track).
     iframe_len: Option<u64>,
+    /// The segment starts without any picture: no bytes, or no sample of the
+    /// video track in its first fragment.
+    pictureless: bool,
     /// This segment's `SegmentEntry::timeline_position`, in nanoseconds —
     /// carried through so [`HlsOrigin::closed_segments`] can hand it to a
     /// caller doing time-based windowing over a *different* source of
@@ -510,6 +513,13 @@ impl Window {
         }
     }
 
+    /// The segment pushed last starts without any picture.
+    fn note_pictureless(&mut self) {
+        if let Some(last) = self.segments.back_mut() {
+            last.pictureless = true;
+        }
+    }
+
     /// Record that the cursor lost segments: whatever is pushed next does not
     /// follow the current window contents.
     fn note_gap(&mut self) {
@@ -625,6 +635,7 @@ impl Window {
                     .unwrap_or(u64::MAX),
             ),
             iframe_len,
+            pictureless: false,
             video_millihertz,
             media_anchor: media_start,
         });
@@ -686,6 +697,7 @@ struct PreparedSegment {
     entry: SegmentEntry,
     init_gen: Generation,
     iframe_len: Option<u64>,
+    pictureless: bool,
     video_rate: Option<u32>,
     media_start: Option<timed_metadata::MediaTime>,
 }
@@ -1079,6 +1091,17 @@ fn compute_iframe_len(
         return None;
     }
     Some(first.end)
+}
+
+/// Whether `segment` starts without any picture: it has no bytes, or its
+/// first fragment has no sample of the video track.
+fn starts_without_pictures(
+    segment: &[u8],
+    video_track_id: TrackId,
+    limits: &isobmff::Limits,
+) -> bool {
+    segment.is_empty()
+        || video_sample_ranges(segment, video_track_id, limits).is_some_and(|s| s.is_empty())
 }
 
 /// Byte offset of the `mdat` payload that contains `sample_start`, if any.
@@ -2873,22 +2896,18 @@ impl HlsOrigin {
     }
 
     /// Shared D3' rule: collect I-frame entries, allowing leading `None`s but
-    /// rejecting a `None` after the first entry. Returns `None` when there is
-    /// no usable entry (or a gap occurred).
-    fn iframe_entries(&self, window: &WindowView) -> Option<Vec<(WindowSegment, u64)>> {
-        let mut entries: Vec<(WindowSegment, u64)> = Vec::new();
-        let mut seen_entry = false;
+    /// rejecting a `None` after the first entry, unless that segment starts
+    /// without any picture: it is an entry without an I-frame (`EXT-X-GAP`,
+    /// RFC 8216bis section 4.4.4.7). Returns `None` when there is no usable
+    /// entry.
+    fn iframe_entries(&self, window: &WindowView) -> Option<Vec<(WindowSegment, Option<u64>)>> {
+        let mut entries: Vec<(WindowSegment, Option<u64>)> = Vec::new();
         for s in window.segments.iter() {
             match s.iframe_len {
-                Some(len) => {
-                    seen_entry = true;
-                    entries.push((s.clone(), len));
-                }
-                None => {
-                    if seen_entry {
-                        return None;
-                    }
-                }
+                Some(len) => entries.push((s.clone(), Some(len))),
+                None if entries.is_empty() => {}
+                None if s.pictureless => entries.push((s.clone(), None)),
+                None => return None,
             }
         }
         if entries.is_empty() {
@@ -3275,6 +3294,9 @@ impl HlsOrigin {
                         segment.video_rate,
                         segment.media_start,
                     );
+                    if segment.pictureless {
+                        window.note_pictureless();
+                    }
                     if let Some(frozen) = *locked(&self.frozen_target_duration_secs)
                         && reach > frozen.round()
                     {
@@ -3302,6 +3324,9 @@ impl HlsOrigin {
                     init_gen: locked(&self.init).generation_for(entry.sequence_number),
                     iframe_len: video_track_id.and_then(|track_id| {
                         compute_iframe_len(&entry.bytes, track_id, &self.isobmff_limits)
+                    }),
+                    pictureless: video_track_id.is_some_and(|track_id| {
+                        starts_without_pictures(&entry.bytes, track_id, &self.isobmff_limits)
                     }),
                     video_rate: self.segment_video_rate(
                         signalled_rate,
@@ -4412,10 +4437,11 @@ impl HlsOrigin {
                 ),
                 duration: DecimalSeconds::from_duration(s.duration),
                 discontinuous: s.discontinuous,
-                byte_range: Some(SubRange {
-                    length: *len,
+                byte_range: len.map(|length| SubRange {
+                    length,
                     offset: Some(0),
                 }),
+                gap: len.is_none(),
                 parts: Vec::new(),
                 program_date_time: self.segment_pdt(s.sequence_number, s.start, s.media_anchor),
                 ..Default::default()

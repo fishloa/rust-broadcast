@@ -398,6 +398,61 @@ fn iframe_audio_first_after_entry_not_found() {
     assert_eq!(iframe_playlist_text(&origin), EgressResponse::NotFound);
 }
 
+/// A segment without any picture after the first entry (the time of a video
+/// gap, #5267) is an entry without an I-frame, and the playlist stays.
+#[test]
+fn iframe_segment_without_pictures_after_entry_is_a_gap() {
+    let Some(data) = test_fixtures::require_bytes("ts/h264-aac.ts", "iframe") else {
+        return;
+    };
+    let media = test_harness::collect::media_from_ts(&data).expect("demux");
+    let specs: Vec<TrackSpec> = media.tracks.iter().map(|t| t.spec.clone()).collect();
+    let init = build_init_segment(&specs, media.movie_timescale).expect("init");
+    let audio = media
+        .tracks
+        .iter()
+        .find(|t| matches!(t.config(), CodecConfig::Aac { .. }))
+        .expect("audio");
+    let frags = vec![FragmentTrackData::new(
+        audio.track_id(),
+        audio.start_decode_time,
+        &audio.samples[..5usize.min(audio.samples.len())],
+    )];
+    let sound_only = build_media_segment(2, &frags).expect("segment");
+
+    let (_trunk, origin, writer) = origin_fmp4();
+    origin.set_init(Bytes::from(init));
+    let normal = fixture_bytes("index0.m4s");
+    let segments = [normal.clone(), sound_only, Vec::new(), normal];
+    for (seq, bytes) in (1u32..).zip(segments) {
+        writer
+            .publish_segment(SegmentEntry::new(
+                Bytes::from(bytes),
+                SegmentSeq::new(seq),
+                Duration::from_secs(1),
+                Instant::from_nanos(0),
+                false,
+            ))
+            .expect("publish");
+    }
+    let EgressResponse::Ready {
+        body: hls_runtime::server::HlsBody::Playlist(text),
+        ..
+    } = iframe_playlist_text(&origin)
+    else {
+        panic!("the I-frame playlist is gone");
+    };
+    let parsed = MediaPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse");
+    let gaps: Vec<bool> = parsed.segments.iter().map(|s| s.gap).collect();
+    assert_eq!(gaps, [false, true, true, false], "{text}");
+    let ranges: Vec<bool> = parsed
+        .segments
+        .iter()
+        .map(|s| s.byte_range.is_some())
+        .collect();
+    assert_eq!(ranges, [true, false, false, true], "{text}");
+}
+
 #[test]
 fn iframe_nonsync_first_video_leading_skipped() {
     let Some(data) = test_fixtures::require_bytes("ts/h264-aac.ts", "iframe") else {

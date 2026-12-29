@@ -149,6 +149,7 @@ pub(crate) mod segmenter_tests {
             anchor_moves: Default::default(),
             off_grid: Default::default(),
             anchor_seen: None,
+            returning: Vec::new(),
             segment_earliest_pts: Default::default(),
             clock: Default::default(),
             rebase: Rebase::at(0),

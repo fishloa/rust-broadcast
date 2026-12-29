@@ -548,6 +548,42 @@ fn the_parts_of_a_segment_hold_its_samples() {
     assert!(audio_led > 0, "no part was led by the audio");
 }
 
+/// Sound that arrives later than the picture: the parts for the time of a
+/// gap still hold the sound of that time, none is without samples, and no
+/// frame is lost.
+#[test]
+fn parts_for_a_gap_hold_the_sound_that_arrives_after_the_video_is_back() {
+    const SOUND_LATE_S: f64 = 0.4;
+    let media = source(LENGTH_S);
+    let (want_video, want_audio) = fed_payloads(&media, 5.0);
+    for output in [Output::Fmp4, Output::InPieces] {
+        let mut late = arrivals(&media, 5.0);
+        for (at, index, _) in &mut late {
+            if *index != VIDEO {
+                *at += SOUND_LATE_S;
+            }
+        }
+        late.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let served = serve_arrivals(output, &media, 5.0, late);
+        assert_within_the_targets(&served, output, "late sound");
+        let parts = served
+            .parts
+            .iter()
+            .flat_map(|(seq, parts)| parts.iter().map(move |part| (seq, part)));
+        for (seq, part) in parts {
+            let empty = part.video.is_empty() && part.audio.is_empty();
+            assert!(
+                !empty,
+                "{output:?}: a part of segment {seq} holds no sample"
+            );
+        }
+        let video = served.segments.iter().flat_map(|s| s.video.iter().cloned());
+        assert!(video.eq(want_video.iter().cloned()), "{output:?}: video");
+        let audio = served.segments.iter().flat_map(|s| s.audio.iter().cloned());
+        assert!(audio.eq(want_audio.iter().cloned()), "{output:?}: audio");
+    }
+}
+
 /// The parts come out during the gap: while the video is missing, the parts
 /// that carry the audio are never further apart than the anchor wait plus one
 /// part target.
