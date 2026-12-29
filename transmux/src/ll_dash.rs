@@ -544,7 +544,8 @@ impl LlSegmenter {
 /// count: a chunk that takes 3 video AUs also takes every audio frame inside
 /// those 3 AUs, so audio accompanies the video in each chunk (audit r05-W27)
 /// instead of waiting for the segment's final chunk. Always takes at least one
-/// sample when one is available, so an over-target first sample cannot stall.
+/// sample that adds time when one is available, so an over-target first sample
+/// cannot stall; leading samples that add no time ride with it.
 fn take_span(t: &TrackState, target_ticks: u64) -> usize {
     if t.pending.is_empty() {
         return 0;
@@ -554,13 +555,13 @@ fn take_span(t: &TrackState, target_ticks: u64) -> usize {
     let mut end = 0usize;
     for s in &*t.pending {
         let next = clock.tick(s);
-        if end > 0 && span + next > target_ticks {
+        if span > 0 && span + next > target_ticks {
             break;
         }
         span += next;
         end += 1;
     }
-    end.max(1).min(t.pending.len())
+    end
 }
 
 /// [`Stage`] adoption: `In = MuxInput`, `Out = MuxOutput` — the same muxer
@@ -640,5 +641,33 @@ mod target_ticks_tests {
         )
         .expect("segmenter");
         assert_eq!(seg.target_ticks, case::TICKS);
+    }
+}
+
+#[cfg(test)]
+mod take_span_tests {
+    use super::*;
+    use crate::units::avc_track_spec;
+
+    fn sample(dts: i64, duration: Option<u32>) -> Sample {
+        Sample::new(alloc::vec![0u8; 4], Some(dts), Some(dts), duration, true)
+            .expect("valid timing")
+    }
+
+    #[test]
+    fn a_leading_sample_without_duration_does_not_make_a_chunk_alone() {
+        const SAMPLE_TICKS: u32 = 1000;
+        let mut pending = PendingBuf::new();
+        pending.push(sample(0, None));
+        pending.push(sample(i64::from(SAMPLE_TICKS), Some(SAMPLE_TICKS)));
+        let track = TrackState {
+            spec: avc_track_spec(SAMPLE_TICKS),
+            pending,
+            segment_start: 0,
+            segment_samples: 0,
+            base_decode: 0,
+            flush_clock: MediaClock::new(),
+        };
+        assert_eq!(take_span(&track, u64::from(SAMPLE_TICKS) / 2), 2);
     }
 }
