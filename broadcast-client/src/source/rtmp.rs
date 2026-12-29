@@ -480,6 +480,176 @@ impl RtmpSource {
     }
 }
 
+impl Source for RtmpSource {
+    fn facts(&self) -> Facts {
+        Facts {
+            segments: false,
+            paced: false,
+        }
+    }
+
+    fn set_read_paused(&mut self, _paused: bool, _now: Instant) {}
+
+    fn take_actions(&mut self) -> VecDeque<Action> {
+        core::mem::take(&mut self.actions)
+    }
+
+    fn take_events(&mut self) -> VecDeque<Event> {
+        core::mem::take(&mut self.events)
+    }
+
+    fn conns(&self) -> Vec<ConnId> {
+        self.conn.into_iter().collect()
+    }
+
+    fn poll(&mut self, now: Instant, _auth: &mut AuthState) {
+        if self.closed || self.ended {
+            return;
+        }
+        self.now = now;
+        let demux = &mut self.demux;
+        let mut finish_error = None;
+        let fed = self.demux_fed;
+        self.policy.on_deadline_with(now, |events| {
+            if fed && let Err(error) = demux.finish() {
+                finish_error = Some(error.to_string());
+            }
+            let mut sampled = false;
+            while let Some(ev) = demux.poll_event() {
+                sampled |= matches!(ev, DemuxEvent::Sample { .. });
+                events.push_back(crate::tshttp::Event::Demux(Box::new(ev)));
+            }
+            sampled
+        });
+        if let Some(reason) = finish_error {
+            self.events
+                .push_back(Event::Status(Status::DemuxError { reason }));
+        }
+        self.pump_policy(now);
+    }
+
+    fn on_connected(&mut self, conn: ConnId, now: Instant) {
+        if self.closed || self.ended || self.conn != Some(conn) || self.client.is_some() {
+            return;
+        }
+        self.now = now;
+        // The engine's own timers are off: the start, stall and reconnect timers are the policy's.
+        let mut client = Engine::new(
+            self.client_config(),
+            Timings::for_profile(self.profile)
+                .with_handshake(Duration::ZERO)
+                .with_read_idle(Duration::ZERO),
+            EngineBounds::for_profile(self.profile),
+        )
+        .with_mode(ClientMode::Play);
+        if client.on_connected(now).is_err() {
+            return;
+        }
+        self.client = Some(client);
+        self.policy
+            .on_response(StatusCode::OK, &HeaderMap::new(), now);
+        self.pump_engine(conn, now);
+        self.pump_policy(now);
+    }
+
+    fn on_data(
+        &mut self,
+        conn: ConnId,
+        bytes: &[u8],
+        now: Instant,
+        _auth: &mut AuthState,
+    ) -> Arrived {
+        let arrived = Arrived {
+            chunk: bytes.len(),
+            ..Arrived::default()
+        };
+        if self.closed || self.ended || self.conn != Some(conn) {
+            return arrived;
+        }
+        self.now = now;
+        let Some(client) = self.client.as_mut() else {
+            return arrived;
+        };
+        Connection::on_data(client, bytes, now);
+        self.pump_engine(conn, now);
+        if self.client.is_none() {
+            return arrived;
+        }
+        let sampled = self.drain_demux();
+        let media_bytes = self
+            .client
+            .as_ref()
+            .map_or(self.media_mark, |c| c.session().media_bytes_received());
+        let progressed = media_bytes > self.media_mark;
+        self.media_mark = media_bytes;
+        if progressed || sampled {
+            self.policy.on_bytes(bytes.len(), now, sampled);
+        }
+        self.pump_policy(now);
+        arrived
+    }
+
+    /// Whether the live connection ended and the next connection's media will be preceded by
+    /// [`Event::Discontinuity`].
+    fn on_closed(
+        &mut self,
+        conn: ConnId,
+        error: Option<&TransportError>,
+        now: Instant,
+        _auth: &mut AuthState,
+    ) -> bool {
+        if self.closed || self.ended || self.conn != Some(conn) {
+            return false;
+        }
+        self.now = now;
+        self.conn = None;
+        self.client = None;
+        self.flush_demux(now);
+        if error.is_some() {
+            self.policy.on_failure(now);
+        } else {
+            self.policy.on_eof(now);
+        }
+        self.pump_policy(now);
+        self.connection_count > 0
+    }
+
+    fn reconnect(&mut self, now: Instant, _auth: &mut AuthState) {
+        if self.closed {
+            return;
+        }
+        self.now = now;
+        self.ended = false;
+        self.flush_demux(now);
+        self.policy.reconnect(now);
+        self.pump_policy(now);
+    }
+
+    fn close(&mut self) -> VecDeque<Action> {
+        if !self.closed {
+            self.closed = true;
+            self.drop_connection();
+        }
+        VecDeque::new()
+    }
+
+    fn sync_wake(&mut self, now: Instant) {
+        if self.closed || self.ended {
+            return;
+        }
+        let Some(deadline) = self.policy.next_deadline() else {
+            return;
+        };
+        let outstanding = self
+            .wake_pending
+            .is_some_and(|w| w == deadline || (w > now && w < deadline));
+        if !outstanding {
+            self.actions.push_back(Action::WakeAt(deadline));
+            self.wake_pending = Some(deadline);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -734,175 +904,5 @@ mod tests {
                 fatal: true,
             }
         )));
-    }
-}
-
-impl Source for RtmpSource {
-    fn facts(&self) -> Facts {
-        Facts {
-            segments: false,
-            paced: false,
-        }
-    }
-
-    fn set_read_paused(&mut self, _paused: bool, _now: Instant) {}
-
-    fn take_actions(&mut self) -> VecDeque<Action> {
-        core::mem::take(&mut self.actions)
-    }
-
-    fn take_events(&mut self) -> VecDeque<Event> {
-        core::mem::take(&mut self.events)
-    }
-
-    fn conns(&self) -> Vec<ConnId> {
-        self.conn.into_iter().collect()
-    }
-
-    fn poll(&mut self, now: Instant, _auth: &mut AuthState) {
-        if self.closed || self.ended {
-            return;
-        }
-        self.now = now;
-        let demux = &mut self.demux;
-        let mut finish_error = None;
-        let fed = self.demux_fed;
-        self.policy.on_deadline_with(now, |events| {
-            if fed && let Err(error) = demux.finish() {
-                finish_error = Some(error.to_string());
-            }
-            let mut sampled = false;
-            while let Some(ev) = demux.poll_event() {
-                sampled |= matches!(ev, DemuxEvent::Sample { .. });
-                events.push_back(crate::tshttp::Event::Demux(Box::new(ev)));
-            }
-            sampled
-        });
-        if let Some(reason) = finish_error {
-            self.events
-                .push_back(Event::Status(Status::DemuxError { reason }));
-        }
-        self.pump_policy(now);
-    }
-
-    fn on_connected(&mut self, conn: ConnId, now: Instant) {
-        if self.closed || self.ended || self.conn != Some(conn) || self.client.is_some() {
-            return;
-        }
-        self.now = now;
-        // The engine's own timers are off: the start, stall and reconnect timers are the policy's.
-        let mut client = Engine::new(
-            self.client_config(),
-            Timings::for_profile(self.profile)
-                .with_handshake(Duration::ZERO)
-                .with_read_idle(Duration::ZERO),
-            EngineBounds::for_profile(self.profile),
-        )
-        .with_mode(ClientMode::Play);
-        if client.on_connected(now).is_err() {
-            return;
-        }
-        self.client = Some(client);
-        self.policy
-            .on_response(StatusCode::OK, &HeaderMap::new(), now);
-        self.pump_engine(conn, now);
-        self.pump_policy(now);
-    }
-
-    fn on_data(
-        &mut self,
-        conn: ConnId,
-        bytes: &[u8],
-        now: Instant,
-        _auth: &mut AuthState,
-    ) -> Arrived {
-        let arrived = Arrived {
-            chunk: bytes.len(),
-            ..Arrived::default()
-        };
-        if self.closed || self.ended || self.conn != Some(conn) {
-            return arrived;
-        }
-        self.now = now;
-        let Some(client) = self.client.as_mut() else {
-            return arrived;
-        };
-        Connection::on_data(client, bytes, now);
-        self.pump_engine(conn, now);
-        if self.client.is_none() {
-            return arrived;
-        }
-        let sampled = self.drain_demux();
-        let media_bytes = self
-            .client
-            .as_ref()
-            .map_or(self.media_mark, |c| c.session().media_bytes_received());
-        let progressed = media_bytes > self.media_mark;
-        self.media_mark = media_bytes;
-        if progressed || sampled {
-            self.policy.on_bytes(bytes.len(), now, sampled);
-        }
-        self.pump_policy(now);
-        arrived
-    }
-
-    /// Whether the live connection ended and the next connection's media will be preceded by
-    /// [`Event::Discontinuity`].
-    fn on_closed(
-        &mut self,
-        conn: ConnId,
-        error: Option<&TransportError>,
-        now: Instant,
-        _auth: &mut AuthState,
-    ) -> bool {
-        if self.closed || self.ended || self.conn != Some(conn) {
-            return false;
-        }
-        self.now = now;
-        self.conn = None;
-        self.client = None;
-        self.flush_demux(now);
-        if error.is_some() {
-            self.policy.on_failure(now);
-        } else {
-            self.policy.on_eof(now);
-        }
-        self.pump_policy(now);
-        self.connection_count > 0
-    }
-
-    fn reconnect(&mut self, now: Instant, _auth: &mut AuthState) {
-        if self.closed {
-            return;
-        }
-        self.now = now;
-        self.ended = false;
-        self.flush_demux(now);
-        self.policy.reconnect(now);
-        self.pump_policy(now);
-    }
-
-    fn close(&mut self) -> VecDeque<Action> {
-        if !self.closed {
-            self.closed = true;
-            self.drop_connection();
-        }
-        VecDeque::new()
-    }
-
-    fn sync_wake(&mut self, now: Instant) {
-        if self.closed || self.ended {
-            return;
-        }
-        let Some(deadline) = self.policy.next_deadline() else {
-            return;
-        };
-        let outstanding = self
-            .wake_pending
-            .is_some_and(|w| w == deadline || (w > now && w < deadline));
-        if !outstanding {
-            self.actions.push_back(Action::WakeAt(deadline));
-            self.wake_pending = Some(deadline);
-        }
     }
 }
