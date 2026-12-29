@@ -403,6 +403,10 @@ pub use rtp::{
 };
 #[cfg(all(feature = "std", feature = "rtp"))]
 pub use rtp::{Mp2tRtpRow, Mp2tTransmissionClock};
+#[cfg(all(feature = "std", feature = "rtp"))]
+pub use rtp::{
+    NotTsAligned, RTCP_SENDER_REPORT_INTERVAL, TsRtpPacket, TsRtpSender, TsRtpSenderConfig,
+};
 #[cfg(feature = "rtp")]
 pub use rtp::{
     RtpPacket, RtpPacketiserStage, depacketise_klv, packetise_klv, packetise_video_sample,

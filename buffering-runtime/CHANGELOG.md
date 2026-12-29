@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- `pacer::TsRtpSender` (`TsRtpSenderConfig`, `TsRtpPacket`, `NotTsAligned`, `RTCP_SENDER_REPORT_INTERVAL`): the one sans-IO RTP sender of an MPEG-2 TS stream (RFC 2250 §2): a message's TS packets and the caller's release instants in, the RTP packets (`plan`, with sequence numbers committed only by `sent`, so a retry stays gapless) and the RTCP sender reports (RFC 3550 §6.4.1) out. Both the RTP-over-UDP and the RTSP push of multimux run it; it reads PCRs with `transmux::rtp::Mp2tTransmissionClock`, packetises with `rtp_packet::payload::mp2t::Packetiser`, and takes the wall clock from the caller.
-
 ### Fixed
 
 - `LEARN_STEPS`'s documentation said the third delivery's window closing is two closed windows; the DESIGN.md 0.7b start gate and the code count more than `LEARN_STEPS` closed windows, which IS the third delivery's window closed (three closed windows, two measured steps). The doc now says the same as the design and the code; behaviour is unchanged.

@@ -1431,6 +1431,13 @@ impl Mp2tTransmissionClock {
     }
 }
 
+#[cfg(all(feature = "std", feature = "rtp"))]
+mod ts_sender;
+#[cfg(all(feature = "std", feature = "rtp"))]
+pub use ts_sender::{
+    NotTsAligned, RTCP_SENDER_REPORT_INTERVAL, TsRtpPacket, TsRtpSender, TsRtpSenderConfig,
+};
+
 // ---------------------------------------------------------------------------
 // base64 + hex (RFC 4648) via the `base64` and `hex` crates
 // ---------------------------------------------------------------------------

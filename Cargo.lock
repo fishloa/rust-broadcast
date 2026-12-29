@@ -586,14 +586,11 @@ version = "0.7.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
- "bytes",
  "mpeg-ts",
- "rtp-packet",
  "serde",
  "serde_json",
  "test-fixtures",
  "thiserror",
- "transmux",
 ]
 
 [[package]]

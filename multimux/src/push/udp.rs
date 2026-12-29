@@ -148,11 +148,9 @@ pub struct UdpTransport {
     /// The connection's TS muxer: supplies the programme PCR PID to the
     /// pacer and the boundary between connections.
     ts_mux: TsPushMux,
-    /// The connection's random initial RTP timestamp (RFC 3550 §5.1).
-    initial_offset: u32,
     /// The shared RTP-over-TS sender (RFC 2250 §2): sequence, transmission
     /// clock, counts and RTCP sender-report state.
-    sender: buffering_runtime::pacer::TsRtpSender,
+    sender: transmux::rtp::TsRtpSender,
     /// The message being written: its datagrams, each one's release instant
     /// and how many have left the socket. It survives a cancelled or stalled
     /// write so the next call resumes at the first unsent datagram.
@@ -162,16 +160,13 @@ pub struct UdpTransport {
     test_sender: Option<Box<dyn TestSend>>,
 }
 
-/// One datagram of a message being written: the wire bytes (RTP-wrapped for
-/// the RTP carriage, raw TS packets for the TS carriage), the RTP timestamp,
-/// the sequence number it carries, its payload octets and the instant the
+/// One datagram of a message being written: the sender's RTP packet for the
+/// RTP carriage, the raw TS packets for the TS carriage, and the instant the
 /// pacer releases it.
 struct PendingDatagram {
     payload: Vec<u8>,
-    stamp: u32,
+    rtp: Option<transmux::rtp::TsRtpPacket>,
     release: Option<StageInstant>,
-    sequence: Option<u16>,
-    octets: usize,
 }
 
 /// The datagrams of one message being written and the index of the first one
@@ -181,15 +176,11 @@ struct PendingWrite {
     next: usize,
 }
 
-/// The next pending datagram to write: its index in the pending list, the
-/// payload bytes, the RTP timestamp, the sequence number it carries, its
-/// payload octets and the release instant.
+/// The next pending datagram to write: its index in the pending list.
 struct PendingStep {
     index: usize,
     payload: Vec<u8>,
-    stamp: u32,
-    sequence: Option<u16>,
-    octets: usize,
+    rtp: Option<transmux::rtp::TsRtpPacket>,
     release: Option<StageInstant>,
 }
 
@@ -325,14 +316,12 @@ impl UdpTransport {
         #[cfg(not(all(test, feature = "whip", feature = "whep")))]
         let wire = RtpClockOrigin::new(crate::secure_random::ssrc(), Instant::now());
         let initial_offset = crate::secure_random::ssrc();
-        let sender = buffering_runtime::pacer::TsRtpSender::new(
-            buffering_runtime::pacer::TsRtpSenderConfig::for_stream(
-                wire.ssrc,
-                crate::push::rtp_initial_seq(),
-                initial_offset,
-                pacer.pcr_step_max(),
-            ),
-        );
+        let sender = transmux::rtp::TsRtpSender::new(transmux::rtp::TsRtpSenderConfig::for_stream(
+            wire.ssrc,
+            crate::push::rtp_initial_seq(),
+            initial_offset,
+            pacer.pcr_step_max(),
+        ));
         Ok(Self {
             socket: Some(socket),
             peer: addr,
@@ -341,7 +330,6 @@ impl UdpTransport {
             pacer,
             config: config.clone(),
             ts_mux: TsPushMux::new(),
-            initial_offset,
             sender,
             pending: None,
             #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -380,10 +368,8 @@ impl UdpTransport {
                     .enumerate()
                     .map(|(index, d)| PendingDatagram {
                         payload: d.to_vec(),
-                        stamp: self.initial_offset,
+                        rtp: None,
                         release: releases.get(index).copied(),
-                        sequence: None,
-                        octets: d.len(),
                     })
                     .collect())
             }
@@ -391,16 +377,15 @@ impl UdpTransport {
                 let pcr_pid = self.ts_mux.pcr_pid();
                 let planned = self
                     .sender
-                    .plan(data, pcr_pid, releases, usize::from(packets.max(1)))
+                    .plan(data, pcr_pid, usize::from(packets.max(1)))
                     .map_err(|_| UdpPushError::NotTsAligned)?;
                 Ok(planned
                     .into_iter()
-                    .map(|packet| PendingDatagram {
-                        payload: packet.bytes,
-                        stamp: packet.timestamp,
-                        release: packet.release,
-                        sequence: Some(packet.sequence),
-                        octets: packet.octets,
+                    .enumerate()
+                    .map(|(index, packet)| PendingDatagram {
+                        payload: Vec::new(),
+                        rtp: Some(packet),
+                        release: releases.get(index).copied(),
                     })
                     .collect())
             }
@@ -442,9 +427,7 @@ impl UdpTransport {
                 .map(|datagram| PendingStep {
                     index: pending.next,
                     payload: datagram.payload.clone(),
-                    stamp: datagram.stamp,
-                    sequence: datagram.sequence,
-                    octets: datagram.octets,
+                    rtp: datagram.rtp.clone(),
                     release: datagram.release,
                 })
         })
@@ -470,16 +453,17 @@ impl UdpTransport {
         while let Some(PendingStep {
             index,
             payload,
-            stamp,
-            sequence,
-            octets,
+            rtp,
             release,
         }) = self.next_pending()
         {
             if let Some(at) = release {
                 self.pacer.wait_until(at).await;
             }
-            let send = self.send_one(&payload);
+            let bytes = rtp
+                .as_ref()
+                .map_or(payload.as_slice(), |packet| &packet.bytes);
+            let send = self.send_one(bytes);
             match limit {
                 Some(limit) => match tokio::time::timeout(limit, send).await {
                     Ok(result) => result.map_err(WriteStop::Error)?,
@@ -490,9 +474,8 @@ impl UdpTransport {
             if let Some(pending) = self.pending.as_mut() {
                 pending.next = index + 1;
             }
-            if self.carriage == Carriage::Rtp {
-                self.sender
-                    .sent_fields(stamp, sequence.unwrap_or(0), octets, self.pacer.now());
+            if let Some(packet) = &rtp {
+                self.sender.sent(packet, self.pacer.now());
             }
         }
         // Every data datagram has left: the pending message, with none left
@@ -516,22 +499,9 @@ impl UdpTransport {
         if self.carriage != Carriage::Rtp {
             return Ok(());
         }
-        let wall = crate::push::unix_now();
         let now = self.pacer.now();
-        if self.sender.owes_first_report() {
-            let report = self
-                .sender
-                .first_report(wall)
-                .ok_or(WriteStop::Error(UdpPushError::NotTsAligned))?
-                .map_err(|e| WriteStop::Error(UdpPushError::SenderReport(e)))?;
-            self.write_report(&report, limit).await?;
-            self.sender.reported_first(self.pacer.now());
-        }
-        if self.sender.report_due(now, false) {
-            let report = self
-                .sender
-                .due_report(wall, now)
-                .map_err(|e| WriteStop::Error(UdpPushError::SenderReport(e)))?;
+        if let Some(report) = self.sender.report_due(now, crate::push::unix_now()) {
+            let report = report.map_err(|e| WriteStop::Error(UdpPushError::SenderReport(e)))?;
             self.write_report(&report, limit).await?;
             self.sender.reported(self.pacer.now());
         }
