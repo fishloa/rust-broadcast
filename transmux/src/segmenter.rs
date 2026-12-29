@@ -974,7 +974,7 @@ mod target_ticks_tests {
     fn the_target_is_the_exact_tick_count_of_the_duration() {
         let seg = Segmenter::new(
             alloc::vec![avc_track_spec(case::TIMESCALE)],
-            case::timescale(),
+            test_harness::values::timescale(case::TIMESCALE),
             case::target(),
             test_pending_limits(),
         )

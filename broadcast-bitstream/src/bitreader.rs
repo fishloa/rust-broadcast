@@ -16,7 +16,7 @@ use broadcast_core::error::{BufferTooShort, InvalidValue};
 
 use crate::error::{Error, Result};
 
-/// Largest `cpb_cnt_minus1` of an HRD.
+/// Largest `cpb_cnt_minus1` of an HRD (ITU-T H.264 §E.2.2, H.265 §E.3.2, H.266 §7.4.3.16: 0..=31).
 #[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
 const HRD_CPB_CNT_MINUS1_MAX: u32 = 31;
 

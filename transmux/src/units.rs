@@ -62,10 +62,6 @@ pub(crate) mod target_ticks_cases {
     pub(crate) const TIMESCALE: u32 = 90_000;
     pub(crate) const TICKS: u64 = 63_000;
 
-    pub(crate) fn timescale() -> broadcast_core::timescale::Timescale {
-        broadcast_core::timescale::Timescale::try_new(TIMESCALE).expect("non-zero timescale")
-    }
-
     pub(crate) fn target() -> Duration {
         Duration::from_millis(MILLIS)
     }
