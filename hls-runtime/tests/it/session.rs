@@ -383,6 +383,42 @@ fn a_delta_that_cannot_be_merged_asks_for_the_full_playlist_once() {
 }
 
 #[test]
+fn a_delta_asked_for_and_answered_with_the_whole_playlist_is_taken_as_it_is() {
+    let mut host = Host::new(URL, 3, 8);
+    let head = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n\
+                #EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=60.0\n";
+    host.text(
+        URL,
+        &format!("{head}#EXTINF:10.0,\nseg0.ts\n#EXTINF:10.0,\nseg1.ts\n"),
+    );
+    host.text(
+        URL,
+        &format!("{head}#EXTINF:10.0,\nseg0.ts\n#EXTINF:10.0,\nseg1.ts\n#EXTINF:10.0,\nseg2.ts\n"),
+    );
+    host.body(&format!("{ORIGIN}seg0.ts"), SEG0.clone());
+    host.body(&format!("{ORIGIN}seg1.ts"), SEG1.clone());
+    host.body(&format!("{ORIGIN}seg2.ts"), SEG1.clone());
+    host.drain_requests();
+    host.answer(URL);
+    host.drain_requests();
+    host.answer(URL);
+    host.drain_requests();
+    assert!(
+        !host
+            .events
+            .iter()
+            .any(|e| e.starts_with("error") || e == "retry"),
+        "the whole playlist is no error: {:?}",
+        host.events
+    );
+    let asked: Vec<String> = host.open.iter().map(|(_, u)| u.to_string()).collect();
+    assert!(
+        asked.iter().any(|u| u.ends_with("seg2.ts")),
+        "the new segment is fetched: {asked:?}"
+    );
+}
+
+#[test]
 fn the_window_holds_back_fresh_fetches_until_a_slot_frees() {
     let mut host = Host::new(URL, 3, 1);
     host.text(URL, &playlist(&["seg0.ts", "seg1.ts"], true));
