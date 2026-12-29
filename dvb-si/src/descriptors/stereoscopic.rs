@@ -104,61 +104,19 @@ impl_h222_descriptor!(
 
 // ───────────────────────── 0x35 ─────────────────────────────────────────────
 
-/// `stereoscopic_service_type` (Table 2-106).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum StereoscopicServiceType {
-    /// `000` — unspecified.
-    Unspecified,
-    /// `001` — 2D-only (monoscopic) service.
-    Monoscopic2d,
-    /// `010` — frame-compatible stereoscopic 3D service.
-    FrameCompatible,
-    /// `011` — service-compatible stereoscopic 3D service.
-    ServiceCompatible,
-    /// `100`..`111` — reserved by ITU-T H.222.0 | ISO/IEC 13818-1 (value carried).
-    Reserved(u8),
-}
-
-impl StereoscopicServiceType {
-    /// Decode the 3-bit field (lossless).
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::Unspecified,
-            1 => Self::Monoscopic2d,
-            2 => Self::FrameCompatible,
-            3 => Self::ServiceCompatible,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Unspecified => 0,
-            Self::Monoscopic2d => 1,
-            Self::FrameCompatible => 2,
-            Self::ServiceCompatible => 3,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label (Table 2-106).
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Unspecified => "unspecified",
-            Self::Monoscopic2d => "2D-only (monoscopic) service",
-            Self::FrameCompatible => "frame-compatible stereoscopic 3D service",
-            Self::ServiceCompatible => "service-compatible stereoscopic 3D service",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// `stereoscopic_service_type` (Table 2-106).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum StereoscopicServiceType: u8 {
+        0 => Unspecified "unspecified",
+        1 => Monoscopic2d "2D-only (monoscopic) service",
+        2 => FrameCompatible "frame-compatible stereoscopic 3D service",
+        3 => ServiceCompatible "service-compatible stereoscopic 3D service",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(StereoscopicServiceType, Reserved);
 
 /// `Stereoscopic_program_info_descriptor()` — Table 2-105.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -23,51 +23,19 @@ const PRIVATE_USE_MIN: u8 = 8;
 /// Last `update_method` value in the `private use` range (Table 27).
 const PRIVATE_USE_MAX: u8 = 14;
 
-/// `update_flag` — ETSI TS 102 006 §9.5.2.6 Table 26 (2 bits).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum UpdateFlag {
-    /// `00` — the update has to be activated manually.
-    Manual,
-    /// `01` — the update may be performed automatically.
-    Automatic,
-    /// `10` / `11` — reserved for future use (the 2-bit value).
-    Reserved(u8),
-}
-
-impl UpdateFlag {
-    /// Decode from the 2-bit value (higher bits ignored).
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v & FLAG_MASK {
-            0 => Self::Manual,
-            1 => Self::Automatic,
-            r => Self::Reserved(r),
-        }
-    }
-
-    /// Encode to the 2-bit value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Manual => 0,
-            Self::Automatic => 1,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label (Table 26).
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Manual => "manual",
-            Self::Automatic => "automatic",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// `update_flag` — ETSI TS 102 006 §9.5.2.6 Table 26 (2 bits).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum UpdateFlag: u8 & FLAG_MASK, name(self) {
+        /// the update has to be activated manually.
+        0 => Manual "manual",
+        /// the update may be performed automatically.
+        1 => Automatic "automatic",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(UpdateFlag, Reserved);
 
 /// `update_method` — ETSI TS 102 006 §9.5.2.6 Table 27 (4 bits).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
