@@ -207,6 +207,11 @@ pub mod whep_egress;
 #[doc = "Test-only module."]
 #[doc = "Test-only item."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
+pub mod whep_browser_flood;
+
+#[doc = "Test-only module."]
+#[doc = "Test-only item."]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod whip_ingest;
 
 #[doc = "Test-only module."]
