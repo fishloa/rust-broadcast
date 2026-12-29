@@ -847,8 +847,27 @@ mod tests {
     }
 
     const SECOND_VIDEO: u32 = 3;
+    const SECOND_AUDIO: u32 = 7;
 
     impl Rig {
+        fn with_a_second_audio(mut self) -> Self {
+            self.specs.push(aac_track_spec(TrackId::new(SECOND_AUDIO)));
+            self.clock.on_tracks(&self.specs);
+            self
+        }
+
+        /// The programme drops the samples of `id` at `tenths`.
+        fn drop(&mut self, id: u32, tenths: std::ops::Range<i32>) {
+            let scale = self.scale(id);
+            for at in tenths {
+                let dts = i64::from(at) * scale / 10;
+                let lasts = u32::try_from(scale / 10).ok();
+                let sample =
+                    Sample::new(vec![0], Some(dts), Some(dts), lasts, true).expect("timing");
+                self.clock.dropped(TrackId::new(id), &sample);
+            }
+        }
+
         fn with_a_second_video(mut self) -> Self {
             self.specs.push(track_spec(TrackId::new(SECOND_VIDEO)));
             self.clock.on_tracks(&self.specs);
@@ -886,6 +905,62 @@ mod tests {
         assert!(rig.one(AUDIO, 1_000..1_160).is_empty());
         assert_eq!(rig.one(VIDEO, 1_160..1_163), [(1_160, 8_000)]);
         assert_eq!(rig.apart_ms(), -300);
+    }
+
+    /// A step that the source reported is taken back when a track goes on past it, whichever
+    /// of two the stepping track is compared with by then.
+    #[test]
+    fn a_reported_step_is_taken_back_beside_two_other_tracks() {
+        let mut rig = Rig::playing().with_a_second_audio();
+        for at in 100..110 {
+            for id in [VIDEO, SECOND_AUDIO, AUDIO] {
+                assert_eq!(rig.at(id, at), 0, "{id} {at}");
+            }
+        }
+        rig.clock.break_reported();
+        assert_eq!(rig.at(VIDEO, 112), 0);
+        for at in 110..117 {
+            for id in [AUDIO, SECOND_AUDIO] {
+                assert_eq!(rig.at(id, at), 0, "{id} {at}");
+            }
+        }
+        assert_eq!(rig.one(VIDEO, 113..117), [(113, 200)]);
+        assert_eq!(rig.apart_ms(), 0);
+    }
+
+    /// Samples that the programme dropped are no step of the source, however late the other
+    /// track is.
+    #[test]
+    fn the_time_of_dropped_samples_is_left_out_at_once() {
+        let mut rig = Rig::playing();
+        assert!(rig.one(VIDEO, 100..125).is_empty());
+        rig.drop(VIDEO, 125..130);
+        assert_eq!(rig.one(VIDEO, 130..140), [(130, 500)]);
+        assert!(rig.one(AUDIO, 100..140).is_empty());
+        assert_eq!(rig.apart_ms(), 0);
+    }
+
+    /// The source jumped before the samples that the programme dropped: the jump is taken as
+    /// one, and only the dropped time is left out.
+    #[test]
+    fn a_jump_before_dropped_samples_is_still_a_jump() {
+        let mut rig = Rig::playing();
+        rig.drop(VIDEO, 400..405);
+        assert_eq!(rig.one(VIDEO, 405..420), [(406, 500)]);
+        assert!(rig.one(AUDIO, 400..420).is_empty());
+        assert_eq!(rig.apart_ms(), 0);
+        assert_eq!(rig.placed[&AUDIO], 11_900);
+    }
+
+    /// The other track was fetched ahead and is past the place a track steps to: it has media
+    /// for the time stepped over, however far behind the track usually is.
+    #[test]
+    fn a_step_to_where_the_other_track_already_is_is_a_gap() {
+        let mut rig = Rig::new();
+        assert!(rig.one(VIDEO, 0..60).is_empty());
+        assert!(rig.one(AUDIO, 0..20).is_empty());
+        assert_eq!(rig.one(AUDIO, 40..60), [(41, 2_000)]);
+        assert_eq!(rig.apart_ms(), 0);
     }
 
     /// A track that takes the step another one took at the same place does with it as that one.

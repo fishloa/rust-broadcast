@@ -231,6 +231,35 @@ fn ts_video_that_waits_beside_late_audio_is_in_step() {
     assert!((source - output).abs() < 80, "{source} {output}");
 }
 
+/// The video lost three seconds that the audio, fetched ahead, has: the first picture after them
+/// waits for the next one to be placed, and stays behind the gap when a track joins meanwhile.
+#[test]
+fn ts_a_picture_that_waits_behind_a_gap_stays_behind_it_when_a_track_joins() {
+    const LATE_MS: i64 = 4_000;
+    const LOST: std::ops::Range<i64> = 14_000..17_000;
+    let mut capture = capture();
+    for (at, index, _) in &mut capture.samples {
+        *at += if *index == 0 { LATE_MS } else { 0 };
+    }
+    capture.samples.sort_by_key(|(at, ..)| *at);
+    capture
+        .samples
+        .retain(|(at, index, _)| *index != 0 || !LOST.contains(at));
+    let video = |s: &&(i64, usize, Sample)| s.1 == 0 && s.0 < 25_000;
+    let before = capture.samples.iter().filter(video);
+    let before = before.filter(|s| s.0 < LOST.start).count();
+    let back = capture.samples.iter().filter(video);
+    let back = back.map(|s| s.0).find(|at| *at >= LOST.end);
+    let mut other = capture.specs[1].clone();
+    other.track_id = TrackId::new(NEW_AUDIO);
+    capture.joins = Some((back.expect("video after the gap") + 1, other));
+    let served = serve_ts(&capture, &[(0, Some(VIDEO))], config());
+    let holes = served.video.windows(2).map(|w| w[1] - w[0]);
+    let (last_before, hole) = holes.enumerate().max_by_key(|h| h.1).expect("video");
+    assert!((3_000..3_200).contains(&hole), "{hole}");
+    assert_eq!(last_before + 1, before);
+}
+
 /// Makes the IDR pictures of `capture` from a time on other random-access points.
 fn without_idr(capture: &mut Capture, from: i64) {
     let nal_type = |sample: &Sample| sample.data.get(4).map_or(0, |b| b & 0x1F);
