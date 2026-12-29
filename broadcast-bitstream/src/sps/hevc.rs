@@ -1194,7 +1194,7 @@ pub(super) fn parse_hevc_hrd(
                 return Err(Error::InvalidValue(InvalidValue::new(
                     "cpb_cnt_minus1",
                     cpb_cnt_minus1,
-                    "out of range 0..=31 (H.265 §7.4.8)",
+                    "out of range 0..=31 (H.265 §E.3.2)",
                 )));
             }
             cpb_cnt = cpb_cnt_minus1 + 1;

@@ -698,7 +698,7 @@ fn read_general_timing_hrd(r: &mut BitReader) -> Result<VvcHrdCaps> {
     Ok(caps)
 }
 
-/// Largest `hrd_cpb_cnt_minus1` (H.266 §7.4.3.16: up to 31).
+/// Largest `hrd_cpb_cnt_minus1` (H.266 §7.4.6.1: up to 31).
 #[cfg(feature = "vvc")]
 const VVC_HRD_CPB_CNT_MAX: u64 = 31;
 /// Largest `num_ref_entries` in a ref_pic_list_struct (H.266 §7.4.8: up to 29).

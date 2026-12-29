@@ -535,7 +535,6 @@ impl Segmenter {
         if target_duration.is_zero() {
             return Err(Error::invalid_config("target_duration", "must be positive"));
         }
-        let target_duration_secs = target_duration.as_secs_f64();
         // Reject duplicate track IDs (they would collide in the moof/moov).
         for (i, a) in tracks.iter().enumerate() {
             if tracks[i + 1..].iter().any(|b| b.track_id == a.track_id) {
@@ -559,9 +558,8 @@ impl Segmenter {
         // boundary at all and is refused here rather than stalling later.
         let anchor = choose_anchor(tracks.iter().map(|t| &t.config))?;
 
-        let anchor_timescale = tracks[anchor].timescale.get() as f64;
-        let target_ticks = (target_duration_secs * anchor_timescale) as u64;
-        let target_ticks = target_ticks.max(1); // never a zero-length target
+        let target_ticks =
+            crate::units::target_ticks_for(target_duration, tracks[anchor].timescale.get());
 
         let tracks = tracks
             .into_iter()
@@ -964,5 +962,23 @@ mod pending_limits_presets {
             assert_eq!(changed.max_bytes, value);
             assert_eq!(changed.max_samples, base.max_samples, "max_samples");
         }
+    }
+}
+
+#[cfg(test)]
+mod target_ticks_tests {
+    use super::*;
+    use crate::units::{avc_track_spec, target_ticks_cases as case};
+
+    #[test]
+    fn the_target_is_the_exact_tick_count_of_the_duration() {
+        let seg = Segmenter::new(
+            alloc::vec![avc_track_spec(case::TIMESCALE)],
+            test_harness::values::timescale(case::TIMESCALE),
+            case::target(),
+            test_pending_limits(),
+        )
+        .expect("segmenter");
+        assert_eq!(seg.target_ticks, case::TICKS);
     }
 }

@@ -40,8 +40,8 @@ use crate::packet::handshake::{HS_EXT_FLAG_CONFIG, HS_EXT_FLAG_HSREQ};
 use crate::packet::{Cipher, KmAuth, KmKeyFlag, StreamEncapsulation};
 use crate::packet::{
     ControlPacket, EncryptionField, GroupMembershipExtension, HandshakeExtensionBlock,
-    HandshakeExtensionMessageFlags, HandshakeExtensions, HandshakePacket, HandshakeType,
-    HsExtMessage,
+    HandshakeExtensionFlags, HandshakeExtensionMessageFlags, HandshakeExtensions, HandshakePacket,
+    HandshakeType, HsExtMessage, SocketId, SrtTimestamp,
 };
 
 /// A base protocol version number of `4` — the value the Caller's INDUCTION
@@ -751,6 +751,54 @@ impl WireClock {
 
     pub(crate) fn now(&self) -> u32 {
         self.us
+    }
+}
+
+impl HandshakeConfig {
+    /// The handshake packet every role starts from: HSv5, this side's limits and address, no
+    /// cookie and no extensions. A role writes only the fields that differ.
+    pub(crate) fn packet(
+        &self,
+        clock: &WireClock,
+        own_socket_id: u32,
+        dest_socket_id: SocketId,
+        handshake_type: HandshakeType,
+    ) -> HandshakePacket<'static> {
+        HandshakePacket {
+            timestamp: SrtTimestamp::from_wire(clock.now()),
+            dest_socket_id,
+            version: HANDSHAKE_VERSION_5,
+            encryption_field: self.encryption_field,
+            extension_field: HandshakeExtensionFlags::new(0),
+            initial_seq_number: self.initial_seq_number,
+            mtu: self.mtu,
+            max_flow_window_size: self.max_flow_window_size,
+            handshake_type,
+            srt_socket_id: own_socket_id,
+            syn_cookie: 0,
+            peer_ip: self.local_ip,
+            extensions: HandshakeExtensions(Vec::new()),
+        }
+    }
+
+    /// The refusal of the peer whose Socket ID is `peer_socket_id` (§4.3, Table 7).
+    pub(crate) fn rejection(
+        &self,
+        clock: &WireClock,
+        own_socket_id: u32,
+        peer_socket_id: u32,
+        reason: RejectionReason,
+    ) -> HandshakePacket<'static> {
+        HandshakePacket {
+            encryption_field: EncryptionField::NoEncryption,
+            initial_seq_number: 0,
+            ..self.packet(
+                clock,
+                own_socket_id,
+                SocketId::from_wire(peer_socket_id),
+                reason.to_handshake_type(),
+            )
+        }
     }
 }
 
