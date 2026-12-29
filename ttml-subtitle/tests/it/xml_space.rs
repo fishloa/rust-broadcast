@@ -21,11 +21,11 @@ fn xml_space_is_parsed_on_every_content_element() {
     );
     let doc = parse(&xml);
     let body = doc.tt.body.as_ref().expect("body");
-    assert_eq!(body.xml_space, Some(XmlSpace::Preserve));
+    assert_eq!(body.core.xml_space, Some(XmlSpace::Preserve));
     let div = &body.divs[0];
-    assert_eq!(div.xml_space, Some(XmlSpace::Default));
+    assert_eq!(div.core.xml_space, Some(XmlSpace::Default));
     let p = &div.paragraphs[0];
-    assert_eq!(p.xml_space, Some(XmlSpace::Preserve));
+    assert_eq!(p.core.xml_space, Some(XmlSpace::Preserve));
     let span = p
         .content
         .iter()
@@ -34,18 +34,18 @@ fn xml_space_is_parsed_on_every_content_element() {
             _ => None,
         })
         .expect("span");
-    assert_eq!(span.xml_space, Some(XmlSpace::Default));
+    assert_eq!(span.core.xml_space, Some(XmlSpace::Default));
 }
 
 #[test]
 fn xml_space_absent_is_none() {
     let xml = wrap("<body><div><p>a b</p></div></body>");
     let doc = parse(&xml);
-    assert_eq!(doc.tt.xml_space, None);
+    assert_eq!(doc.tt.core.xml_space, None);
     let body = doc.tt.body.as_ref().expect("body");
-    assert_eq!(body.xml_space, None);
-    assert_eq!(body.divs[0].xml_space, None);
-    assert_eq!(body.divs[0].paragraphs[0].xml_space, None);
+    assert_eq!(body.core.xml_space, None);
+    assert_eq!(body.divs[0].core.xml_space, None);
+    assert_eq!(body.divs[0].paragraphs[0].core.xml_space, None);
 }
 
 #[test]
@@ -53,7 +53,9 @@ fn xml_space_bogus_is_none() {
     let xml = wrap(r#"<body><div><p xml:space="bogus">a b</p></div></body>"#);
     let doc = parse(&xml);
     assert_eq!(
-        doc.tt.body.as_ref().expect("body").divs[0].paragraphs[0].xml_space,
+        doc.tt.body.as_ref().expect("body").divs[0].paragraphs[0]
+            .core
+            .xml_space,
         None
     );
 }
@@ -72,11 +74,11 @@ fn xml_space_and_significant_spaces_round_trip() {
 
     let reparsed = parse(&rendered);
     assert_eq!(
-        reparsed.tt.body.as_ref().expect("body").xml_space,
+        reparsed.tt.body.as_ref().expect("body").core.xml_space,
         Some(XmlSpace::Default)
     );
     let p = &reparsed.tt.body.as_ref().expect("body").divs[0].paragraphs[0];
-    assert_eq!(p.xml_space, Some(XmlSpace::Preserve));
+    assert_eq!(p.core.xml_space, Some(XmlSpace::Preserve));
     let text = p.content.iter().find_map(|c| match c {
         ttml_subtitle::InlineContent::Text(t) => Some(t.as_str()),
         _ => None,

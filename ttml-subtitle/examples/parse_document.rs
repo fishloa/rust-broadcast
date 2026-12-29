@@ -25,7 +25,7 @@ fn main() {
 
     let doc = Document::parse_str(&xml, XML_LIMITS).expect("failed to parse document");
 
-    println!("Document language: {:?}", doc.tt.xml_lang);
+    println!("Document language: {:?}", doc.tt.core.xml_lang);
     println!("Profile: {:?}", doc.tt.ttp_profile);
 
     if let Some(ref head) = doc.tt.head {
@@ -39,8 +39,8 @@ fn main() {
     if let Some(ref body) = doc.tt.body {
         for div in &body.divs {
             for p in &div.paragraphs {
-                let begin = p.begin.as_deref().unwrap_or("(no begin)");
-                let end = p.end.as_deref().unwrap_or("(no end)");
+                let begin = p.timing.begin.as_deref().unwrap_or("(no begin)");
+                let end = p.timing.end.as_deref().unwrap_or("(no end)");
                 print!("  [{begin} → {end}] ");
                 for item in &p.content {
                     match item {

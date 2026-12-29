@@ -170,22 +170,22 @@ impl Validator {
             // same set `body_has_frame_usage` already walks; span-level
             // timing is a documented gap (see the module doc).
             let ctx = doc.tt.time_context();
-            self.validate_time_expr(body.begin.as_deref(), &ctx);
-            self.validate_time_expr(body.dur.as_deref(), &ctx);
-            self.validate_time_expr(body.end.as_deref(), &ctx);
+            self.validate_time_expr(body.timing.begin.as_deref(), &ctx);
+            self.validate_time_expr(body.timing.dur.as_deref(), &ctx);
+            self.validate_time_expr(body.timing.end.as_deref(), &ctx);
             for div in &body.divs {
-                self.validate_time_expr(div.begin.as_deref(), &ctx);
-                self.validate_time_expr(div.dur.as_deref(), &ctx);
-                self.validate_time_expr(div.end.as_deref(), &ctx);
+                self.validate_time_expr(div.timing.begin.as_deref(), &ctx);
+                self.validate_time_expr(div.timing.dur.as_deref(), &ctx);
+                self.validate_time_expr(div.timing.end.as_deref(), &ctx);
                 for p in &div.paragraphs {
-                    self.validate_time_expr(p.begin.as_deref(), &ctx);
-                    self.validate_time_expr(p.dur.as_deref(), &ctx);
-                    self.validate_time_expr(p.end.as_deref(), &ctx);
+                    self.validate_time_expr(p.timing.begin.as_deref(), &ctx);
+                    self.validate_time_expr(p.timing.dur.as_deref(), &ctx);
+                    self.validate_time_expr(p.timing.end.as_deref(), &ctx);
                 }
                 for img in &div.images {
-                    self.validate_time_expr(img.begin.as_deref(), &ctx);
-                    self.validate_time_expr(img.dur.as_deref(), &ctx);
-                    self.validate_time_expr(img.end.as_deref(), &ctx);
+                    self.validate_time_expr(img.timing.begin.as_deref(), &ctx);
+                    self.validate_time_expr(img.timing.dur.as_deref(), &ctx);
+                    self.validate_time_expr(img.timing.end.as_deref(), &ctx);
                 }
                 for nested in &div.unknown_children {
                     self.validate_nested_content_timing(nested, &ctx);
@@ -336,33 +336,33 @@ impl Validator {
         // be inside `for div in &body.divs`, so a document with `<body
         // begin="...">` but no `<div>` at all never had `body`'s own
         // begin/dur/end inspected.
-        if Self::time_expr_has_frame(body.begin.as_deref())
-            || Self::time_expr_has_frame(body.dur.as_deref())
-            || Self::time_expr_has_frame(body.end.as_deref())
+        if Self::time_expr_has_frame(body.timing.begin.as_deref())
+            || Self::time_expr_has_frame(body.timing.dur.as_deref())
+            || Self::time_expr_has_frame(body.timing.end.as_deref())
         {
             return true;
         }
         for div in &body.divs {
             // `div`'s own timing (this loop previously covered only `p`/
             // `img`, never `div` itself).
-            if Self::time_expr_has_frame(div.begin.as_deref())
-                || Self::time_expr_has_frame(div.dur.as_deref())
-                || Self::time_expr_has_frame(div.end.as_deref())
+            if Self::time_expr_has_frame(div.timing.begin.as_deref())
+                || Self::time_expr_has_frame(div.timing.dur.as_deref())
+                || Self::time_expr_has_frame(div.timing.end.as_deref())
             {
                 return true;
             }
             for p in &div.paragraphs {
-                if Self::time_expr_has_frame(p.begin.as_deref())
-                    || Self::time_expr_has_frame(p.dur.as_deref())
-                    || Self::time_expr_has_frame(p.end.as_deref())
+                if Self::time_expr_has_frame(p.timing.begin.as_deref())
+                    || Self::time_expr_has_frame(p.timing.dur.as_deref())
+                    || Self::time_expr_has_frame(p.timing.end.as_deref())
                 {
                     return true;
                 }
             }
             for img in &div.images {
-                if Self::time_expr_has_frame(img.begin.as_deref())
-                    || Self::time_expr_has_frame(img.dur.as_deref())
-                    || Self::time_expr_has_frame(img.end.as_deref())
+                if Self::time_expr_has_frame(img.timing.begin.as_deref())
+                    || Self::time_expr_has_frame(img.timing.dur.as_deref())
+                    || Self::time_expr_has_frame(img.timing.end.as_deref())
                 {
                     return true;
                 }

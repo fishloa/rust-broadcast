@@ -177,7 +177,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "caption-convert"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1198,7 +1198,7 @@ dependencies = [
 
 [[package]]
 name = "ttml-subtitle"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
