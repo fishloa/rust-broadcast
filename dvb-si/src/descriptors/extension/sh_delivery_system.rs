@@ -12,554 +12,147 @@ impl ExtensionBodyDef<'_> for ShDeliverySystem {
 //  SH-specific enums (Tables 120, 123-132)
 // ---------------------------------------------------------------------------
 
-/// Diversity mode — ETSI EN 300 468 Table 120.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ShDiversityMode {
-    /// No diversity.
-    NoDiversity,
-    /// paTS only (0b1000).
-    PaTsOnly,
-    /// paTS + FEC diversity, FEC at link (0b1101).
-    FecAtLink,
-    /// paTS + FEC diversity, FEC at PHY (0b1110).
-    FecAtPhy,
-    /// paTS + FEC diversity, FEC at PHY and link (0b1111).
-    FecAtPhyAndLink,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl ShDiversityMode {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => ShDiversityMode::NoDiversity,
-            0x08 => ShDiversityMode::PaTsOnly,
-            0x0D => ShDiversityMode::FecAtLink,
-            0x0E => ShDiversityMode::FecAtPhy,
-            0x0F => ShDiversityMode::FecAtPhyAndLink,
-            other => ShDiversityMode::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            ShDiversityMode::NoDiversity => 0x00,
-            ShDiversityMode::PaTsOnly => 0x08,
-            ShDiversityMode::FecAtLink => 0x0D,
-            ShDiversityMode::FecAtPhy => 0x0E,
-            ShDiversityMode::FecAtPhyAndLink => 0x0F,
-            ShDiversityMode::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            ShDiversityMode::NoDiversity => "no diversity",
-            ShDiversityMode::PaTsOnly => "paTS only",
-            ShDiversityMode::FecAtLink => "paTS + FEC diversity, FEC at link",
-            ShDiversityMode::FecAtPhy => "paTS + FEC diversity, FEC at PHY",
-            ShDiversityMode::FecAtPhyAndLink => "paTS + FEC diversity, FEC at PHY and link",
-            ShDiversityMode::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Diversity mode — ETSI EN 300 468 Table 120.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ShDiversityMode: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0x00 => NoDiversity "no diversity",
+        /// paTS only (0b1000).
+        0x08 => PaTsOnly "paTS only",
+        /// paTS + FEC diversity, FEC at link (0b1101).
+        0x0D => FecAtLink "paTS + FEC diversity, FEC at link",
+        /// paTS + FEC diversity, FEC at PHY (0b1110).
+        0x0E => FecAtPhy "paTS + FEC diversity, FEC at PHY",
+        /// paTS + FEC diversity, FEC at PHY and link (0b1111).
+        0x0F => FecAtPhyAndLink "paTS + FEC diversity, FEC at PHY and link",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ShDiversityMode, Reserved);
 
-/// Polarization for SH — ETSI EN 300 468 Table 123.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ShPolarization {
-    /// Linear horizontal.
-    LinearHorizontal,
-    /// Linear vertical.
-    LinearVertical,
-    /// Circular left.
-    CircularLeft,
-    /// Circular right.
-    CircularRight,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl ShPolarization {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::LinearHorizontal,
-            1 => Self::LinearVertical,
-            2 => Self::CircularLeft,
-            3 => Self::CircularRight,
-            other => Self::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::LinearHorizontal => 0,
-            Self::LinearVertical => 1,
-            Self::CircularLeft => 2,
-            Self::CircularRight => 3,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::LinearHorizontal => "linear horizontal",
-            Self::LinearVertical => "linear vertical",
-            Self::CircularLeft => "circular left",
-            Self::CircularRight => "circular right",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Polarization for SH — ETSI EN 300 468 Table 123.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ShPolarization: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0 => LinearHorizontal "linear horizontal",
+        1 => LinearVertical "linear vertical",
+        2 => CircularLeft "circular left",
+        3 => CircularRight "circular right",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ShPolarization, Reserved);
 
-/// Roll-off factor for SH — ETSI EN 300 468 Table 124.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ShRollOff {
-    /// α = 0.35.
-    Alpha035,
-    /// α = 0.25.
-    Alpha025,
-    /// α = 0.15.
-    Alpha015,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl ShRollOff {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::Alpha035,
-            1 => Self::Alpha025,
-            2 => Self::Alpha015,
-            other => Self::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Alpha035 => 0,
-            Self::Alpha025 => 1,
-            Self::Alpha015 => 2,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Alpha035 => "α = 0.35",
-            Self::Alpha025 => "α = 0.25",
-            Self::Alpha015 => "α = 0.15",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Roll-off factor for SH — ETSI EN 300 468 Table 124.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ShRollOff: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0 => Alpha035 "α = 0.35",
+        1 => Alpha025 "α = 0.25",
+        2 => Alpha015 "α = 0.15",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ShRollOff, Reserved);
 
-/// Modulation mode for TDM — ETSI EN 300 468 Table 125.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ShModulationModeType {
-    /// QPSK.
-    Qpsk,
-    /// 8PSK.
-    Psk8,
-    /// 16APSK.
-    Apsk16,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl ShModulationModeType {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::Qpsk,
-            1 => Self::Psk8,
-            2 => Self::Apsk16,
-            other => Self::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Qpsk => 0,
-            Self::Psk8 => 1,
-            Self::Apsk16 => 2,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Qpsk => "QPSK",
-            Self::Psk8 => "8PSK",
-            Self::Apsk16 => "16APSK",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Modulation mode for TDM — ETSI EN 300 468 Table 125.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ShModulationModeType: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0 => Qpsk "QPSK",
+        1 => Psk8 "8PSK",
+        2 => Apsk16 "16APSK",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ShModulationModeType, Reserved);
 
-/// Code rate for SH — ETSI EN 300 468 Table 126 (4 bits).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ShCodeRate {
-    /// 1/5 standard.
-    Rate1_5Standard,
-    /// 2/9 standard.
-    Rate2_9Standard,
-    /// 1/4 standard.
-    Rate1_4Standard,
-    /// 2/7 standard.
-    Rate2_7Standard,
-    /// 1/3 standard.
-    Rate1_3Standard,
-    /// 1/3 complementary.
-    Rate1_3Complementary,
-    /// 2/5 standard.
-    Rate2_5Standard,
-    /// 2/5 complementary.
-    Rate2_5Complementary,
-    /// 1/2 standard.
-    Rate1_2Standard,
-    /// 1/2 complementary.
-    Rate1_2Complementary,
-    /// 2/3 standard.
-    Rate2_3Standard,
-    /// 2/3 complementary.
-    Rate2_3Complementary,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl ShCodeRate {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => ShCodeRate::Rate1_5Standard,
-            0x01 => ShCodeRate::Rate2_9Standard,
-            0x02 => ShCodeRate::Rate1_4Standard,
-            0x03 => ShCodeRate::Rate2_7Standard,
-            0x04 => ShCodeRate::Rate1_3Standard,
-            0x05 => ShCodeRate::Rate1_3Complementary,
-            0x06 => ShCodeRate::Rate2_5Standard,
-            0x07 => ShCodeRate::Rate2_5Complementary,
-            0x08 => ShCodeRate::Rate1_2Standard,
-            0x09 => ShCodeRate::Rate1_2Complementary,
-            0x0A => ShCodeRate::Rate2_3Standard,
-            0x0B => ShCodeRate::Rate2_3Complementary,
-            other => ShCodeRate::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            ShCodeRate::Rate1_5Standard => 0x00,
-            ShCodeRate::Rate2_9Standard => 0x01,
-            ShCodeRate::Rate1_4Standard => 0x02,
-            ShCodeRate::Rate2_7Standard => 0x03,
-            ShCodeRate::Rate1_3Standard => 0x04,
-            ShCodeRate::Rate1_3Complementary => 0x05,
-            ShCodeRate::Rate2_5Standard => 0x06,
-            ShCodeRate::Rate2_5Complementary => 0x07,
-            ShCodeRate::Rate1_2Standard => 0x08,
-            ShCodeRate::Rate1_2Complementary => 0x09,
-            ShCodeRate::Rate2_3Standard => 0x0A,
-            ShCodeRate::Rate2_3Complementary => 0x0B,
-            ShCodeRate::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            ShCodeRate::Rate1_5Standard => "1/5 standard",
-            ShCodeRate::Rate2_9Standard => "2/9 standard",
-            ShCodeRate::Rate1_4Standard => "1/4 standard",
-            ShCodeRate::Rate2_7Standard => "2/7 standard",
-            ShCodeRate::Rate1_3Standard => "1/3 standard",
-            ShCodeRate::Rate1_3Complementary => "1/3 complementary",
-            ShCodeRate::Rate2_5Standard => "2/5 standard",
-            ShCodeRate::Rate2_5Complementary => "2/5 complementary",
-            ShCodeRate::Rate1_2Standard => "1/2 standard",
-            ShCodeRate::Rate1_2Complementary => "1/2 complementary",
-            ShCodeRate::Rate2_3Standard => "2/3 standard",
-            ShCodeRate::Rate2_3Complementary => "2/3 complementary",
-            ShCodeRate::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Code rate for SH — ETSI EN 300 468 Table 126 (4 bits).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ShCodeRate: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0x00 => Rate1_5Standard "1/5 standard",
+        0x01 => Rate2_9Standard "2/9 standard",
+        0x02 => Rate1_4Standard "1/4 standard",
+        0x03 => Rate2_7Standard "2/7 standard",
+        0x04 => Rate1_3Standard "1/3 standard",
+        0x05 => Rate1_3Complementary "1/3 complementary",
+        0x06 => Rate2_5Standard "2/5 standard",
+        0x07 => Rate2_5Complementary "2/5 complementary",
+        0x08 => Rate1_2Standard "1/2 standard",
+        0x09 => Rate1_2Complementary "1/2 complementary",
+        0x0A => Rate2_3Standard "2/3 standard",
+        0x0B => Rate2_3Complementary "2/3 complementary",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ShCodeRate, Reserved);
 
-/// Bandwidth for OFDM — ETSI EN 300 468 Table 128 (3 bits).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ShBandwidth {
-    /// 8 MHz.
-    Mhz8,
-    /// 7 MHz.
-    Mhz7,
-    /// 6 MHz.
-    Mhz6,
-    /// 5 MHz.
-    Mhz5,
-    /// 1.7 MHz.
-    Mhz1_7,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl ShBandwidth {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::Mhz8,
-            1 => Self::Mhz7,
-            2 => Self::Mhz6,
-            3 => Self::Mhz5,
-            4 => Self::Mhz1_7,
-            other => Self::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Mhz8 => 0,
-            Self::Mhz7 => 1,
-            Self::Mhz6 => 2,
-            Self::Mhz5 => 3,
-            Self::Mhz1_7 => 4,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Mhz8 => "8 MHz",
-            Self::Mhz7 => "7 MHz",
-            Self::Mhz6 => "6 MHz",
-            Self::Mhz5 => "5 MHz",
-            Self::Mhz1_7 => "1.7 MHz",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Bandwidth for OFDM — ETSI EN 300 468 Table 128 (3 bits).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ShBandwidth: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0 => Mhz8 "8 MHz",
+        1 => Mhz7 "7 MHz",
+        2 => Mhz6 "6 MHz",
+        3 => Mhz5 "5 MHz",
+        4 => Mhz1_7 "1.7 MHz",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ShBandwidth, Reserved);
 
-/// Constellation and hierarchy — ETSI EN 300 468 Table 130 (3 bits).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ShConstellationAndHierarchy {
-    /// QPSK.
-    Qpsk,
-    /// 16QAM, non-hierarchical.
-    Qam16NonHierarchical,
-    /// 16QAM, hierarchical, α = 1.
-    Qam16Alpha1,
-    /// 16QAM, hierarchical, α = 2.
-    Qam16Alpha2,
-    /// 16QAM, hierarchical, α = 3.
-    Qam16Alpha3,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl ShConstellationAndHierarchy {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::Qpsk,
-            1 => Self::Qam16NonHierarchical,
-            2 => Self::Qam16Alpha1,
-            3 => Self::Qam16Alpha2,
-            4 => Self::Qam16Alpha3,
-            other => Self::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Qpsk => 0,
-            Self::Qam16NonHierarchical => 1,
-            Self::Qam16Alpha1 => 2,
-            Self::Qam16Alpha2 => 3,
-            Self::Qam16Alpha3 => 4,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Qpsk => "QPSK",
-            Self::Qam16NonHierarchical => "16QAM, non-hierarchical",
-            Self::Qam16Alpha1 => "16QAM, α = 1",
-            Self::Qam16Alpha2 => "16QAM, α = 2",
-            Self::Qam16Alpha3 => "16QAM, α = 3",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Constellation and hierarchy — ETSI EN 300 468 Table 130 (3 bits).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ShConstellationAndHierarchy: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0 => Qpsk "QPSK",
+        1 => Qam16NonHierarchical "16QAM, non-hierarchical",
+        /// 16QAM, hierarchical, α = 1.
+        2 => Qam16Alpha1 "16QAM, α = 1",
+        /// 16QAM, hierarchical, α = 2.
+        3 => Qam16Alpha2 "16QAM, α = 2",
+        /// 16QAM, hierarchical, α = 3.
+        4 => Qam16Alpha3 "16QAM, α = 3",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ShConstellationAndHierarchy, Reserved);
 
-/// Guard interval for OFDM — ETSI EN 300 468 Table 131 (2 bits).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ShGuardInterval {
-    /// 1/32.
-    G1_32,
-    /// 1/16.
-    G1_16,
-    /// 1/8.
-    G1_8,
-    /// 1/4.
-    G1_4,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl ShGuardInterval {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::G1_32,
-            1 => Self::G1_16,
-            2 => Self::G1_8,
-            3 => Self::G1_4,
-            other => Self::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::G1_32 => 0,
-            Self::G1_16 => 1,
-            Self::G1_8 => 2,
-            Self::G1_4 => 3,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::G1_32 => "1/32",
-            Self::G1_16 => "1/16",
-            Self::G1_8 => "1/8",
-            Self::G1_4 => "1/4",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Guard interval for OFDM — ETSI EN 300 468 Table 131 (2 bits).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ShGuardInterval: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0 => G1_32 "1/32",
+        1 => G1_16 "1/16",
+        2 => G1_8 "1/8",
+        3 => G1_4 "1/4",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ShGuardInterval, Reserved);
 
-/// Transmission mode for OFDM — ETSI EN 300 468 Table 132 (2 bits).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ShTransmissionMode {
-    /// 1k mode.
-    Mode1k,
-    /// 2k mode.
-    Mode2k,
-    /// 4k mode.
-    Mode4k,
-    /// 8k mode.
-    Mode8k,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl ShTransmissionMode {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::Mode1k,
-            1 => Self::Mode2k,
-            2 => Self::Mode4k,
-            3 => Self::Mode8k,
-            other => Self::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Mode1k => 0,
-            Self::Mode2k => 1,
-            Self::Mode4k => 2,
-            Self::Mode8k => 3,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Mode1k => "1k mode",
-            Self::Mode2k => "2k mode",
-            Self::Mode4k => "4k mode",
-            Self::Mode8k => "8k mode",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Transmission mode for OFDM — ETSI EN 300 468 Table 132 (2 bits).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ShTransmissionMode: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0 => Mode1k "1k mode",
+        1 => Mode2k "2k mode",
+        2 => Mode4k "4k mode",
+        3 => Mode8k "8k mode",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ShTransmissionMode, Reserved);
 
 // ---------------------------------------------------------------------------
 //  Sub-byte field masks (r03-W2)

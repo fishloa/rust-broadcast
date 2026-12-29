@@ -64,147 +64,37 @@ pub const ANNOUNCEMENT_TYPE_MAX: u8 = 0x0F;
 /// Max value of the 3-bit reference_type field.
 pub const REFERENCE_TYPE_MAX: u8 = 0x07;
 
-/// Announcement type — ETSI EN 300 468 Table 19.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum AnnouncementType {
-    /// 0x00 — Emergency alarm.
-    EmergencyAlarm,
-    /// 0x01 — Road Traffic flash.
-    RoadTrafficFlash,
-    /// 0x02 — Public Transport flash.
-    PublicTransportFlash,
-    /// 0x03 — Warning message.
-    WarningMessage,
-    /// 0x04 — News flash.
-    NewsFlash,
-    /// 0x05 — Weather flash.
-    WeatherFlash,
-    /// 0x06 — Event announcement.
-    EventAnnouncement,
-    /// 0x07 — Personal call.
-    PersonalCall,
-    /// Reserved/unallocated wire value, preserved verbatim for round-trip.
-    Reserved(u8),
-}
-
-impl AnnouncementType {
-    #[must_use]
-    /// Creates a value from a wire byte, preserving every possible
-    /// byte value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::EmergencyAlarm,
-            0x01 => Self::RoadTrafficFlash,
-            0x02 => Self::PublicTransportFlash,
-            0x03 => Self::WarningMessage,
-            0x04 => Self::NewsFlash,
-            0x05 => Self::WeatherFlash,
-            0x06 => Self::EventAnnouncement,
-            0x07 => Self::PersonalCall,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the wire byte for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::EmergencyAlarm => 0x00,
-            Self::RoadTrafficFlash => 0x01,
-            Self::PublicTransportFlash => 0x02,
-            Self::WarningMessage => 0x03,
-            Self::NewsFlash => 0x04,
-            Self::WeatherFlash => 0x05,
-            Self::EventAnnouncement => 0x06,
-            Self::PersonalCall => 0x07,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns a human-readable spec name for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::EmergencyAlarm => "Emergency alarm",
-            Self::RoadTrafficFlash => "Road Traffic flash",
-            Self::PublicTransportFlash => "Public Transport flash",
-            Self::WarningMessage => "Warning message",
-            Self::NewsFlash => "News flash",
-            Self::WeatherFlash => "Weather flash",
-            Self::EventAnnouncement => "Event announcement",
-            Self::PersonalCall => "Personal call",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Announcement type — ETSI EN 300 468 Table 19.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum AnnouncementType: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0x00 => EmergencyAlarm "Emergency alarm",
+        0x01 => RoadTrafficFlash "Road Traffic flash",
+        0x02 => PublicTransportFlash "Public Transport flash",
+        0x03 => WarningMessage "Warning message",
+        0x04 => NewsFlash "News flash",
+        0x05 => WeatherFlash "Weather flash",
+        0x06 => EventAnnouncement "Event announcement",
+        0x07 => PersonalCall "Personal call",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(AnnouncementType, Reserved);
 
-/// Reference type — ETSI EN 300 468 Table 20.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ReferenceType {
-    /// 0x00 — broadcast in the usual audio stream of the service.
-    UsualAudioStream,
-    /// 0x01 — broadcast in a separate audio stream that is part of the service.
-    SeparateAudioStream,
-    /// 0x02 — broadcast by a different service within the same DVB transport
-    /// stream.
-    DifferentServiceSameTs,
-    /// 0x03 — broadcast by a different service within a different DVB transport
-    /// stream.
-    DifferentServiceDifferentTs,
-    /// Reserved/unallocated wire value, preserved verbatim for round-trip.
-    Reserved(u8),
-}
-
-impl ReferenceType {
-    #[must_use]
-    /// Creates a value from a wire byte, preserving every possible
-    /// byte value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::UsualAudioStream,
-            0x01 => Self::SeparateAudioStream,
-            0x02 => Self::DifferentServiceSameTs,
-            0x03 => Self::DifferentServiceDifferentTs,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the wire byte for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::UsualAudioStream => 0x00,
-            Self::SeparateAudioStream => 0x01,
-            Self::DifferentServiceSameTs => 0x02,
-            Self::DifferentServiceDifferentTs => 0x03,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns a human-readable spec name for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::UsualAudioStream => "broadcast in the usual audio stream of the service",
-            Self::SeparateAudioStream => {
-                "broadcast in a separate audio stream that is part of the service"
-            }
-            Self::DifferentServiceSameTs => {
-                "broadcast by a different service within the same DVB transport stream"
-            }
-            Self::DifferentServiceDifferentTs => {
-                "broadcast by a different service within a different DVB transport stream"
-            }
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Reference type — ETSI EN 300 468 Table 20.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ReferenceType: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0x00 => UsualAudioStream "broadcast in the usual audio stream of the service",
+        0x01 => SeparateAudioStream "broadcast in a separate audio stream that is part of the service",
+        0x02 => DifferentServiceSameTs "broadcast by a different service within the same DVB transport stream",
+        0x03 => DifferentServiceDifferentTs "broadcast by a different service within a different DVB transport stream",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ReferenceType, Reserved);
 
 /// Conditional reference block, present for reference_type 1, 2, 3.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -114,10 +114,17 @@ def split_top(body: str) -> list[str]:
             cur.append(body[i:j])
             i = j
             continue
+        if c == '"':
+            j = i + 1
+            while j < len(body) and body[j] != '"':
+                j += 2 if body[j] == "\\" else 1
+            cur.append(body[i : j + 1])
+            i = j + 1
+            continue
         if c in "<([{":
             depth += 1
         elif c in ">)]}":
-            if not (c == ">" and i > 0 and body[i - 1] == "-"):
+            if not (c == ">" and i > 0 and body[i - 1] in "-="):
                 depth -= 1
         if c == "," and depth == 0:
             parts.append("".join(cur))
@@ -235,6 +242,7 @@ def read_items(src: Path, skip_dirs: tuple[str, ...] = ("tests", "coverage")) ->
                 kind, name = m.groups()
                 start = offsets[n] + line.index("pub ")
                 it = Item(name, kind, clean_doc(docs), f, mod, line=n + 1, deprecated=dep_item)
+                spec_enum = kind == "enum" and re.match(r"pub enum \w+: \w+ =", s) is not None
                 brace = text.find("{", start)
                 paren = text.find("(", start)
                 semi = text.find(";", start)
@@ -261,7 +269,7 @@ def read_items(src: Path, skip_dirs: tuple[str, ...] = ("tests", "coverage")) ->
                             else:
                                 it.private_fields = True
                         else:
-                            vm = re.match(r"(\w+)", rest)
+                            vm = re.match(r"(?:\w+|_)\s*=>\s*(\w+)" if spec_enum else r"(\w+)", rest)
                             if vm:
                                 it.variants.append(vm.group(1))
                 items.append(it)

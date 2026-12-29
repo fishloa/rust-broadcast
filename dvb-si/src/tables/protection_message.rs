@@ -41,56 +41,21 @@ pub const AUTH_EXTENSION_LAST: u16 = 0x00FF;
 /// `table_id_extension` (`trust_message_id`) of the certificate collection message (§9.3.4 Table 41).
 pub const CERTIFICATE_COLLECTION_EXTENSION: u16 = 0x0100;
 
-/// Reference type coding — ETSI TS 102 809 §9.4.3 Table 45.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ReferenceType {
-    /// 0x0 — reserved for future use.
-    Reserved,
-    /// 0x1 — same ES (table_id of the payload section).
-    SameEs,
-    /// 0x2 — component tag ES (component_tag of the payload section).
-    ComponentTagEs,
-    /// 0x3..=0xF — reserved.
-    Unallocated(u8),
-}
-
-impl ReferenceType {
-    #[must_use]
-    /// Decode from the wire value.  Every value maps (lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v & REFERENCE_TYPE_MASK {
-            0x0 => Self::Reserved,
-            0x1 => Self::SameEs,
-            0x2 => Self::ComponentTagEs,
-            v => Self::Unallocated(v),
-        }
-    }
-
-    #[must_use]
-    /// Encode to the wire value.  Inverse of `from_u8` / `from_u16`.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Reserved => 0x0,
-            Self::SameEs => 0x1,
-            Self::ComponentTagEs => 0x2,
-            Self::Unallocated(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec display name.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Reserved => "Reserved",
-            Self::SameEs => "Same ES",
-            Self::ComponentTagEs => "Component Tag ES",
-            Self::Unallocated(_) => "Unallocated",
-        }
+broadcast_common::spec_enum! {
+    /// Reference type coding — ETSI TS 102 809 §9.4.3 Table 45.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ReferenceType: u8 = pub from_u8 & REFERENCE_TYPE_MASK / pub to_u8 / name(self) {
+        /// reserved for future use.
+        0x0 => Reserved "Reserved",
+        /// same ES (table_id of the payload section).
+        0x1 => SameEs "Same ES",
+        /// component tag ES (component_tag of the payload section).
+        0x2 => ComponentTagEs "Component Tag ES",
+        _ => Unallocated "Unallocated",
     }
 }
-broadcast_core::impl_spec_display!(ReferenceType, Unallocated);
 
 /// table_id(1) + section_length hi/lo(2) + extension(2) + version/cni(1)
 /// + section_number(1) + last_section_number(1) = 8-byte common header.

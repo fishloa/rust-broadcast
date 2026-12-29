@@ -83,68 +83,27 @@ const EXTENSION_LENGTH_BITS: u32 = 5;
 /// Shift of the `reserved_zero_future_use` before `future_extension_length`.
 const EXTENSION_RESERVED_SHIFT: u32 = 5;
 
-/// `audio_rendering_indication` (3 bits) — EN 300 468 Table 111 /
-/// GY/T 422-2025 Table 2.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum AudioRenderingIndication {
-    /// 0 — no preference given for the reproduction channel layout.
-    #[default]
-    NoPreference,
-    /// 1 — preferred layout is stereo.
-    Stereo,
-    /// 2 — preferred layout is two-dimensional (e.g. 5.1 multi-channel).
-    TwoDimensional,
-    /// 3 — preferred layout is three-dimensional (GY/T 422: 5.1.4).
-    ThreeDimensional,
-    /// 4 — content is pre-rendered for headphones.
-    Headphones,
-    /// 5..=7 — reserved; carries the value.
-    Reserved(u8),
-}
-
-impl AudioRenderingIndication {
-    /// Decode from the 3-bit wire value (lossless).
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v & 0x07 {
-            0 => Self::NoPreference,
-            1 => Self::Stereo,
-            2 => Self::TwoDimensional,
-            3 => Self::ThreeDimensional,
-            4 => Self::Headphones,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The 3-bit wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::NoPreference => 0,
-            Self::Stereo => 1,
-            Self::TwoDimensional => 2,
-            Self::ThreeDimensional => 3,
-            Self::Headphones => 4,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label (Table 111).
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::NoPreference => "no preference",
-            Self::Stereo => "stereo",
-            Self::TwoDimensional => "two-dimensional",
-            Self::ThreeDimensional => "three-dimensional",
-            Self::Headphones => "headphones",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `audio_rendering_indication` (3 bits) — EN 300 468 Table 111 /
+    /// GY/T 422-2025 Table 2.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum AudioRenderingIndication: u8 = pub from_u8 & AUDIO_RENDERING_MASK / pub to_u8 {
+        /// no preference given for the reproduction channel layout.
+        #[default]
+        0 => NoPreference "no preference",
+        /// preferred layout is stereo.
+        1 => Stereo "stereo",
+        /// preferred layout is two-dimensional (e.g. 5.1 multi-channel).
+        2 => TwoDimensional "two-dimensional",
+        /// preferred layout is three-dimensional (GY/T 422: 5.1.4).
+        3 => ThreeDimensional "three-dimensional",
+        /// content is pre-rendered for headphones.
+        4 => Headphones "headphones",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(AudioRenderingIndication, Reserved);
 
 /// audio_preselection body (Table 110, §6.4.1). The preselection loop is unfolded.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

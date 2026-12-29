@@ -209,112 +209,35 @@ impl LcevcLinkage {
 
 // ───────────────────────── 0x19 Media_service_kind_descriptor ───────────────
 
-/// `media_type_idc` (Table 2-146).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum MediaTypeIdc {
-    /// 0 — unknown.
-    Unknown,
-    /// 1 — video.
-    Video,
-    /// 2 — audio.
-    Audio,
-    /// 3 — text/data.
-    TextData,
-    /// Out-of-range value (cannot occur from a 2-bit field), carried verbatim.
-    Reserved(u8),
-}
-
-impl MediaTypeIdc {
-    /// Decode the 2-bit field.
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::Unknown,
-            1 => Self::Video,
-            2 => Self::Audio,
-            3 => Self::TextData,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Unknown => 0,
-            Self::Video => 1,
-            Self::Audio => 2,
-            Self::TextData => 3,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label (Table 2-146).
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Unknown => "unknown",
-            Self::Video => "video",
-            Self::Audio => "audio",
-            Self::TextData => "text/data",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `media_type_idc` (Table 2-146).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum MediaTypeIdc: u8 = pub from_u8 / pub to_u8 {
+        0 => Unknown "unknown",
+        1 => Video "video",
+        2 => Audio "audio",
+        3 => TextData "text/data",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(MediaTypeIdc, Reserved);
 
-/// `configuration_type` (Table 2-149).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ConfigurationType {
-    /// 0 — complete: a single playable experience.
-    Complete,
-    /// 1 — partial: not playable alone.
-    Partial,
-    /// 2 — complete combination: several playable experiences.
-    CompleteCombination,
-    /// 3 — reserved (carried verbatim).
-    Reserved(u8),
-}
-
-impl ConfigurationType {
-    /// Decode the 2-bit field.
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::Complete,
-            1 => Self::Partial,
-            2 => Self::CompleteCombination,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Complete => 0,
-            Self::Partial => 1,
-            Self::CompleteCombination => 2,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label (Table 2-149).
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Complete => "complete",
-            Self::Partial => "partial",
-            Self::CompleteCombination => "complete combination",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `configuration_type` (Table 2-149).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ConfigurationType: u8 = pub from_u8 / pub to_u8 {
+        /// complete: a single playable experience.
+        0 => Complete "complete",
+        /// partial: not playable alone.
+        1 => Partial "partial",
+        /// complete combination: several playable experiences.
+        2 => CompleteCombination "complete combination",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ConfigurationType, Reserved);
 
 /// `ID_length_code` 7: the length is carried explicitly in `ID_len`.
 pub const ID_LENGTH_CODE_EXPLICIT: u8 = 7;

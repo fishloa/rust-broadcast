@@ -86,56 +86,18 @@ pub const RESERVED_BEFORE_SCRAMBLING_INDEX_BITS: u32 = 6;
 const SCRAMBLING_INDEX_HI_MASK: u8 = 0x03;
 const SCRAMBLING_INDEX_MAX: u32 = 0x3FFFF;
 
-/// TS/GS mode — ETSI EN 300 468 Table 43.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum TsGsMode {
-    /// Generic Packetized.
-    GenericPacketized,
-    /// Generic Stream Encapsulation (GSE).
-    Gse,
-    /// DVB transport stream.
-    DvbTransportStream,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl TsGsMode {
-    #[must_use]
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => TsGsMode::GenericPacketized,
-            1 => TsGsMode::Gse,
-            2 => TsGsMode::DvbTransportStream,
-            other => TsGsMode::Reserved(other),
-        }
-    }
-
-    #[must_use]
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            TsGsMode::GenericPacketized => 0,
-            TsGsMode::Gse => 1,
-            TsGsMode::DvbTransportStream => 2,
-            TsGsMode::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec name per the governing Table.
-    pub fn name(self) -> &'static str {
-        match self {
-            TsGsMode::GenericPacketized => "Generic Packetized",
-            TsGsMode::Gse => "Generic Stream Encapsulation (GSE)",
-            TsGsMode::DvbTransportStream => "DVB transport stream",
-            TsGsMode::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// TS/GS mode — ETSI EN 300 468 Table 43.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum TsGsMode: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0 => GenericPacketized "Generic Packetized",
+        1 => Gse "Generic Stream Encapsulation (GSE)",
+        2 => DvbTransportStream "DVB transport stream",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(TsGsMode, Reserved);
 
 /// S2 Satellite Delivery System Descriptor (§6.2.13.3, Table 42).
 #[derive(Debug, Clone, PartialEq, Eq)]

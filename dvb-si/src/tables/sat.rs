@@ -366,51 +366,19 @@ pub struct CellFragmentBody {
 
 // ── Time Association (Table 11e) ────────────────────────────────────────────
 
-/// Association type coding — ETSI EN 300 468 §5.2.11.4 Table 11f.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum AssociationType {
-    /// 0 — UTC without leap second signalling.
-    UtcWithoutLeap,
-    /// 1 — UTC with leap second signalling.
-    UtcWithLeap,
-    /// 2..=15 — reserved.
-    Reserved(u8),
-}
-
-impl AssociationType {
-    #[must_use]
-    /// Decode from the wire value.  Every value maps (lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v & ASSOCIATION_TYPE_MASK {
-            0 => Self::UtcWithoutLeap,
-            1 => Self::UtcWithLeap,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Encode to the wire value.  Inverse of `from_u8` / `from_u16`.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::UtcWithoutLeap => 0,
-            Self::UtcWithLeap => 1,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec display name.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::UtcWithoutLeap => "UTC without leap second",
-            Self::UtcWithLeap => "UTC with leap second",
-            Self::Reserved(_) => "Reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Association type coding — ETSI EN 300 468 §5.2.11.4 Table 11f.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum AssociationType: u8 = pub from_u8 & ASSOCIATION_TYPE_MASK / pub to_u8 / name(self) {
+        /// UTC without leap second signalling.
+        0 => UtcWithoutLeap "UTC without leap second",
+        /// UTC with leap second signalling.
+        1 => UtcWithLeap "UTC with leap second",
+        _ => Reserved "Reserved",
     }
 }
-broadcast_core::impl_spec_display!(AssociationType, Reserved);
 
 /// Leap-second signalling info (present when `association_type == 1`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -454,59 +422,24 @@ pub struct TimeAssociationBody {
 
 // ── Beamhopping Time Plan (Table 11g) ───────────────────────────────────────
 
-/// Time plan mode — ETSI EN 300 468 §5.2.11.5 Table 11g
-/// (`private/specs-verified/dvb/dvb-si/tables/en_300_468/11g-beamhopping-time-plan-info.md`).
-///
-/// 2-bit field. Selects the body structure of a beamhopping plan entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum TimePlanMode {
-    /// `0b00` — simple dwell/on-time plan (mode 0).
-    DwellOnTime,
-    /// `0b01` — bitmap plan (mode 1).
-    Bitmap,
-    /// `0b10` — grid/revisit/sleep plan (mode 2).
-    GridRevisitSleep,
-    /// `0b11` — reserved.
-    Reserved(u8),
-}
-
-impl TimePlanMode {
-    #[must_use]
-    /// Creates a value from a 2-bit wire nibble (upper bits masked off).
-    pub fn from_u8(v: u8) -> Self {
-        match v & TIME_PLAN_MODE_MASK {
-            0 => Self::DwellOnTime,
-            1 => Self::Bitmap,
-            2 => Self::GridRevisitSleep,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the 2-bit wire nibble for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::DwellOnTime => 0,
-            Self::Bitmap => 1,
-            Self::GridRevisitSleep => 2,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns the spec token for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::DwellOnTime => "dwell/on-time",
-            Self::Bitmap => "bitmap",
-            Self::GridRevisitSleep => "grid/revisit/sleep",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Time plan mode — ETSI EN 300 468 §5.2.11.5 Table 11g
+    /// (`private/specs-verified/dvb/dvb-si/tables/en_300_468/11g-beamhopping-time-plan-info.md`).
+    ///
+    /// 2-bit field. Selects the body structure of a beamhopping plan entry.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum TimePlanMode: u8 = pub from_u8 & TIME_PLAN_MODE_MASK / pub to_u8 / name(self) {
+        /// simple dwell/on-time plan (mode 0).
+        0b00 => DwellOnTime "dwell/on-time",
+        /// bitmap plan (mode 1).
+        0b01 => Bitmap "bitmap",
+        /// grid/revisit/sleep plan (mode 2).
+        0b10 => GridRevisitSleep "grid/revisit/sleep",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(TimePlanMode, Reserved);
 
 /// Mode-specific data in a beamhopping plan entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -696,66 +629,20 @@ pub struct PositionV3Metadata {
     pub reserved_zero_future_use: ReservedZero<1>,
 }
 
-/// Interpolation type coding — ETSI EN 300 468 §5.2.11.6 Table 11i.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum InterpolationType {
-    /// 0 — Reserved.
-    Reserved0,
-    /// 1 — Linear.
-    Linear,
-    /// 2 — Lagrange.
-    Lagrange,
-    /// 3 — Reserved.
-    Reserved3,
-    /// 4 — Hermite.
-    Hermite,
-    /// 5..=7 — Reserved.
-    ReservedOther(u8),
-}
-
-impl InterpolationType {
-    #[must_use]
-    /// Decode from the wire value.  Every value maps (lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v & INTERPOLATION_TYPE_MASK {
-            0 => Self::Reserved0,
-            1 => Self::Linear,
-            2 => Self::Lagrange,
-            3 => Self::Reserved3,
-            4 => Self::Hermite,
-            v => Self::ReservedOther(v),
-        }
-    }
-
-    #[must_use]
-    /// Encode to the wire value.  Inverse of `from_u8` / `from_u16`.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Reserved0 => 0,
-            Self::Linear => 1,
-            Self::Lagrange => 2,
-            Self::Reserved3 => 3,
-            Self::Hermite => 4,
-            Self::ReservedOther(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec display name.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Reserved0 => "Reserved",
-            Self::Linear => "Linear",
-            Self::Lagrange => "Lagrange",
-            Self::Reserved3 => "Reserved",
-            Self::Hermite => "Hermite",
-            Self::ReservedOther(_) => "Reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Interpolation type coding — ETSI EN 300 468 §5.2.11.6 Table 11i.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum InterpolationType: u8 = pub from_u8 & INTERPOLATION_TYPE_MASK / pub to_u8 / name(self) {
+        0 => Reserved0 "Reserved",
+        1 => Linear "Linear",
+        2 => Lagrange "Lagrange",
+        3 => Reserved3 "Reserved",
+        4 => Hermite "Hermite",
+        _ => ReservedOther "Reserved",
     }
 }
-broadcast_core::impl_spec_display!(InterpolationType, ReservedOther);
 
 /// Ephemeris acceleration (optional, 3 × 32-bit spfmsbf).
 #[derive(Debug, Clone, PartialEq, Eq)]

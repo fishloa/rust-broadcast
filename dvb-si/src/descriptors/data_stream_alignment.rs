@@ -13,62 +13,23 @@ pub const TAG: u8 = 0x06;
 const HEADER_LEN: usize = 2;
 const BODY_LEN: u8 = 1;
 
-/// Alignment type values per ISO/IEC 13818-1 Table 2-53.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum AlignmentType {
-    /// 0x01 — Slice, or video access unit aligned at PES packet start.
-    SliceOrVideoAccessUnit,
-    /// 0x02 — Video access unit aligned at PES packet start.
-    VideoAccessUnit,
-    /// 0x03 — GOP, or SEQ aligned at PES packet start.
-    GopOrSeq,
-    /// 0x04 — SEQ aligned at PES packet start.
-    Seq,
-    /// Reserved/unrecognised wire value (0x00, 0x05..=0xFF), preserved verbatim
-    /// for byte-identical round-trip.
-    Reserved(u8),
-}
-
-impl AlignmentType {
-    /// Construct from a raw byte; unknown values are preserved as `Reserved`.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::SliceOrVideoAccessUnit,
-            0x02 => Self::VideoAccessUnit,
-            0x03 => Self::GopOrSeq,
-            0x04 => Self::Seq,
-            v => Self::Reserved(v),
-        }
-    }
-
-    /// Return the raw byte value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::SliceOrVideoAccessUnit => 0x01,
-            Self::VideoAccessUnit => 0x02,
-            Self::GopOrSeq => 0x03,
-            Self::Seq => 0x04,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Returns a human-readable name, or `"reserved"` for unrecognised values.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::SliceOrVideoAccessUnit => "Slice, or video access unit",
-            Self::VideoAccessUnit => "Video access unit",
-            Self::GopOrSeq => "GOP, or SEQ",
-            Self::Seq => "SEQ",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Alignment type values per ISO/IEC 13818-1 Table 2-53.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum AlignmentType: u8 = pub from_u8 / pub to_u8 / name(self) {
+        /// Slice, or video access unit aligned at PES packet start.
+        0x01 => SliceOrVideoAccessUnit "Slice, or video access unit",
+        /// Video access unit aligned at PES packet start.
+        0x02 => VideoAccessUnit "Video access unit",
+        /// GOP, or SEQ aligned at PES packet start.
+        0x03 => GopOrSeq "GOP, or SEQ",
+        /// SEQ aligned at PES packet start.
+        0x04 => Seq "SEQ",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(AlignmentType, Reserved);
 
 /// Data Stream Alignment Descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]

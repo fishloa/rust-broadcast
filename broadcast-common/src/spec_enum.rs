@@ -11,10 +11,11 @@
 /// the code and the label (a row may add its own `///` lines), `const fn`
 /// `from_*(repr) -> Self` and `to_*(self) -> repr` under the names and
 /// visibilities you give, `name()` (the label, `"reserved"` for `Reserved`)
-/// and `Display` through `broadcast_core::impl_spec_display!`. `name()` takes
+/// and `Display` through `broadcast_core::impl_spec_display!` (the calling
+/// crate depends on `broadcast-core`). `name()` takes
 /// `&self`; a table whose enum has always had `name(self)` ends its header with
 /// `/ name(self)`. `from_* & MASK`
-/// masks the input first (the reserved variant carries the masked value). A
+/// (a named `const`) masks the input first (the reserved variant carries the masked value). A
 /// code listed twice fails the build.
 ///
 /// ```
@@ -144,7 +145,7 @@ macro_rules! spec_enum {
             }
         }
 
-        $crate::__broadcast_core::impl_spec_display!($name, $catch);
+        ::broadcast_core::impl_spec_display!($name, $catch);
 
         const _: () = {
             let codes = [$( $code as u128 ),+];

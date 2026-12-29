@@ -45,51 +45,17 @@ const VERSION_MASK: u32 = 0x7FFF_FFFF;
 pub const RESERVED_FLAGS_DEFAULT: ReservedOnes<RESERVED_FLAGS_BITS> =
     ReservedOnes::<RESERVED_FLAGS_BITS>::FILL;
 
-/// `storage_property` (TS 102 809 §5.2.11.2 Table 15).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum StorageProperty {
-    /// 0 — broadcast related.
-    BroadcastRelated,
-    /// 1 — stand alone.
-    StandAlone,
-    /// 2..=255 — reserved.
-    Reserved(u8),
-}
-
-impl StorageProperty {
-    /// Decode from the 8-bit wire value.
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::BroadcastRelated,
-            1 => Self::StandAlone,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// Encode to the 8-bit wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::BroadcastRelated => 0,
-            Self::StandAlone => 1,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::BroadcastRelated => "broadcast related",
-            Self::StandAlone => "stand alone",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `storage_property` (TS 102 809 §5.2.11.2 Table 15).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum StorageProperty: u8 = pub from_u8 / pub to_u8 {
+        0 => BroadcastRelated "broadcast related",
+        1 => StandAlone "stand alone",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(StorageProperty, Reserved);
 
 /// Application Storage Descriptor (AIT tag 0x10).
 #[derive(Debug, Clone, PartialEq, Eq)]

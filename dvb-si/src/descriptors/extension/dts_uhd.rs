@@ -107,76 +107,22 @@ impl FrameDurationCode {
 }
 broadcast_core::impl_spec_display!(FrameDurationCode);
 
-/// `MaxPayloadCode` — Table G.17.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum MaxPayloadCode {
-    /// 2 048 byte.
-    Byte2048,
-    /// 4 096 byte.
-    Byte4096,
-    /// 8 192 byte.
-    Byte8192,
-    /// 16 384 byte.
-    Byte16384,
-    /// 32 768 byte.
-    Byte32768,
-    /// 65 536 byte.
-    Byte65536,
-    /// 131 072 byte.
-    Byte131072,
-    /// Reserved for future use.
-    Reserved(u8),
-}
-
-impl MaxPayloadCode {
-    /// Construct from a raw `u8`; total, lossless (3-bit field, reserved catch-all).
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => MaxPayloadCode::Byte2048,
-            1 => MaxPayloadCode::Byte4096,
-            2 => MaxPayloadCode::Byte8192,
-            3 => MaxPayloadCode::Byte16384,
-            4 => MaxPayloadCode::Byte32768,
-            5 => MaxPayloadCode::Byte65536,
-            6 => MaxPayloadCode::Byte131072,
-            other => MaxPayloadCode::Reserved(other),
-        }
-    }
-
-    /// Inverse of `from_u8`; `Self::Reserved` emits its stored value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            MaxPayloadCode::Byte2048 => 0,
-            MaxPayloadCode::Byte4096 => 1,
-            MaxPayloadCode::Byte8192 => 2,
-            MaxPayloadCode::Byte16384 => 3,
-            MaxPayloadCode::Byte32768 => 4,
-            MaxPayloadCode::Byte65536 => 5,
-            MaxPayloadCode::Byte131072 => 6,
-            MaxPayloadCode::Reserved(v) => v,
-        }
-    }
-
-    /// Human-readable spec name per Table G.17.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            MaxPayloadCode::Byte2048 => "2 048 byte",
-            MaxPayloadCode::Byte4096 => "4 096 byte",
-            MaxPayloadCode::Byte8192 => "8 192 byte",
-            MaxPayloadCode::Byte16384 => "16 384 byte",
-            MaxPayloadCode::Byte32768 => "32 768 byte",
-            MaxPayloadCode::Byte65536 => "65 536 byte",
-            MaxPayloadCode::Byte131072 => "131 072 byte",
-            MaxPayloadCode::Reserved(_) => "reserved for future use",
-        }
+broadcast_common::spec_enum! {
+    /// `MaxPayloadCode` — Table G.17.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum MaxPayloadCode: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0 => Byte2048 "2 048 byte",
+        1 => Byte4096 "4 096 byte",
+        2 => Byte8192 "8 192 byte",
+        3 => Byte16384 "16 384 byte",
+        4 => Byte32768 "32 768 byte",
+        5 => Byte65536 "65 536 byte",
+        6 => Byte131072 "131 072 byte",
+        _ => Reserved "reserved for future use",
     }
 }
-broadcast_core::impl_spec_display!(MaxPayloadCode, Reserved);
 
 /// Fixed length before the `codec_selector` bytes.
 const DTS_UHD_FIXED_LEN: usize = 2;

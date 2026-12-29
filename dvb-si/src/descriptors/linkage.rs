@@ -236,180 +236,51 @@ impl LinkageType {
 }
 broadcast_core::impl_spec_display!(LinkageType, ExtendedEventLinkage, Reserved);
 
-/// Hand-over type — ETSI EN 300 468 Table 62.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum HandOverType {
-    /// 0x1 — DVB hand-over to an identical service in a neighbouring country.
-    DvbIdenticalNeighbouringCountry,
-    /// 0x2 — DVB hand-over to a local variation of the same service.
-    DvbLocalVariation,
-    /// 0x3 — DVB hand-over to an associated service.
-    DvbAssociatedService,
-    /// Reserved/unallocated wire value, preserved verbatim for round-trip.
-    Reserved(u8),
-}
-
-impl HandOverType {
-    #[must_use]
-    /// Creates a value from a wire byte, preserving every possible
-    /// byte value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x1 => Self::DvbIdenticalNeighbouringCountry,
-            0x2 => Self::DvbLocalVariation,
-            0x3 => Self::DvbAssociatedService,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the wire byte for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::DvbIdenticalNeighbouringCountry => 0x1,
-            Self::DvbLocalVariation => 0x2,
-            Self::DvbAssociatedService => 0x3,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns a human-readable spec name for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::DvbIdenticalNeighbouringCountry => {
-                "DVB hand-over to an identical service in a neighbouring country"
-            }
-            Self::DvbLocalVariation => "DVB hand-over to a local variation of the same service",
-            Self::DvbAssociatedService => "DVB hand-over to an associated service",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Hand-over type — ETSI EN 300 468 Table 62.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum HandOverType: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0x1 => DvbIdenticalNeighbouringCountry "DVB hand-over to an identical service in a neighbouring country",
+        0x2 => DvbLocalVariation "DVB hand-over to a local variation of the same service",
+        0x3 => DvbAssociatedService "DVB hand-over to an associated service",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(HandOverType, Reserved);
 
-/// Link type — ETSI EN 300 468 Table 66.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum LinkType {
-    /// 0 — SD (linkage_type 0x0E) or UHD (linkage_type 0x0F).
-    SdOrUhd,
-    /// 1 — HD (linkage_type 0x0E) or service frame compatible
-    /// plano-stereoscopic (linkage_type 0x0F).
-    HdOrServiceFrameCompatible,
-    /// 2 — frame compatible plano-stereoscopic H.264/AVC (linkage_type 0x0E).
-    FrameCompatiblePlanoStereoscopic,
-    /// 3 — service compatible plano-stereoscopic MVC (linkage_type 0x0E).
-    ServiceCompatiblePlanoStereoscopicMvc,
-    /// Reserved/unallocated wire value, preserved verbatim for round-trip.
-    Reserved(u8),
-}
-
-impl LinkType {
-    #[must_use]
-    /// Creates a value from a wire byte, preserving every possible
-    /// byte value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::SdOrUhd,
-            1 => Self::HdOrServiceFrameCompatible,
-            2 => Self::FrameCompatiblePlanoStereoscopic,
-            3 => Self::ServiceCompatiblePlanoStereoscopicMvc,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the wire byte for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::SdOrUhd => 0,
-            Self::HdOrServiceFrameCompatible => 1,
-            Self::FrameCompatiblePlanoStereoscopic => 2,
-            Self::ServiceCompatiblePlanoStereoscopicMvc => 3,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns a human-readable spec name for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::SdOrUhd => "SD (0x0E) / UHD (0x0F)",
-            Self::HdOrServiceFrameCompatible => {
-                "HD (0x0E) / service frame compatible plano-stereoscopic (0x0F)"
-            }
-            Self::FrameCompatiblePlanoStereoscopic => {
-                "frame compatible plano-stereoscopic H.264/AVC"
-            }
-            Self::ServiceCompatiblePlanoStereoscopicMvc => {
-                "service compatible plano-stereoscopic MVC"
-            }
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Link type — ETSI EN 300 468 Table 66.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum LinkType: u8 = pub from_u8 / pub to_u8 / name(self) {
+        /// SD (linkage_type 0x0E) or UHD (linkage_type 0x0F).
+        0 => SdOrUhd "SD (0x0E) / UHD (0x0F)",
+        /// HD (linkage_type 0x0E) or service frame compatible
+        /// plano-stereoscopic (linkage_type 0x0F).
+        1 => HdOrServiceFrameCompatible "HD (0x0E) / service frame compatible plano-stereoscopic (0x0F)",
+        /// frame compatible plano-stereoscopic H.264/AVC (linkage_type 0x0E).
+        2 => FrameCompatiblePlanoStereoscopic "frame compatible plano-stereoscopic H.264/AVC",
+        /// service compatible plano-stereoscopic MVC (linkage_type 0x0E).
+        3 => ServiceCompatiblePlanoStereoscopicMvc "service compatible plano-stereoscopic MVC",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(LinkType, Reserved);
 
-/// Target id type — ETSI EN 300 468 Table 67.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum TargetIdType {
-    /// 0 — use transport_stream_id.
-    UseTransportStreamId,
-    /// 1 — use target_transport_stream_id.
-    UseTargetTransportStreamId,
-    /// 2 — match any transport_stream_id (wildcard).
-    MatchAnyTransportStreamId,
-    /// 3 — use user_defined_id.
-    UseUserDefinedId,
-    /// Reserved/unallocated wire value, preserved verbatim for round-trip.
-    Reserved(u8),
-}
-
-impl TargetIdType {
-    #[must_use]
-    /// Creates a value from a wire byte, preserving every possible
-    /// byte value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::UseTransportStreamId,
-            1 => Self::UseTargetTransportStreamId,
-            2 => Self::MatchAnyTransportStreamId,
-            3 => Self::UseUserDefinedId,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the wire byte for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::UseTransportStreamId => 0,
-            Self::UseTargetTransportStreamId => 1,
-            Self::MatchAnyTransportStreamId => 2,
-            Self::UseUserDefinedId => 3,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns a human-readable spec name for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::UseTransportStreamId => "use transport_stream_id",
-            Self::UseTargetTransportStreamId => "use target_transport_stream_id",
-            Self::MatchAnyTransportStreamId => "match any transport_stream_id (wildcard)",
-            Self::UseUserDefinedId => "use user_defined_id",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Target id type — ETSI EN 300 468 Table 67.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum TargetIdType: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0 => UseTransportStreamId "use transport_stream_id",
+        1 => UseTargetTransportStreamId "use target_transport_stream_id",
+        2 => MatchAnyTransportStreamId "match any transport_stream_id (wildcard)",
+        3 => UseUserDefinedId "use user_defined_id",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(TargetIdType, Reserved);
 
 /// Mobile hand-over info — EN 300 468 Table 61 (`linkage_type == 0x08`).
 #[derive(Debug, Clone, PartialEq, Eq)]

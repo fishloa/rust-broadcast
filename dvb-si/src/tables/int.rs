@@ -20,51 +20,18 @@ pub const TABLE_ID: u8 = 0x4C;
 // constant of `0x0000` used to sit here, which is the real PAT PID, so a
 // caller filtering on it would pick up PAT traffic (audit r02-W15/O12).
 
-/// Action type coding — ETSI EN 301 192 §8.4.4.1 Table 14.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum IntActionType {
-    /// 0x00 — reserved.
-    Reserved,
-    /// 0x01 — location of IP/MAC streams in DVB networks.
-    IpMacStreamLocation,
-    /// 0x02..=0xFF — reserved for future use.
-    DvbReserved(u8),
-}
-
-impl IntActionType {
-    #[must_use]
-    /// Decode from the wire value.  Every value maps (lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Reserved,
-            0x01 => Self::IpMacStreamLocation,
-            _ => Self::DvbReserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Encode to the wire value.  Inverse of `from_u8` / `from_u16`.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Reserved => 0x00,
-            Self::IpMacStreamLocation => 0x01,
-            Self::DvbReserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec display name.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Reserved => "Reserved",
-            Self::IpMacStreamLocation => "IP/MAC Stream Location",
-            Self::DvbReserved(_) => "DVB Reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Action type coding — ETSI EN 301 192 §8.4.4.1 Table 14.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum IntActionType: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0x00 => Reserved "Reserved",
+        /// location of IP/MAC streams in DVB networks.
+        0x01 => IpMacStreamLocation "IP/MAC Stream Location",
+        _ => DvbReserved "DVB Reserved",
     }
 }
-broadcast_core::impl_spec_display!(IntActionType, DvbReserved);
 
 const OUTER_HEADER_LEN: usize = 3;
 const INT_FIXED_LEN: usize = 9;

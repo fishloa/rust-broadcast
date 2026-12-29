@@ -37,66 +37,25 @@ const DO_NOT_APPLY_REVOCATION_MASK: u8 = 0b0000_0001;
 /// Max value of the 2-bit control_remote_access_over_internet field.
 pub const CONTROL_REMOTE_ACCESS_MAX: u8 = 0b11;
 
-/// Control remote access over internet — ETSI EN 300 468 Table 58.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ControlRemoteAccess {
-    /// 0b00 — redistribution over the Internet is enabled.
-    Enabled,
-    /// 0b01 — redistribution over the Internet is enabled but only within a
-    /// managed domain.
-    EnabledManagedDomain,
-    /// 0b10 — redistribution over the Internet is enabled but only within a
-    /// managed domain and after a certain short period of time.
-    EnabledManagedDomainTimeLimited,
-    /// 0b11 — redistribution over the Internet is not allowed.
-    NotAllowed,
-    /// Reserved/unallocated wire value, preserved verbatim for round-trip.
-    Reserved(u8),
-}
-
-impl ControlRemoteAccess {
-    #[must_use]
-    /// Creates a value from a wire byte, preserving every possible
-    /// byte value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0b00 => Self::Enabled,
-            0b01 => Self::EnabledManagedDomain,
-            0b10 => Self::EnabledManagedDomainTimeLimited,
-            0b11 => Self::NotAllowed,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the wire byte for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Enabled => 0b00,
-            Self::EnabledManagedDomain => 0b01,
-            Self::EnabledManagedDomainTimeLimited => 0b10,
-            Self::NotAllowed => 0b11,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns a human-readable spec name for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Enabled => "redistribution enabled",
-            Self::EnabledManagedDomain => "redistribution enabled (managed domain only)",
-            Self::EnabledManagedDomainTimeLimited => {
-                "redistribution enabled (managed domain, time-limited)"
-            }
-            Self::NotAllowed => "redistribution not allowed",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Control remote access over internet — ETSI EN 300 468 Table 58.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ControlRemoteAccess: u8 = pub from_u8 / pub to_u8 / name(self) {
+        /// redistribution over the Internet is enabled.
+        0b00 => Enabled "redistribution enabled",
+        /// redistribution over the Internet is enabled but only within a
+        /// managed domain.
+        0b01 => EnabledManagedDomain "redistribution enabled (managed domain only)",
+        /// redistribution over the Internet is enabled but only within a
+        /// managed domain and after a certain short period of time.
+        0b10 => EnabledManagedDomainTimeLimited "redistribution enabled (managed domain, time-limited)",
+        /// redistribution over the Internet is not allowed.
+        0b11 => NotAllowed "redistribution not allowed",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ControlRemoteAccess, Reserved);
 
 /// FTA Content Management Descriptor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

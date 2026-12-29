@@ -158,18 +158,18 @@ fn declared_by_spec_enum(src: &str, name: &str) -> bool {
 fn labelled(matcher: Matcher, src: &str, name: &str) -> bool {
     declared_by_spec_enum(src, name)
         || match matcher {
-        Matcher::Strict => {
-            has_impl(src, "impl_spec_display!(", name)
-                || has_impl(src, "impl ::core::fmt::Display for ", name)
-                || has_impl(src, "impl core::fmt::Display for ", name)
-                || has_impl(src, "impl std::fmt::Display for ", name)
-                || has_impl(src, "impl fmt::Display for ", name)
+            Matcher::Strict => {
+                has_impl(src, "impl_spec_display!(", name)
+                    || has_impl(src, "impl ::core::fmt::Display for ", name)
+                    || has_impl(src, "impl core::fmt::Display for ", name)
+                    || has_impl(src, "impl std::fmt::Display for ", name)
+                    || has_impl(src, "impl fmt::Display for ", name)
+            }
+            Matcher::Loose => {
+                has_impl(src, "impl_spec_display!(", name) || has_impl(src, "Display for ", name)
+            }
+            Matcher::Dash => has_display(src, name),
         }
-        Matcher::Loose => {
-            has_impl(src, "impl_spec_display!(", name) || has_impl(src, "Display for ", name)
-        }
-        Matcher::Dash => has_display(src, name),
-    }
 }
 
 /// `"crate: enum (in path)"` for each non-skipped enum without a label, and

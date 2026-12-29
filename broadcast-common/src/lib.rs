@@ -225,6 +225,3 @@ pub mod xml_reader;
 
 #[cfg(feature = "lang")]
 pub use lang::bcp47_language;
-
-#[doc(hidden)]
-pub use broadcast_core as __broadcast_core;

@@ -49,172 +49,67 @@ pub const TAG: u8 = 0x3F;
 const HEADER_LEN: usize = 2;
 const EXTENSION_TAG_LEN: usize = 1;
 
-/// `extension_descriptor_tag` values (Table 2-110).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-#[rustfmt::skip] // deliberate column-aligned labels
-pub enum Mpeg2ExtensionTag {
-    /// 0x00 — reserved.
-    Reserved0,
-    /// 0x01 — forbidden (PS only, Table 2-110).
-    Forbidden,
-    /// 0x02 — `ODUpdate_descriptor`.
-    OdUpdate,
-    /// 0x03 — `HEVC_timing_and_HRD_descriptor()`.
-    HevcTimingAndHrd,
-    /// 0x04 — `af_extensions_descriptor()`.
-    AfExtensions,
-    /// 0x05 — `HEVC_operation_point_descriptor()`.
-    HevcOperationPoint,
-    /// 0x06 — `HEVC_hierarchy_extension_descriptor()`.
-    HevcHierarchyExtension,
-    /// 0x07 — `Green_extension_descriptor()`.
-    GreenExtension,
-    /// 0x08 — `MPEG-H_3dAudio_descriptor()`.
-    MpegH3dAudio,
-    /// 0x09 — `MPEG-H_3dAudio_config_descriptor()`.
-    MpegH3dAudioConfig,
-    /// 0x0A — `MPEG-H_3dAudio_scene_descriptor()`.
-    MpegH3dAudioScene,
-    /// 0x0B — `MPEG-H_3dAudio_text_label_descriptor()`.
-    MpegH3dAudioTextLabel,
-    /// 0x0C — `MPEG-H_3dAudio_multi-stream_descriptor()`.
-    MpegH3dAudioMultiStream,
-    /// 0x0D — `MPEG-H_3dAudio_drc_loudness_descriptor()`.
-    MpegH3dAudioDrcLoudness,
-    /// 0x0E — `MPEG-H_3dAudio_command_descriptor()`.
-    MpegH3dAudioCommand,
-    /// 0x0F — `Quality_extension_descriptor()`.
-    QualityExtension,
-    /// 0x10 — `Virtual_segmentation_descriptor()`.
-    VirtualSegmentation,
-    /// 0x11 — `timed_metadata_extension_descriptor()`.
-    TimedMetadataExtension,
-    /// 0x12 — `HEVC_tile_substream_descriptor()`.
-    HevcTileSubstream,
-    /// 0x13 — `HEVC_subregion_descriptor()`.
-    HevcSubregion,
-    /// 0x14 — `JXS_video_descriptor()`.
-    JxsVideo,
-    /// 0x15 — `VVC_timing_and_HRD_descriptor()`.
-    VvcTimingAndHrd,
-    /// 0x16 — `EVC_timing_and_HRD_descriptor()`.
-    EvcTimingAndHrd,
-    /// 0x17 — `LCEVC_video_descriptor()`.
-    LcevcVideo,
-    /// 0x18 — `LCEVC_linkage_descriptor()`.
-    LcevcLinkage,
-    /// 0x19 — `Media_service_kind_descriptor()`.
-    MediaServiceKind,
-    /// 0x1A..=0xFF — reserved by ITU-T H.222.0 | ISO/IEC 13818-1; carries the value.
-    Reserved(u8),
-}
-
-impl Mpeg2ExtensionTag {
-    /// Decode an `extension_descriptor_tag` byte (lossless).
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Reserved0,
-            0x01 => Self::Forbidden,
-            0x02 => Self::OdUpdate,
-            0x03 => Self::HevcTimingAndHrd,
-            0x04 => Self::AfExtensions,
-            0x05 => Self::HevcOperationPoint,
-            0x06 => Self::HevcHierarchyExtension,
-            0x07 => Self::GreenExtension,
-            0x08 => Self::MpegH3dAudio,
-            0x09 => Self::MpegH3dAudioConfig,
-            0x0A => Self::MpegH3dAudioScene,
-            0x0B => Self::MpegH3dAudioTextLabel,
-            0x0C => Self::MpegH3dAudioMultiStream,
-            0x0D => Self::MpegH3dAudioDrcLoudness,
-            0x0E => Self::MpegH3dAudioCommand,
-            0x0F => Self::QualityExtension,
-            0x10 => Self::VirtualSegmentation,
-            0x11 => Self::TimedMetadataExtension,
-            0x12 => Self::HevcTileSubstream,
-            0x13 => Self::HevcSubregion,
-            0x14 => Self::JxsVideo,
-            0x15 => Self::VvcTimingAndHrd,
-            0x16 => Self::EvcTimingAndHrd,
-            0x17 => Self::LcevcVideo,
-            0x18 => Self::LcevcLinkage,
-            0x19 => Self::MediaServiceKind,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Reserved0 => 0x00,
-            Self::Forbidden => 0x01,
-            Self::OdUpdate => 0x02,
-            Self::HevcTimingAndHrd => 0x03,
-            Self::AfExtensions => 0x04,
-            Self::HevcOperationPoint => 0x05,
-            Self::HevcHierarchyExtension => 0x06,
-            Self::GreenExtension => 0x07,
-            Self::MpegH3dAudio => 0x08,
-            Self::MpegH3dAudioConfig => 0x09,
-            Self::MpegH3dAudioScene => 0x0A,
-            Self::MpegH3dAudioTextLabel => 0x0B,
-            Self::MpegH3dAudioMultiStream => 0x0C,
-            Self::MpegH3dAudioDrcLoudness => 0x0D,
-            Self::MpegH3dAudioCommand => 0x0E,
-            Self::QualityExtension => 0x0F,
-            Self::VirtualSegmentation => 0x10,
-            Self::TimedMetadataExtension => 0x11,
-            Self::HevcTileSubstream => 0x12,
-            Self::HevcSubregion => 0x13,
-            Self::JxsVideo => 0x14,
-            Self::VvcTimingAndHrd => 0x15,
-            Self::EvcTimingAndHrd => 0x16,
-            Self::LcevcVideo => 0x17,
-            Self::LcevcLinkage => 0x18,
-            Self::MediaServiceKind => 0x19,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label (Table 2-110).
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Reserved0 => "reserved",
-            Self::Forbidden => "forbidden",
-            Self::OdUpdate => "ODUpdate_descriptor",
-            Self::HevcTimingAndHrd => "HEVC_timing_and_HRD_descriptor",
-            Self::AfExtensions => "af_extensions_descriptor",
-            Self::HevcOperationPoint => "HEVC_operation_point_descriptor",
-            Self::HevcHierarchyExtension => "HEVC_hierarchy_extension_descriptor",
-            Self::GreenExtension => "Green_extension_descriptor",
-            Self::MpegH3dAudio => "MPEG-H_3dAudio_descriptor",
-            Self::MpegH3dAudioConfig => "MPEG-H_3dAudio_config_descriptor",
-            Self::MpegH3dAudioScene => "MPEG-H_3dAudio_scene_descriptor",
-            Self::MpegH3dAudioTextLabel => "MPEG-H_3dAudio_text_label_descriptor",
-            Self::MpegH3dAudioMultiStream => "MPEG-H_3dAudio_multi-stream_descriptor",
-            Self::MpegH3dAudioDrcLoudness => "MPEG-H_3dAudio_drc_loudness_descriptor",
-            Self::MpegH3dAudioCommand => "MPEG-H_3dAudio_command_descriptor",
-            Self::QualityExtension => "Quality_extension_descriptor",
-            Self::VirtualSegmentation => "Virtual_segmentation_descriptor",
-            Self::TimedMetadataExtension => "timed_metadata_extension_descriptor",
-            Self::HevcTileSubstream => "HEVC_tile_substream_descriptor",
-            Self::HevcSubregion => "HEVC_subregion_descriptor",
-            Self::JxsVideo => "JXS_video_descriptor",
-            Self::VvcTimingAndHrd => "VVC_timing_and_HRD_descriptor",
-            Self::EvcTimingAndHrd => "EVC_timing_and_HRD_descriptor",
-            Self::LcevcVideo => "LCEVC_video_descriptor",
-            Self::LcevcLinkage => "LCEVC_linkage_descriptor",
-            Self::MediaServiceKind => "Media_service_kind_descriptor",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `extension_descriptor_tag` values (Table 2-110).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    #[rustfmt::skip] // deliberate column-aligned labels
+    pub enum Mpeg2ExtensionTag: u8 = pub from_u8 / pub to_u8 {
+        0x00 => Reserved0 "reserved",
+        /// forbidden (PS only, Table 2-110).
+        0x01 => Forbidden "forbidden",
+        /// `ODUpdate_descriptor`.
+        0x02 => OdUpdate "ODUpdate_descriptor",
+        /// `HEVC_timing_and_HRD_descriptor()`.
+        0x03 => HevcTimingAndHrd "HEVC_timing_and_HRD_descriptor",
+        /// `af_extensions_descriptor()`.
+        0x04 => AfExtensions "af_extensions_descriptor",
+        /// `HEVC_operation_point_descriptor()`.
+        0x05 => HevcOperationPoint "HEVC_operation_point_descriptor",
+        /// `HEVC_hierarchy_extension_descriptor()`.
+        0x06 => HevcHierarchyExtension "HEVC_hierarchy_extension_descriptor",
+        /// `Green_extension_descriptor()`.
+        0x07 => GreenExtension "Green_extension_descriptor",
+        /// `MPEG-H_3dAudio_descriptor()`.
+        0x08 => MpegH3dAudio "MPEG-H_3dAudio_descriptor",
+        /// `MPEG-H_3dAudio_config_descriptor()`.
+        0x09 => MpegH3dAudioConfig "MPEG-H_3dAudio_config_descriptor",
+        /// `MPEG-H_3dAudio_scene_descriptor()`.
+        0x0A => MpegH3dAudioScene "MPEG-H_3dAudio_scene_descriptor",
+        /// `MPEG-H_3dAudio_text_label_descriptor()`.
+        0x0B => MpegH3dAudioTextLabel "MPEG-H_3dAudio_text_label_descriptor",
+        /// `MPEG-H_3dAudio_multi-stream_descriptor()`.
+        0x0C => MpegH3dAudioMultiStream "MPEG-H_3dAudio_multi-stream_descriptor",
+        /// `MPEG-H_3dAudio_drc_loudness_descriptor()`.
+        0x0D => MpegH3dAudioDrcLoudness "MPEG-H_3dAudio_drc_loudness_descriptor",
+        /// `MPEG-H_3dAudio_command_descriptor()`.
+        0x0E => MpegH3dAudioCommand "MPEG-H_3dAudio_command_descriptor",
+        /// `Quality_extension_descriptor()`.
+        0x0F => QualityExtension "Quality_extension_descriptor",
+        /// `Virtual_segmentation_descriptor()`.
+        0x10 => VirtualSegmentation "Virtual_segmentation_descriptor",
+        /// `timed_metadata_extension_descriptor()`.
+        0x11 => TimedMetadataExtension "timed_metadata_extension_descriptor",
+        /// `HEVC_tile_substream_descriptor()`.
+        0x12 => HevcTileSubstream "HEVC_tile_substream_descriptor",
+        /// `HEVC_subregion_descriptor()`.
+        0x13 => HevcSubregion "HEVC_subregion_descriptor",
+        /// `JXS_video_descriptor()`.
+        0x14 => JxsVideo "JXS_video_descriptor",
+        /// `VVC_timing_and_HRD_descriptor()`.
+        0x15 => VvcTimingAndHrd "VVC_timing_and_HRD_descriptor",
+        /// `EVC_timing_and_HRD_descriptor()`.
+        0x16 => EvcTimingAndHrd "EVC_timing_and_HRD_descriptor",
+        /// `LCEVC_video_descriptor()`.
+        0x17 => LcevcVideo "LCEVC_video_descriptor",
+        /// `LCEVC_linkage_descriptor()`.
+        0x18 => LcevcLinkage "LCEVC_linkage_descriptor",
+        /// `Media_service_kind_descriptor()`.
+        0x19 => MediaServiceKind "Media_service_kind_descriptor",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(Mpeg2ExtensionTag, Reserved);
 
 /// Body of an MPEG-2 `Extension_descriptor`.
 #[derive(Debug, Clone, PartialEq, Eq)]

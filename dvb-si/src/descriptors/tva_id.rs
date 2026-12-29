@@ -25,80 +25,25 @@ const RUNNING_STATUS_OFFSET: usize = 2;
 /// Shift of `reserved` in the packed status byte.
 const RESERVED_SHIFT: u8 = 3;
 
-/// TVA running status — ETSI TS 102 323 Table 115.
-///
-/// NOTE: This is the TVA-specific running_status table, NOT the
-/// EN 300 468 Table 6 running_status.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum TvaRunningStatus {
-    /// 0 — reserved.
-    Reserved,
-    /// 1 — not yet running.
-    NotYetRunning,
-    /// 2 — starts shortly.
-    StartsShortly,
-    /// 3 — paused.
-    Paused,
-    /// 4 — running.
-    Running,
-    /// 5 — cancelled.
-    Cancelled,
-    /// 6 — completed.
-    Completed,
-    /// Unallocated wire value, preserved verbatim for round-trip.
-    Unallocated(u8),
-}
-
-impl TvaRunningStatus {
-    #[must_use]
-    /// Creates a value from a wire byte, preserving every possible
-    /// byte value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::Reserved,
-            1 => Self::NotYetRunning,
-            2 => Self::StartsShortly,
-            3 => Self::Paused,
-            4 => Self::Running,
-            5 => Self::Cancelled,
-            6 => Self::Completed,
-            v => Self::Unallocated(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the wire byte for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Reserved => 0,
-            Self::NotYetRunning => 1,
-            Self::StartsShortly => 2,
-            Self::Paused => 3,
-            Self::Running => 4,
-            Self::Cancelled => 5,
-            Self::Completed => 6,
-            Self::Unallocated(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns a human-readable spec name for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Reserved => "reserved",
-            Self::NotYetRunning => "not yet running",
-            Self::StartsShortly => "starts shortly",
-            Self::Paused => "paused",
-            Self::Running => "running",
-            Self::Cancelled => "cancelled",
-            Self::Completed => "completed",
-            Self::Unallocated(_) => "unallocated",
-        }
+broadcast_common::spec_enum! {
+    /// TVA running status — ETSI TS 102 323 Table 115.
+    ///
+    /// NOTE: This is the TVA-specific running_status table, NOT the
+    /// EN 300 468 Table 6 running_status.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum TvaRunningStatus: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0 => Reserved "reserved",
+        1 => NotYetRunning "not yet running",
+        2 => StartsShortly "starts shortly",
+        3 => Paused "paused",
+        4 => Running "running",
+        5 => Cancelled "cancelled",
+        6 => Completed "completed",
+        _ => Unallocated "unallocated",
     }
 }
-broadcast_core::impl_spec_display!(TvaRunningStatus, Unallocated);
 
 /// Default of the 5-bit `Reserved` ahead of `running_status` (TS 102 323
 /// Table 114): every field marked reserved has all its bits set to 1

@@ -165,70 +165,29 @@ const PILOTS_MASK: u8 = 0x1F;
 /// Mask of `postamble_pli`.
 const POSTAMBLE_MASK: u8 = 0x07;
 
-/// S2Xv2 mode — ETSI EN 300 468 Table 144c.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum S2Xv2Mode {
-    /// Reserved for future use (0).
-    Reserved0,
-    /// S2X (1).
-    S2X,
-    /// S2X + time slicing (2).
-    S2XTimeSlicing,
-    /// Reserved for future use (3).
-    Reserved3,
-    /// S2X superframe (Annex E of ETSI EN 302 307-2) (4).
-    S2XSuperframe,
-    /// S2X superframe + timeslicing (5).
-    S2XSuperframeTimeSlicing,
-    /// Reserved / future use (6–15).
-    Reserved(u8),
+broadcast_common::spec_enum! {
+    /// S2Xv2 mode — ETSI EN 300 468 Table 144c.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum S2Xv2Mode: u8 = pub from_u8 / pub to_u8 / name(self) {
+        /// Reserved for future use (0).
+        0 => Reserved0 "reserved for future use",
+        /// S2X (1).
+        1 => S2X "S2X",
+        /// S2X + time slicing (2).
+        2 => S2XTimeSlicing "S2X + time slicing",
+        /// Reserved for future use (3).
+        3 => Reserved3 "reserved for future use",
+        /// S2X superframe (Annex E of ETSI EN 302 307-2) (4).
+        4 => S2XSuperframe "S2X superframe",
+        /// S2X superframe + timeslicing (5).
+        5 => S2XSuperframeTimeSlicing "S2X superframe + timeslicing",
+        _ => Reserved,
+    }
 }
 
 impl S2Xv2Mode {
-    /// Construct from a raw `u8`; every value maps to a variant (total, lossless).
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::Reserved0,
-            1 => Self::S2X,
-            2 => Self::S2XTimeSlicing,
-            3 => Self::Reserved3,
-            4 => Self::S2XSuperframe,
-            5 => Self::S2XSuperframeTimeSlicing,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// Inverse of [`from_u8`](Self::from_u8); `Self::Reserved` emits its stored value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Reserved0 => 0,
-            Self::S2X => 1,
-            Self::S2XTimeSlicing => 2,
-            Self::Reserved3 => 3,
-            Self::S2XSuperframe => 4,
-            Self::S2XSuperframeTimeSlicing => 5,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Human-readable spec name per Table 144c.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Reserved0 => "reserved for future use",
-            Self::S2X => "S2X",
-            Self::S2XTimeSlicing => "S2X + time slicing",
-            Self::Reserved3 => "reserved for future use",
-            Self::S2XSuperframe => "S2X superframe",
-            Self::S2XSuperframeTimeSlicing => "S2X superframe + timeslicing",
-            Self::Reserved(_) => "reserved",
-        }
-    }
-
     /// True for modes where `scrambling_sequence_selector` / scrambling index apply
     /// (Table 144b: modes 1 and 2).
     #[must_use]
@@ -250,7 +209,6 @@ impl S2Xv2Mode {
         matches!(self, Self::S2XSuperframe | Self::S2XSuperframeTimeSlicing)
     }
 }
-broadcast_core::impl_spec_display!(S2Xv2Mode, Reserved);
 
 /// Superframe block present in S2Xv2_mode 4 and 5 (Table 144b §6.4.6.5.3).
 #[derive(Debug, Clone, PartialEq, Eq)]

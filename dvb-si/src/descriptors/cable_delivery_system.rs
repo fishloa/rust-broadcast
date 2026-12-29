@@ -119,96 +119,35 @@ impl Modulation {
 }
 broadcast_core::impl_spec_display!(Modulation, Reserved);
 
-/// FEC inner convolutional code rate — ETSI EN 300 468 Table 36.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum FecInner {
-    /// Not defined.
-    NotDefined,
-    /// Code rate 1/2.
-    Rate1_2,
-    /// Code rate 2/3.
-    Rate2_3,
-    /// Code rate 3/4.
-    Rate3_4,
-    /// Code rate 5/6.
-    Rate5_6,
-    /// Code rate 7/8.
-    Rate7_8,
-    /// Code rate 8/9.
-    Rate8_9,
-    /// Code rate 3/5.
-    Rate3_5,
-    /// Code rate 4/5.
-    Rate4_5,
-    /// Code rate 9/10.
-    Rate9_10,
-    /// No convolutional coding.
-    NoConvCoding,
-    /// Reserved / future use.
-    Reserved(u8),
-}
-
-impl FecInner {
-    /// Every 4-bit value maps to a variant (lossless).
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => FecInner::NotDefined,
-            0x01 => FecInner::Rate1_2,
-            0x02 => FecInner::Rate2_3,
-            0x03 => FecInner::Rate3_4,
-            0x04 => FecInner::Rate5_6,
-            0x05 => FecInner::Rate7_8,
-            0x06 => FecInner::Rate8_9,
-            0x07 => FecInner::Rate3_5,
-            0x08 => FecInner::Rate4_5,
-            0x09 => FecInner::Rate9_10,
-            0x0F => FecInner::NoConvCoding,
-            other => FecInner::Reserved(other),
-        }
-    }
-
-    /// Inverse of `from_u8`; `FecInner::Reserved(v)` emits `v`.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            FecInner::NotDefined => 0x00,
-            FecInner::Rate1_2 => 0x01,
-            FecInner::Rate2_3 => 0x02,
-            FecInner::Rate3_4 => 0x03,
-            FecInner::Rate5_6 => 0x04,
-            FecInner::Rate7_8 => 0x05,
-            FecInner::Rate8_9 => 0x06,
-            FecInner::Rate3_5 => 0x07,
-            FecInner::Rate4_5 => 0x08,
-            FecInner::Rate9_10 => 0x09,
-            FecInner::NoConvCoding => 0x0F,
-            FecInner::Reserved(v) => v,
-        }
-    }
-
-    /// Human-readable name per Table 36.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            FecInner::NotDefined => "not defined",
-            FecInner::Rate1_2 => "1/2",
-            FecInner::Rate2_3 => "2/3",
-            FecInner::Rate3_4 => "3/4",
-            FecInner::Rate5_6 => "5/6",
-            FecInner::Rate7_8 => "7/8",
-            FecInner::Rate8_9 => "8/9",
-            FecInner::Rate3_5 => "3/5",
-            FecInner::Rate4_5 => "4/5",
-            FecInner::Rate9_10 => "9/10",
-            FecInner::NoConvCoding => "no convolutional coding",
-            FecInner::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// FEC inner convolutional code rate — ETSI EN 300 468 Table 36.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum FecInner: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0x00 => NotDefined "not defined",
+        /// Code rate 1/2.
+        0x01 => Rate1_2 "1/2",
+        /// Code rate 2/3.
+        0x02 => Rate2_3 "2/3",
+        /// Code rate 3/4.
+        0x03 => Rate3_4 "3/4",
+        /// Code rate 5/6.
+        0x04 => Rate5_6 "5/6",
+        /// Code rate 7/8.
+        0x05 => Rate7_8 "7/8",
+        /// Code rate 8/9.
+        0x06 => Rate8_9 "8/9",
+        /// Code rate 3/5.
+        0x07 => Rate3_5 "3/5",
+        /// Code rate 4/5.
+        0x08 => Rate4_5 "4/5",
+        /// Code rate 9/10.
+        0x09 => Rate9_10 "9/10",
+        0x0F => NoConvCoding "no convolutional coding",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(FecInner, Reserved);
 
 /// Cable Delivery System Descriptor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -50,153 +50,50 @@ const APP_DESC_LEN_END: usize = 9;
 const MIN_SECTION_LEN: usize =
     MIN_HEADER_LEN + EXTENSION_HEADER_LEN + COMMON_DESC_LEN_BYTES + APP_LOOP_LEN_BYTES + CRC_LEN;
 
-/// Application control code — ETSI TS 102 809 §5.2.4.1 Table 3.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ControlCode {
-    /// 0x00 — reserved for future use.
-    Reserved,
-    /// 0x01 — AUTOSTART: started on service selection unless already running.
-    Autostart,
-    /// 0x02 — PRESENT: allowed to run but not auto-started.
-    Present,
-    /// 0x03 — DESTROY: stopped gracefully, no restart.
-    Destroy,
-    /// 0x04 — KILL: stopped immediately, no restart.
-    Kill,
-    /// 0x05 — PREFETCH: files cached, app not started.
-    Prefetch,
-    /// 0x06 — REMOTE: application not hosted by the current service.
-    Remote,
-    /// 0x07 — DISABLED: application shall not be available to the user.
-    Disabled,
-    /// 0x08 — PLAYBACK_AUTOSTART: autostart for playback services.
-    PlaybackAutostart,
-    /// Catch-all for reserved / unallocated wire values.
-    Unallocated(u8),
-}
-
-impl ControlCode {
-    #[must_use]
-    /// Decode from the wire value.  Every value maps (lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Reserved,
-            0x01 => Self::Autostart,
-            0x02 => Self::Present,
-            0x03 => Self::Destroy,
-            0x04 => Self::Kill,
-            0x05 => Self::Prefetch,
-            0x06 => Self::Remote,
-            0x07 => Self::Disabled,
-            0x08 => Self::PlaybackAutostart,
-            _ => Self::Unallocated(v),
-        }
-    }
-
-    #[must_use]
-    /// Encode to the wire value.  Inverse of `from_u8` / `from_u16`.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Reserved => 0x00,
-            Self::Autostart => 0x01,
-            Self::Present => 0x02,
-            Self::Destroy => 0x03,
-            Self::Kill => 0x04,
-            Self::Prefetch => 0x05,
-            Self::Remote => 0x06,
-            Self::Disabled => 0x07,
-            Self::PlaybackAutostart => 0x08,
-            Self::Unallocated(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec display name.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Reserved => "Reserved",
-            Self::Autostart => "AUTOSTART",
-            Self::Present => "PRESENT",
-            Self::Destroy => "DESTROY",
-            Self::Kill => "KILL",
-            Self::Prefetch => "PREFETCH",
-            Self::Remote => "REMOTE",
-            Self::Disabled => "DISABLED",
-            Self::PlaybackAutostart => "PLAYBACK_AUTOSTART",
-            Self::Unallocated(_) => "Unallocated",
-        }
+broadcast_common::spec_enum! {
+    /// Application control code — ETSI TS 102 809 §5.2.4.1 Table 3.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ControlCode: u8 = pub from_u8 / pub to_u8 / name(self) {
+        /// reserved for future use.
+        0x00 => Reserved "Reserved",
+        /// AUTOSTART: started on service selection unless already running.
+        0x01 => Autostart "AUTOSTART",
+        /// PRESENT: allowed to run but not auto-started.
+        0x02 => Present "PRESENT",
+        /// DESTROY: stopped gracefully, no restart.
+        0x03 => Destroy "DESTROY",
+        /// KILL: stopped immediately, no restart.
+        0x04 => Kill "KILL",
+        /// PREFETCH: files cached, app not started.
+        0x05 => Prefetch "PREFETCH",
+        /// REMOTE: application not hosted by the current service.
+        0x06 => Remote "REMOTE",
+        /// DISABLED: application shall not be available to the user.
+        0x07 => Disabled "DISABLED",
+        /// PLAYBACK_AUTOSTART: autostart for playback services.
+        0x08 => PlaybackAutostart "PLAYBACK_AUTOSTART",
+        _ => Unallocated "Unallocated",
     }
 }
-broadcast_core::impl_spec_display!(ControlCode, Unallocated);
 
-/// Application type — ETSI TS 102 809 §5.2.4.2 Tables 2-3 (application_type).
-///
-/// 15-bit field identifying the application environment.
-/// Verified entries from the DVB Services registry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ApplicationType {
-    /// 0x0001 — DVB-J.
-    DvbJ,
-    /// 0x0002 — DVB-HTML.
-    DvbHtml,
-    /// 0x0010 — HbbTV.
-    HbbTv,
-    /// 0x0011 — OIPF DAE.
-    OipfDae,
-    /// Any other value. `application_type` is a 15-bit wire field (bit 15 of
-    /// its containing 16-bit word is the separate `test_application_flag`),
-    /// so every representable value fits in `0x0000..=0x7FFF` — a `>=
-    /// 0x8000` value can only arise from a caller constructing one directly,
-    /// never from [`from_u16`](Self::from_u16) (r02-W20: this used to be
-    /// split into a `Reserved`/`UserDefined` pair at the 0x8000 boundary,
-    /// but the wire field can never carry a value on the `UserDefined` side
-    /// of that boundary, so the split was unreachable in one direction and
-    /// silently truncated in the other on serialize).
-    Reserved(u16),
-}
-
-impl ApplicationType {
-    #[must_use]
-    /// Decode from the wire value.  Every value maps (lossless).
-    pub fn from_u16(v: u16) -> Self {
-        match v {
-            0x0001 => Self::DvbJ,
-            0x0002 => Self::DvbHtml,
-            0x0010 => Self::HbbTv,
-            0x0011 => Self::OipfDae,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Encode to the wire value.  Inverse of `from_u16`.
-    pub const fn to_u16(self) -> u16 {
-        match self {
-            Self::DvbJ => 0x0001,
-            Self::DvbHtml => 0x0002,
-            Self::HbbTv => 0x0010,
-            Self::OipfDae => 0x0011,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec display name.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::DvbJ => "DVB-J",
-            Self::DvbHtml => "DVB-HTML",
-            Self::HbbTv => "HbbTV",
-            Self::OipfDae => "OIPF DAE",
-            Self::Reserved(_) => "Reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Application type — ETSI TS 102 809 §5.2.4.2 Tables 2-3 (application_type).
+    ///
+    /// 15-bit field identifying the application environment.
+    /// Verified entries from the DVB Services registry.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ApplicationType: u16 = pub from_u16 / pub to_u16 / name(self) {
+        0x0001 => DvbJ "DVB-J",
+        0x0002 => DvbHtml "DVB-HTML",
+        0x0010 => HbbTv "HbbTV",
+        0x0011 => OipfDae "OIPF DAE",
+        _ => Reserved "Reserved",
     }
 }
-broadcast_core::impl_spec_display!(ApplicationType, Reserved);
 
 /// 48-bit application identifier: organisation_id + application_id.
 #[derive(Debug, Clone, PartialEq, Eq)]

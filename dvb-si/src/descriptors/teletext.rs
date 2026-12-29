@@ -22,69 +22,20 @@ const TELETEXT_TYPE_MASK: u8 = 0x1F;
 /// Mask of the 3-bit `magazine_number`.
 const MAGAZINE_NUMBER_MASK: u8 = 0x07;
 
-/// Teletext type — ETSI EN 300 468 Table 102.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum TeletextType {
-    /// 0x01 — initial teletext page.
-    InitialPage,
-    /// 0x02 — teletext subtitle page.
-    SubtitlePage,
-    /// 0x03 — additional information page.
-    AdditionalInformationPage,
-    /// 0x04 — programme schedule page.
-    ProgrammeSchedulePage,
-    /// 0x05 — teletext subtitle page for hearing impaired people.
-    HearingImpairedSubtitlePage,
-    /// Reserved/unallocated wire value, preserved verbatim for round-trip.
-    Reserved(u8),
-}
-
-impl TeletextType {
-    #[must_use]
-    /// Creates a value from a wire byte, preserving every possible
-    /// byte value for lossless round-trip.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::InitialPage,
-            0x02 => Self::SubtitlePage,
-            0x03 => Self::AdditionalInformationPage,
-            0x04 => Self::ProgrammeSchedulePage,
-            0x05 => Self::HearingImpairedSubtitlePage,
-            v => Self::Reserved(v),
-        }
-    }
-
-    #[must_use]
-    /// Returns the wire byte for this value.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::InitialPage => 0x01,
-            Self::SubtitlePage => 0x02,
-            Self::AdditionalInformationPage => 0x03,
-            Self::ProgrammeSchedulePage => 0x04,
-            Self::HearingImpairedSubtitlePage => 0x05,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Returns a human-readable spec name for this value.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::InitialPage => "initial teletext page",
-            Self::SubtitlePage => "teletext subtitle page",
-            Self::AdditionalInformationPage => "additional information page",
-            Self::ProgrammeSchedulePage => "programme schedule page",
-            Self::HearingImpairedSubtitlePage => {
-                "teletext subtitle page for hearing impaired people"
-            }
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// Teletext type — ETSI EN 300 468 Table 102.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum TeletextType: u8 = pub from_u8 / pub to_u8 / name(self) {
+        0x01 => InitialPage "initial teletext page",
+        0x02 => SubtitlePage "teletext subtitle page",
+        0x03 => AdditionalInformationPage "additional information page",
+        0x04 => ProgrammeSchedulePage "programme schedule page",
+        0x05 => HearingImpairedSubtitlePage "teletext subtitle page for hearing impaired people",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(TeletextType, Reserved);
 
 /// One teletext component. Also the entry type of the VBI teletext descriptor
 /// (EN 300 468 Table 108 is the same 5-byte loop entry as Table 101).
