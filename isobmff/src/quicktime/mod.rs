@@ -47,7 +47,7 @@ pub use stereo_video::{
     StereoComfortBox, StereoComfortChild, StereoComfortDisparityAdjustmentBox, StereoViewBox,
     StereoViewChild, StereoViewInformationBox, VideoExtendedUsageBox, VideoExtendedUsageChild,
 };
-pub use timecode::{Timecode, TimecodeEntry, timecode_from_sample};
+pub use timecode::{Timecode, TimecodeEntry, sample_from_timecode, timecode_from_sample};
 pub use video::QuickTimeVideoEntry;
 pub use video_ext::{ChromaBox, GammaLevelBox, SignificantBitsBox, VideoExtension};
 pub use wave::WaveAtom;
