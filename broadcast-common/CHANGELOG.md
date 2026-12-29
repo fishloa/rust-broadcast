@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [15.4.0] - 2026-12-29
 ### Added
 
 - `cli_pipe` (feature `std`): `quiet_on_closed_pipe`, a panic hook that ends a command-line tool quietly with success when a `print!` fails on a closed pipe, `is_closed_pipe` and `CLOSED_PIPE_EXIT_STATUS`. Every command-line tool of the workspace calls it first thing in `main` (#5277).

@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.25.0] - 2026-12-29
 ### Added
 
 - The browser test `dash_av_emsg`: dash.js and Shaka Player each play a live DASH route with a SCTE-35 cue and report the time they compute for the `emsg` event and the playback time they fire it at (7.5 s on the served timeline) (#5314).

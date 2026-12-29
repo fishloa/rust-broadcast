@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.11.0] - 2026-12-29
 ### Added
 
 - Every HTTP pull (HLS, DASH, Smooth, TS over HTTP) sends `Accept-Encoding: identity` (unless `Config::extra_headers` carries its own; a host that may not set it, such as a browser, drops it and nothing depends on it) and refuses a 2xx answer, a `206` too, that declares a `Content-Encoding` other than `identity` and whose body really is in it (#5228). The header alone refuses nothing, because hosts whose HTTP client decodes gzip or br leave it on bytes already decoded. The decision is taken in `Session` from the first bytes of the body: a gzip or zstd header, or (for `deflate`) a zlib header, is encoded; for any other coding the body is encoded when it does not begin like a playlist, XML document, TS, ISO BMFF, ID3, ADTS, WebVTT or the like; a first piece too short to tell waits for the next. A wrong guess ends in the normal parse failure, preceded by the error that names the coding. `ErrorKind::ContentEncoding { encoding }` names the first coding other than `identity` (lower case, `x-gzip` as `gzip`; lists, repeated fields and upper case as RFC 9110 §8.4). A refused answer is closed and retried as a transport fault, never parsed; the error is non-fatal, reported once per run of such answers (it ends with the next delivered sample), and a session that played before goes on.

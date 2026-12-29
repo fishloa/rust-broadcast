@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.2.2] - 2026-12-29
 ### Added
 
 - `connection`: the engine contract of `docs/ENGINES.md` (#5315): `Connection` (one byte-stream connection a host drives: `on_data`, `on_closed`, `on_deadline`, `poll(now)`, `next_event`, `next_deadline`, `queued`) and `Action<B = Vec<u8>>` (`Send`, `PauseRead`, `ResumeRead`, `Close`), `no_std` + `alloc`, with the rules and a small line-based echo engine and its loop in the module docs. `on_data` returns nothing and `Connection` has no `Error` type: a fact cannot be refused, and input to an engine that is not connected or has ended is ignored.

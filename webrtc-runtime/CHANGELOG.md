@@ -3,6 +3,8 @@
 All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
+
+## [0.12.2] - 2026-12-29
 ### Added
 
 - `MediaTransport::queue_rtcp`: encrypts a compound RTCP packet for the selected remote address and queues it for `poll_transmit`, which sends it ahead of anything ICE or DTLS queued; `false` and nothing queued before the handshake or a selected pair. The WHIP ingest sends its keyframe requests (Picture Loss Indications) through it.

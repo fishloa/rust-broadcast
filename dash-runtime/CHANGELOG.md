@@ -3,6 +3,8 @@
 All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
+
+## [0.9.3] - 2026-12-29
 ### Added
 
 - `mpd::list::importable_at`: `importable` at a known time (#5286).

@@ -6,6 +6,8 @@ documented here. The format follows
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.18.3] - 2026-12-29
 ### Added
 
 - `SUPPLEMENTAL-CODECS` with the `cdm4` brand is announced for an AV1 HDR10+ track (`av01.../cdm4`) as for an HEVC one; the AV1 video range comes from the track's display colour, which the AV1 sequence header now fills (#5283).

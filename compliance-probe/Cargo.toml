@@ -1,6 +1,6 @@
 [package]
 name         = "compliance-probe"
-version      = "0.13.2"
+version      = "0.14.0"
 edition      = "2024"
 rust-version.workspace = true
 license      = "MIT OR Apache-2.0"
@@ -16,14 +16,14 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-common = { path = "../broadcast-common", version = "15.3.0",     default-features = false }
-broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "15.4.0",     default-features = false }
+broadcast-core = { path = "../broadcast-core", version = "0.1.3", default-features = false }
 dvb-conformance  = { path = "../dvb-conformance",  version = "17.5.0",     default-features = false }
-mpeg-ts          = { path = "../mpeg-ts",          version = "0.12.2", default-features = false }
-scte35-splice    = { path = "../scte35-splice",    version = "9.2.0",     default-features = false }
-timed-metadata   = { path = "../timed-metadata",   version = "0.14.0", default-features = false }
-media-doctor     = { path = "../media-doctor",     version = "0.20.2",   default-features = false }
-media-plane      = { path = "../media-plane",      version = "0.16.2",   default-features = false }
+mpeg-ts          = { path = "../mpeg-ts",          version = "0.12.3", default-features = false }
+scte35-splice    = { path = "../scte35-splice",    version = "9.2.1",     default-features = false }
+timed-metadata   = { path = "../timed-metadata",   version = "0.14.1", default-features = false }
+media-doctor     = { path = "../media-doctor",     version = "0.21.0",   default-features = false }
+media-plane      = { path = "../media-plane",      version = "0.16.3",   default-features = false }
 # Optional, enabled only by this crate's own `std` feature: the `metrics`
 # facade macros (`counter!`/`gauge!`) expand to code that needs `std` (they
 # are not no_std-compatible), so every call site in this crate is itself
@@ -51,7 +51,7 @@ std = [
 ]
 
 [dev-dependencies]
-media-doctor     = { path = "../media-doctor",     version = "0.20.2",   default-features = false, features = ["test-support"] }
+media-doctor     = { path = "../media-doctor",     version = "0.21.0",   default-features = false, features = ["test-support"] }
 test-alloc    = { path = "../test-alloc" }
 test-fixtures = { path = "../test-fixtures" }
 test-harness = { path = "../test-harness" }

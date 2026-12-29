@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.11.2] - 2026-12-29
 ### Added
 
 - `MediaPlaylist::render_segments(range)`: the segments of a range in one pass; `render_segment` works out what the segments before it leave in effect, which costs as much as they are many (#5294).

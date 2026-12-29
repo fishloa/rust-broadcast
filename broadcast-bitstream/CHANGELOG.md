@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 0.x caveat that the API is expected to grow.
 
 ## [Unreleased]
+
+## [0.2.3] - 2026-12-29
 ### Added
 
 - H.266 models with byte-exact writers: `vvc::VvcSequenceParameterSet`, `vvc::VvcPps`, `vvc::VvcVideoParameterSet` (ITU-T H.266 §7.3.2.3 to §7.3.2.5, every syntax element, including picture headers and slice headers through `vvc::VvcSliceHeader`), and the slice-header length `vvc::vvc_slice_header_len` / `vvc::VvcParamSets` (the tile and slice derivations of §6.5.1, `NumEntryPoints` of equation 141). Verified against GPAC 26.07's cbcs clear runs: the CENC slice header of every sample of `mp4/frag/vvc.frag.mp4` is the one GPAC writes (#5283).

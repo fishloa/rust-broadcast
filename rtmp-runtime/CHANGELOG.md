@@ -5,6 +5,8 @@ All notable changes to `rtmp-runtime` are documented here. The format follows
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.14.3] - 2026-12-29
 ### Added
 
 - `engine`, the RTMP 1.0 client and server engines on the engine contract of `docs/ENGINES.md` (`broadcast_net::connection::Connection`): `engine::Client` and `engine::Server` own the present `ClientSession` and `ServerSession` and drive them, so no protocol logic is written twice. Commands (`send_audio`, `send_video`, `send_metadata`, `send_publish_message`, `close_publish`, `reconnect_request`) take the clock last, queue their bytes for `poll` and return `engine::EngineError` only for a mistake of the caller; what the peer, the network or the time does is `Disconnected(engine::Disconnect)` (`Closed`, `Protocol`, `Timeout`, `Damage`; a server's `Eof` is `Closed`), the last event, then `Action::Close`. `engine::ClientEvent` and `engine::ServerEvent` are per role: the session's own events as `Session(..)` and `Disconnected(..)`; `ClientEvent::Error` and `ClientEvent::ReconnectRequest` are events, the connection goes on. Timers are the caller's `engine::Timings` (`for_profile`, `with_*`): the handshake (cleared when the handshake is over: `Connected`) and the read idle of the async adapter's `Driver`; the queue is bounded by `engine::Bounds`, and a command over it is `EngineError::QueueFull` before the session is asked to encode it, while protocol answers still go out. `C0`+`C1` is queued at `Client::on_connected`. `on_closed` sends and closes nothing; `on_data` after the engine ended is ignored. Example `engine_loopback`; fuzz targets `rtmp_engine_client` and `rtmp_engine_server`. The present sessions and the `tokio` adapter are unchanged and stay.

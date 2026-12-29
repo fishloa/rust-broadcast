@@ -1,6 +1,6 @@
 [package]
 name    = "dvb-subtitle"
-version = "0.11.1"
+version = "0.11.2"
 edition = "2024"
 description = "DVB subtitling (bitmap) segment parser — ETSI EN 300 743, the segments carried in subtitle PES."
 license      = "MIT OR Apache-2.0"
@@ -17,18 +17,18 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
+broadcast-core = { path = "../broadcast-core", version = "0.1.3", default-features = false }
 thiserror  = { version = "2", default-features = false }
-broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "15.4.0", default-features = false }
 serde      = { version = "1", default-features = false, optional = true, features = ["derive", "alloc"] }
 flate2     = { version = "1", optional = true, default-features = false, features = ["rust_backend"] }
 
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
 # Reassemble subtitle PES from a real TS capture in the integration fixture test.
-mpeg-pes = { path = "../mpeg-pes", version = "0.11.1" }
+mpeg-pes = { path = "../mpeg-pes", version = "0.11.2" }
 # TS framing for the continuity-carrying PES reassembly in the fixture tests.
-mpeg-ts = { path = "../mpeg-ts", version = "0.12.2" }
+mpeg-ts = { path = "../mpeg-ts", version = "0.12.3" }
 # PMT subtitling descriptors in the capture decoder tests.
 dvb-si = { path = "../dvb-si", version = "17.5.0", default-features = false, features = ["ts"] }
 # CLI parsing for the `decode_display_set` and `object_runs` examples.

@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [17.5.0] - 2026-12-29
 ### Added
 
 - `LinkageDescriptor::typed_data()` reads the tail of `linkage_type` 0x09 and 0x0A (TS 102 006), 0x0B and 0x0C (EN 301 192), 0x20 (EN 303 560) and 0x21 (TS 103 876) as the new `LinkageData::{SsuService, SsuScan, IpMacNotification, IpMacScan, DownloadableFonts, NativeIpBootstrap}`; a user-defined tail is `LinkageData::UserDefined`, a tail that does not follow its standard is `LinkageData::Unparsed { bytes, error }` and never fails the descriptor. Every new variant serializes, so a descriptor is built from typed values. Parsing still yields `LinkageData::Other` for these types; the JSON form gains `typed_data` beside it.

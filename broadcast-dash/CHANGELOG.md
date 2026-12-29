@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.5.2] - 2026-12-29
 ### Added
 
 - `Descriptor::timescale` and `Descriptor::presentation_time_offset` (and `Dropped`, `Mpd::parse_with_dropped`): an `InbandEventStream` carries `EventStreamType`'s `@timescale` and `@presentationTimeOffset`, read and written instead of dropped (#5294). `parse_with_dropped` names every element and attribute of an MPD the model does not hold.

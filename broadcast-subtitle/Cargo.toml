@@ -1,6 +1,6 @@
 [package]
 name    = "broadcast-subtitle"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Timed subtitle events for a player: DVB bitmap (ETSI EN 300 743) and teletext (ETSI EN 300 706 / EN 301 775) subtitles as Show/Clear display events."
 license      = "MIT OR Apache-2.0"
@@ -17,17 +17,17 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
-broadcast-core   = { path = "../broadcast-core", version = "0.1.2", default-features = false }
-dvb-subtitle     = { path = "../dvb-subtitle", version = "0.11.1", default-features = false }
-dvb-vbi          = { path = "../dvb-vbi", version = "0.10.1", default-features = false, features = ["teletext"] }
+broadcast-common = { path = "../broadcast-common", version = "15.4.0", default-features = false }
+broadcast-core   = { path = "../broadcast-core", version = "0.1.3", default-features = false }
+dvb-subtitle     = { path = "../dvb-subtitle", version = "0.11.2", default-features = false }
+dvb-vbi          = { path = "../dvb-vbi", version = "0.10.2", default-features = false, features = ["teletext"] }
 dvb-si           = { path = "../dvb-si", version = "17.5.0", default-features = false }
 thiserror        = { version = "2", default-features = false }
 
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
-mpeg-ts  = { path = "../mpeg-ts", version = "0.12.2" }
-mpeg-pes = { path = "../mpeg-pes", version = "0.11.1" }
+mpeg-ts  = { path = "../mpeg-ts", version = "0.12.3" }
+mpeg-pes = { path = "../mpeg-pes", version = "0.11.2" }
 # PMT subtitling descriptors in the capture golden tests.
 dvb-si = { path = "../dvb-si", version = "17.5.0", default-features = false, features = ["ts"] }
 # CLI parsing for the `dump_events` and `first_show_pam` examples.

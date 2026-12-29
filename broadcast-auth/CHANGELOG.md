@@ -5,6 +5,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.11.1] - 2026-12-29
 ### Added
 
 - `Error::LoginRefused`: the server refused the credentials, or asked for some when there are none (#5276).

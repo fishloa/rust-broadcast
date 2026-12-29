@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.1.2] - 2026-12-29
 ### Changed
 
 - Dependencies: `aes` 0.9, `cbc` 0.2, `cipher` 0.5, `hmac` 0.13 and `sha2` 0.11 (RustCrypto 0.13 generation), `quick-xml` 0.43. Decrypted content keys and written documents are byte-identical; the known-answer tests and CPIX documents decrypt as before.

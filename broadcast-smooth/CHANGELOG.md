@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.5.2] - 2026-12-29
 ### Added
 
 - The attributes MS-SSTR §2.2.2 lists and the model dropped: `ProtectionHeader@SystemID` (`Protection::system_id`, and `Protection::further_headers` for the second and later `ProtectionHeader` of a `Protection`), `StreamIndex@MaxWidth`/`MaxHeight`/`DisplayWidth`/`DisplayHeight`/`ParentStreamIndex`/`ManifestOutput`, and `QualityLevel@NALUnitLengthField`. An unprefixed attribute the specification does not define (`VendorExtensionAttribute`) on `SmoothStreamingMedia`, `StreamIndex` or `QualityLevel` is kept in `extra_attributes` and written back; foreign-namespace attributes are still dropped (#5284).
