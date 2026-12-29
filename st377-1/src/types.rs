@@ -423,72 +423,22 @@ impl MxfTimestamp {
     }
 }
 
-/// ProductVersion's `release` field enumeration (§4.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[non_exhaustive]
-pub enum ReleaseType {
-    /// `0` — Unknown version.
-    Unknown,
-    /// `1` — Released version.
-    Released,
-    /// `2` — Development version.
-    Development,
-    /// `3` — Released version with patches.
-    ReleasedWithPatches,
-    /// `4` — Pre-release beta version.
-    PreReleaseBeta,
-    /// `5` — Private version, not intended for general release.
-    Private,
-    /// Any other value — not defined by §4.3.
-    Reserved(u16),
-}
-
-impl ReleaseType {
-    /// The spec's own label (§4.3's enumeration list).
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Unknown => "unknown version",
-            Self::Released => "released version",
-            Self::Development => "development version",
-            Self::ReleasedWithPatches => "released version with patches",
-            Self::PreReleaseBeta => "pre-release beta version",
-            Self::Private => "private version",
-            Self::Reserved(_) => "reserved",
-        }
-    }
-
-    /// Decode from the wire `UInt16` value.
-    #[must_use]
-    pub fn from_u16(v: u16) -> Self {
-        match v {
-            0 => Self::Unknown,
-            1 => Self::Released,
-            2 => Self::Development,
-            3 => Self::ReleasedWithPatches,
-            4 => Self::PreReleaseBeta,
-            5 => Self::Private,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// Encode to the wire `UInt16` value.
-    #[must_use]
-    pub fn to_u16(self) -> u16 {
-        match self {
-            Self::Unknown => 0,
-            Self::Released => 1,
-            Self::Development => 2,
-            Self::ReleasedWithPatches => 3,
-            Self::PreReleaseBeta => 4,
-            Self::Private => 5,
-            Self::Reserved(v) => v,
-        }
+broadcast_common::spec_enum! {
+    /// ProductVersion's `release` field enumeration (§4.3).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    #[non_exhaustive]
+    pub enum ReleaseType: u16 = pub from_u16 / pub to_u16 {
+        0 => Unknown "unknown version",
+        1 => Released "released version",
+        2 => Development "development version",
+        3 => ReleasedWithPatches "released version with patches",
+        4 => PreReleaseBeta "pre-release beta version",
+        /// Private version, not intended for general release.
+        5 => Private "private version",
+        _ => Reserved,
     }
 }
-
-broadcast_core::impl_spec_display!(ReleaseType, Reserved);
 
 /// Wire size of [`ProductVersion`] — always 10 bytes.
 pub const PRODUCT_VERSION_LEN: usize = 10;
