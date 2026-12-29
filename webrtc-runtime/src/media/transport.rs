@@ -1,7 +1,7 @@
 //! [`MediaTransport`] — see the `media` module doc for the full picture.
 
 use broadcast_core::stage;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -1095,6 +1095,10 @@ pub struct MediaTransport {
     /// A nomination this transport already follows and the agent does not
     /// yet: see [`Self::move_agent`].
     unapplied: Option<Nomination>,
+    /// RTCP compound packets [`Self::queue_rtcp`] accepted, written out
+    /// (SRTCP-encrypted, to the selected remote address) by
+    /// [`Self::poll_transmit`] ahead of the ICE/DTLS queues.
+    queued_rtcp: VecDeque<Vec<u8>>,
     /// This transport's own monotonic epoch: the `Instant` a caller's
     /// [`stage::Instant`] counts from. Every public entry point converts the
     /// caller's `now` with [`Self::instant_at`] and converts a deadline back
@@ -1457,6 +1461,7 @@ impl MediaTransport {
             selected_pair_addr: None,
             srtp_read: None,
             srtp_write: None,
+            queued_rtcp: VecDeque::new(),
             write_ssrcs: HashSet::new(),
             write_rtp_count: 0,
             write_rtcp_count: 0,
@@ -1655,6 +1660,11 @@ impl MediaTransport {
     /// the DTLS endpoint's, and (while gathering) the STUN client's write
     /// queues, in that order.
     pub fn poll_transmit(&mut self) -> Option<Datagram> {
+        if let Some(peer) = self.selected_pair_addr
+            && let Some(bytes) = self.queued_rtcp.pop_front()
+        {
+            return Some(Datagram { peer, bytes });
+        }
         if let Some(msg) = Protocol::poll_write(&mut self.ice) {
             return Some(Datagram {
                 peer: msg.transport.peer_addr,
@@ -2169,6 +2179,7 @@ impl MediaTransport {
         self.srtp_write = None;
         self.write_ssrcs.clear();
         self.retired_srtp_read = None;
+        self.queued_rtcp.clear();
     }
 
     fn stop_dtls(&mut self, now: Instant, peer: SocketAddr) {
@@ -2575,6 +2586,30 @@ impl MediaTransport {
         Ok(protected.to_vec())
     }
 
+    /// Encrypt an outbound RTCP compound packet and queue it for
+    /// [`Self::poll_transmit`], which sends it to the selected remote address
+    /// ahead of anything ICE or DTLS queued. Nothing is queued while neither a
+    /// write context nor a selected pair exists: `Ok(false)` says so and the
+    /// packet is dropped, so a caller may call this without checking the
+    /// handshake first.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::encrypt_rtcp`]: a write context exists and the compound's
+    /// sender SSRC is past [`MediaTransportBounds::max_ssrcs`], or `rtc-srtp`
+    /// rejects the packet.
+    pub fn queue_rtcp(
+        &mut self,
+        packet: &rtp_packet::rtcp::CompoundPacket,
+    ) -> Result<bool, Error> {
+        if self.srtp_write.is_none() || self.selected_pair_addr.is_none() {
+            return Ok(false);
+        }
+        let protected = self.encrypt_rtcp(packet)?;
+        self.queued_rtcp.push_back(protected);
+        Ok(true)
+    }
+
     /// True once any RFC 3711 §9.2 packet counter for the current key
     /// epoch — write or read, RTP or RTCP — has reached
     /// `MAXIMUM_LIFETIME_PACKETS`. The caller's cue to call
@@ -2657,6 +2692,7 @@ impl MediaTransport {
             self.retired_srtp_read = Some((old_read, now + RETIRED_KEY_RETENTION));
         }
         self.srtp_write = None;
+        self.queued_rtcp.clear();
         self.write_ssrcs.clear();
         self.write_rtp_count = 0;
         self.write_rtcp_count = 0;

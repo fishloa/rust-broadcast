@@ -3428,3 +3428,48 @@ fn a_nomination_during_the_handshake_moves_the_handshake() {
     pump_until_both_complete(&mut pair, Duration::from_secs(20));
     assert_eq!(pair.b.selected_remote_addr(), Some(second));
 }
+
+/// `queue_rtcp` encrypts the compound for the selected remote address and
+/// `poll_transmit` writes it out before anything ICE or DTLS queued; before
+/// the handshake or a selected pair nothing is queued.
+#[test]
+fn queue_rtcp_writes_a_pli_for_the_selected_peer_after_the_handshake() {
+    use rtp_packet::rtcp::{
+        CompoundPacket, PayloadFeedback, PictureLossIndication, RtcpPacket,
+    };
+    let compound = CompoundPacket::new(vec![RtcpPacket::PayloadFeedback(
+        PayloadFeedback::PictureLossIndication(PictureLossIndication::new(
+            rtp_packet::Ssrc::new(0x0BAD_CAFE),
+            rtp_packet::Ssrc::new(0x1122_3344),
+        )),
+    )])
+    .expect("compound");
+
+    let mut bare = MediaTransport::new(
+        test_config(SetupRole::Passive),
+        test_now(),
+        test_bounds(),
+    )
+    .unwrap();
+    assert_eq!(bare.queue_rtcp(&compound).unwrap(), false);
+    assert!(bare.poll_transmit().is_none(), "nothing queued, nothing sent");
+
+    let (mut mt, peer) = transport_with_completed_handshake(SetupRole::Passive);
+    assert_eq!(mt.queue_rtcp(&compound).unwrap(), true);
+    let datagram = mt.poll_transmit().expect("the queued PLI");
+    assert_eq!(datagram.peer, peer);
+    let mut reader = b3_srtp_reader();
+    let now = mt.now_at(test_now());
+    let plaintext = reader
+        .decrypt(now, &HashSet::new(), true, &datagram.bytes)
+        .expect("the peer's read key decrypts it");
+    let parsed = CompoundPacket::parse(&plaintext).expect("a compound packet");
+    match &parsed.packets[..] {
+        [RtcpPacket::PayloadFeedback(PayloadFeedback::PictureLossIndication(pli))] => {
+            assert_eq!(pli.sender_ssrc.get(), 0x0BAD_CAFE);
+            assert_eq!(pli.media_ssrc.get(), 0x1122_3344);
+        }
+        other => panic!("expected one PLI, got {other:?}"),
+    }
+    assert!(mt.poll_transmit().is_none(), "sent once");
+}

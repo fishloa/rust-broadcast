@@ -178,3 +178,31 @@ fn wildcard_rtcp_fb_is_echoed() {
     assert!(values.contains(&"96 pli"), "{values:?}");
     assert!(!values.contains(&"97 nack"), "{values:?}");
 }
+
+/// RFC 4585 §4.2: the offer's `a=rtcp-fb` lines that offer `nack pli` for the
+/// chosen payload type or the wildcard `*`. Feedback types and parameters are
+/// case sensitive, and a bare `nack` (without `pli`) does not offer the PLI.
+#[test]
+fn offer_allows_pli_only_for_nack_pli_on_the_payload_type_or_wildcard() {
+    use webrtc_runtime::sdp::offer_allows_pli;
+
+    let mut media = offer_media();
+    assert!(!offer_allows_pli(&media, 96), "no rtcp-fb at all");
+
+    media.add_attribute_with_value("rtcp-fb", "96 nack");
+    assert!(!offer_allows_pli(&media, 96), "bare nack is not nack pli");
+
+    media.add_attribute_with_value("rtcp-fb", "97 nack pli");
+    assert!(!offer_allows_pli(&media, 96), "another payload type");
+
+    media.add_attribute_with_value("rtcp-fb", "96 NACK PLI");
+    assert!(!offer_allows_pli(&media, 96), "the tokens are case sensitive");
+
+    media.add_attribute_with_value("rtcp-fb", "96 nack pli");
+    assert!(offer_allows_pli(&media, 96));
+
+    let mut wildcard = offer_media();
+    wildcard.add_attribute_with_value("rtcp-fb", "* nack pli");
+    assert!(offer_allows_pli(&wildcard, 96));
+    assert!(offer_allows_pli(&wildcard, 97));
+}
