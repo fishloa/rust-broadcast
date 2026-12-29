@@ -1200,6 +1200,9 @@ struct Waiting {
     clocked: bool,
     /// It starts a new timeline of the track that leads.
     jump: bool,
+    /// How much of the gap before it the sample before it lasts through, in
+    /// the ticks the segmenter has the track in.
+    held: u64,
 }
 
 /// Where the segmenter starts on the programme's timeline, and which of its
@@ -2125,6 +2128,7 @@ impl ProgramSegmenter {
             stepped: placed.is_some_and(|placed| placed.stepped),
             clocked: placed.is_some(),
             jump,
+            held: 0,
         };
         let own = |w: &&mut Waiting| w.track_id == track_id && w.stepped;
         if let Some(stepped) = self.stepped.iter_mut().find(own) {
@@ -2360,6 +2364,7 @@ impl ProgramSegmenter {
             }
             return;
         }
+        waiting.held = held;
         let held = i64::try_from(held).unwrap_or(i64::MAX);
         let ticks = match self.timescale_moves.get(&waiting.track_id) {
             Some(&(from, to)) => rescale_i64(held, to, from, Rounding::Nearest),
@@ -2384,6 +2389,7 @@ impl ProgramSegmenter {
             gap,
             reached,
             clocked,
+            held,
             ..
         } = waiting;
         let built = &mut self.rebase.built;
@@ -2397,7 +2403,7 @@ impl ProgramSegmenter {
         }
         let resumes = sample.timing.and_then(|t| t.dts());
         if let Some(gap) = gap
-            && let Err(e) = self.leave_gap(track_id, gap, resumes.map(|at| at - shift))
+            && let Err(e) = self.leave_gap(track_id, gap, resumes.map(|at| at - shift), held)
         {
             tracing::warn!(error = %e, %track_id, "segmenter refused a gap in a track");
         }
@@ -2504,6 +2510,7 @@ impl ProgramSegmenter {
         track_id: TrackId,
         gap: clock::Gap,
         resumes: Option<i64>,
+        held: u64,
     ) -> transmux::Result<()> {
         if let Some(follower) = self
             .followers
@@ -2533,15 +2540,16 @@ impl ProgramSegmenter {
                 .entry(self.seg.open_segment())
                 .or_default() += moved;
         }
-        self.pass_time(track_id, u64::try_from(ticks).unwrap_or(0))
+        self.pass_time(track_id, u64::try_from(ticks).unwrap_or(0), held)
     }
 
-    /// The track has no media for `ticks` of its declared timescale.
-    fn pass_time(&mut self, track_id: TrackId, ticks: u64) -> transmux::Result<()> {
+    /// The track has no sample for `ticks` of its declared timescale, `held`
+    /// of which its last sample lasts through.
+    fn pass_time(&mut self, track_id: TrackId, ticks: u64, held: u64) -> transmux::Result<()> {
         if let Some(lead) = self.timed_by().filter(|t| t.track_id == track_id) {
             let moved = self.timescale_moves.get(&track_id);
             let scale = moved.map_or(lead.timescale, |(_, declared)| *declared);
-            let unstated = ticks.saturating_sub(self.seg.led_ticks());
+            let unstated = ticks.saturating_sub(self.seg.led_ticks().max(held));
             let nanos = rescale_u64(unstated, scale, Timescale::NANOS, Rounding::Nearest);
             let open = self.seg.open_segment();
             let time = Duration::from_nanos(nanos);
@@ -2657,7 +2665,7 @@ impl ProgramSegmenter {
         if let Err(e) = pushed {
             tracing::warn!(error = %e, "driver-backed segmenter push failed");
             if matches!(e, transmux::Error::LimitExceeded(_))
-                && let Err(e) = self.pass_time(track_id, u64::from(lasts))
+                && let Err(e) = self.pass_time(track_id, u64::from(lasts), 0)
             {
                 tracing::warn!(error = %e, %track_id, "segmenter refused a gap in a track");
             }

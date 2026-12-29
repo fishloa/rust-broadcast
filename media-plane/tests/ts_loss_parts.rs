@@ -163,6 +163,8 @@ struct Part {
     duration: Duration,
     /// When the bytes that completed it were fed, in seconds.
     at: f64,
+    /// Samples of the tracks other than the video.
+    beside: usize,
 }
 
 struct Segment {
@@ -279,7 +281,18 @@ fn serve_in_parts(ts: &[u8], live: bool, part_target: Duration) -> Served {
         let parts = main
             .parts_in_segment(SegmentSeq::new(sequence))
             .into_iter()
-            .map(|p| Part {
+            .map(|p| {
+                let held =
+                    media_from_mp4(&[&init[..], &p.bytes[..]].concat(), CollectMode::Seekable);
+                let count = |video: bool| {
+                    let tracks = held.iter().flat_map(|media| &media.tracks);
+                    let of = tracks.filter(|t| t.spec.config.is_video() == video);
+                    of.map(|t| t.samples.len()).sum()
+                };
+                (p, count(false))
+            })
+            .map(|(p, beside)| Part {
+                beside,
                 duration: p.duration,
                 at: part_at
                     .get(&(sequence, p.part_index.value()))
@@ -410,20 +423,22 @@ fn a_loss_of_video_makes_no_short_segment() {
     }
 }
 
-/// A recording off air whose every track loses packets.
+/// A recording off air whose every track loses packets: a part lasts longer
+/// than the part target only where no track but the video has media.
 #[test]
-fn a_damaged_recording_has_no_part_longer_than_the_part_target() {
-    let who = "a_damaged_recording_has_no_part_longer_than_the_part_target";
+fn a_damaged_recording_has_a_long_part_only_where_the_sound_is_lost_too() {
+    let who = "a_damaged_recording_has_a_long_part_only_where_the_sound_is_lost_too";
     let Some(ts) = test_fixtures::require_bytes("ts/live-channels/arte-8-mb.ts", who) else {
         return;
     };
     let part_target = Duration::from_millis(250);
     for live in [false, true] {
         let served = serve_in_parts(&ts, live, part_target);
+        let long = served.parts().filter(|p| p.duration > part_target);
+        let with_sound: Vec<_> = long.filter(|p| p.beside > 0).map(|p| p.duration).collect();
         assert!(
-            served.longest_part() <= part_target,
-            "live {live}: a part states {:?}, the part target is {part_target:?}",
-            served.longest_part()
+            with_sound.is_empty(),
+            "live {live}: parts over the part target {part_target:?} that hold sound: {with_sound:?}"
         );
         let shortest = served.segments.iter().map(|s| s.duration).min();
         assert!(

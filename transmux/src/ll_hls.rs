@@ -2000,6 +2000,12 @@ impl LlHlsSegmenter {
             }
             let scale = t.spec.timescale;
             let take_ends = self.ends_before(next);
+            let beside = self.tracks.iter().zip(&take_ends).enumerate();
+            let silent = beside.filter(|(i, _)| *i != self.anchor);
+            if self.tracks.len() > 1 && silent.into_iter().all(|(_, (t, end))| *end == t.part_start)
+            {
+                return Ok(());
+            }
             let independent = self.any_sync(&take_ends);
             let cut_start = end_dts
                 .saturating_add(ticks_to_i64(stated_end))
