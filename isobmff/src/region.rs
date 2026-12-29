@@ -58,8 +58,6 @@ const WIDE_FIELD_LEN: usize = core::mem::size_of::<u32>();
 const GEOMETRY_TYPE_LEN: usize = core::mem::size_of::<u8>();
 /// Strings a `udes` entry carries, each NUL-terminated (11.4.3.2.2).
 const UDES_CSTRING_COUNT: usize = 4;
-/// Bits in one byte.
-const BITS_PER_BYTE: u32 = 8;
 /// Bits one inline-mask pixel uses (11.2.1.3).
 const INLINE_MASK_BITS_PER_PIXEL: u32 = 1;
 /// `mask_coding_method` 0: uncompressed (11.2.1.3).
@@ -457,8 +455,7 @@ fn inline_mask_len(
                 .checked_mul(u64::from(height))
                 .and_then(|value| value.checked_mul(u64::from(INLINE_MASK_BITS_PER_PIXEL)))
                 .ok_or(Error::InvalidInput("inline mask size"))?;
-            usize::try_from(bits.div_ceil(u64::from(BITS_PER_BYTE)))
-                .map_err(|_| Error::InvalidInput("inline mask size"))
+            usize::try_from(bits.div_ceil(8)).map_err(|_| Error::InvalidInput("inline mask size"))
         }
         MASK_CODING_DEFLATE => parameters
             .and_then(|value| usize::try_from(value).ok())

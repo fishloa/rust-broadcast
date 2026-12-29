@@ -51,8 +51,6 @@ pub const MVCG: [u8; BOX_TYPE_SIZE] = *b"mvcg";
 pub const MVRA: [u8; BOX_TYPE_SIZE] = *b"mvra";
 
 const U16_LEN: usize = core::mem::size_of::<u16>();
-/// Bits in a byte.
-const BITS_PER_BYTE: u32 = u8::BITS;
 const U32_LEN: usize = core::mem::size_of::<u32>();
 /// Two `u32` fields, the stride of an attribute pair.
 const U32_PAIR_LEN: usize = U32_LEN * 2;
@@ -1740,7 +1738,7 @@ fn view_word(reserved: u8, view_id: u16) -> Result<u16> {
 }
 
 fn narrow(value: u64, max: u64) -> Result<u8> {
-    let within_syntax = broadcast_core::len::fit_bits(value, BITS_PER_BYTE, "bit field")
+    let within_syntax = broadcast_core::len::fit_bits(value, 8, "bit field")
         .map_err(|_| Error::InvalidInput("bit field wider than its syntax"))?;
     if within_syntax > max {
         return Err(Error::InvalidInput("bit field wider than its syntax"));

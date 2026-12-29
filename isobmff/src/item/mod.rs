@@ -61,8 +61,6 @@ pub const BRND: [u8; BOX_TYPE_SIZE] = *b"brnd";
 /// Four-CC of the Handler Property (§8.11.16).
 pub const HDLP: [u8; BOX_TYPE_SIZE] = *b"hdlp";
 
-/// Bits in a wire byte.
-const BITS_PER_BYTE: u32 = 8;
 /// Width of one 4-bit field-size nibble.
 const NIBBLE_BITS: u32 = 4;
 /// Mask of one 4-bit field-size nibble.
@@ -169,7 +167,7 @@ fn write_sized(
         }
         return Ok(());
     }
-    broadcast_core::len::fit_bits(value, (width as u32) * BITS_PER_BYTE, what)?;
+    broadcast_core::len::fit_bits(value, (width as u32) * 8, what)?;
     need_out(buf, *cursor + width, "write_sized")?;
     match width {
         U32_LEN => {

@@ -59,10 +59,8 @@ const NALM_HEAD_LEN: usize = U8_LEN;
 const NALM_RESERVED_BITS: u32 = 6;
 
 const LINF_LAYER_RESERVED_BITS: u32 = 4;
-const LINF_LAYER_ID_BITS: u32 = 6;
 const LINF_TEMPORAL_ID_BITS: u32 = 3;
 const LINF_FLAGS_BITS: u32 = 7;
-const LINF_HEAD_RESERVED_BITS: u32 = 2;
 const LINF_COUNT_BITS: u32 = 6;
 
 fn bits_err(what: &'static str) -> impl Fn(BitError) -> Error {
@@ -944,7 +942,7 @@ impl LayerInfoGroupEntry {
         need_in(body, LINF_HEAD_LEN, "linf")?;
         let mut bits = BitReader::new(body);
         let reserved = narrow8(
-            bits.read_bits(LINF_HEAD_RESERVED_BITS, "linf head reserved")
+            bits.read_bits(2, "linf head reserved")
                 .map_err(bits_err("linf head reserved"))?,
         )?;
         let num_layers_in_track = narrow8(
@@ -964,7 +962,7 @@ impl LayerInfoGroupEntry {
                     .map_err(bits_err("linf reserved"))?,
             )?;
             let layer_id = narrow8(
-                bits.read_bits(LINF_LAYER_ID_BITS, "linf layer_id")
+                bits.read_bits(6, "linf layer_id")
                     .map_err(bits_err("linf layer_id"))?,
             )?;
             let min_temporal_id = narrow8(
@@ -1004,12 +1002,8 @@ impl LayerInfoGroupEntry {
         let num_layers_in_track = u8::try_from(self.layers.len())
             .map_err(|_| Error::InvalidInput("linf more layers than num_layers_in_track holds"))?;
         let mut bits = BitWriter::new(buf);
-        bits.write_bits(
-            u64::from(self.reserved),
-            LINF_HEAD_RESERVED_BITS,
-            "linf head reserved",
-        )
-        .map_err(bits_err("linf head reserved"))?;
+        bits.write_bits(u64::from(self.reserved), 2, "linf head reserved")
+            .map_err(bits_err("linf head reserved"))?;
         bits.write_bits(
             u64::from(num_layers_in_track),
             LINF_COUNT_BITS,
@@ -1023,7 +1017,7 @@ impl LayerInfoGroupEntry {
                 "linf reserved",
             )
             .map_err(bits_err("linf reserved"))?;
-            bits.write_bits(u64::from(l.layer_id), LINF_LAYER_ID_BITS, "linf layer_id")
+            bits.write_bits(u64::from(l.layer_id), 6, "linf layer_id")
                 .map_err(bits_err("linf layer_id"))?;
             bits.write_bits(
                 u64::from(l.min_temporal_id),

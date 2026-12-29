@@ -61,15 +61,12 @@ const SBPM_COUNTS: usize = 3;
 const CPAL_COMPONENT_LEN: usize = U32_LEN + U8_LEN + U8_LEN;
 /// One `cpat` cell: index and gain.
 const CPAT_CELL_LEN: usize = U32_LEN + U32_LEN;
-const BITS_PER_BYTE: usize = 8;
 /// The widest palette value this model holds: eight bytes.
 const PALETTE_VALUE_MAX_LEN: usize = core::mem::size_of::<u64>();
 /// `sbpm`'s `correction_applied` is the top bit of its flag byte.
 const TOP_BIT: u8 = 0x80;
 /// The seven reserved bits below a one-bit flag.
 const FLAG_BYTE_RESERVED_MASK: u8 = 0x7F;
-/// `fpac`: the two four-bit fields share a byte.
-const NIBBLE_SHIFT: u32 = 4;
 const NIBBLE_MASK: u8 = 0x0F;
 /// `uncC`'s flag byte: five flags over three reserved bits.
 const FLAG_COMPONENTS_LITTLE_ENDIAN: u8 = 0x80;
@@ -568,7 +565,7 @@ impl PaletteComponent {
     }
 
     fn value_len(self) -> usize {
-        (usize::from(self.bit_depth_minus_one) + 1).div_ceil(BITS_PER_BYTE)
+        (usize::from(self.bit_depth_minus_one) + 1).div_ceil(8)
     }
 }
 
@@ -724,8 +721,7 @@ impl Serialize for ComponentPaletteBox {
             }
             for (value, c) in row.iter().zip(&self.components) {
                 let n = c.value_len();
-                let bits =
-                    u32::try_from(n * BITS_PER_BYTE).map_err(|_| Error::InvalidInput("cpal"))?;
+                let bits = u32::try_from(n * 8).map_err(|_| Error::InvalidInput("cpal"))?;
                 if n < PALETTE_VALUE_MAX_LEN {
                     broadcast_core::len::fit_bits(*value, bits, "component_value")?;
                 }
@@ -1163,7 +1159,7 @@ impl FramePackingInfoBox {
         Self {
             version: 0,
             flags: 0,
-            packing: ((video_frame_packing & NIBBLE_MASK) << NIBBLE_SHIFT)
+            packing: ((video_frame_packing & NIBBLE_MASK) << 4)
                 | (packed_content_interpretation_type & NIBBLE_MASK),
             quincunx: if quincunx_sampling { TOP_BIT } else { 0 },
             trailing: Vec::new(),
@@ -1173,7 +1169,7 @@ impl FramePackingInfoBox {
     /// `video_frame_packing`.
     #[must_use]
     pub const fn video_frame_packing(&self) -> u8 {
-        self.packing >> NIBBLE_SHIFT
+        self.packing >> 4
     }
 
     /// `PackedContentInterpretationType`.

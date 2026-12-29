@@ -57,10 +57,7 @@ pub const CARC: [u8; BOX_TYPE_SIZE] = *b"carc";
 
 const U32_BITS: u32 = 32;
 const U8_BITS: u32 = 8;
-const NUM_TRACKS_BITS: u32 = 10;
-const NUM_QUALITY_BITS: u32 = 10;
 const CONFIG_RESERVED_BITS: u32 = 11;
-const SAP_TYPE_BITS: u32 = 3;
 const RECORD_RESERVED_BITS: u32 = 24;
 const LOSS_RESERVED_BITS: u32 = 15;
 const U32_LEN: usize = core::mem::size_of::<u32>();
@@ -181,8 +178,8 @@ impl<'a> Parse<'a> for CmafAriConfigurationBox {
         need_in(body, CONFIG_FIXED_LEN, "carc")?;
         let mut bits = BitReader::new(&body[..CONFIG_FIXED_LEN]);
         let switching_set_identifier = read_u32(&mut bits, "carc switching_set_identifier")?;
-        let num_tracks = read(&mut bits, NUM_TRACKS_BITS, "carc num_tracks")?;
-        let num_quality = read(&mut bits, NUM_QUALITY_BITS, "carc num_quality_indicators")?;
+        let num_tracks = read(&mut bits, 10, "carc num_tracks")?;
+        let num_quality = read(&mut bits, 10, "carc num_quality_indicators")?;
         let edrap_allowed = read_flag(&mut bits, "carc edrap_allowed_flag")?;
         let reserved = u16::try_from(read(&mut bits, CONFIG_RESERVED_BITS, "carc reserved")?)
             .map_err(|_| Error::InvalidInput("carc reserved"))?;
@@ -239,13 +236,13 @@ impl Serialize for CmafAriConfigurationBox {
         write(
             &mut bits,
             self.track_ids.len() as u64,
-            NUM_TRACKS_BITS,
+            10,
             "carc num_tracks",
         )?;
         write(
             &mut bits,
             self.quality_identifiers.len() as u64,
-            NUM_QUALITY_BITS,
+            10,
             "carc num_quality_indicators",
         )?;
         write_flag(&mut bits, self.edrap_allowed, "carc edrap_allowed_flag")?;
@@ -563,7 +560,7 @@ impl AriTrackChunk {
     fn read(bits: &mut BitReader<'_>, num_quality: usize) -> Result<Self> {
         let segment_start = read_flag(bits, "ari segment_start_flag")?;
         let marker = read_flag(bits, "ari marker")?;
-        let sap_type = u8::try_from(read(bits, SAP_TYPE_BITS, "ari SAP_type")?)
+        let sap_type = u8::try_from(read(bits, 3, "ari SAP_type")?)
             .map_err(|_| Error::InvalidInput("ari SAP_type"))?;
         let emsg = read_flag(bits, "ari emsg_flag")?;
         let prft = read_flag(bits, "ari prft_flag")?;
@@ -607,12 +604,7 @@ impl AriTrackChunk {
     fn write(&self, bits: &mut BitBuf) -> Result<()> {
         write_flag(bits, self.segment_start, "ari segment_start_flag")?;
         write_flag(bits, self.marker, "ari marker")?;
-        write(
-            bits,
-            u64::from(self.sap_type),
-            SAP_TYPE_BITS,
-            "ari SAP_type",
-        )?;
+        write(bits, u64::from(self.sap_type), 3, "ari SAP_type")?;
         write_flag(bits, self.emsg, "ari emsg_flag")?;
         write_flag(bits, self.prft, "ari prft_flag")?;
         write_flag(bits, self.sap_is_edrap, "ari sap_is_edrap_flag")?;
