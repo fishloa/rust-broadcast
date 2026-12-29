@@ -8,7 +8,7 @@ use broadcast_net::connection::{Action, Connection};
 
 use super::{
     Bounds, ClientEvent, DEFAULT_SESSION_TIMEOUT, Disconnect, EngineError, Outbox, Phase,
-    RequestId, Timings, arm, fits,
+    RequestId, Response, Timings, arm, fits,
 };
 use crate::RequestBytes;
 use crate::client::{ClientEvent as SessionEvent, ClientSession};
@@ -380,21 +380,18 @@ impl Client {
                     let rtp_info = self.session.rtp_info().to_vec();
                     let transport = self.session.negotiated_transport().cloned();
                     self.outbox
-                        .push_event(ClientEvent::Answer(Box::new(crate::v1::AnswerParts {
-                            id,
+                        .push_event(ClientEvent::Response(Box::new(Response {
+                            request: id,
+                            cseq,
+                            method,
+                            status,
+                            body,
                             location,
                             content_base,
                             challenge,
                             rtp_info,
                             transport,
                         })));
-                    self.outbox.push_event(ClientEvent::Response {
-                        request: id,
-                        cseq,
-                        method,
-                        status,
-                        body,
-                    });
                     // The keep-alive is armed from the last answer (a request is answered, the
                     // server's session timeout restarts): RFC 2326 §12.37.
                     self.session.mark_activity(now);

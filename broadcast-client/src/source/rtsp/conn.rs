@@ -22,9 +22,7 @@ pub(super) mod probe;
 pub(super) mod v1;
 pub(super) mod v2;
 
-use probe::Probing;
-use v1::V1;
-use v2::V2;
+use v2::State as V2State;
 
 /// What one engine event means to the source, in one shape for RTSP 1.0 and 2.0.
 pub(super) enum Out {
@@ -80,10 +78,11 @@ pub(super) struct Conn {
     engine: Engine,
 }
 
-enum Engine {
-    V1(V1),
-    Probing(Probing),
-    V2(V2),
+/// The engine one connection runs on, with what the source keeps beside the 2.0 client.
+pub(super) enum Engine {
+    V1(rtsp_runtime::v1::Client),
+    Probing(Box<rtsp_runtime::v2::Probe>),
+    V2(rtsp_runtime::v2::Client, V2State),
 }
 
 /// Outs handed to the source per turn: a read of many interleaved frames is processed in
@@ -91,14 +90,16 @@ enum Engine {
 pub(super) const DRAIN_BATCH: usize = 64;
 pub(super) const SDP_TYPE: &str = "application/sdp";
 
-/// Reads up to `max` events of `engine` into `out`, after its bytes. `false` when the engine had
-/// nothing more. One loop for every engine that is on the `Connection` contract.
-fn drain<E>(
+/// Reads up to `max` events of `engine` into `out`, after its bytes, with the source state that
+/// reads them. `false` when the engine had nothing more. One loop for every engine that is on
+/// the `Connection` contract.
+fn drain<E, S>(
     engine: &mut E,
+    state: &mut S,
     now: Instant,
     out: &mut Vec<Out>,
     max: usize,
-    mut take: impl FnMut(&mut E, E::Event, &mut Vec<Out>),
+    mut take: impl FnMut(&mut S, E::Event, &mut Vec<Out>),
 ) -> bool
 where
     E: Connection,
@@ -115,13 +116,13 @@ where
             break;
         };
         taken += 1;
-        take(engine, event, out);
+        take(state, event, out);
     }
     taken > 0
 }
 
 impl Build {
-    fn v1(&self, now: Instant, initial_cseq: u32) -> Result<V1, ()> {
+    fn v1_engine(self, now: Instant, initial_cseq: u32) -> Result<Engine, ()> {
         let config =
             rtsp_runtime::RtspClientConfig::new(self.limits).with_initial_cseq(initial_cseq);
         let session = rtsp_runtime::ClientSession::new(config).map_err(|_| ())?;
@@ -131,10 +132,54 @@ impl Build {
             rtsp_runtime::v1::Bounds::for_profile(self.profile),
         );
         client.on_connected(now).map_err(|_| ())?;
-        Ok(V1::new(client))
+        Ok(Engine::V1(client))
     }
 
-    fn v2_config(&self, server: &Url) -> Option<rtsp_runtime::v2::ClientConfig> {
+    /// A 1.0 engine on the same connection, whose `CSeq` starts at `initial_cseq`, with the
+    /// credentials given when there are any.
+    pub(super) fn downgrade(
+        self,
+        now: Instant,
+        initial_cseq: u32,
+        creds: Option<(&broadcast_auth::Credentials, Option<&str>)>,
+    ) -> Result<Engine, ()> {
+        let mut client = match self.v1_engine(now, initial_cseq)? {
+            Engine::V1(client) => client,
+            _ => return Err(()),
+        };
+        if let Some((creds, challenge)) = creds {
+            v1::authenticate(&mut client, creds.clone(), challenge);
+        }
+        Ok(Engine::V1(client))
+    }
+
+    /// A 2.0 engine for a connection the server answered 2.0 on before: connected at `now`.
+    pub(super) fn start_v2(
+        self,
+        server: &Url,
+        tls: bool,
+        now: Instant,
+        creds: Option<(&broadcast_auth::Credentials, Option<&str>)>,
+    ) -> Result<Engine, ()> {
+        let config = self.v2_config(server).ok_or(())?;
+        let mut client = rtsp_runtime::v2::Client::new(config);
+        client
+            .on_connected(Build::security(tls), now)
+            .map_err(|_| ())?;
+        self.adopt_v2(Box::new(client), creds)
+    }
+
+    /// Takes the 2.0 client the probe handed over as the engine.
+    pub(super) fn adopt_v2(
+        self,
+        client: Box<rtsp_runtime::v2::Client>,
+        creds: Option<(&broadcast_auth::Credentials, Option<&str>)>,
+    ) -> Result<Engine, ()> {
+        let (client, state) = self.v2(*client, creds).ok_or(())?;
+        Ok(Engine::V2(client, state))
+    }
+
+    fn v2_config(self, server: &Url) -> Option<rtsp_runtime::v2::ClientConfig> {
         let settings = self.policy.settings()?;
         rtsp_runtime::v2::ClientConfig::new(server, settings.limits, settings.timings).ok()
     }
@@ -147,22 +192,24 @@ impl Build {
         }
     }
 
-    /// A 2.0 engine for a client that is connected: a session opened, the credentials applied.
+    /// A 2.0 engine and its state for a client that is connected: a session opened, the
+    /// credentials applied.
     fn v2(
-        &self,
-        client: Box<rtsp_runtime::v2::Client>,
+        self,
+        client: rtsp_runtime::v2::Client,
         creds: Option<(&broadcast_auth::Credentials, Option<&str>)>,
-    ) -> Option<V2> {
-        V2::new(*client, creds)
+    ) -> Option<(rtsp_runtime::v2::Client, V2State)> {
+        V2State::new(client, creds)
     }
 
-    fn probe(
-        &self,
+    /// The probe that asks the server which RTSP version it speaks.
+    pub(super) fn probe(
+        self,
         server: &Url,
         tls: bool,
         patience: Duration,
         now: Instant,
-    ) -> Result<Probing, ()> {
+    ) -> Result<Engine, ()> {
         let settings = self.policy.settings().ok_or(())?;
         let config = self.v2_config(server).ok_or(())?;
         let probe = rtsp_runtime::v2::ProbeConfig::new(
@@ -172,17 +219,22 @@ impl Build {
             settings.limits.transport,
         );
         rtsp_runtime::v2::Probe::new(probe, patience, now)
-            .map(|p| Probing(Box::new(p)))
+            .map(|probe| Engine::Probing(Box::new(probe)))
             .map_err(|_| ())
     }
 }
 
 impl Conn {
     /// A connection whose engine is a fresh RTSP 1.0 engine, connected at `now`.
-    pub(super) fn v1(build: &Build, now: Instant) -> Result<Self, ()> {
+    pub(super) fn v1(build: Build, now: Instant) -> Result<Self, ()> {
         Ok(Self {
-            engine: Engine::V1(build.v1(now, rtsp_runtime::FIRST_CSEQ)?),
+            engine: build.v1_engine(now, rtsp_runtime::FIRST_CSEQ)?,
         })
+    }
+
+    /// Replaces the engine of the connection with `engine`, built by a [`Build`].
+    pub(super) fn set_engine(&mut self, engine: Engine) {
+        self.engine = engine;
     }
 
     /// The connection's engine is the version probe.
@@ -191,14 +243,14 @@ impl Conn {
     }
 
     pub(super) const fn is_2_0(&self) -> bool {
-        matches!(self.engine, Engine::V2(_))
+        matches!(self.engine, Engine::V2(..))
     }
 
     /// Whether the engine has a server session, so a TEARDOWN is worth sending.
     pub(super) fn has_session(&self) -> bool {
         match &self.engine {
-            Engine::V1(v1) => v1.client.session_id().is_some(),
-            Engine::V2(_) => true,
+            Engine::V1(client) => client.session_id().is_some(),
+            Engine::V2(..) => true,
             Engine::Probing(_) => false,
         }
     }
@@ -211,126 +263,59 @@ impl Conn {
         challenge: Option<&str>,
     ) {
         match &mut self.engine {
-            Engine::V1(v1) => v1.authenticate(creds, challenge),
-            Engine::V2(v2) => v2::apply_credentials(&mut v2.client, creds, challenge),
+            Engine::V1(client) => v1::authenticate(client, creds, challenge),
+            Engine::V2(client, _) => v2::apply_credentials(client, creds, challenge),
             Engine::Probing(_) => {}
         }
     }
 
-    /// Starts RTSP 2.0 at once, without a probe (the server answered 2.0 on a connection before).
-    pub(super) fn start_v2(
-        &mut self,
-        build: &Build,
-        server: &Url,
-        tls: bool,
-        now: Instant,
-        creds: Option<(&broadcast_auth::Credentials, Option<&str>)>,
-    ) -> bool {
-        let Some(config) = build.v2_config(server) else {
-            return false;
-        };
-        let mut client = rtsp_runtime::v2::Client::new(config);
-        if client.on_connected(Build::security(tls), now).is_err() {
-            return false;
-        }
-        let Some(v2) = build.v2(Box::new(client), creds) else {
-            return false;
-        };
-        self.engine = Engine::V2(v2);
-        true
-    }
-
-    /// Starts asking the server which RTSP version it speaks.
-    pub(super) fn probe(
-        &mut self,
-        build: &Build,
-        server: &Url,
-        tls: bool,
-        patience: Duration,
-        now: Instant,
-    ) -> bool {
-        let Ok(probe) = build.probe(server, tls, patience, now) else {
-            return false;
-        };
-        self.engine = Engine::Probing(probe);
-        true
-    }
-
-    /// Turns the 2.0 client the probe handed over into this connection's engine.
-    pub(super) fn adopt_v2(
-        &mut self,
-        build: &Build,
-        client: Box<rtsp_runtime::v2::Client>,
-        creds: Option<(&broadcast_auth::Credentials, Option<&str>)>,
-    ) -> bool {
-        let Some(v2) = build.v2(client, creds) else {
-            return false;
-        };
-        self.engine = Engine::V2(v2);
-        true
-    }
-
-    /// Replaces the engine by a 1.0 one on the same connection, whose `CSeq` starts at `initial_cseq`.
-    pub(super) fn downgrade(
-        &mut self,
-        build: &Build,
-        now: Instant,
-        initial_cseq: u32,
-        creds: Option<(&broadcast_auth::Credentials, Option<&str>)>,
-    ) -> bool {
-        let Ok(mut v1) = build.v1(now, initial_cseq) else {
-            return false;
-        };
-        if let Some((creds, challenge)) = creds {
-            v1.authenticate(creds.clone(), challenge);
-        }
-        self.engine = Engine::V1(v1);
-        true
-    }
-
     /// The host stopped or resumed reading the connection.
     pub(super) fn set_reading(&mut self, reading: bool, now: Instant) {
-        if let Engine::V2(v2) = &mut self.engine {
-            v2.client.set_reading(reading, now);
+        if let Engine::V2(client, _) = &mut self.engine {
+            client.set_reading(reading, now);
         }
     }
 
     pub(super) fn next_deadline(&self) -> Option<Instant> {
         match &self.engine {
-            Engine::V1(v1) => Connection::next_deadline(v1),
-            Engine::Probing(probe) => Connection::next_deadline(probe),
-            Engine::V2(v2) => Connection::next_deadline(v2),
+            Engine::V1(client) => client.next_deadline(),
+            Engine::Probing(probe) => probe.next_deadline(),
+            Engine::V2(client, _) => client.next_deadline(),
         }
     }
 
     pub(super) fn on_deadline(&mut self, now: Instant) {
         match &mut self.engine {
-            Engine::V1(v1) => Connection::on_deadline(v1, now),
-            Engine::Probing(probe) => Connection::on_deadline(probe, now),
-            Engine::V2(v2) => Connection::on_deadline(v2, now),
+            Engine::V1(client) => client.on_deadline(now),
+            Engine::Probing(probe) => probe.on_deadline(now),
+            Engine::V2(client, _) => client.on_deadline(now),
         }
     }
 
     pub(super) fn on_closed(&mut self, now: Instant) {
         match &mut self.engine {
-            Engine::V1(v1) => Connection::on_closed(v1, now),
-            Engine::Probing(probe) => Connection::on_closed(probe, now),
-            Engine::V2(v2) => Connection::on_closed(v2, now),
+            Engine::V1(client) => client.on_closed(now),
+            Engine::Probing(probe) => probe.on_closed(now),
+            Engine::V2(client, _) => client.on_closed(now),
         }
     }
 
     pub(super) fn on_data(&mut self, bytes: &[u8], now: Instant) {
         match &mut self.engine {
-            Engine::V1(v1) => Connection::on_data(v1, bytes, now),
-            Engine::Probing(probe) => Connection::on_data(probe, bytes, now),
-            Engine::V2(v2) => Connection::on_data(v2, bytes, now),
+            Engine::V1(client) => client.on_data(bytes, now),
+            Engine::Probing(probe) => {
+                let _ = probe.on_data(bytes, now);
+            }
+            Engine::V2(client, _) => {
+                let _ = client.on_data(bytes, now);
+            }
         }
     }
 
     pub(super) fn send_describe(&mut self, uri: &str, now: Instant) -> bool {
         match &mut self.engine {
-            Engine::V1(v1) => v1.describe(uri, now),
-            Engine::V2(v2) => v2.describe(uri, now),
+            Engine::V1(client) => v1::describe(client, uri, now),
+            Engine::V2(client, state) => v2::describe(client, state, uri, now),
             Engine::Probing(_) => false,
         }
     }
@@ -343,24 +328,24 @@ impl Conn {
         now: Instant,
     ) -> bool {
         match &mut self.engine {
-            Engine::V1(v1) => v1.setup(uri, transport, now),
-            Engine::V2(v2) => v2.setup(uri, channels, now),
+            Engine::V1(client) => v1::setup(client, uri, transport, now),
+            Engine::V2(client, state) => v2::setup(client, state, uri, channels, now),
             Engine::Probing(_) => false,
         }
     }
 
     pub(super) fn send_play(&mut self, uri: &str, now: Instant) -> bool {
         match &mut self.engine {
-            Engine::V1(v1) => v1.play(uri, now),
-            Engine::V2(v2) => v2.play(uri, now),
+            Engine::V1(client) => v1::play(client, uri, now),
+            Engine::V2(client, state) => v2::play(client, state, uri, now),
             Engine::Probing(_) => false,
         }
     }
 
     pub(super) fn teardown(&mut self, uri: &str, aggregate: &Url, now: Instant) -> bool {
         match &mut self.engine {
-            Engine::V1(v1) => v1.teardown(uri, now),
-            Engine::V2(v2) => v2.teardown(uri, aggregate, now),
+            Engine::V1(client) => v1::teardown(client, uri, now),
+            Engine::V2(client, state) => v2::teardown(client, state, aggregate, now),
             Engine::Probing(_) => false,
         }
     }
@@ -369,9 +354,15 @@ impl Conn {
     /// more. A flood of frames is handed over a batch at a time, never all held at once.
     pub(super) fn drain_batch(&mut self, now: Instant, out: &mut Vec<Out>, max: usize) -> bool {
         match &mut self.engine {
-            Engine::V1(v1) => drain(v1, now, out, max, V1::take_event),
-            Engine::Probing(probe) => drain(probe, now, out, max, Probing::take_event),
-            Engine::V2(v2) => drain(v2, now, out, max, V2::take_event),
+            Engine::V1(client) => drain(client, &mut (), now, out, max, |_, event, out| {
+                v1::take_event(event, out);
+            }),
+            Engine::Probing(probe) => {
+                drain(probe.as_mut(), &mut (), now, out, max, |_, event, out| {
+                    probe::take_event(event, out);
+                })
+            }
+            Engine::V2(client, state) => drain(client, state, now, out, max, V2State::take_event),
         }
     }
 

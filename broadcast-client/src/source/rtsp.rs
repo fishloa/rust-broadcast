@@ -47,6 +47,7 @@ const SCHEME_RTSPS: &str = "rtsps";
 const RTSP_DEFAULT_PORT: u16 = 554;
 const RTSPS_DEFAULT_PORT: u16 = 322;
 const FIRST_CONN_ID: u32 = 1;
+const CONTROL: &str = "control";
 
 const STATUS_UNAUTHORIZED: u16 = 401;
 const STATUS_FORBIDDEN: u16 = 403;
@@ -175,6 +176,42 @@ impl Live {
     const fn conn_id(&self) -> ConnId {
         self.id
     }
+
+    pub(super) fn describe_uris_2_0(
+        &mut self,
+        answer: &rtsp_runtime::v2::Answer,
+        max_sdp_bytes: usize,
+        request_url: &Url,
+    ) -> bool {
+        let Some(text) = core::str::from_utf8(answer.body()).ok() else {
+            return false;
+        };
+        let Ok(description) = rtsp_runtime::sdp::SdpDescription::parse_limited(text, max_sdp_bytes)
+        else {
+            return false;
+        };
+        let aggregate = answer
+            .control_uri(description.get_first_attribute_value(CONTROL).flatten())
+            .unwrap_or_else(|| request_url.clone());
+        let Some(plan) = self.plan.as_ref() else {
+            return false;
+        };
+        let indices: Vec<usize> = plan.setups().iter().map(|s| s.media_index).collect();
+        self.aggregate = aggregate;
+        self.streams.clear();
+        for (index, media_index) in indices.into_iter().enumerate() {
+            let control = description
+                .medias
+                .get(media_index)
+                .and_then(|media| media.get_first_attribute_value(CONTROL).flatten());
+            let url = answer.control_uri(control);
+            if let (Some(url), Some(track)) = (&url, self.tracks.get_mut(index)) {
+                track.setup_uri = url.to_string();
+            }
+            self.streams.push(url);
+        }
+        true
+    }
 }
 
 /// How a connection ended: whether it played, and when it started.
@@ -220,10 +257,6 @@ pub(crate) struct RtspSource {
     discontinuity_pending: bool,
     /// The target of the current request: follows redirects and survives the reconnect.
     request_url: Url,
-    uri: String,
-    host: String,
-    port: u16,
-    tls: bool,
     /// The caller's policy numbers (stall, start, backoff).
     cfg: TsConfig,
     /// The connection, or `None` when there is none.
@@ -280,11 +313,24 @@ fn route(tracks: &[TrackInit], channel: u8) -> Option<(TrackId, bool)> {
     })
 }
 
-fn engine_wake(live: &Live) -> Option<Instant> {
-    live.wake
-}
-
 impl RtspSource {
+    /// The URI of the current target, as the requests name it.
+    fn uri(&self) -> String {
+        self.request_url.to_string()
+    }
+
+    fn host(&self) -> String {
+        host_of(&self.request_url)
+    }
+
+    fn port(&self) -> u16 {
+        effective_port(&self.request_url)
+    }
+
+    fn tls(&self) -> bool {
+        self.request_url.scheme() == SCHEME_RTSPS
+    }
+
     pub(crate) fn new(
         url: &Url,
         cfg: &TsConfig,
@@ -297,7 +343,6 @@ impl RtspSource {
         policy: crate::rtsp_version::RtspVersionPolicy,
     ) -> Result<Self, crate::Error> {
         let now_us = now.as_micros();
-        let tls = url.scheme() == SCHEME_RTSPS;
         let request_url = redirect::request_url(url.clone());
         let mut me = Self {
             rtp_limits: {
@@ -311,15 +356,7 @@ impl RtspSource {
             redirects: 0,
             credentials_in_scope: true,
             discontinuity_pending: false,
-            uri: request_url.to_string(),
             request_url,
-            host: host_of(url),
-            port: url.port().unwrap_or(if tls {
-                RTSPS_DEFAULT_PORT
-            } else {
-                RTSP_DEFAULT_PORT
-            }),
-            tls,
             cfg: cfg.clone(),
             live: None,
             standby: Standby::Backoff(Some(now)),
@@ -341,7 +378,7 @@ impl RtspSource {
             rtcp_frames: 0,
             actions: VecDeque::new(),
             events: VecDeque::new(),
-            version: version::Version::new(policy, now),
+            version: version::Version::new(policy),
         };
         me.start_connect(now, None);
         Ok(me)
@@ -509,7 +546,6 @@ impl RtspSource {
                 self.flush_depacketiser(now);
                 let ended = self.end_of();
                 self.live = None;
-                self.version.forget_connection();
                 self.after_connection_end(ended, now);
                 self.discontinuity_pending
             }
@@ -622,8 +658,7 @@ impl RtspSource {
                 } else {
                     live.connected_at.checked_add(self.cfg.start_timeout)
                 };
-                let engine = engine_wake(live);
-                match (own, engine) {
+                match (own, live.wake) {
                     (Some(due), Some(wake)) => Some(due.min(wake)),
                     (Some(due), None) => Some(due),
                     (None, wake) => wake,
@@ -667,7 +702,7 @@ impl RtspSource {
     }
 
     fn start_connect(&mut self, now: Instant, auth: Option<&AuthState>) {
-        let mut conn = match Conn::v1(&self.build(), now) {
+        let mut conn = match Conn::v1(self.build(), now) {
             Ok(conn) => conn,
             Err(()) => {
                 self.standby = Standby::Closed;
@@ -685,7 +720,6 @@ impl RtspSource {
             self.hold_credentials(creds);
             conn.authenticate(creds.clone(), self.challenge.as_deref());
         }
-        self.version.forget_connection();
         self.standby = Standby::Live;
         let id = self.alloc_conn();
         self.live = Some(Live {
@@ -723,9 +757,9 @@ impl RtspSource {
         self.refresh_wake();
         self.actions.push_back(Action::TcpConnect {
             conn: id,
-            host: self.host.clone(),
-            port: self.port,
-            tls: self.tls,
+            host: self.host(),
+            port: self.port(),
+            tls: self.tls(),
             identity: None,
         });
     }
@@ -757,7 +791,7 @@ impl RtspSource {
             if teardown
                 && live.conn.has_session()
                 && live.conn.teardown(
-                    &control_uri(live.plan.as_ref(), &self.uri),
+                    &control_uri(live.plan.as_ref(), &self.uri()),
                     &live.aggregate.clone(),
                     now,
                 )
@@ -772,15 +806,15 @@ impl RtspSource {
             self.actions.push_back(Action::Close { conn });
             self.standby = Standby::Closed;
         }
-        self.version.forget_connection();
     }
 
     fn send(&mut self, req: Req, now: Instant) -> bool {
+        let request_uri = self.uri();
         let Some(live) = self.live.as_mut() else {
             return false;
         };
         let sent = match req {
-            Req::Describe => live.conn.send_describe(&self.uri, now),
+            Req::Describe => live.conn.send_describe(&request_uri, now),
             Req::Setup(index) => {
                 let Some(setup) = live.plan.as_ref().and_then(|p| p.setups().get(index)) else {
                     return false;
@@ -803,7 +837,7 @@ impl RtspSource {
                 let target = if live.conn.is_2_0() {
                     live.aggregate.to_string()
                 } else {
-                    control_uri(live.plan.as_ref(), &self.uri).into_owned()
+                    control_uri(live.plan.as_ref(), &request_uri).into_owned()
                 };
                 live.conn.send_play(&target, now)
             }
@@ -918,7 +952,6 @@ impl RtspSource {
                 } else {
                     let ended = self.end_of();
                     self.live = None;
-                    self.version.forget_connection();
                     self.after_connection_end(ended, now);
                 }
                 *keep = false;
@@ -966,15 +999,6 @@ impl RtspSource {
     }
 
     fn retarget(&mut self, url: Url) {
-        let default_port = if url.scheme() == SCHEME_RTSPS {
-            RTSPS_DEFAULT_PORT
-        } else {
-            RTSP_DEFAULT_PORT
-        };
-        self.tls = url.scheme() == SCHEME_RTSPS;
-        self.host = host_of(&url);
-        self.port = url.port().unwrap_or(default_port);
-        self.uri = url.to_string();
         self.credentials_in_scope = url.scheme() == self.original_url.scheme()
             && url.host() == self.original_url.host()
             && effective_port(&url) == effective_port(&self.original_url);
@@ -1182,7 +1206,9 @@ impl RtspSource {
             let Some(answer) = self.live.as_ref().and_then(|l| l.answer.clone()) else {
                 return false;
             };
-            if !self.describe_uris_2_0(&answer) {
+            if !self.live.as_mut().is_some_and(|live| {
+                live.describe_uris_2_0(&answer, self.limits.max_sdp_bytes, &self.request_url)
+            }) {
                 return false;
             }
         }

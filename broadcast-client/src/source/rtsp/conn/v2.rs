@@ -5,7 +5,6 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use broadcast_core::stage::Instant;
-use broadcast_net::connection::{Action, Connection};
 use rtsp_runtime::v2::{
     Client, Disconnect, Event, NotifyReason, RedirectDue, RequestId, SessionKey, Withheld,
 };
@@ -13,102 +12,37 @@ use url::Url;
 
 use super::{Answer, Out};
 
-pub(super) struct V2 {
-    pub(super) client: Client,
+/// What the source keeps beside the 2.0 client for the connection: its session and the request
+/// it waits for.
+pub(in crate::source::rtsp) struct State {
     pub(super) session: SessionKey,
     /// The request the source waits for.
     awaiting: Option<RequestId>,
-    pub(super) location: Option<Url>,
-    pub(super) withheld: Option<crate::rtsp_version::RtspWithheld>,
+    withheld: Option<crate::rtsp_version::RtspWithheld>,
 }
 
-impl V2 {
+impl State {
     pub(super) fn new(
         mut client: Client,
         creds: Option<(&broadcast_auth::Credentials, Option<&str>)>,
-    ) -> Option<Self> {
+    ) -> Option<(Client, Self)> {
         let session = client.open(rtsp_runtime::v2::Startup::Sequential).ok()?;
         if let Some((creds, challenge)) = creds {
             apply_credentials(&mut client, creds.clone(), challenge);
         }
-        Some(Self {
+        Some((
             client,
-            session,
-            awaiting: None,
-            location: None,
-            withheld: None,
-        })
+            Self {
+                session,
+                awaiting: None,
+                withheld: None,
+            },
+        ))
     }
 
     fn awaited(&mut self, id: Option<RequestId>) -> bool {
         self.awaiting = id;
         id.is_some()
-    }
-
-    pub(super) fn describe(&mut self, uri: &str, now: Instant) -> bool {
-        let Ok(uri) = Url::parse(uri) else {
-            return false;
-        };
-        let sent = rtsp_runtime::v2::DescribeRequest::new()
-            .with_accept(super::SDP_TYPE)
-            .ok()
-            .and_then(|request| self.client.describe(&uri, request, now).ok());
-        self.awaited(sent)
-    }
-
-    pub(super) fn setup(&mut self, uri: &str, channels: (u8, u8), now: Instant) -> bool {
-        let Ok(uri) = Url::parse(uri) else {
-            return false;
-        };
-        let offer = rtsp_runtime::v2::InterleavedChannels::new(channels.0, channels.1)
-            .ok()
-            .map(|c| {
-                rtsp_runtime::v2::TransportSpec::interleaved(rtsp_runtime::v2::RtpProfile::Avp, c)
-            })
-            .and_then(|spec| rtsp_runtime::v2::TransportOffer::new([spec]).ok());
-        let ranges = rtsp_runtime::v2::AcceptRanges::new([rtsp_runtime::v2::RangeFormat::Npt]).ok();
-        let sent = match (offer, ranges) {
-            (Some(offer), Some(ranges)) => self
-                .client
-                .setup(
-                    self.session,
-                    &uri,
-                    rtsp_runtime::v2::SetupRequest::new(offer, ranges),
-                    now,
-                )
-                .ok(),
-            _ => None,
-        };
-        self.awaited(sent)
-    }
-
-    pub(super) fn play(&mut self, uri: &str, now: Instant) -> bool {
-        let Ok(uri) = Url::parse(uri) else {
-            return false;
-        };
-        let sent = self
-            .client
-            .play(
-                self.session,
-                &uri,
-                rtsp_runtime::v2::PlayRequest::new(),
-                now,
-            )
-            .ok();
-        self.awaited(sent)
-    }
-
-    pub(super) fn teardown(&mut self, uri: &str, aggregate: &Url, now: Instant) -> bool {
-        let _ = uri;
-        let streams = self.client.streams(self.session);
-        self.client
-            .teardown(self.session, aggregate, now)
-            .or_else(|first| {
-                streams.first().map_or(Err(first), |stream| {
-                    self.client.teardown(self.session, stream, now)
-                })
-            })
-            .is_ok()
     }
 
     /// One event of the 2.0 engine, as one thing the source acts on.
@@ -132,9 +66,6 @@ impl V2 {
                     Some(_) => Vec::new(),
                     None => answer.rtp_info_1_0().to_vec(),
                 };
-                if let Some(url) = location.as_deref().and_then(|l| Url::parse(l).ok()) {
-                    self.location = Some(url);
-                }
                 let withheld = if status == rtsp_runtime::StatusCode::Unauthorized {
                     self.withheld.take()
                 } else {
@@ -205,6 +136,73 @@ impl V2 {
     }
 }
 
+pub(super) fn describe(client: &mut Client, state: &mut State, uri: &str, now: Instant) -> bool {
+    let Ok(uri) = Url::parse(uri) else {
+        return false;
+    };
+    let sent = rtsp_runtime::v2::DescribeRequest::new()
+        .with_accept(super::SDP_TYPE)
+        .ok()
+        .and_then(|request| client.describe(&uri, request, now).ok());
+    state.awaited(sent)
+}
+
+pub(super) fn setup(
+    client: &mut Client,
+    state: &mut State,
+    uri: &str,
+    channels: (u8, u8),
+    now: Instant,
+) -> bool {
+    let Ok(uri) = Url::parse(uri) else {
+        return false;
+    };
+    let offer = rtsp_runtime::v2::InterleavedChannels::new(channels.0, channels.1)
+        .ok()
+        .map(|c| rtsp_runtime::v2::TransportSpec::interleaved(rtsp_runtime::v2::RtpProfile::Avp, c))
+        .and_then(|spec| rtsp_runtime::v2::TransportOffer::new([spec]).ok());
+    let ranges = rtsp_runtime::v2::AcceptRanges::new([rtsp_runtime::v2::RangeFormat::Npt]).ok();
+    let sent = match (offer, ranges) {
+        (Some(offer), Some(ranges)) => client
+            .setup(
+                state.session,
+                &uri,
+                rtsp_runtime::v2::SetupRequest::new(offer, ranges),
+                now,
+            )
+            .ok(),
+        _ => None,
+    };
+    state.awaited(sent)
+}
+
+pub(super) fn play(client: &mut Client, state: &mut State, uri: &str, now: Instant) -> bool {
+    let Ok(uri) = Url::parse(uri) else {
+        return false;
+    };
+    let sent = client
+        .play(
+            state.session,
+            &uri,
+            rtsp_runtime::v2::PlayRequest::new(),
+            now,
+        )
+        .ok();
+    state.awaited(sent)
+}
+
+pub(super) fn teardown(client: &mut Client, state: &State, aggregate: &Url, now: Instant) -> bool {
+    let streams = client.streams(state.session);
+    client
+        .teardown(state.session, aggregate, now)
+        .or_else(|first| {
+            streams.first().map_or(Err(first), |stream| {
+                client.teardown(state.session, stream, now)
+            })
+        })
+        .is_ok()
+}
+
 /// Gives a 2.0 client the credentials, answering `challenge` first when one was shown before. A
 /// challenge they cannot answer leaves them set for the next one.
 pub(super) fn apply_credentials(
@@ -219,37 +217,4 @@ pub(super) fn apply_credentials(
             Ok(())
         }
     };
-}
-
-impl Connection for V2 {
-    type Event = Event;
-    type Bytes = rtsp_runtime::RequestBytes;
-
-    fn on_data(&mut self, data: &[u8], now: Instant) {
-        let _ = self.client.on_data(data, now);
-    }
-
-    fn on_closed(&mut self, now: Instant) {
-        self.client.on_closed(now);
-    }
-
-    fn on_deadline(&mut self, now: Instant) {
-        self.client.on_deadline(now);
-    }
-
-    fn poll(&mut self, now: Instant) -> Option<Action<Self::Bytes>> {
-        self.client.poll(now)
-    }
-
-    fn next_event(&mut self) -> Option<Event> {
-        self.client.next_event()
-    }
-
-    fn next_deadline(&self) -> Option<Instant> {
-        self.client.next_deadline()
-    }
-
-    fn queued(&self) -> usize {
-        self.client.queued()
-    }
 }

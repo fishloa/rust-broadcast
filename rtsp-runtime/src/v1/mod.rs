@@ -276,24 +276,11 @@ pub enum EngineError {
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum ClientEvent {
-    /// The final answer to a request the host made.
-    Response {
-        /// The request the answer belongs to.
-        request: RequestId,
-        /// The `CSeq` the request was sent (last) with: a `401` retry keeps the request under
-        /// a new `CSeq`.
-        cseq: u32,
-        /// The method of the request.
-        method: crate::Method,
-        /// The status of the answer.
-        status: crate::StatusCode,
-        /// The body of the answer, possibly empty.
-        body: Vec<u8>,
-    },
-    /// What the session read out of the answer of a host request, told once just before its
-    /// [`ClientEvent::Response`]: the parts a host would otherwise re-read from the session.
-    /// Boxed, so the events of a media frame stay small.
-    Answer(Box<AnswerParts>),
+    /// The final answer to a request the host made, with what the session read out of it: the
+    /// parts a host would otherwise re-read from the session (RFC 2326 §12.30 `Location`,
+    /// §12.5 `Content-Base`, §12.44 `WWW-Authenticate`, §12.33 `RTP-Info`, §12.39
+    /// `Transport`). Boxed, so the events of a media frame stay small.
+    Response(Box<Response>),
     /// The engine sent a request again by itself, with credentials, after a `401` (RFC 2326
     /// §14): the bytes are queued for the next [`Connection::poll`](broadcast_net::connection::Connection::poll). The answer comes under the
     /// same [`RequestId`], with a new `CSeq`.
@@ -337,8 +324,7 @@ impl ClientEvent {
     #[must_use]
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Response { .. } => "response",
-            Self::Answer(_) => "answer",
+            Self::Response(_) => "response",
             Self::AuthRetry { .. } => "auth retry",
             Self::KeepAliveRefused { .. } => "keep-alive refused",
             Self::ServerRequest { .. } => "server request",
@@ -349,14 +335,23 @@ impl ClientEvent {
     }
 }
 
-/// What the session read out of the answer of a host request: the parts of an answer a host
-/// would otherwise re-read from the session (RFC 2326 §12.30 `Location`, §12.5 `Content-Base`,
-/// §12.44 `WWW-Authenticate`, §12.33 `RTP-Info`, §12.39 `Transport`).
+/// The final answer to a request the host made, with the parts the session read out of it: what
+/// a host would otherwise re-read from the session (RFC 2326 §12.30 `Location`, §12.5
+/// `Content-Base`, §12.44 `WWW-Authenticate`, §12.33 `RTP-Info`, §12.39 `Transport`).
 #[non_exhaustive]
 #[derive(Debug, Clone)]
-pub struct AnswerParts {
+pub struct Response {
     /// The request the answer belongs to.
-    pub id: RequestId,
+    pub request: RequestId,
+    /// The `CSeq` the request was sent (last) with: a `401` retry keeps the request under a new
+    /// `CSeq`.
+    pub cseq: u32,
+    /// The method of the request.
+    pub method: crate::Method,
+    /// The status of the answer.
+    pub status: crate::StatusCode,
+    /// The body of the answer, possibly empty.
+    pub body: Vec<u8>,
     /// The `Location` of a 3xx answer, if it gave one.
     pub location: Option<String>,
     /// The `Content-Base` of a 200 to DESCRIBE, if the answer gave one.

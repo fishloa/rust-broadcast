@@ -15,7 +15,6 @@ use alloc::vec::Vec;
 
 use broadcast_auth::Credentials;
 use broadcast_core::stage::Instant;
-use rtsp_runtime::sdp::SdpDescription;
 use rtsp_runtime::v2::{Answer, Client, NoAnswerReason, Route, TransportSpec};
 use url::Url;
 
@@ -25,7 +24,6 @@ use crate::rtsp_version::{
     RtspNotice, RtspVersion, RtspVersionChosen, RtspVersionPolicy, RtspVersionReason,
 };
 
-const CONTROL: &str = "control";
 const NEXT_CHANNEL: u8 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,27 +49,21 @@ pub(super) struct Version {
     switch: Option<RtspVersionReason>,
     credentials: Option<Credentials>,
     redirected: bool,
-    two: bool,
 }
 
 impl Version {
-    pub(super) const fn new(policy: RtspVersionPolicy, _now: Instant) -> Self {
+    pub(super) const fn new(policy: RtspVersionPolicy) -> Self {
         Self {
             policy,
             remembered: VecDeque::new(),
             switch: None,
             credentials: None,
             redirected: false,
-            two: false,
         }
     }
 
     pub(super) const fn policy(&self) -> RtspVersionPolicy {
         self.policy
-    }
-
-    pub(super) fn forget_connection(&mut self) {
-        self.two = false;
     }
 
     pub(super) const fn is_switching(&self) -> bool {
@@ -104,7 +96,7 @@ impl Version {
 
 impl RtspSource {
     pub(super) fn is_2_0(&self) -> bool {
-        self.version.two
+        self.live.as_ref().is_some_and(|live| live.conn.is_2_0())
     }
 
     pub(super) fn hold_credentials(&mut self, credentials: &Credentials) {
@@ -164,9 +156,9 @@ impl RtspSource {
 
     pub(super) fn begin_version(&mut self, now: Instant) -> bool {
         self.version.redirected = false;
-        let Some(settings) = self.version.policy.settings().copied() else {
+        if self.version.policy.settings().is_none() {
             return false;
-        };
+        }
         if let Some(reason) = self.version.switch.take() {
             self.chosen(RtspVersion::V1, reason);
             return false;
@@ -180,16 +172,12 @@ impl RtspSource {
                 let creds = self.credentials();
                 let creds_ref = creds.as_ref().map(|(c, ch)| (c, ch.as_deref()));
                 let build = self.build();
-                let (server, tls) = (self.request_url.clone(), self.tls);
-                let started = self
-                    .live
-                    .as_mut()
-                    .is_some_and(|live| live.conn.start_v2(&build, &server, tls, now, creds_ref));
+                let (server, tls) = (self.request_url.clone(), self.tls());
+                let started = self.start_engine(build.start_v2(&server, tls, now, creds_ref));
                 if !started {
                     self.fail_connection(now);
                     return true;
                 }
-                self.version.two = true;
                 self.chosen(RtspVersion::V2, RtspVersionReason::Remembered);
                 if !self.send(Req::Describe, now) {
                     self.fail_connection(now);
@@ -197,14 +185,10 @@ impl RtspSource {
                 true
             }
             None => {
-                let _ = settings;
                 let build = self.build();
-                let (server, tls) = (self.request_url.clone(), self.tls);
+                let (server, tls) = (self.request_url.clone(), self.tls());
                 let patience = self.cfg.start_timeout;
-                let probed = self
-                    .live
-                    .as_mut()
-                    .is_some_and(|live| live.conn.probe(&build, &server, tls, patience, now));
+                let probed = self.start_engine(build.probe(&server, tls, patience, now));
                 if !probed {
                     self.invalid_limits();
                     return true;
@@ -215,44 +199,51 @@ impl RtspSource {
         }
     }
 
-    fn probe_sent(&mut self, now: Instant) {
-        if let Some(live) = self.live.as_mut() {
-            live.phase = Phase::Awaiting(Req::Describe);
-        }
-        if let Some(conn) = self.conn() {
-            self.pump(conn, now, None);
+    /// Sets the engine a [`Build`] made on the live connection; `false` when there is no
+    /// live connection or the build refused it.
+    fn start_engine(&mut self, built: Result<super::conn::Engine, ()>) -> bool {
+        match (built, self.live.as_mut()) {
+            (Ok(engine), Some(live)) => {
+                live.conn.set_engine(engine);
+                true
+            }
+            _ => false,
         }
     }
 
+    fn probe_sent(&mut self, now: Instant) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        live.phase = Phase::Awaiting(Req::Describe);
+        let conn = live.id;
+        self.pump(conn, now, None);
+    }
+
     pub(super) fn probe_deadline(&mut self, now: Instant) -> bool {
-        let Some(live) = self.live.as_ref() else {
+        let Some(live) = self.live.as_mut() else {
             return false;
         };
         if !live.conn.is_probing() {
             return false;
         }
-        let due = live.conn.next_deadline().is_some_and(|due| now >= due);
-        if due {
-            if let Some(live) = self.live.as_mut() {
-                live.conn.on_deadline(now);
-            }
-            if let Some(conn) = self.conn() {
-                self.pump(conn, now, None);
-            }
+        if live.conn.next_deadline().is_some_and(|due| now >= due) {
+            live.conn.on_deadline(now);
+            let conn = live.id;
+            self.pump(conn, now, None);
         }
         true
     }
 
     pub(super) fn probe_closed(&mut self, now: Instant) -> bool {
-        let Some(live) = self.live.as_ref() else {
+        let Some(live) = self.live.as_mut() else {
             return false;
         };
         if !live.conn.is_probing() {
             return false;
         }
-        if let Some(conn) = self.conn() {
-            self.pump(conn, now, None);
-        }
+        let conn = live.id;
+        self.pump(conn, now, None);
         true
     }
 
@@ -291,15 +282,11 @@ impl RtspSource {
         let creds = self.credentials();
         let build = self.build();
         let creds_ref = creds.as_ref().map(|(c, ch)| (c, ch.as_deref()));
-        let downgraded = self
-            .live
-            .as_mut()
-            .is_some_and(|live| live.conn.downgrade(&build, now, next_cseq, creds_ref));
+        let downgraded = self.start_engine(build.downgrade(now, next_cseq, creds_ref));
         if !downgraded {
             self.invalid_limits();
             return;
         }
-        self.version.two = false;
         if !leftover.is_empty()
             && let Some(conn) = self.conn()
         {
@@ -330,15 +317,11 @@ impl RtspSource {
         let creds = self.credentials();
         let build = self.build();
         let creds_ref = creds.as_ref().map(|(c, ch)| (c, ch.as_deref()));
-        let adopted = self
-            .live
-            .as_mut()
-            .is_some_and(|live| live.conn.adopt_v2(&build, client, creds_ref));
+        let adopted = self.start_engine(build.adopt_v2(client, creds_ref));
         if !adopted {
             self.fail_connection(now);
             return;
         }
-        self.version.two = true;
         self.chosen(RtspVersion::V2, RtspVersionReason::Answered2);
         if let Some(conn) = self.conn() {
             self.pump(conn, now, auth);
@@ -381,39 +364,6 @@ impl RtspSource {
         }
     }
 
-    pub(super) fn describe_uris_2_0(&mut self, answer: &Answer) -> bool {
-        let Some(live) = self.live.as_mut() else {
-            return false;
-        };
-        let Some(text) = core::str::from_utf8(answer.body()).ok() else {
-            return false;
-        };
-        let Ok(description) = SdpDescription::parse_limited(text, self.limits.max_sdp_bytes) else {
-            return false;
-        };
-        let aggregate = answer
-            .control_uri(description.get_first_attribute_value(CONTROL).flatten())
-            .unwrap_or_else(|| self.request_url.clone());
-        let Some(plan) = live.plan.as_ref() else {
-            return false;
-        };
-        let indices: Vec<usize> = plan.setups().iter().map(|s| s.media_index).collect();
-        live.aggregate = aggregate;
-        live.streams.clear();
-        for (index, media_index) in indices.into_iter().enumerate() {
-            let control = description
-                .medias
-                .get(media_index)
-                .and_then(|media| media.get_first_attribute_value(CONTROL).flatten());
-            let url = answer.control_uri(control);
-            if let (Some(url), Some(track)) = (&url, live.tracks.get_mut(index)) {
-                track.setup_uri = url.to_string();
-            }
-            live.streams.push(url);
-        }
-        true
-    }
-
     pub(super) fn channels_2_0(answer: &Answer) -> Option<(u8, u8)> {
         let Some(Route::Interleaved(channels)) = answer.transport().map(TransportSpec::route)
         else {
@@ -449,26 +399,21 @@ impl RtspSource {
 
 impl RtspSource {
     pub(super) fn begin_setups_2_0(&mut self, now: Instant) -> bool {
-        let Some(live) = self.live.as_ref() else {
+        let Some(live) = self.live.as_mut() else {
             return false;
         };
         let Some(answer) = live.answer.clone() else {
             return false;
         };
-        if !self.describe_uris_2_0(&answer) {
+        if !live.describe_uris_2_0(&answer, self.limits.max_sdp_bytes, &self.request_url) {
             return false;
         }
-        let missing: Vec<usize> = self
-            .live
-            .as_ref()
-            .map(|l| {
-                l.streams
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, url)| url.is_none().then_some(i))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let missing: Vec<usize> = live
+            .streams
+            .iter()
+            .enumerate()
+            .filter_map(|(i, url)| url.is_none().then_some(i))
+            .collect();
         for index in missing {
             if !self.mark_dropped(index, now) {
                 return false;
