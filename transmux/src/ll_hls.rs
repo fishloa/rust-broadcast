@@ -1803,13 +1803,7 @@ impl LlHlsSegmenter {
         // part (also carries trailing non-anchor samples). A part that would
         // take the last anchor samples is that final part, so the trailing
         // samples ride with anchor time instead of forming a part of their own.
-        while self.anchor_part_dur > self.part_target_ticks && !self.part_drains_anchor(true) {
-            let before = self.next_part_index;
-            self.emit_part(false, true)?;
-            if self.next_part_index == before {
-                break;
-            }
-        }
+        self.part_out_full_parts()?;
         if self.led_segment && self.next_part_index > 0 {
             self.lead_last_part()?;
         }
@@ -1952,6 +1946,7 @@ impl LlHlsSegmenter {
         let Some(end_dts) = self.anchor_end_dts.filter(|_| !self.external_cuts) else {
             return Ok(());
         };
+        self.part_out_full_parts()?;
         loop {
             let t = &self.tracks[self.anchor];
             let unparted = self.anchor_unparted();
@@ -2181,6 +2176,20 @@ impl LlHlsSegmenter {
             }
             self.led_segment = false;
             self.off_key = false;
+        }
+        Ok(())
+    }
+
+    /// Cut the regular parts the buffered anchor samples hold beyond the part
+    /// budget, without waiting for a closed boundary to be final, and leave the
+    /// rest (at most one part's worth, or what drains the anchor) unparted.
+    fn part_out_full_parts(&mut self) -> Result<()> {
+        while self.anchor_part_dur > self.part_budget() && !self.part_drains_anchor(true) {
+            let before = self.next_part_index;
+            self.emit_part(false, true)?;
+            if self.next_part_index == before {
+                break;
+            }
         }
         Ok(())
     }
