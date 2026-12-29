@@ -279,7 +279,7 @@ fn preferred_plays_2_0_when_answered_2_0() {
     assert_eq!(host.peer.log[0].version, "RTSP/2.0");
     assert_eq!(host.peer.log[0].cseq, 0, "first CSeq is 0");
     assert!(
-        !host.client.needs_describe(),
+        host.client.host_describes() == Some(false),
         "the client sent DESCRIBE itself"
     );
     host.peer.replies.insert("DESCRIBE".into(), Reply::V2);
@@ -369,7 +369,7 @@ fn preferred_after_silence_asks_for_one_new_connection_in_1_0() {
     ));
     let mut second = Host::new(again);
     second.peer.replies.insert("DESCRIBE".into(), Reply::V1);
-    assert!(second.client.needs_describe());
+    assert!(second.client.host_describes() == Some(true));
     second.step();
     assert!(second.client.describe(SERVER, at(0)));
     second.step();

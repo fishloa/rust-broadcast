@@ -445,7 +445,7 @@ impl RtspSource {
         live.connected_at = now;
         live.last_byte_at = now;
         live.last_sample_at = now;
-        if live.conn.needs_describe() {
+        if live.conn.host_describes() == Some(true) {
             if !self.send(Req::Describe, now) {
                 self.fail_connection(now);
                 return;
@@ -1754,7 +1754,10 @@ impl RtspSource {
                 return;
             }
         }
-        let probing = self.live.as_ref().is_some_and(|l| l.conn.is_probing());
+        let probing = self
+            .live
+            .as_ref()
+            .is_some_and(|l| l.conn.host_describes().is_none());
         if phase == Phase::Playing || probing || self.is_2_0() {
             self.engine_if_due(now);
         }

@@ -85,5 +85,9 @@ name = "v2_driver"
 required-features = ["rtsp2", "tokio"]
 
 [[example]]
+name = "play"
+required-features = ["rtsp2", "tokio"]
+
+[[example]]
 name = "tcp_play"
 required-features = ["tokio"]

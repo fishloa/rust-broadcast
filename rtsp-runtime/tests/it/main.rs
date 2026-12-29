@@ -1,5 +1,7 @@
 #[cfg(feature = "rtsp2")]
 mod auto;
+#[cfg(all(feature = "rtsp2", feature = "tokio"))]
+mod auto_drive;
 mod client_accessors;
 mod client_framing;
 mod client_push_methods;

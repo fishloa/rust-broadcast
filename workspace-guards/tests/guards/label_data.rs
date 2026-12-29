@@ -1810,6 +1810,7 @@ pub const TABLE: &[Crate] = &[
             // data-carrying ADT and a structured thiserror error.
             "AutoEvent",
             "AutoError",
+            "DriveError",
             "ParameterError",
             "ParameterFault",
             "SdpParseError",

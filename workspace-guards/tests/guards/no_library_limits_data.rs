@@ -543,7 +543,7 @@ pub const TABLE: &[Crate] = &[
         allow: &[
             (
                 "src/io.rs",
-                "const PROFILE: broadcast_core::Profile = broadcast_core::Profile::Server;",
+                "pub(crate) const PROFILE: broadcast_core::Profile = broadcast_core::Profile::Server;",
                 ADAPTER_ENGINE_PRESET,
             ),
             (

@@ -18,6 +18,8 @@ use broadcast_net::connection::{Action, Connection};
 use url::Url;
 
 mod answer;
+#[cfg(feature = "tokio")]
+pub mod drive;
 pub mod version;
 
 mod probe;
@@ -121,6 +123,7 @@ pub enum AutoError {
 }
 
 /// What the client is built from: the server, the caller's bounds and the version policy.
+#[derive(Debug, Clone)]
 pub struct AutoConfig {
     /// The server: scheme, host and port name it; the whole URL is the request URI.
     pub server: Url,
@@ -153,6 +156,8 @@ pub struct AutoClient {
     leftover: Option<Vec<u8>>,
     /// The host was told the connection ended.
     ended: bool,
+    /// A `DESCRIBE` is already out on the 1.0 engine (after the probe answered in 1.0): the host does not send a second one.
+    described: bool,
 }
 
 /// The engine one connection runs on, with what this client keeps beside the 2.0 client.
@@ -341,6 +346,7 @@ impl AutoClient {
             pending: VecDeque::new(),
             leftover: None,
             ended: false,
+            described: false,
         };
         client.begin(now)?;
         Ok(client)
@@ -406,19 +412,18 @@ impl AutoClient {
         }
     }
 
-    /// Whether the host still has to send `DESCRIBE`: the connection is on 1.0 and neither the probe nor a remembered 2.0 server started it.
-    pub const fn needs_describe(&self) -> bool {
-        matches!(self.engine, Engine::V1(_))
-    }
-
     /// Whether the connection is playing in RTSP 2.0.
     pub const fn is_2_0(&self) -> bool {
         matches!(self.engine, Engine::V2(..))
     }
 
-    /// Whether the connection is the version probe still waiting for its answer.
-    pub const fn is_probing(&self) -> bool {
-        matches!(self.engine, Engine::Probing(_))
+    /// Whether the host is to send `DESCRIBE` now: `Some(true)` on a plain 1.0 connection; `Some(false)` when a `DESCRIBE` is already out or under way (the probe's own, a remembered 2.0 server's, the probe's answer in 1.0); `None` while the probe waits for its answer.
+    pub fn host_describes(&self) -> Option<bool> {
+        match &self.engine {
+            Engine::V1(_) => Some(!self.described),
+            Engine::Probing(_) => None,
+            Engine::V2(..) => Some(false),
+        }
     }
 
     /// Whether the engine has a server session, so a TEARDOWN is worth sending.
@@ -437,21 +442,17 @@ impl AutoClient {
         }
     }
 
-    fn command(&mut self, now: Instant, send: impl FnOnce(&mut Engine) -> bool) -> bool {
-        let sent = send(&mut self.engine);
-        if sent {
-            self.drive(now);
-        }
-        sent
-    }
-
-    /// Sends `DESCRIBE` for `uri` on the version the connection plays.
-    pub fn describe(&mut self, uri: &str, now: Instant) -> bool {
-        self.command(now, |e| match e {
+    fn describe_now(&mut self, uri: &str, now: Instant) -> bool {
+        self.simple(now, |e| match e {
             Engine::V1(client) => v1::describe(client, uri, now),
             Engine::V2(client, state) => v2::describe(client, state, uri, now),
             Engine::Probing(_) => false,
         })
+    }
+
+    /// Sends `DESCRIBE` for `uri` on the version the connection plays.
+    pub fn describe(&mut self, uri: &str, now: Instant) -> bool {
+        self.describe_now(uri, now)
     }
 
     /// Sends `SETUP` for one track.
@@ -462,7 +463,7 @@ impl AutoClient {
         channels: (u8, u8),
         now: Instant,
     ) -> bool {
-        self.command(now, |e| match e {
+        self.simple(now, |e| match e {
             Engine::V1(client) => v1::setup(client, uri, transport, now),
             Engine::V2(client, state) => v2::setup(client, state, uri, channels, now),
             Engine::Probing(_) => false,
@@ -471,7 +472,7 @@ impl AutoClient {
 
     /// Sends `PLAY`.
     pub fn play(&mut self, uri: &str, now: Instant) -> bool {
-        self.command(now, |e| match e {
+        self.simple(now, |e| match e {
             Engine::V1(client) => v1::play(client, uri, now),
             Engine::V2(client, state) => v2::play(client, state, uri, now),
             Engine::Probing(_) => false,
@@ -480,11 +481,19 @@ impl AutoClient {
 
     /// Sends `TEARDOWN`.
     pub fn teardown(&mut self, uri: &str, aggregate: &Url, now: Instant) -> bool {
-        self.command(now, |e| match e {
+        self.simple(now, |e| match e {
             Engine::V1(client) => v1::teardown(client, uri, now),
             Engine::V2(client, state) => v2::teardown(client, state, aggregate, now),
             Engine::Probing(_) => false,
         })
+    }
+
+    fn simple(&mut self, now: Instant, send: impl FnOnce(&mut Engine) -> bool) -> bool {
+        let sent = send(&mut self.engine);
+        if sent {
+            self.drive(now);
+        }
+        sent
     }
 
     /// Drains what the engine has: sends queued, events turned into [`AutoEvent`]s, and the switch of engine when the probe answered or a 2.0 server answered in 1.0.
@@ -645,9 +654,10 @@ impl AutoClient {
         self.drive(now);
         if !self.ended {
             let uri = self.config.server.to_string();
-            if !self.describe(&uri, now) {
+            if !self.describe_now(&uri, now) {
                 self.end_without_again(now);
             }
+            self.described = true;
         }
     }
 
@@ -671,7 +681,7 @@ impl AutoClient {
         self.engine = Engine::V2(client, state);
         self.chosen(RtspVersion::V2, reason);
         let uri = self.config.server.to_string();
-        if !self.describe(&uri, now) {
+        if !self.describe_now(&uri, now) {
             self.end_without_again(now);
         }
     }

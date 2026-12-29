@@ -95,7 +95,7 @@ fn is_cut_off(damage: &broadcast_core::damage::Damage) -> bool {
 // Client
 // ===========================================================================
 
-const PROFILE: broadcast_core::Profile = broadcast_core::Profile::Server;
+pub(crate) const PROFILE: broadcast_core::Profile = broadcast_core::Profile::Server;
 
 /// The engine's `Timings` and `Bounds` for the adapter: the adapter keeps its own read-idle and
 /// handshake bounds (the engine's `Timings` are off), and the engine's session keepalive and
