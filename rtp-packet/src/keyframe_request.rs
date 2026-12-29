@@ -369,6 +369,7 @@ fn earliest_of(current: Option<Instant>, candidate: Instant) -> Option<Instant> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec::Vec;
 
     const MS: Duration = Duration::from_millis(1);
     const SEC: Duration = Duration::from_secs(1);

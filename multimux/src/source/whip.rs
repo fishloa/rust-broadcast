@@ -403,7 +403,7 @@ impl WhipRoute {
     }
 
     /// Overrides the shortest time between two keyframe requests to the
-    /// publisher (by default [`crate::defaults::WHIP_KEYFRAME_REQUEST_MIN_SPACING`]).
+    /// publisher (by default one second).
     #[must_use]
     pub fn with_keyframe_request_min_spacing(mut self, minimum_spacing: Duration) -> Self {
         self.keyframe_request_min_spacing = minimum_spacing;
