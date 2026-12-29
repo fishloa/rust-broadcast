@@ -90,7 +90,7 @@ use axum::Json;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, FromRequest, Path as AxumPath, Request, State};
-use axum::http::{Method, StatusCode, header};
+use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -1801,6 +1801,7 @@ mod tests {
     #[cfg(all(feature = "whip", feature = "whep"))]
     mod auth_table {
         use super::*;
+        use axum::http::header;
         use broadcast_auth::{Credentials, RequestContext, respond};
         use std::sync::atomic::{AtomicU64, Ordering};
         use tower::ServiceExt;
