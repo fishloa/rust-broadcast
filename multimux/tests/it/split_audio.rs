@@ -1883,7 +1883,9 @@ const NON_SPLIT_SEGMENTS: usize = 3;
 // than one remainder, and the part count is 18 (the segment count is unchanged).
 // Re-pinned for #4970: segments are the parts' concatenation, changing the
 // served init+parts+segment digest without changing the part/segment counts.
-const NON_SPLIT_DIGEST: u32 = 2_230_683_580;
+// Re-pinned for #5339: the sound of `h264-aac.ts` starts 57 ms after the picture's
+// first decode time, and is now served there.
+const NON_SPLIT_DIGEST: u32 = 3_627_496_434;
 
 #[tokio::test]
 async fn non_split_route_output_is_unchanged() {

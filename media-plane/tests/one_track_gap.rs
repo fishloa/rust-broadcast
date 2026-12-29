@@ -1094,6 +1094,35 @@ fn tracks_start_as_far_apart_as_the_source_has_them() {
                         ));
                         continue;
                     }
+                    let first = [VIDEO, AUDIO].map(|index| {
+                        let track = &fed.tracks[index];
+                        let skipped = track.samples.len() - served.out[index].len();
+                        seconds(&track.samples[skipped], &track.spec)
+                    });
+                    let sound = &fed.tracks[AUDIO];
+                    let left_out = sound.samples.iter().filter(|s| {
+                        let at = seconds(s, &sound.spec);
+                        at >= first[VIDEO] && at < first[AUDIO] - IN_SYNC_S
+                    });
+                    let left_out = left_out.count();
+                    if left_out > 0 {
+                        wrong.push(format!(
+                            "{name} {output:?} audio {audio_late_s} s late, from {audio_from_s} s, live {live}: {left_out} samples after the first picture are not served"
+                        ));
+                    }
+                    // A transport stream carries the sound that the multiplex has behind the
+                    // first picture before it, and its first segment is as long in both.
+                    let came_first = first[VIDEO] - audio_late_s + 0.1;
+                    let carried = !matches!(output, Output::Fmp4 | Output::SplitAudio)
+                        && audio_late_s > 0.0
+                        && (sound.samples.first())
+                            .is_some_and(|s| seconds(s, &sound.spec) < came_first);
+                    if carried && first[AUDIO] > came_first {
+                        wrong.push(format!(
+                            "{name} {output:?} audio {audio_late_s} s late, live {live}: the sound starts {:+.3} s from the picture",
+                            first[AUDIO] - first[VIDEO]
+                        ));
+                    }
                     let start = apart_at_start(&fed, &served);
                     if start.abs() > IN_SYNC_S {
                         wrong.push(format!(
