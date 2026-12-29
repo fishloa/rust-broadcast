@@ -1435,6 +1435,9 @@ impl ProgramSegmenter {
                 let passes_on =
                     self.gate_video_only && matches!(self.config.container, Container::MpegTs);
                 let mut passed = None;
+                if !(passes_on && is_video_sample) {
+                    self.clock.dropped(track_id, &sample);
+                }
                 self.start_gate_dropped += 1;
                 if is_video_sample {
                     self.start_gate_video_dropped += 1;

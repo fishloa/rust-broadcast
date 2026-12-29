@@ -133,6 +133,9 @@ struct Track {
     undo: Option<Undo>,
     /// The source said that its timeline breaks before the next sample.
     reported: bool,
+    /// Where the samples end that the programme dropped since the last one, each going on
+    /// where the one before it ended, on the source's timeline.
+    dropped: Option<i64>,
     /// `off` when the media clock was last taken from the track.
     anchored_off: i64,
     /// When the track last had a sample, counted in samples of the programme.
@@ -155,6 +158,7 @@ impl Track {
             window: Window::default(),
             undo: None,
             reported: false,
+            dropped: None,
             anchored_off: 0,
             seen: 0,
             stepped: None,
@@ -280,6 +284,21 @@ impl ProgramClock {
         }
     }
 
+    /// The programme drops `sample` of `id`: where the track goes on within what was dropped
+    /// without a step, the time of the dropped samples is left out.
+    pub(super) fn dropped(&mut self, id: TrackId, sample: &Sample) {
+        let Some(track) = self.tracks.get_mut(&id) else {
+            return;
+        };
+        let timing = sample.timing.and_then(|t| Some((t.dts()?, t.duration()?)));
+        let (Some((at, lasts)), Some(reach)) = (timing, track.dropped.or(track.end)) else {
+            return;
+        };
+        if track.measured && track.us(at.saturating_sub(reach)).abs() <= STEP_US {
+            track.dropped = Some(at.saturating_add(i64::from(lasts)));
+        }
+    }
+
     /// The media clock is taken anew from the last sample of `id`.
     pub(super) fn anchored(&mut self, id: TrackId) {
         if let Some(track) = self.tracks.get_mut(&id) {
@@ -361,6 +380,13 @@ impl ProgramClock {
                 let step = at.saturating_sub(end);
                 if track.us(step).abs() <= STEP_US {
                     gap = self.settle(&mut track, at, other);
+                } else if step > 0
+                    && track
+                        .dropped
+                        .is_some_and(|to| track.us(at.saturating_sub(to)) <= STEP_US)
+                {
+                    track.off = track.off.saturating_add(step);
+                    gap = self.leave_out(&mut track);
                 } else {
                     let alone = other.is_none() && step > 0 && !jump && !track.reported;
                     let was = (track.plain_us(end), track.us(step));
@@ -381,6 +407,7 @@ impl ProgramClock {
             Some(_) => {}
         }
         track.reported = false;
+        track.dropped = None;
         track.measured = lasts > 0;
         track.end = Some(at.saturating_add(i64::from(lasts)));
         self.samples = self.samples.saturating_add(1);
