@@ -41,18 +41,6 @@ use timed_metadata::{MediaTime, SourcePayload};
 use crate::Probe;
 use crate::record::{record_counter, record_counter_by};
 
-/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
-/// (the values `TsResync` always used).
-const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::standard()
-    .with_confirmations(
-        match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
-            Some(n) => n,
-            None => core::num::NonZeroUsize::MIN,
-        },
-    )
-    .with_strides(&mpeg_ts::resync::PacketStride::ALL)
-    .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow);
-
 fn drain_resync_losses(bridge: &mut TrunkBridge) {
     let losses = bridge.resync.take_losses();
     if !losses.is_empty() {
@@ -83,7 +71,7 @@ pub struct TrunkBridge {
 impl Default for TrunkBridge {
     fn default() -> Self {
         Self {
-            resync: TsResync::new(RESYNC),
+            resync: TsResync::new(mpeg_ts::resync::ResyncConfig::standard()),
             last_media_time: None,
         }
     }
@@ -124,7 +112,7 @@ impl Probe {
                     // completed with bytes that follow it: the stitched
                     // result would carry a real sync byte and header and be
                     // fed to the monitor as a packet that never existed.
-                    bridge.resync = TsResync::new(RESYNC);
+                    bridge.resync = TsResync::new(mpeg_ts::resync::ResyncConfig::standard());
                 }
                 TapItem::Data(bytes, at) => {
                     let t: Duration = at.saturating_duration_since(epoch);

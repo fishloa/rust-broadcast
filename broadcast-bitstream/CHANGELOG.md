@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Fixed
+
+- The H.265 `hrd_parameters()` parser (VUI and VPS, now one) and the H.266 `general_timing_hrd_parameters()` parser refuse a `cpb_cnt_minus1` / `hrd_cpb_cnt_minus1` above 31, as the H.264 parser and the display-facts walkers already did; they accepted any 32-bit value (#5347).
+
 ### Added
 
 - H.266 models with byte-exact writers: `vvc::VvcSequenceParameterSet`, `vvc::VvcPps`, `vvc::VvcVideoParameterSet` (ITU-T H.266 §7.3.2.3 to §7.3.2.5, every syntax element, including picture headers and slice headers through `vvc::VvcSliceHeader`), and the slice-header length `vvc::vvc_slice_header_len` / `vvc::VvcParamSets` (the tile and slice derivations of §6.5.1, `NumEntryPoints` of equation 141). Verified against GPAC 26.07's cbcs clear runs: the CENC slice header of every sample of `mp4/frag/vvc.frag.mp4` is the one GPAC writes (#5283).

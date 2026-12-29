@@ -56,7 +56,7 @@
 //! [`quick_xml::Writer`] (`std` feature; every attribute value and text node is
 //! escaped by quick-xml). Integer arithmetic only.
 
-use crate::units::ROUNDING_DIVISOR;
+use crate::units::{ROUNDING_DIVISOR, target_ticks_for};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use broadcast_bitstream::annexb;
@@ -840,6 +840,7 @@ struct SmoothTrackState {
 #[derive(Debug)]
 pub struct SmoothSegmenter {
     pending_limits: PendingLimits,
+    target_duration: core::time::Duration,
     tracks: Vec<SmoothTrackState>,
     /// Fragments finished but not yet polled, in emission order.
     ready: alloc::collections::VecDeque<MuxOutput>,
@@ -869,13 +870,13 @@ impl SmoothSegmenter {
                 return Err(Error::DuplicateTrack { track: a.track_id });
             }
         }
-        let seconds = target_duration.as_secs().max(1);
         Ok(Self {
             pending_limits,
+            target_duration,
             tracks: tracks
                 .into_iter()
                 .map(|spec| SmoothTrackState {
-                    target_ticks: seconds.saturating_mul(u64::from(spec.timescale.get())),
+                    target_ticks: target_ticks_for(target_duration, spec.timescale.get()),
                     spec,
                     pending: PendingBuf::new(),
                     pending_duration: 0,
@@ -1078,7 +1079,8 @@ impl Stage for SmoothSegmenter {
                     .iter_mut()
                     .find(|t| t.spec.track_id == spec.track_id)
                 {
-                    state.target_ticks = state.target_ticks.max(u64::from(spec.timescale.get()));
+                    state.target_ticks =
+                        target_ticks_for(self.target_duration, spec.timescale.get());
                     state.spec = *spec;
                 }
                 Ok(())
@@ -1398,6 +1400,45 @@ mod tests {
         assert_eq!(
             isobmff::smooth::fragment_tfxd(&frag),
             Some(TfxdBox::new(0, COUNT as u64 * 10_000))
+        );
+    }
+}
+
+#[cfg(test)]
+mod target_ticks_tests {
+    use super::*;
+    use crate::units::{avc_track_spec, target_ticks_cases as case};
+
+    fn first_target_ticks(timescale: u32, target: core::time::Duration) -> u64 {
+        SmoothSegmenter::new(
+            alloc::vec![avc_track_spec(timescale)],
+            SmoothOrigin::default(),
+            target,
+            crate::segmenter::test_pending_limits(),
+        )
+        .expect("segmenter")
+        .tracks[0]
+            .target_ticks
+    }
+
+    #[test]
+    fn the_target_is_the_exact_tick_count_of_the_duration() {
+        assert_eq!(
+            first_target_ticks(case::TIMESCALE, case::target()),
+            case::TICKS
+        );
+    }
+
+    #[test]
+    fn a_fraction_of_a_second_is_kept() {
+        const TIMESCALE: u32 = 1000;
+        assert_eq!(
+            first_target_ticks(TIMESCALE, core::time::Duration::from_millis(2500)),
+            2500
+        );
+        assert_eq!(
+            first_target_ticks(TIMESCALE, core::time::Duration::from_millis(500)),
+            500
         );
     }
 }

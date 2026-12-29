@@ -30,10 +30,10 @@ use crate::handshake_sm::{
     self, HANDSHAKE_VERSION_5, HandshakeConfig, HandshakeOutput, NegotiatedParams, RejectionReason,
     Retransmit, RetransmitStep, SRT_MAGIC_CODE, WireClock,
 };
-use crate::packet::number::{SocketId, SrtTimestamp};
+use crate::packet::number::SocketId;
 use crate::packet::{
-    ControlPacket, EncryptionField, ExtensionType, HandshakeExtensionFlags, HandshakeExtensions,
-    HandshakePacket, HandshakeType, HsExtMessage,
+    ControlPacket, ExtensionType, HandshakeExtensionFlags, HandshakePacket, HandshakeType,
+    HsExtMessage,
 };
 
 /// Listener-side handshake lifecycle state (`draft-sharabayko-srt-01` §4.3.1).
@@ -257,19 +257,14 @@ impl ListenerHandshake {
         self.peer_socket_id = hp.srt_socket_id;
 
         let hp_out = HandshakePacket {
-            timestamp: SrtTimestamp::from_wire(self.clock.now()),
-            dest_socket_id: SocketId::from_wire(self.peer_socket_id),
-            version: HANDSHAKE_VERSION_5,
-            encryption_field: self.config.encryption_field,
             extension_field: HandshakeExtensionFlags::new(SRT_MAGIC_CODE),
-            initial_seq_number: self.config.initial_seq_number,
-            mtu: self.config.mtu,
-            max_flow_window_size: self.config.max_flow_window_size,
-            handshake_type: HandshakeType::Induction,
-            srt_socket_id: self.own_socket_id,
             syn_cookie: self.syn_cookie,
-            peer_ip: self.config.local_ip,
-            extensions: HandshakeExtensions(Vec::new()),
+            ..self.config.packet(
+                &self.clock,
+                self.own_socket_id,
+                SocketId::from_wire(self.peer_socket_id),
+                HandshakeType::Induction,
+            )
         };
         let bytes = handshake_sm::build_bytes(hp_out)?;
         self.retransmit.arm(&bytes);
@@ -392,19 +387,15 @@ impl ListenerHandshake {
             handshake_sm::build_conclusion_extensions(ExtensionType::HsRsp, &ext_contents);
 
         let hp_out = HandshakePacket {
-            timestamp: SrtTimestamp::from_wire(self.clock.now()),
-            dest_socket_id: SocketId::from_wire(self.peer_socket_id),
-            version: HANDSHAKE_VERSION_5,
-            encryption_field: self.config.encryption_field,
             extension_field: HandshakeExtensionFlags::new(ext_flags),
-            initial_seq_number: self.config.initial_seq_number,
-            mtu: self.config.mtu,
-            max_flow_window_size: self.config.max_flow_window_size,
-            handshake_type: HandshakeType::Conclusion,
-            srt_socket_id: self.own_socket_id,
-            syn_cookie: 0, // §4.3.1.2: "without the cookie (which is not needed here)".
-            peer_ip: self.config.local_ip,
             extensions,
+            // §4.3.1.2: "without the cookie (which is not needed here)": `syn_cookie` stays 0.
+            ..self.config.packet(
+                &self.clock,
+                self.own_socket_id,
+                SocketId::from_wire(self.peer_socket_id),
+                HandshakeType::Conclusion,
+            )
         };
         let bytes = handshake_sm::build_bytes(hp_out)?;
         self.retransmit.remember(&bytes);
@@ -424,22 +415,12 @@ impl ListenerHandshake {
         hp: &HandshakePacket<'_>,
     ) -> Result<Vec<HandshakeOutput>> {
         self.state = ListenerHandshakeState::Rejected;
-        let hp_out = HandshakePacket {
-            timestamp: SrtTimestamp::from_wire(self.clock.now()),
-            dest_socket_id: SocketId::from_wire(hp.srt_socket_id),
-            version: HANDSHAKE_VERSION_5,
-            encryption_field: EncryptionField::NoEncryption,
-            extension_field: HandshakeExtensionFlags::new(0),
-            initial_seq_number: 0,
-            mtu: self.config.mtu,
-            max_flow_window_size: self.config.max_flow_window_size,
-            handshake_type: reason.to_handshake_type(),
-            srt_socket_id: self.own_socket_id,
-            syn_cookie: 0,
-            peer_ip: self.config.local_ip,
-            extensions: HandshakeExtensions(Vec::new()),
-        };
-        let bytes = handshake_sm::build_bytes(hp_out)?;
+        let bytes = handshake_sm::build_bytes(self.config.rejection(
+            &self.clock,
+            self.own_socket_id,
+            hp.srt_socket_id,
+            reason,
+        ))?;
         self.retransmit.remember(&bytes);
         Ok(vec![
             HandshakeOutput::Send(bytes),
@@ -452,6 +433,7 @@ impl ListenerHandshake {
 mod tests {
     use super::*;
     use crate::packet::handshake::HS_EXT_FLAG_HSREQ;
+    use crate::packet::{EncryptionField, HandshakeExtensions, SrtTimestamp};
 
     fn caller_induction(caller_id: u32) -> ControlPacket<'static> {
         ControlPacket::Handshake(HandshakePacket {

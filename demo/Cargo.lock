@@ -287,7 +287,6 @@ dependencies = [
 name = "dvb-demo"
 version = "0.1.0"
 dependencies = [
- "broadcast-bitstream",
  "broadcast-common",
  "broadcast-core",
  "container-probe",

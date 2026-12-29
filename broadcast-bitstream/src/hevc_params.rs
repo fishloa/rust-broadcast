@@ -390,7 +390,7 @@ impl HevcScalingListData {
                 ..HevcScalingList::default()
             };
             if !list.pred_mode_flag {
-                list.pred_matrix_id_delta = read_ue_u32(r, "scaling_list_pred_matrix_id_delta")?;
+                list.pred_matrix_id_delta = r.read_ue_u32("scaling_list_pred_matrix_id_delta")?;
             } else {
                 if size_id > 1 {
                     list.dc_coef_minus8 = Some(r.read_se("scaling_list_dc_coef_minus8")?);
@@ -463,7 +463,7 @@ impl HevcStRps {
         };
         if inter_prediction {
             out.delta_rps_sign = r.read_flag("delta_rps_sign")?;
-            out.abs_delta_rps_minus1 = read_ue_u32(r, "abs_delta_rps_minus1")?;
+            out.abs_delta_rps_minus1 = r.read_ue_u32("abs_delta_rps_minus1")?;
             for _ in 0..=reference_num_delta_pocs {
                 let used = r.read_flag("used_by_curr_pic_flag")?;
                 out.used_by_curr_pic_flag.push(used);
@@ -474,17 +474,17 @@ impl HevcStRps {
                 }
             }
         } else {
-            out.num_negative_pics = read_ue_u32(r, "num_negative_pics")?;
-            out.num_positive_pics = read_ue_u32(r, "num_positive_pics")?;
+            out.num_negative_pics = r.read_ue_u32("num_negative_pics")?;
+            out.num_positive_pics = r.read_ue_u32("num_positive_pics")?;
             for _ in 0..out.num_negative_pics {
                 out.delta_poc_s0_minus1
-                    .push(read_ue_u32(r, "delta_poc_s0_minus1")?);
+                    .push(r.read_ue_u32("delta_poc_s0_minus1")?);
                 out.used_by_curr_pic_s0_flag
                     .push(r.read_flag("used_by_curr_pic_s0_flag")?);
             }
             for _ in 0..out.num_positive_pics {
                 out.delta_poc_s1_minus1
-                    .push(read_ue_u32(r, "delta_poc_s1_minus1")?);
+                    .push(r.read_ue_u32("delta_poc_s1_minus1")?);
                 out.used_by_curr_pic_s1_flag
                     .push(r.read_flag("used_by_curr_pic_s1_flag")?);
             }
@@ -506,7 +506,7 @@ impl HevcStRps {
             false
         };
         let delta_idx = if inter && st_rps_idx == num_sets {
-            read_ue_u32(r, "delta_idx_minus1")?
+            r.read_ue_u32("delta_idx_minus1")?
         } else {
             0
         };
@@ -660,12 +660,6 @@ pub struct HevcHrdCpb {
     pub(crate) cbr_flag: bool,
 }
 
-fn read_ue_u32(r: &mut BitReader, what: &'static str) -> Result<u32> {
-    let value = r.read_ue(what)?;
-    u32::try_from(value)
-        .map_err(|_| Error::InvalidValue(InvalidValue::new(what, value, "out of the 32-bit range")))
-}
-
 impl HevcVui {
     pub(crate) fn parse_reader(r: &mut BitReader, max_sub_layers_minus1: u8) -> Result<Self> {
         let mut out = Self {
@@ -699,19 +693,19 @@ impl HevcVui {
         out.chroma_loc_info_present_flag = r.read_flag("chroma_loc_info_present_flag")?;
         if out.chroma_loc_info_present_flag {
             out.chroma_sample_loc_type_top_field =
-                read_ue_u32(r, "chroma_sample_loc_type_top_field")?;
+                r.read_ue_u32("chroma_sample_loc_type_top_field")?;
             out.chroma_sample_loc_type_bottom_field =
-                read_ue_u32(r, "chroma_sample_loc_type_bottom_field")?;
+                r.read_ue_u32("chroma_sample_loc_type_bottom_field")?;
         }
         out.neutral_chroma_indication_flag = r.read_flag("neutral_chroma_indication_flag")?;
         out.field_seq_flag = r.read_flag("field_seq_flag")?;
         out.frame_field_info_present_flag = r.read_flag("frame_field_info_present_flag")?;
         out.default_display_window_flag = r.read_flag("default_display_window_flag")?;
         if out.default_display_window_flag {
-            out.def_disp_win_left_offset = read_ue_u32(r, "def_disp_win_left_offset")?;
-            out.def_disp_win_right_offset = read_ue_u32(r, "def_disp_win_right_offset")?;
-            out.def_disp_win_top_offset = read_ue_u32(r, "def_disp_win_top_offset")?;
-            out.def_disp_win_bottom_offset = read_ue_u32(r, "def_disp_win_bottom_offset")?;
+            out.def_disp_win_left_offset = r.read_ue_u32("def_disp_win_left_offset")?;
+            out.def_disp_win_right_offset = r.read_ue_u32("def_disp_win_right_offset")?;
+            out.def_disp_win_top_offset = r.read_ue_u32("def_disp_win_top_offset")?;
+            out.def_disp_win_bottom_offset = r.read_ue_u32("def_disp_win_bottom_offset")?;
         }
         out.vui_timing_info_present_flag = r.read_flag("vui_timing_info_present_flag")?;
         if out.vui_timing_info_present_flag {
@@ -722,11 +716,11 @@ impl HevcVui {
                 r.read_flag("vui_poc_proportional_to_timing_flag")?;
             if out.vui_poc_proportional_to_timing_flag {
                 out.vui_num_ticks_poc_diff_one_minus1 =
-                    read_ue_u32(r, "vui_num_ticks_poc_diff_one_minus1")?;
+                    r.read_ue_u32("vui_num_ticks_poc_diff_one_minus1")?;
             }
             if r.read_flag("vui_hrd_parameters_present_flag")? {
                 out.vui_hrd_parameters =
-                    Some(HevcHrd::parse_reader(&mut *r, max_sub_layers_minus1)?);
+                    Some(HevcHrd::parse_reader(&mut *r, true, max_sub_layers_minus1)?);
             }
         }
         out.bitstream_restriction_flag = r.read_flag("bitstream_restriction_flag")?;
@@ -735,11 +729,11 @@ impl HevcVui {
             out.motion_vectors_over_pic_boundaries_flag =
                 r.read_flag("motion_vectors_over_pic_boundaries_flag")?;
             out.restricted_ref_pic_lists_flag = r.read_flag("restricted_ref_pic_lists_flag")?;
-            out.min_spatial_segmentation_idc = read_ue_u32(r, "min_spatial_segmentation_idc")?;
-            out.max_bytes_per_pic_denom = read_ue_u32(r, "max_bytes_per_pic_denom")?;
-            out.max_bits_per_min_cu_denom = read_ue_u32(r, "max_bits_per_min_cu_denom")?;
-            out.log2_max_mv_length_horizontal = read_ue_u32(r, "log2_max_mv_length_horizontal")?;
-            out.log2_max_mv_length_vertical = read_ue_u32(r, "log2_max_mv_length_vertical")?;
+            out.min_spatial_segmentation_idc = r.read_ue_u32("min_spatial_segmentation_idc")?;
+            out.max_bytes_per_pic_denom = r.read_ue_u32("max_bytes_per_pic_denom")?;
+            out.max_bits_per_min_cu_denom = r.read_ue_u32("max_bits_per_min_cu_denom")?;
+            out.log2_max_mv_length_horizontal = r.read_ue_u32("log2_max_mv_length_horizontal")?;
+            out.log2_max_mv_length_vertical = r.read_ue_u32("log2_max_mv_length_vertical")?;
         }
         Ok(out)
     }
@@ -913,88 +907,6 @@ impl HevcVui {
 }
 
 impl HevcHrd {
-    pub(crate) fn parse_reader(r: &mut BitReader, max_sub_layers_minus1: u8) -> Result<Self> {
-        // `vui_hrd_parameters_present_flag` calls hrd_parameters(1, ...): the
-        // common fields are present.
-        let mut out = Self {
-            common_inf_present_flag: true,
-            ..Self::default()
-        };
-        out.nal_hrd_parameters_present_flag = r.read_flag("nal_hrd_parameters_present_flag")?;
-        out.vcl_hrd_parameters_present_flag = r.read_flag("vcl_hrd_parameters_present_flag")?;
-        if out.nal_hrd_parameters_present_flag || out.vcl_hrd_parameters_present_flag {
-            out.sub_pic_hrd_params_present_flag = r.read_flag("sub_pic_hrd_params_present_flag")?;
-            if out.sub_pic_hrd_params_present_flag {
-                out.tick_divisor_minus2 =
-                    r.read_bits(TICK_DIVISOR_MINUS2_BITS, "tick_divisor_minus2")? as u8;
-                out.du_cpb_removal_delay_increment_length_minus1 = r.read_bits(
-                    DU_CPB_REMOVAL_DELAY_INCREMENT_LENGTH_MINUS1_BITS,
-                    "du_cpb_removal_delay_increment_length_minus1",
-                )? as u8;
-                out.sub_pic_cpb_params_in_pic_timing_sei_flag =
-                    r.read_flag("sub_pic_cpb_params_in_pic_timing_sei_flag")?;
-                out.dpb_output_delay_du_length_minus1 = r.read_bits(
-                    DPB_OUTPUT_DELAY_DU_LENGTH_MINUS1_BITS,
-                    "dpb_output_delay_du_length_minus1",
-                )? as u8;
-            }
-            out.bit_rate_scale = r.read_bits(BIT_RATE_SCALE_BITS, "bit_rate_scale")? as u8;
-            out.cpb_size_scale = r.read_bits(CPB_SIZE_SCALE_BITS, "cpb_size_scale")? as u8;
-            if out.sub_pic_hrd_params_present_flag {
-                out.cpb_size_du_scale =
-                    r.read_bits(CPB_SIZE_DU_SCALE_BITS, "cpb_size_du_scale")? as u8;
-            }
-            out.initial_cpb_removal_delay_length_minus1 = r.read_bits(
-                INITIAL_CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS,
-                "initial_cpb_removal_delay_length_minus1",
-            )? as u8;
-            out.au_cpb_removal_delay_length_minus1 = r.read_bits(
-                AU_CPB_REMOVAL_DELAY_LENGTH_MINUS1_BITS,
-                "au_cpb_removal_delay_length_minus1",
-            )? as u8;
-            out.dpb_output_delay_length_minus1 = r.read_bits(
-                DPB_OUTPUT_DELAY_LENGTH_MINUS1_BITS,
-                "dpb_output_delay_length_minus1",
-            )? as u8;
-        }
-        for _ in 0..=max_sub_layers_minus1 {
-            let mut layer = HevcHrdSubLayer {
-                fixed_pic_rate_general_flag: r.read_flag("fixed_pic_rate_general_flag")?,
-                ..HevcHrdSubLayer::default()
-            };
-            layer.fixed_pic_rate_within_cvs_flag = if layer.fixed_pic_rate_general_flag {
-                true
-            } else {
-                r.read_flag("fixed_pic_rate_within_cvs_flag")?
-            };
-            if layer.fixed_pic_rate_within_cvs_flag {
-                layer.elemental_duration_in_tc_minus1 =
-                    read_ue_u32(r, "elemental_duration_in_tc_minus1")?;
-            } else {
-                layer.low_delay_hrd_flag = r.read_flag("low_delay_hrd_flag")?;
-            }
-            if !layer.low_delay_hrd_flag {
-                layer.cpb_cnt_minus1 = read_ue_u32(r, "cpb_cnt_minus1")?;
-            }
-            if out.nal_hrd_parameters_present_flag {
-                layer.nal = parse_sub_layer_hrd(
-                    r,
-                    layer.cpb_cnt_minus1,
-                    out.sub_pic_hrd_params_present_flag,
-                )?;
-            }
-            if out.vcl_hrd_parameters_present_flag {
-                layer.vcl = parse_sub_layer_hrd(
-                    r,
-                    layer.cpb_cnt_minus1,
-                    out.sub_pic_hrd_params_present_flag,
-                )?;
-            }
-            out.sub_layers.push(layer);
-        }
-        Ok(out)
-    }
-
     pub(crate) fn write(&self, w: &mut RbspWriter, max_sub_layers_minus1: u8) -> Result<()> {
         if self.common_inf_present_flag {
             w.flag(
@@ -1119,13 +1031,13 @@ fn parse_sub_layer_hrd(
     let mut out = Vec::new();
     for _ in 0..=cpb_cnt_minus1 {
         let mut cpb = HevcHrdCpb {
-            bit_rate_value_minus1: read_ue_u32(r, "bit_rate_value_minus1")?,
-            cpb_size_value_minus1: read_ue_u32(r, "cpb_size_value_minus1")?,
+            bit_rate_value_minus1: r.read_ue_u32("bit_rate_value_minus1")?,
+            cpb_size_value_minus1: r.read_ue_u32("cpb_size_value_minus1")?,
             ..HevcHrdCpb::default()
         };
         if sub_pic {
-            cpb.cpb_size_du_value_minus1 = read_ue_u32(r, "cpb_size_du_value_minus1")?;
-            cpb.bit_rate_du_value_minus1 = read_ue_u32(r, "bit_rate_du_value_minus1")?;
+            cpb.cpb_size_du_value_minus1 = r.read_ue_u32("cpb_size_du_value_minus1")?;
+            cpb.bit_rate_du_value_minus1 = r.read_ue_u32("bit_rate_du_value_minus1")?;
         }
         cpb.cbr_flag = r.read_flag("cbr_flag")?;
         out.push(cpb);
@@ -1242,14 +1154,14 @@ impl HevcVideoParameterSet {
         };
         for _ in first..=out.vps_max_sub_layers_minus1 {
             out.vps_max_dec_pic_buffering_minus1
-                .push(read_ue_u32(r, "vps_max_dec_pic_buffering_minus1")?);
+                .push(r.read_ue_u32("vps_max_dec_pic_buffering_minus1")?);
             out.vps_max_num_reorder_pics
-                .push(read_ue_u32(r, "vps_max_num_reorder_pics")?);
+                .push(r.read_ue_u32("vps_max_num_reorder_pics")?);
             out.vps_max_latency_increase_plus1
-                .push(read_ue_u32(r, "vps_max_latency_increase_plus1")?);
+                .push(r.read_ue_u32("vps_max_latency_increase_plus1")?);
         }
         out.vps_max_layer_id = r.read_bits(VPS_MAX_LAYER_ID_BITS, "vps_max_layer_id")? as u8;
-        out.vps_num_layer_sets_minus1 = read_ue_u32(r, "vps_num_layer_sets_minus1")?;
+        out.vps_num_layer_sets_minus1 = r.read_ue_u32("vps_num_layer_sets_minus1")?;
         if out.vps_num_layer_sets_minus1 > u32::from(u16::MAX) {
             return Err(Error::InvalidValue(InvalidValue::new(
                 "vps_num_layer_sets_minus1",
@@ -1273,19 +1185,19 @@ impl HevcVideoParameterSet {
                 r.read_flag("vps_poc_proportional_to_timing_flag")?;
             if out.vps_poc_proportional_to_timing_flag {
                 out.vps_num_ticks_poc_diff_one_minus1 =
-                    read_ue_u32(r, "vps_num_ticks_poc_diff_one_minus1")?;
+                    r.read_ue_u32("vps_num_ticks_poc_diff_one_minus1")?;
             }
-            out.vps_num_hrd_parameters = read_ue_u32(r, "vps_num_hrd_parameters")?;
+            out.vps_num_hrd_parameters = r.read_ue_u32("vps_num_hrd_parameters")?;
             for i in 0..out.vps_num_hrd_parameters {
                 out.hrd_layer_set_idx
-                    .push(read_ue_u32(r, "hrd_layer_set_idx")?);
+                    .push(r.read_ue_u32("hrd_layer_set_idx")?);
                 let cprms = if i > 0 {
                     r.read_flag("cprms_present_flag")?
                 } else {
                     true
                 };
                 out.cprms_present_flag.push(cprms);
-                out.vps_hrd.push(HevcHrd::parse_vps_reader(
+                out.vps_hrd.push(HevcHrd::parse_reader(
                     r,
                     cprms,
                     out.vps_max_sub_layers_minus1,
@@ -1473,9 +1385,9 @@ impl HevcVideoParameterSet {
 }
 
 impl HevcHrd {
-    /// `hrd_parameters( commonInfPresentFlag, maxNumSubLayersMinus1 )` with
-    /// the VPS's `cprms_present_flag[i]` as `common_inf_present_flag`.
-    pub(crate) fn parse_vps_reader(
+    /// `hrd_parameters( commonInfPresentFlag, maxNumSubLayersMinus1 )`: the VUI passes
+    /// `true`, the VPS its `cprms_present_flag[i]`.
+    pub(crate) fn parse_reader(
         r: &mut BitReader,
         common_inf_present_flag: bool,
         max_sub_layers_minus1: u8,
@@ -1536,12 +1448,12 @@ impl HevcHrd {
             };
             if layer.fixed_pic_rate_within_cvs_flag {
                 layer.elemental_duration_in_tc_minus1 =
-                    read_ue_u32(r, "elemental_duration_in_tc_minus1")?;
+                    r.read_ue_u32("elemental_duration_in_tc_minus1")?;
             } else {
                 layer.low_delay_hrd_flag = r.read_flag("low_delay_hrd_flag")?;
             }
             if !layer.low_delay_hrd_flag {
-                layer.cpb_cnt_minus1 = read_ue_u32(r, "cpb_cnt_minus1")?;
+                layer.cpb_cnt_minus1 = r.read_cpb_cnt_minus1("cpb_cnt_minus1")?;
             }
             if out.nal_hrd_parameters_present_flag {
                 layer.nal = parse_sub_layer_hrd(
@@ -1817,24 +1729,24 @@ impl HevcSequenceParameterSet {
         };
         out.profile_tier_level =
             HevcProfileTierLevel::parse_reader(r, true, out.sps_max_sub_layers_minus1)?;
-        out.sps_seq_parameter_set_id = read_ue_u32(r, "sps_seq_parameter_set_id")?;
-        out.chroma_format_idc = read_ue_u32(r, "chroma_format_idc")?;
+        out.sps_seq_parameter_set_id = r.read_ue_u32("sps_seq_parameter_set_id")?;
+        out.chroma_format_idc = r.read_ue_u32("chroma_format_idc")?;
         if out.chroma_format_idc == u32::from(HEVC_CHROMA_FORMAT_IDC_MAX) {
             out.separate_colour_plane_flag = r.read_flag("separate_colour_plane_flag")?;
         }
-        out.pic_width_in_luma_samples = read_ue_u32(r, "pic_width_in_luma_samples")?;
-        out.pic_height_in_luma_samples = read_ue_u32(r, "pic_height_in_luma_samples")?;
+        out.pic_width_in_luma_samples = r.read_ue_u32("pic_width_in_luma_samples")?;
+        out.pic_height_in_luma_samples = r.read_ue_u32("pic_height_in_luma_samples")?;
         out.conformance_window_flag = r.read_flag("conformance_window_flag")?;
         if out.conformance_window_flag {
-            out.conf_win_left_offset = read_ue_u32(r, "conf_win_left_offset")?;
-            out.conf_win_right_offset = read_ue_u32(r, "conf_win_right_offset")?;
-            out.conf_win_top_offset = read_ue_u32(r, "conf_win_top_offset")?;
-            out.conf_win_bottom_offset = read_ue_u32(r, "conf_win_bottom_offset")?;
+            out.conf_win_left_offset = r.read_ue_u32("conf_win_left_offset")?;
+            out.conf_win_right_offset = r.read_ue_u32("conf_win_right_offset")?;
+            out.conf_win_top_offset = r.read_ue_u32("conf_win_top_offset")?;
+            out.conf_win_bottom_offset = r.read_ue_u32("conf_win_bottom_offset")?;
         }
-        out.bit_depth_luma_minus8 = read_ue_u32(r, "bit_depth_luma_minus8")?;
-        out.bit_depth_chroma_minus8 = read_ue_u32(r, "bit_depth_chroma_minus8")?;
+        out.bit_depth_luma_minus8 = r.read_ue_u32("bit_depth_luma_minus8")?;
+        out.bit_depth_chroma_minus8 = r.read_ue_u32("bit_depth_chroma_minus8")?;
         out.log2_max_pic_order_cnt_lsb_minus4 =
-            read_ue_u32(r, "log2_max_pic_order_cnt_lsb_minus4")?;
+            r.read_ue_u32("log2_max_pic_order_cnt_lsb_minus4")?;
         out.sps_sub_layer_ordering_info_present_flag =
             r.read_flag("sps_sub_layer_ordering_info_present_flag")?;
         let first = if out.sps_sub_layer_ordering_info_present_flag {
@@ -1844,24 +1756,24 @@ impl HevcSequenceParameterSet {
         };
         for _ in first..=out.sps_max_sub_layers_minus1 {
             out.sps_max_dec_pic_buffering_minus1
-                .push(read_ue_u32(r, "sps_max_dec_pic_buffering_minus1")?);
+                .push(r.read_ue_u32("sps_max_dec_pic_buffering_minus1")?);
             out.sps_max_num_reorder_pics
-                .push(read_ue_u32(r, "sps_max_num_reorder_pics")?);
+                .push(r.read_ue_u32("sps_max_num_reorder_pics")?);
             out.sps_max_latency_increase_plus1
-                .push(read_ue_u32(r, "sps_max_latency_increase_plus1")?);
+                .push(r.read_ue_u32("sps_max_latency_increase_plus1")?);
         }
         out.log2_min_luma_coding_block_size_minus3 =
-            read_ue_u32(r, "log2_min_luma_coding_block_size_minus3")?;
+            r.read_ue_u32("log2_min_luma_coding_block_size_minus3")?;
         out.log2_diff_max_min_luma_coding_block_size =
-            read_ue_u32(r, "log2_diff_max_min_luma_coding_block_size")?;
+            r.read_ue_u32("log2_diff_max_min_luma_coding_block_size")?;
         out.log2_min_luma_transform_block_size_minus2 =
-            read_ue_u32(r, "log2_min_luma_transform_block_size_minus2")?;
+            r.read_ue_u32("log2_min_luma_transform_block_size_minus2")?;
         out.log2_diff_max_min_luma_transform_block_size =
-            read_ue_u32(r, "log2_diff_max_min_luma_transform_block_size")?;
+            r.read_ue_u32("log2_diff_max_min_luma_transform_block_size")?;
         out.max_transform_hierarchy_depth_inter =
-            read_ue_u32(r, "max_transform_hierarchy_depth_inter")?;
+            r.read_ue_u32("max_transform_hierarchy_depth_inter")?;
         out.max_transform_hierarchy_depth_intra =
-            read_ue_u32(r, "max_transform_hierarchy_depth_intra")?;
+            r.read_ue_u32("max_transform_hierarchy_depth_intra")?;
         out.scaling_list_enabled_flag = r.read_flag("scaling_list_enabled_flag")?;
         if out.scaling_list_enabled_flag {
             out.sps_scaling_list_data_present_flag =
@@ -1884,12 +1796,12 @@ impl HevcSequenceParameterSet {
                 "pcm_sample_bit_depth_chroma_minus1",
             )? as u8;
             out.log2_min_pcm_luma_coding_block_size_minus3 =
-                read_ue_u32(r, "log2_min_pcm_luma_coding_block_size_minus3")?;
+                r.read_ue_u32("log2_min_pcm_luma_coding_block_size_minus3")?;
             out.log2_diff_max_min_pcm_luma_coding_block_size =
-                read_ue_u32(r, "log2_diff_max_min_pcm_luma_coding_block_size")?;
+                r.read_ue_u32("log2_diff_max_min_pcm_luma_coding_block_size")?;
             out.pcm_loop_filter_disabled_flag = r.read_flag("pcm_loop_filter_disabled_flag")?;
         }
-        out.num_short_term_ref_pic_sets = read_ue_u32(r, "num_short_term_ref_pic_sets")?;
+        out.num_short_term_ref_pic_sets = r.read_ue_u32("num_short_term_ref_pic_sets")?;
         if out.num_short_term_ref_pic_sets > u32::from(u16::MAX) {
             return Err(Error::InvalidValue(InvalidValue::new(
                 "num_short_term_ref_pic_sets",
@@ -1917,7 +1829,7 @@ impl HevcSequenceParameterSet {
         }
         out.long_term_ref_pics_present_flag = r.read_flag("long_term_ref_pics_present_flag")?;
         if out.long_term_ref_pics_present_flag {
-            out.num_long_term_ref_pics_sps = read_ue_u32(r, "num_long_term_ref_pics_sps")?;
+            out.num_long_term_ref_pics_sps = r.read_ue_u32("num_long_term_ref_pics_sps")?;
             if out.num_long_term_ref_pics_sps > NUM_LONG_TERM_REFS_SPS_MAX {
                 return Err(Error::InvalidValue(InvalidValue::new(
                     "num_long_term_ref_pics_sps",
@@ -2315,23 +2227,23 @@ impl HevcPpsRangeExtension {
         let mut out = Self::default();
         if transform_skip_enabled {
             out.log2_max_transform_skip_block_size_minus2 =
-                Some(read_ue_u32(r, "log2_max_transform_skip_block_size_minus2")?);
+                Some(r.read_ue_u32("log2_max_transform_skip_block_size_minus2")?);
         }
         out.cross_component_prediction_enabled_flag =
             r.read_flag("cross_component_prediction_enabled_flag")?;
         out.chroma_qp_offset_list_enabled_flag =
             r.read_flag("chroma_qp_offset_list_enabled_flag")?;
         if out.chroma_qp_offset_list_enabled_flag {
-            out.diff_cu_chroma_qp_offset_depth = read_ue_u32(r, "diff_cu_chroma_qp_offset_depth")?;
+            out.diff_cu_chroma_qp_offset_depth = r.read_ue_u32("diff_cu_chroma_qp_offset_depth")?;
             out.chroma_qp_offset_list_len_minus1 =
-                read_ue_u32(r, "chroma_qp_offset_list_len_minus1")?;
+                r.read_ue_u32("chroma_qp_offset_list_len_minus1")?;
             for _ in 0..=out.chroma_qp_offset_list_len_minus1 {
                 out.cb_qp_offset_list.push(r.read_se("cb_qp_offset_list")?);
                 out.cr_qp_offset_list.push(r.read_se("cr_qp_offset_list")?);
             }
         }
-        out.log2_sao_offset_scale_luma = read_ue_u32(r, "log2_sao_offset_scale_luma")?;
-        out.log2_sao_offset_scale_chroma = read_ue_u32(r, "log2_sao_offset_scale_chroma")?;
+        out.log2_sao_offset_scale_luma = r.read_ue_u32("log2_sao_offset_scale_luma")?;
+        out.log2_sao_offset_scale_chroma = r.read_ue_u32("log2_sao_offset_scale_chroma")?;
         Ok(out)
     }
 
@@ -2398,8 +2310,8 @@ impl HevcPictureParameterSet {
 
     pub(crate) fn parse_reader(r: &mut BitReader) -> Result<Self> {
         let mut out = Self {
-            pps_pic_parameter_set_id: read_ue_u32(r, "pps_pic_parameter_set_id")?,
-            pps_seq_parameter_set_id: read_ue_u32(r, "pps_seq_parameter_set_id")?,
+            pps_pic_parameter_set_id: r.read_ue_u32("pps_pic_parameter_set_id")?,
+            pps_seq_parameter_set_id: r.read_ue_u32("pps_seq_parameter_set_id")?,
             dependent_slice_segments_enabled_flag: r
                 .read_flag("dependent_slice_segments_enabled_flag")?,
             output_flag_present_flag: r.read_flag("output_flag_present_flag")?,
@@ -2409,14 +2321,10 @@ impl HevcPictureParameterSet {
             )? as u8,
             sign_data_hiding_enabled_flag: r.read_flag("sign_data_hiding_enabled_flag")?,
             cabac_init_present_flag: r.read_flag("cabac_init_present_flag")?,
-            num_ref_idx_l0_default_active_minus1: read_ue_u32(
-                r,
-                "num_ref_idx_l0_default_active_minus1",
-            )?,
-            num_ref_idx_l1_default_active_minus1: read_ue_u32(
-                r,
-                "num_ref_idx_l1_default_active_minus1",
-            )?,
+            num_ref_idx_l0_default_active_minus1: r
+                .read_ue_u32("num_ref_idx_l0_default_active_minus1")?,
+            num_ref_idx_l1_default_active_minus1: r
+                .read_ue_u32("num_ref_idx_l1_default_active_minus1")?,
             init_qp_minus26: r.read_se("init_qp_minus26")?,
             constrained_intra_pred_flag: r.read_flag("constrained_intra_pred_flag")?,
             transform_skip_enabled_flag: r.read_flag("transform_skip_enabled_flag")?,
@@ -2424,7 +2332,7 @@ impl HevcPictureParameterSet {
             ..Self::default()
         };
         if out.cu_qp_delta_enabled_flag {
-            out.diff_cu_qp_delta_depth = read_ue_u32(r, "diff_cu_qp_delta_depth")?;
+            out.diff_cu_qp_delta_depth = r.read_ue_u32("diff_cu_qp_delta_depth")?;
         }
         out.pps_cb_qp_offset = r.read_se("pps_cb_qp_offset")?;
         out.pps_cr_qp_offset = r.read_se("pps_cr_qp_offset")?;
@@ -2436,17 +2344,17 @@ impl HevcPictureParameterSet {
         out.tiles_enabled_flag = r.read_flag("tiles_enabled_flag")?;
         out.entropy_coding_sync_enabled_flag = r.read_flag("entropy_coding_sync_enabled_flag")?;
         if out.tiles_enabled_flag {
-            out.num_tile_columns_minus1 = read_ue_u32(r, "num_tile_columns_minus1")?;
-            out.num_tile_rows_minus1 = read_ue_u32(r, "num_tile_rows_minus1")?;
+            out.num_tile_columns_minus1 = r.read_ue_u32("num_tile_columns_minus1")?;
+            out.num_tile_rows_minus1 = r.read_ue_u32("num_tile_rows_minus1")?;
             out.uniform_spacing_flag = r.read_flag("uniform_spacing_flag")?;
             if !out.uniform_spacing_flag {
                 for _ in 0..out.num_tile_columns_minus1 {
                     out.column_width_minus1
-                        .push(read_ue_u32(r, "column_width_minus1")?);
+                        .push(r.read_ue_u32("column_width_minus1")?);
                 }
                 for _ in 0..out.num_tile_rows_minus1 {
                     out.row_height_minus1
-                        .push(read_ue_u32(r, "row_height_minus1")?);
+                        .push(r.read_ue_u32("row_height_minus1")?);
                 }
             }
             out.loop_filter_across_tiles_enabled_flag =
@@ -2472,7 +2380,7 @@ impl HevcPictureParameterSet {
             out.scaling_list_data = Some(HevcScalingListData::parse_reader(r)?);
         }
         out.lists_modification_present_flag = r.read_flag("lists_modification_present_flag")?;
-        out.log2_parallel_merge_level_minus2 = read_ue_u32(r, "log2_parallel_merge_level_minus2")?;
+        out.log2_parallel_merge_level_minus2 = r.read_ue_u32("log2_parallel_merge_level_minus2")?;
         out.slice_segment_header_extension_present_flag =
             r.read_flag("slice_segment_header_extension_present_flag")?;
         out.pps_extension_present_flag = r.read_flag("pps_extension_present_flag")?;
@@ -2835,5 +2743,38 @@ impl HevcVideoParameterSet {
     /// `vps_max_sub_layers_minus1`.
     pub fn vps_max_sub_layers_minus1(&self) -> u8 {
         self.vps_max_sub_layers_minus1
+    }
+}
+
+#[cfg(test)]
+mod hrd_cpb_cnt_tests {
+    use super::*;
+
+    const LAST_ALLOWED: u32 = 31;
+    const FIRST_REFUSED: u32 = 32;
+
+    fn parse_written(cpb_cnt_minus1: u32) -> Result<HevcHrd> {
+        let layer = HevcHrdSubLayer {
+            cpb_cnt_minus1,
+            nal: alloc::vec![HevcHrdCpb::default(); cpb_cnt_minus1 as usize + 1],
+            ..HevcHrdSubLayer::default()
+        };
+        let hrd = HevcHrd {
+            common_inf_present_flag: true,
+            nal_hrd_parameters_present_flag: true,
+            sub_layers: alloc::vec![layer],
+            ..HevcHrd::default()
+        };
+        let mut w = RbspWriter::new();
+        hrd.write(&mut w, 0).expect("write");
+        w.trailing_bits().expect("trailing bits");
+        let mut r = BitReader::from_rbsp(w.rbsp_bytes(), "hrd").expect("reader");
+        HevcHrd::parse_reader(&mut r, true, 0)
+    }
+
+    #[test]
+    fn a_cpb_count_past_the_standard_bound_is_refused() {
+        assert!(parse_written(LAST_ALLOWED).is_ok());
+        assert!(parse_written(FIRST_REFUSED).is_err());
     }
 }
