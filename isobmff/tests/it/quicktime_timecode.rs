@@ -93,7 +93,11 @@ fn the_frame_rate_is_the_entrys_frame_count_not_the_rounded_down_ratio() {
         ("tmcd-ff-2398-1h.mov", 24),
         ("tmcd-ff-25-1h.mov", 25),
     ] {
-        assert_eq!(start_of(name).entry.frames_per_second(), Some(rate), "{name}");
+        assert_eq!(
+            start_of(name).entry.frames_per_second(),
+            Some(rate),
+            "{name}"
+        );
     }
 }
 
@@ -103,7 +107,12 @@ fn a_counter_flagged_entry_is_read_as_the_same_frame_number() {
     start.entry.flags |= isobmff::quicktime::timecode::COUNTER_FLAG;
     let timecode = timecode_from_sample(&start.entry, &start.sample).expect("decode");
     assert_eq!(
-        (timecode.hours, timecode.minutes, timecode.seconds, timecode.frames),
+        (
+            timecode.hours,
+            timecode.minutes,
+            timecode.seconds,
+            timecode.frames
+        ),
         (1, 0, 0, 0)
     );
     assert!(!timecode.negative);
@@ -116,7 +125,12 @@ fn a_negative_frame_number_is_a_negative_timecode_without_the_counter_flag() {
     let timecode = timecode_from_sample(&start.entry, &sample).expect("decode");
     assert!(timecode.negative);
     assert_eq!(
-        (timecode.hours, timecode.minutes, timecode.seconds, timecode.frames),
+        (
+            timecode.hours,
+            timecode.minutes,
+            timecode.seconds,
+            timecode.frames
+        ),
         (1, 0, 1, 0)
     );
 }
@@ -173,7 +187,12 @@ fn every_drop_frame_number_of_a_day_round_trips_and_labels_never_repeat() {
             sample_from_timecode(&start.entry, &timecode).expect("encode"),
             sample
         );
-        let label = (timecode.hours, timecode.minutes, timecode.seconds, timecode.frames);
+        let label = (
+            timecode.hours,
+            timecode.minutes,
+            timecode.seconds,
+            timecode.frames,
+        );
         assert!(previous < Some(label), "{number}");
         previous = Some(label);
     }

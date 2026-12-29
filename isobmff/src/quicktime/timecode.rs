@@ -335,8 +335,8 @@ fn drops(entry: &TimecodeEntry, rate: u64) -> bool {
 
 fn dropped_before(count: u64, rate: u64) -> u64 {
     let per_minute = rate / NOMINAL_FRAMES_PER_DROPPED;
-    let per_ten_minutes = rate * SECONDS_PER_MINUTE * DROP_CYCLE_MINUTES
-        - per_minute * (DROP_CYCLE_MINUTES - 1);
+    let per_ten_minutes =
+        rate * SECONDS_PER_MINUTE * DROP_CYCLE_MINUTES - per_minute * (DROP_CYCLE_MINUTES - 1);
     let per_minute_counted = rate * SECONDS_PER_MINUTE - per_minute;
     let cycles = count / per_ten_minutes;
     let within = count % per_ten_minutes;
