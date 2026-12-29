@@ -19,9 +19,6 @@ use crate::util::PacketReader;
 /// Seconds in one hour, for the `HhMMmSSs` duration rendering.
 const SECONDS_PER_HOUR: u64 = 3_600;
 
-/// Seconds in one minute, for the `HhMMmSSs` duration rendering.
-const SECONDS_PER_MINUTE: u64 = 60;
-
 /// Section-set keys the SDT collector retains: this tool's chosen bound, kept
 /// at the value the library used to impose.
 const MAX_PARTIAL_KEYS: core::num::NonZeroUsize = core::num::NonZeroUsize::MIN.saturating_add(255);
@@ -93,8 +90,8 @@ pub fn run(path: &str, json: bool) -> ExitCode {
                                 format!(
                                     "{}h{:02}m{:02}s",
                                     d.as_secs() / SECONDS_PER_HOUR,
-                                    (d.as_secs() / SECONDS_PER_MINUTE) % SECONDS_PER_MINUTE,
-                                    d.as_secs() % SECONDS_PER_MINUTE
+                                    (d.as_secs() / 60) % 60,
+                                    d.as_secs() % 60
                                 )
                             })
                             .unwrap_or_else(|| "?".to_string());
