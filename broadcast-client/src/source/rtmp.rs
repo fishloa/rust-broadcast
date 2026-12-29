@@ -1,6 +1,7 @@
 //! RTMP pull source: `rtmp://` and `rtmps://` play over one TCP connection the host opens, on
-//! `rtmp-runtime`'s sans-IO [`ClientSession`] in play mode (Adobe RTMP 1.0 7.2.1.1 `connect`,
-//! 7.2.1.3 `createStream`, 7.2.2.1 `play`).
+//! `rtmp-runtime`'s engine `rtmp_runtime::engine::Client` in play mode (Adobe RTMP 1.0 7.2.1.1
+//! `connect`, 7.2.1.3 `createStream`, 7.2.2.1 `play`), driven through the engine contract
+//! (`broadcast_net::connection`).
 //!
 //! No RTMP wire format is written here: the client returns FLV tags, which
 //! [`transmux::StreamingFlvDemux`] turns into tracks and samples. The start, stall, backoff and
@@ -14,6 +15,7 @@
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::time::Duration;
 
 use http::{HeaderMap, StatusCode};
 
@@ -21,10 +23,16 @@ use crate::bounds::RtmpPlayBounds;
 use crate::tshttp::TsHttpConfig as TsConfig;
 use crate::tshttp::TsHttpPolicy;
 use broadcast_core::ids::TrackId;
-use rtmp_runtime::client::{ClientEvent, ClientMode, ClientSession, RtmpClientConfig};
+use rtmp_runtime::client::{ClientEvent, ClientMode, RtmpClientConfig};
 use rtmp_runtime::target::RtmpTarget;
 use transmux::{DemuxEvent, StreamingFlvDemux, TrackSpec};
 use url::{Host, Url};
+
+use broadcast_net::connection::{Action as EngineAction, Connection};
+use rtmp_runtime::engine::{
+    Bounds as EngineBounds, Client as Engine, ClientEvent as EngineEvent,
+    Disconnect as EngineDisconnect, Timings,
+};
 
 use crate::ConnId;
 use crate::error::{Error, TransportError};
@@ -79,11 +87,16 @@ fn sanitize_code(code: &str, max_bytes: usize) -> String {
     out
 }
 
+/// The engine's own queue bound: the source's queue is the session's, no bound of its own here.
+fn engine_bounds() -> EngineBounds {
+    EngineBounds::for_profile(broadcast_core::Profile::Headend)
+}
+
 pub(crate) struct RtmpSource {
     target: Target,
     policy: TsHttpPolicy,
     demux: StreamingFlvDemux,
-    client: Option<ClientSession>,
+    client: Option<Engine>,
     conn: Option<ConnId>,
     next_conn: u32,
     recorded: bool,
@@ -192,13 +205,107 @@ impl RtmpSource {
             return;
         }
         self.now = now;
-        let mut client = ClientSession::new(self.client_config());
-        let hello = client.start();
+        let mut client = Engine::new(
+            self.client_config(),
+            Timings::for_profile(self.profile)
+                .with_handshake(self.policy_timings().0)
+                .with_read_idle(self.policy_timings().1),
+            engine_bounds(),
+        )
+        .with_mode(ClientMode::Play);
+        if client.on_connected(now).is_err() {
+            return;
+        }
         self.client = Some(client);
-        self.actions.push_back(Action::Send { conn, bytes: hello });
         self.policy
             .on_response(StatusCode::OK, &HeaderMap::new(), now);
+        self.pump_engine(conn, now);
         self.pump_policy(now);
+    }
+
+    /// The engine's own timers are off: the start, stall and reconnect timers are the policy's
+    /// (the source's, as before the engine).
+    const fn policy_timings(&self) -> (Duration, Duration) {
+        (Duration::ZERO, Duration::ZERO)
+    }
+
+    /// Drains the RTMP engine on `conn`: the bytes it queued, then its events.
+    fn pump_engine(&mut self, conn: ConnId, now: Instant) {
+        let now_us = now;
+        loop {
+            let Some(client) = self.client.as_mut() else {
+                return;
+            };
+            let mut actions = Vec::new();
+            while let Some(action) = Connection::poll(client, now_us) {
+                if let EngineAction::Send(bytes) = action {
+                    actions.push(bytes);
+                }
+            }
+            for bytes in actions {
+                self.actions.push_back(Action::Send { conn, bytes });
+            }
+            let Some(event) = Connection::next_event(client) else {
+                break;
+            };
+            let connected = match event {
+                EngineEvent::Session(event) => Ok(self.on_client_event(event, now)),
+                EngineEvent::Disconnected(reason) => {
+                    Err(!matches!(reason, EngineDisconnect::Closed))
+                }
+                _ => Ok(true),
+            };
+            match connected {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => {
+                    self.engine_ended(conn, error, now);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// The engine ended the connection itself: close it and take it from there as a lost one.
+    fn engine_ended(&mut self, conn: ConnId, error: bool, now: Instant) {
+        if self.conn != Some(conn) {
+            return;
+        }
+        self.conn = None;
+        self.client = None;
+        self.actions.push_back(Action::Close { conn });
+        self.flush_demux(now);
+        if error {
+            self.policy.on_failure(now);
+        } else {
+            self.policy.on_eof(now);
+        }
+        self.pump_policy(now);
+    }
+
+    /// One event of the RTMP session. `false` when it ended the connection.
+    fn on_client_event(&mut self, event: ClientEvent, now: Instant) -> bool {
+        match event {
+            ClientEvent::Playing { recorded } => self.recorded = recorded,
+            ClientEvent::Media { flv } => {
+                self.demux_fed = true;
+                if self.demux.feed(&flv).is_err() {
+                    self.lose_connection(true, now);
+                    return false;
+                }
+            }
+            ClientEvent::Error { code, .. } => {
+                self.refused(&code, now);
+                return false;
+            }
+            ClientEvent::StreamEnded => {
+                self.stream_ended(now);
+                return false;
+            }
+            ClientEvent::Damage(damage) => self.events.push_back(Event::Damage(*damage)),
+            _ => {}
+        }
+        true
     }
 
     pub(crate) fn on_data(&mut self, conn: ConnId, bytes: &[u8], now: Instant) {
@@ -209,44 +316,16 @@ impl RtmpSource {
         let Some(client) = self.client.as_mut() else {
             return;
         };
-        let (out, events) = match client.handle_data(bytes) {
-            Ok(r) => r,
-            Err(_) => {
-                self.lose_connection(true, now);
-                return;
-            }
-        };
-        if !out.is_empty() {
-            self.actions.push_back(Action::Send { conn, bytes: out });
+        Connection::on_data(client, bytes, now);
+        self.pump_engine(conn, now);
+        if self.client.is_none() {
+            return;
         }
-        let mut sampled = false;
-        for event in events {
-            match event {
-                ClientEvent::Playing { recorded } => self.recorded = recorded,
-                ClientEvent::Media { flv } => {
-                    self.demux_fed = true;
-                    if self.demux.feed(&flv).is_err() {
-                        self.lose_connection(true, now);
-                        return;
-                    }
-                    sampled |= self.drain_demux();
-                }
-                ClientEvent::Error { code, .. } => {
-                    self.refused(&code, now);
-                    return;
-                }
-                ClientEvent::StreamEnded => {
-                    self.stream_ended(now);
-                    return;
-                }
-                ClientEvent::Damage(damage) => self.events.push_back(Event::Damage(*damage)),
-                _ => {}
-            }
-        }
+        let sampled = self.drain_demux();
         let media_bytes = self
             .client
             .as_ref()
-            .map_or(self.media_mark, ClientSession::media_bytes_received);
+            .map_or(self.media_mark, |c| c.session().media_bytes_received());
         let progressed = media_bytes > self.media_mark;
         self.media_mark = media_bytes;
         if progressed || sampled {
@@ -562,7 +641,6 @@ impl RtmpSource {
 mod tests {
     use super::*;
     use crate::tshttp::Event as TsEvent;
-    use core::time::Duration;
     use test_harness::collect::Collected as Media;
     use transmux::EventProvenance;
 
