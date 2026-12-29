@@ -626,19 +626,9 @@ pub const TABLE: &[Crate] = &[
                 "EN 300 468 Table 29 content-genre code mapping; EN 300 468 Table 29 genre mapping arm (spec-code table, not a magic number)",
             ),
             (
-                "src/descriptors/content.rs",
-                "(0xF, 0x0..=0xF) => \"user defined\",",
-                "EN 300 468 Table 29 content-genre code mapping; EN 300 468 Table 29 genre mapping arm (spec-code table, not a magic number)",
-            ),
-            (
                 "src/descriptors/int/mod.rs",
                 "@owned 0x00..=0x3F,",
                 "declare_scoped_namespace owned tag-range row; declare_scoped_namespace! row: INT-owned descriptor tag range, not a magic number",
-            ),
-            (
-                "src/descriptors/mpeg2_ext_codecs.rs",
-                "(1, 2) | (2, 3) => {}",
-                "match arm mapping lang_len_idc values to fixed language-code lengths; Table 2-150 lang_len_idc -> language-code length mapping",
             ),
             (
                 "src/descriptors/unt/mod.rs",
@@ -773,26 +763,6 @@ pub const TABLE: &[Crate] = &[
                 "const SAMPLE_SIZE_16: u16 = 16;",
                 "names the PCM width the spec states for an MPEG-4 audio entry",
             ),
-            (
-                "src/mp4esds/object_descriptors.rs",
-                "track_id: u32::from_be_bytes([body[0], body[1], body[2], body[3]]),",
-                "four byte indices of a 32-bit big-endian field, not a magic number",
-            ),
-            (
-                "src/mp4esds/object_descriptors.rs",
-                "audio: body[2],",
-                "index into the five profile indications, in spec order",
-            ),
-            (
-                "src/mp4esds/object_descriptors.rs",
-                "visual: body[3],",
-                "index into the five profile indications, in spec order",
-            ),
-            (
-                "src/mp4esds/object_descriptors.rs",
-                "graphics: body[4],",
-                "index into the five profile indications, in spec order",
-            ),
         ],
     },
     Crate {
@@ -918,23 +888,7 @@ pub const TABLE: &[Crate] = &[
     },
     Crate {
         name: "broadcast-cpix",
-        allow: &[
-            (
-                "src/parse.rs",
-                "if !rest.len().is_multiple_of(2) {",
-                "a UTF-16 code unit is exactly two bytes; XML input encoding rule, not a policy number",
-            ),
-            (
-                "src/parse.rs",
-                "offset: rest.len() / 2,",
-                "the UTF-16 error offset is measured in two-byte code units, not a policy number",
-            ),
-            (
-                "src/parse.rs",
-                "let units = rest.chunks_exact(2).map(|p| {",
-                "a UTF-16 code unit is exactly two bytes; XML input encoding rule, not a policy number",
-            ),
-        ],
+        allow: &[],
     },
     Crate {
         name: "broadcast-loudness",
