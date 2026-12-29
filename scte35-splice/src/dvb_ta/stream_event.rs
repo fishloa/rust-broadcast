@@ -35,7 +35,6 @@ const TEMI_TOTAL_LEN: usize = 4;
 const TEMI_FIELDS_LEN: usize = 2;
 const EVENT_TYPE_SHIFT: u32 = 4;
 const EVENT_TYPE_MASK: u8 = 0x01;
-const TIMELINE_TYPE_BITS: u32 = 4;
 const PRIVATE_DATA_SPECIFIER_LEN: usize = core::mem::size_of::<u32>();
 
 /// `event_type` value for inline carriage (`SCTE_35_section()` follows).
@@ -302,7 +301,7 @@ impl Serialize for StreamEventPayload<'_> {
         // instead of masking it into a different timeline.
         let timeline_bits = fit_bits(
             u64::from(self.timeline_type.bits()),
-            TIMELINE_TYPE_BITS,
+            4,
             "DSM-CC_stream_event_payload_binary.timeline_type",
         )? as u8;
         // The temi_* bytes are present iff timeline_type == 0x2 (§6.3.1), so

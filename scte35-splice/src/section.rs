@@ -62,7 +62,6 @@ const SPLICE_COMMAND_LENGTH_LOW_OFFSET: usize = 12;
 const SPLICE_COMMAND_TYPE_OFFSET: usize = 13;
 const DESCRIPTOR_LOOP_LENGTH_LEN: usize = 2;
 const DESCRIPTOR_LOOP_LENGTH_HIGH_SHIFT: u32 = u8::BITS;
-const SPLICE_COMMAND_LENGTH_BITS: u32 = 12;
 const SECTION_LENGTH_MAX: usize = 4093;
 /// Modulus that extracts the low nibble of `tier` (16).
 const TIER_NIBBLE_MODULUS: u16 = 1 << TIER_SHIFT;
@@ -490,7 +489,7 @@ impl Serialize for SpliceInfoSection<'_> {
                 // instead of wrapping (#1129).
                 let real_scl = broadcast_core::len::fit_bits(
                     c.command.body_len() as u64,
-                    SPLICE_COMMAND_LENGTH_BITS,
+                    12,
                     "splice_info_section.splice_command_length",
                 )? as u16;
                 // A section parsed with the deprecated 0xFFF sentinel keeps it.
@@ -536,7 +535,7 @@ impl Serialize for SpliceInfoSection<'_> {
                         self.encrypted_splice_command_length
                             .unwrap_or(SPLICE_COMMAND_LENGTH_IGNORE),
                     ),
-                    SPLICE_COMMAND_LENGTH_BITS,
+                    12,
                     "splice_info_section.splice_command_length",
                 )? as u16;
                 buf[SPLICE_COMMAND_LENGTH_OFFSET] = (((self.tier % TIER_NIBBLE_MODULUS) as u8)
