@@ -854,3 +854,187 @@ fn events_stay_with_their_media_over_a_gap() {
         assert!(seen > 10, "{lost:?} {live}: {seen}");
     }
 }
+
+/// A jump of the whole programme with media that the audio alone lost at it (issue #5298): the
+/// audio leaves out what it lost, in a rendition of its own too, whichever track is delivered late.
+#[test]
+fn a_jump_with_a_gap_in_the_audio_alone_leaves_the_gap_out() {
+    let media = source(55.0);
+    let mut wrong = Vec::new();
+    for output in OUTPUTS {
+        for (jump_s, lost_s) in [(30.0, 6.0), (-3.0, 8.0), (8.0, 3.0), (-3600.0, 12.0)] {
+            for audio_late_s in [0.0, 1.5, -1.5] {
+                let (gapped, _) = with_gaps(&media, [0.0, lost_s]);
+                let (jumped, arrivals) = jumped(&gapped, 0.0, jump_s, audio_late_s);
+                let served = serve_arrivals(output, &jumped, arrivals, true);
+                let left = after_jump(&jumped, &served, jump_s);
+                if left.iter().any(|l| l.abs() > IN_SYNC_S) {
+                    wrong.push(format!(
+                        "{output:?} jump {jump_s} lost {lost_s} audio late {audio_late_s}: {left:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What is fed to a programme whose tracks change: the tracks from here on, or a sample of one.
+enum Fed {
+    Tracks(Vec<TrackSpec>),
+    Sample(f64, TrackId, Sample),
+}
+
+/// How much later than the picture the sound ends in what was served since the last change of the
+/// tracks, less what it does in the source. Both tracks end with their last samples, which no
+/// segmenter drops.
+fn apart_at_the_end(output: Output, tracks: &[TrackSpec], fed: Vec<Fed>, ends: [f64; 2]) -> f64 {
+    let (main, writer) = trunk();
+    let (audio, _audio_writer) = trunk();
+    writer.set_tracks(tracks.to_vec());
+    let siblings = AudioTrunk(Arc::clone(&audio));
+    let mut cursor = main.subscribe_segments();
+    let mut audio_cursor = audio.subscribe_segments();
+    let (segmenter, _) =
+        ProgramSegmenter::try_new_with_siblings(&main, config(output), &siblings, Instant::ZERO);
+    let mut segmenter = segmenter.expect("a segmenter");
+    let mut init = (segmenter.init_segment().unwrap_or_default(), 0);
+    let mut audio_init = (Vec::new(), 0);
+    let mut audio_segments = Vec::new();
+    for fed in fed {
+        let mut events = Vec::new();
+        let mut now = Instant::ZERO;
+        match fed {
+            Fed::Tracks(tracks) => writer.set_tracks(tracks),
+            Fed::Sample(at, id, sample) => {
+                now = Instant::from_micros((at.max(0.0) * 1e6) as u64);
+                writer.publish(id, RetentionClass::Timed, sample);
+            }
+        }
+        segmenter.pump(ProgramId::new(0), &main, &mut events, &siblings, now);
+        audio_segments.extend(segments_of(&audio, &mut audio_cursor));
+        if let Some(taken) = segmenter
+            .followers
+            .first_mut()
+            .and_then(AudioFollower::take_init)
+        {
+            audio_init = (taken, audio_segments.len());
+        }
+        for event in events {
+            if let SegmenterEvent::InitFrom {
+                init: taken,
+                first_segment,
+            } = event
+            {
+                init = (taken, first_segment.value());
+            }
+        }
+    }
+    segmenter.flush(Instant::ZERO);
+    audio_segments.extend(segments_of(&audio, &mut audio_cursor));
+    let mut bytes = Vec::new();
+    while let Some(SegmentCursorItem::Segment(entry)) = cursor.poll() {
+        if output == Output::Ts || entry.sequence_number.value() >= init.1 {
+            bytes.extend_from_slice(&entry.bytes);
+        }
+    }
+    let last = |media: &Collected, video: bool| {
+        let of_kind = media
+            .tracks
+            .iter()
+            .filter(|t| t.spec.config.is_video() == video);
+        let ends = of_kind.filter_map(|t| t.samples.last().map(|s| shown(s, &t.spec)));
+        ends.fold(f64::NEG_INFINITY, f64::max)
+    };
+    let served = match output {
+        Output::Ts | Output::TsIdrOnly => {
+            let media = media_from_ts(&bytes).expect("the TS segments demux");
+            [last(&media, true), last(&media, false)]
+        }
+        Output::Fmp4 => {
+            let whole = [init.0, bytes].concat();
+            let media = media_from_mp4(&whole, CollectMode::Seekable).expect("demux");
+            [last(&media, true), last(&media, false)]
+        }
+        Output::SplitAudio => {
+            let whole = [init.0, bytes].concat();
+            let video = media_from_mp4(&whole, CollectMode::Seekable).expect("demux");
+            let sound = audio_segments[audio_init.1..].iter();
+            let sound: Vec<u8> = sound.flat_map(|(b, ..)| b.to_vec()).collect();
+            let whole = [audio_init.0, sound].concat();
+            let sound = media_from_mp4(&whole, CollectMode::Seekable).expect("demux");
+            [last(&video, true), last(&sound, false)]
+        }
+    };
+    (served[AUDIO] - served[VIDEO]) - (ends[AUDIO] - ends[VIDEO])
+}
+
+/// The arrivals as they are fed, with one track taking a new id from the source's time `from_s`
+/// on, announced before its first sample.
+fn with_new_id(
+    media: &Collected,
+    arrivals: Vec<(f64, usize, Sample)>,
+    changed: usize,
+    from_s: f64,
+    id: u32,
+) -> (Vec<Fed>, [f64; 2]) {
+    let mut specs: Vec<TrackSpec> = media.tracks.iter().map(|t| t.spec.clone()).collect();
+    let ends = [VIDEO, AUDIO].map(|index| {
+        let track = &media.tracks[index];
+        shown(track.samples.last().expect("a sample"), &track.spec)
+    });
+    let mut fed = Vec::new();
+    let mut announced = false;
+    for (at, index, sample) in arrivals {
+        let renamed = index == changed && seconds(&sample, &media.tracks[index].spec) >= from_s;
+        if renamed && !announced {
+            announced = true;
+            specs[changed].track_id = TrackId::new(id);
+            fed.push(Fed::Tracks(specs.clone()));
+        }
+        let old = media.tracks[index].spec.track_id;
+        let id = if renamed {
+            specs[changed].track_id
+        } else {
+            old
+        };
+        fed.push(Fed::Sample(at, id, sample));
+    }
+    (fed, ends)
+}
+
+/// A track that takes a new id while the source jumps or the other track is away (issue #5310):
+/// what is served after it has sound and picture as far apart as a programme without any of it.
+#[test]
+fn tracks_stay_in_step_when_one_takes_a_new_id_at_a_jump_or_in_a_gap() {
+    let media = source(55.0);
+    let specs: Vec<TrackSpec> = media.tracks.iter().map(|t| t.spec.clone()).collect();
+    let mut wrong = Vec::new();
+    for output in [Output::Fmp4, Output::SplitAudio, Output::Ts] {
+        let (plain, ends) = with_new_id(&media, in_order(&media, 0.0), AUDIO, f64::INFINITY, 0);
+        let plain = apart_at_the_end(output, &specs, plain, ends);
+        for audio_late_s in [0.0, 1.5, 2.5] {
+            let (gapped, _) = with_gaps(&media, [8.0, 0.0]);
+            let arrivals = in_order(&gapped, audio_late_s);
+            let (fed, ends) = with_new_id(&gapped, arrivals, AUDIO, 1.0 + GAP_AT_S + 4.0, 8);
+            let apart = apart_at_the_end(output, &specs, fed, ends) - plain;
+            if apart.abs() > IN_SYNC_S {
+                wrong.push(format!(
+                    "{output:?} video away, new audio id, audio late {audio_late_s}: {apart:+.3}"
+                ));
+            }
+            for changed in [VIDEO, AUDIO] {
+                let (jumped, arrivals) = jumped(&media, 0.0, 12.0, audio_late_s);
+                let from_s = 1.0 + GAP_AT_S + 12.0;
+                let (fed, ends) = with_new_id(&jumped, arrivals, changed, from_s, 9);
+                let apart = apart_at_the_end(output, &specs, fed, ends) - plain;
+                if apart.abs() > IN_SYNC_S {
+                    wrong.push(format!(
+                        "{output:?} jump, new id of track {changed}, audio late {audio_late_s}: {apart:+.3}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
