@@ -1027,3 +1027,82 @@ fn tracks_stay_in_step_when_one_takes_a_new_id_at_a_jump_or_in_a_gap() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// The picture and the first sound of a capture, as the tests here take them.
+fn picture_and_sound(name: &str) -> Collected {
+    let capture = media_from_ts(&test_fixtures::read(name)).expect("demux");
+    let mut tracks: Vec<CollectedTrack> = capture.tracks.clone();
+    tracks.sort_by_key(|t| !t.spec.config.is_video());
+    tracks.truncate(2);
+    for (index, track) in tracks.iter_mut().enumerate() {
+        track.spec.track_id = TrackId::new(u32::try_from(index).expect("fits") + 1);
+    }
+    Collected::new(tracks, capture.movie_timescale)
+}
+
+/// A programme that is joined while it runs (issue #5339): the sound arrives later or earlier than
+/// the picture of its time, as a multiplex sends it, and the first key frame comes in the middle of
+/// it. Every track is served as far from the other as the source has it, and so is sound that
+/// starts seconds after the picture.
+#[test]
+fn tracks_start_as_far_apart_as_the_source_has_them() {
+    const GENERATED: [(f64, f64); 7] = [
+        (0.3, 0.0),
+        (0.88, 0.0),
+        (2.5, 0.0),
+        (-0.3, 0.0),
+        (-2.5, 0.0),
+        (0.0, 3.0),
+        (0.88, 3.0),
+    ];
+    // The capture's sound is 0.88 s behind its picture in the multiplex.
+    let sources = [
+        ("generated", source(20.0), 3.3, &GENERATED[..]),
+        (
+            "france2",
+            picture_and_sound("ts/france2.ts"),
+            0.0,
+            &GENERATED[1..2],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, media, joined_after_s, cases) in &sources {
+        for output in OUTPUTS {
+            for &(audio_late_s, audio_from_s) in *cases {
+                for live in [true, false] {
+                    let all = in_order(media, audio_late_s);
+                    let first = all.first().expect("samples").0;
+                    let audio_from = |index: usize, sample: &Sample| {
+                        let spec = &media.tracks[index].spec;
+                        index == VIDEO || seconds(sample, spec) >= first + audio_from_s
+                    };
+                    let arrivals: Vec<(f64, usize, Sample)> = all
+                        .into_iter()
+                        .filter(|(at, index, s)| {
+                            *at >= first + joined_after_s && audio_from(*index, s)
+                        })
+                        .collect();
+                    let mut fed = media.clone();
+                    for (index, track) in fed.tracks.iter_mut().enumerate() {
+                        let of_track = arrivals.iter().filter(|a| a.1 == index);
+                        track.samples = of_track.map(|a| a.2.clone()).collect();
+                    }
+                    let served = serve_arrivals(output, &fed, arrivals, live);
+                    if served.out.iter().any(Vec::is_empty) {
+                        wrong.push(format!(
+                            "{name} {output:?} audio {audio_late_s} s late, from {audio_from_s} s, live {live}: a track is not served"
+                        ));
+                        continue;
+                    }
+                    let start = apart_at_start(&fed, &served);
+                    if start.abs() > IN_SYNC_S {
+                        wrong.push(format!(
+                            "{name} {output:?} audio {audio_late_s} s late, from {audio_from_s} s, live {live}: {start:+.3}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
