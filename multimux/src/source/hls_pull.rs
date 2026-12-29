@@ -14,32 +14,11 @@
 //! being retried.
 
 use broadcast_client::{Config, SourceKind};
-use media_plane::ingress::{HandshakePolicy, IngestDriver};
+use media_plane::ingress::HandshakePolicy;
 use media_plane::trunk::TrunkConfig;
-use std::convert::Infallible;
-use std::time::Duration;
 
-/// Factor the reconnect backoff grows by on each attempt.
-const BACKOFF_EXPANSION: u64 = 2;
-
-use crate::error::{MultimuxError, Result};
-use crate::source::client_host::{EventIngest, SessionLabels, SessionStep};
-use crate::source::pull_target::{PullKind, PullRoute};
-
-/// How many times one media resource is requested before the session gives up on it.
-const MAX_RESOURCE_ATTEMPTS: u32 = 8;
-
-/// Delay before the first retry of a failed resource, milliseconds; each retry doubles it up to
-/// [`RESOURCE_RETRY_CAP_MS`]. An eviction race reappears on the next playlist reload seconds
-/// later, so a fixed short delay would burn the whole budget before it heals.
-const RESOURCE_RETRY_BASE_MS: u64 = 500;
-
-/// Cap on the exponential resource retry delay, milliseconds.
-const RESOURCE_RETRY_CAP_MS: u64 = 30_000;
-
-/// Cap on a `#EXT-X-KEY` key-file body. A key file is exactly 16 octets (RFC 8216 §5.1); the
-/// slack only lets a short error page through to be rejected by length instead of by the cap.
-const MAX_KEY_BODY_BYTES: usize = 4096;
+use crate::error::Result;
+use crate::source::pull_target::{PullKind, PullRoute, SegmentedPull, run_segmented};
 
 const WHAT: &str = "hls-pull";
 
@@ -57,52 +36,20 @@ impl PullKind for HlsPullKind {
     type Extra = ();
 }
 
-impl crate::source::pull_target::PullDrive for HlsPullKind {
-    const SEGMENTED: bool = true;
+impl SegmentedPull for HlsPullKind {
+    const WHAT: &'static str = WHAT;
 
-    async fn drive(
-        route: std::sync::Arc<crate::source::pull_target::PullRoute<Self>>,
-        trunk_config: media_plane::trunk::TrunkConfig,
-        handshake: media_plane::ingress::HandshakePolicy,
-        route_handle: std::sync::Arc<crate::route::RouteHandle>,
-        cancel: tokio_util::sync::CancellationToken,
-    ) -> crate::Result<()> {
-        run_hls_pull(&route, trunk_config, handshake, &route_handle, cancel).await
-    }
-}
-
-fn retry_schedule() -> broadcast_net::backoff::BackoffSteps {
-    let mut steps = Vec::new();
-    let mut delay = RESOURCE_RETRY_BASE_MS;
-    for _ in 0..MAX_RESOURCE_ATTEMPTS {
-        steps.push(Duration::from_millis(delay.min(RESOURCE_RETRY_CAP_MS)));
-        delay = delay.saturating_mul(BACKOFF_EXPANSION);
-    }
-    broadcast_net::backoff::BackoffSteps {
-        steps,
-        cap: Duration::from_millis(RESOURCE_RETRY_CAP_MS),
+    fn session_config(route: &HlsPullRoute) -> Config {
+        session_config(route)
     }
 }
 
 pub(crate) fn session_config(route: &HlsPullRoute) -> Config {
-    let mut config = broadcast_client::Config::for_profile(
-        broadcast_core::Profile::Server,
-        broadcast_client::SourceKind::Auto,
-    )
-    .into_relay();
-    config.damage_policy = route.target.damage_policy.clone();
-    config.kind = SourceKind::Hls;
-    let mut config = config.with_timeouts(route.target.timeouts);
-    config.max_queued_bytes = route.target.limits.segmented_event_queue_bytes();
+    let target = &route.target;
+    let mut config = target.segmented_config(SourceKind::Hls);
+    config.max_inflight_segments = target.limits.max_inflight_fetches;
     config.ts_http.ts_demux =
-        crate::source::ts_demux_limits(route.target.max_pes_unit_bytes, route.target.damaged_units);
-    config.max_manifest_bytes = route.target.limits.max_http_body_bytes;
-    config.max_segment_bytes = route.target.limits.max_http_body_bytes;
-    config.max_key_bytes = MAX_KEY_BODY_BYTES;
-    config.max_inflight_segments = route.target.limits.max_inflight_fetches;
-    config.max_segment_failures = MAX_RESOURCE_ATTEMPTS;
-    config.backoff = retry_schedule();
-    route.target.reconnect.apply_healthy(&mut config);
+        crate::source::ts_demux_limits(target.max_pes_unit_bytes, target.damaged_units);
     config
 }
 
@@ -123,35 +70,15 @@ pub async fn run_hls_pull(
     route_handle: &std::sync::Arc<crate::route::RouteHandle>,
     cancel: tokio_util::sync::CancellationToken,
 ) -> Result<()> {
-    let timeouts = route.target.timeouts;
-    let mut step = SessionStep::open(
-        &route.target.url,
-        session_config(route),
-        route.target.auth.clone(),
-        SessionLabels::new(WHAT, timeouts).session_retries(),
-        std::sync::Arc::clone(route_handle),
-        false,
-    )?;
-    let driver = IngestDriver::new(
-        EventIngest::new(),
-        crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
-    );
-    let mut sink = tokio::io::sink();
-    let err = crate::source::driver::run_ingest_scaffold(
-        driver,
+    run_segmented(
+        route,
+        trunk_config,
+        handshake,
         route_handle,
         cancel,
-        timeouts,
-        &mut sink,
-        &mut step,
-        |never: Infallible| match never {},
+        std::sync::Arc::new(crate::clock::SystemHostClock::new()),
     )
-    .await;
-    let result = match err {
-        MultimuxError::Connect { reason } if reason.starts_with("session ended") => Ok(()),
-        other => Err(other),
-    };
-    crate::source::finish_vod(route_handle, result)
+    .await
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]

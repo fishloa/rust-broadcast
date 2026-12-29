@@ -12,15 +12,12 @@
 //! ends the pull with the typed [`crate::error::MultimuxError::Session`] naming
 //! `ErrorKind::UnsupportedEncryption`.
 
-use std::convert::Infallible;
-
 use broadcast_client::{Config, SourceKind};
-use media_plane::ingress::{HandshakePolicy, IngestDriver};
+use media_plane::ingress::HandshakePolicy;
 use media_plane::trunk::TrunkConfig;
 
-use crate::error::{MultimuxError, Result};
-use crate::source::client_host::{EventIngest, SessionLabels, SessionStep};
-use crate::source::pull_target::{PullKind, PullRoute};
+use crate::error::Result;
+use crate::source::pull_target::{PullKind, PullRoute, SegmentedPull, run_segmented};
 
 const WHAT: &str = "smooth-pull";
 
@@ -38,33 +35,17 @@ impl PullKind for SmoothPullKind {
     type Extra = ();
 }
 
-impl crate::source::pull_target::PullDrive for SmoothPullKind {
-    const SEGMENTED: bool = true;
+impl SegmentedPull for SmoothPullKind {
+    const WHAT: &'static str = WHAT;
 
-    async fn drive(
-        route: std::sync::Arc<crate::source::pull_target::PullRoute<Self>>,
-        trunk_config: media_plane::trunk::TrunkConfig,
-        handshake: media_plane::ingress::HandshakePolicy,
-        route_handle: std::sync::Arc<crate::route::RouteHandle>,
-        cancel: tokio_util::sync::CancellationToken,
-    ) -> crate::Result<()> {
-        run_smooth_pull(&route, trunk_config, handshake, &route_handle, cancel).await
+    fn session_config(route: &SmoothPullRoute) -> Config {
+        session_config(route)
     }
 }
 
 pub(crate) fn session_config(route: &SmoothPullRoute) -> Config {
-    let mut config = broadcast_client::Config::for_profile(
-        broadcast_core::Profile::Server,
-        broadcast_client::SourceKind::Auto,
-    )
-    .into_relay();
-    config.damage_policy = route.target.damage_policy.clone();
-    config.kind = SourceKind::Smooth;
-    let mut config = config.with_timeouts(route.target.timeouts);
-    config.max_queued_bytes = route.target.limits.segmented_event_queue_bytes();
-    config.max_manifest_bytes = route.target.limits.max_http_body_bytes;
-    config.max_segment_bytes = route.target.limits.max_http_body_bytes;
-    route.target.reconnect.apply_healthy(&mut config);
+    let mut config = route.target.segmented_config(SourceKind::Smooth);
+    config.max_inflight_segments = route.target.limits.segment_window();
     config
 }
 
@@ -81,7 +62,7 @@ pub async fn run_smooth_pull(
     route_handle: &std::sync::Arc<crate::route::RouteHandle>,
     cancel: tokio_util::sync::CancellationToken,
 ) -> Result<()> {
-    run_with_clock(
+    run_segmented(
         route,
         trunk_config,
         handshake,
@@ -90,48 +71,6 @@ pub async fn run_smooth_pull(
         std::sync::Arc::new(crate::clock::SystemHostClock::new()),
     )
     .await
-}
-
-/// [`run_smooth_pull`] with the session's instants taken from `clock`: the seam a test uses to run
-/// the pull on a paused tokio clock.
-pub(crate) async fn run_with_clock(
-    route: &SmoothPullRoute,
-    trunk_config: TrunkConfig,
-    handshake: HandshakePolicy,
-    route_handle: &std::sync::Arc<crate::route::RouteHandle>,
-    cancel: tokio_util::sync::CancellationToken,
-    clock: std::sync::Arc<dyn crate::clock::HostClock>,
-) -> Result<()> {
-    let timeouts = route.target.timeouts;
-    let mut step = SessionStep::open(
-        &route.target.url,
-        session_config(route),
-        route.target.auth.clone(),
-        SessionLabels::new(WHAT, timeouts).session_retries(),
-        std::sync::Arc::clone(route_handle),
-        false,
-    )?
-    .with_clock(clock);
-    let driver = IngestDriver::new(
-        EventIngest::new(),
-        crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
-    );
-    let mut sink = tokio::io::sink();
-    let err = crate::source::driver::run_ingest_scaffold(
-        driver,
-        route_handle,
-        cancel,
-        timeouts,
-        &mut sink,
-        &mut step,
-        |never: Infallible| match never {},
-    )
-    .await;
-    let result = match err {
-        MultimuxError::Connect { reason } if reason.starts_with("session ended") => Ok(()),
-        other => Err(other),
-    };
-    crate::source::finish_vod(route_handle, result)
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -845,7 +784,7 @@ mod tests {
         .await
         .expect("must not hang");
         match result {
-            Err(MultimuxError::Session {
+            Err(crate::error::MultimuxError::Session {
                 kind: broadcast_client::ErrorKind::UnsupportedEncryption { .. },
                 ..
             }) => {}

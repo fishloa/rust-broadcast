@@ -15,10 +15,8 @@
 //! (default-on); with it disabled, an `rtsps://` route fails with a clear error naming the
 //! missing feature, never falling back to an unencrypted socket (issue #804).
 
-use std::convert::Infallible;
-
 use broadcast_client::SourceKind;
-use media_plane::ingress::{HandshakePolicy, IngestDriver};
+use media_plane::ingress::HandshakePolicy;
 use media_plane::trunk::TrunkConfig;
 
 use crate::error::MultimuxError;
@@ -132,29 +130,24 @@ pub(crate) async fn run_rtsp_with(
         std::sync::Arc::clone(route_handle),
         false,
     );
-    let mut step = match step {
+    let step = match step {
         Ok(step) => step.with_tls(tls),
         Err(e) => return e,
     };
-    let driver = IngestDriver::new(
+    step.run(
         EventIngest::new(),
-        crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
-    );
-    let mut sink = tokio::io::sink();
-    crate::source::driver::run_ingest_scaffold(
-        driver,
-        route_handle,
+        trunk_config,
+        handshake,
         cancel,
         timeouts,
-        &mut sink,
-        &mut step,
-        |never: Infallible| match never {},
     )
     .await
+    .err()
+    .unwrap_or_else(crate::source::driver::session_ended)
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::error::{Phase, ProtocolFailure};
     use crate::route::RouteConfig;
@@ -213,7 +206,12 @@ mod tests {
     /// (+ body, with a matching `Content-Length`) — hand-written wire text,
     /// but to the real grammar `rtsp_types::Message::parse` (driven via
     /// `ClientSession::handle_data`) actually parses, not a shortcut.
-    fn rtsp_response(cseq: u32, status: &str, extra_headers: &str, body: &str) -> Vec<u8> {
+    pub(crate) fn rtsp_response(
+        cseq: u32,
+        status: &str,
+        extra_headers: &str,
+        body: &str,
+    ) -> Vec<u8> {
         let content_length = if body.is_empty() {
             String::new()
         } else {
@@ -225,7 +223,7 @@ mod tests {
 
     /// A minimal, valid single-track SDP body (RFC 4566), the same fixture
     /// the pre-5a RTP/RTSP tests used.
-    fn sdp_body() -> String {
+    pub(crate) fn sdp_body() -> String {
         let sprop = "Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==";
         format!(
             "v=0\r\n\
@@ -424,7 +422,7 @@ mod tests {
         seen
     }
 
-    fn rtsp1(route: RtspRoute) -> RtspRoute {
+    pub(crate) fn rtsp1(route: RtspRoute) -> RtspRoute {
         route.with_rtsp_version(crate::config::RtspInputVersion::V1)
     }
 

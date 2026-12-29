@@ -1,0 +1,190 @@
+[ts_http] connect refused
+  error: connect failed: ts/http stream read: http://127.0.0.1:<port>/<redacted>: error sending request: client error (Connect): tcp connect error: Connection refused (os error <n>)
+  source_error: connect failed: ts/http stream read: http://127.0.0.1:<port>/<redacted>: error sending request: client error (Connect): tcp connect error: Connection refused (os error <n>)
+  failures_total: cause=other count=1
+  health: Connecting
+[ts_http] tls failure
+  error: connect failed: ts/http stream read: https://127.0.0.1:<port>/<redacted>: error sending request: client error (Connect): received corrupt message of type InvalidContentType
+  source_error: connect failed: ts/http stream read: https://127.0.0.1:<port>/<redacted>: error sending request: client error (Connect): received corrupt message of type InvalidContentType
+  failures_total: cause=other count=1
+  health: Connecting
+[ts_http] closed before media, no answer
+  error: connect failed: ts/http stream read: http://127.0.0.1:<port>/<redacted>: error sending request: client error (SendRequest): connection closed before message completed
+  source_error: connect failed: ts/http stream read: http://127.0.0.1:<port>/<redacted>: error sending request: client error (SendRequest): connection closed before message completed
+  failures_total: cause=other count=1
+  health: Connecting
+[ts_http] closed before media, after the headers
+  error: connect failed: ts/http stream read: error decoding response body: error reading a body from connection: unexpected EOF during chunk size line
+  source_error: connect failed: ts/http stream read: error decoding response body: error reading a body from connection: unexpected EOF during chunk size line
+  failures_total: cause=other count=1
+  health: Connecting
+[ts_http] no media within the connect timeout
+  error: connect failed: ts/http handshake timed out: no media within 1s
+  source_error: connect failed: ts/http handshake timed out: no media within 1s
+  failures_total: cause=other count=1
+  health: Connecting
+[ts_http] stalled after media
+  error: connect failed: ts/http stream read: no data within 2s
+  source_error: none
+  failures_total: none
+  health: Live
+[ts_http] cut short
+  error: connect failed: ts/http stream read: error decoding response body: error reading a body from connection: end of file before message length reached
+  source_error: none
+  failures_total: none
+  health: Live
+[ts_http] refused with a status 503
+  error: connect failed: ts/http handshake timed out: no media within 5s
+  source_error: connect failed: ts/http handshake timed out: no media within 5s
+  failures_total: cause=other count=1
+  health: Connecting
+[ts_http] refused with a status 404
+  error: connect failed: ts/http: HTTP 404 Not Found
+  source_error: connect failed: ts/http: HTTP 404 Not Found
+  failures_total: cause=other count=1
+  health: Connecting
+[ts_http] refused with a status 401
+  error: authentication error: the server refused the login: ts/http: authentication required
+  source_error: authentication error: the server refused the login: ts/http: authentication required
+  failures_total: cause=login_refused count=1
+  health: Connecting
+[ts_http] refused with a status 403
+  error: connect failed: ts/http: HTTP 403 Forbidden
+  source_error: connect failed: ts/http: HTTP 403 Forbidden
+  failures_total: cause=other count=1
+  health: Connecting
+[ts_http] ended by the server
+  error: none
+  source_error: none
+  failures_total: none
+  health: Live
+[rtsp] connect refused
+  error: connect failed: rtsp stream read: connect 127.0.0.1:<port>: Connection refused (os error <n>)
+  source_error: connect failed: rtsp stream read: connect 127.0.0.1:<port>: Connection refused (os error <n>)
+  failures_total: cause=other count=1
+  health: Connecting
+[rtsp] tls failure
+  error: connect failed: rtsp stream read: TLS handshake 127.0.0.1:<port>: socket IO error during TLS handshake: tls handshake eof
+  source_error: connect failed: rtsp stream read: TLS handshake 127.0.0.1:<port>: socket IO error during TLS handshake: tls handshake eof
+  failures_total: cause=other count=1
+  health: Connecting
+[rtsp] closed before media, no answer
+  error: connect failed: rtsp handshake timed out: no media within 5s
+  source_error: connect failed: rtsp handshake timed out: no media within 5s
+  failures_total: cause=other count=1
+  health: Connecting
+[rtsp] closed before media, after PLAY
+  error: connect failed: session ended (stream completed)
+  source_error: none
+  failures_total: none
+  health: Live
+[rtsp] no media within the connect timeout
+  error: connect failed: session ended (stream completed)
+  source_error: none
+  failures_total: none
+  health: Live
+[rtsp] stalled after media
+  error: connect failed: rtsp stream read: no data within 2s
+  source_error: none
+  failures_total: none
+  health: Live
+[rtsp] refused with a status 503
+  error: DESCRIBE failed: non-success status Service Unavailable
+  source_error: DESCRIBE failed: non-success status Service Unavailable
+  failures_total: cause=other count=1
+  health: Connecting
+[rtsp] refused with a status 404
+  error: DESCRIBE failed: non-success status 404 Not Found
+  source_error: DESCRIBE failed: non-success status 404 Not Found
+  failures_total: cause=not_found count=1
+  health: Connecting
+[rtsp] refused with a status 401
+  error: authentication error: the server refused the login: rtsp: authentication required
+  source_error: authentication error: the server refused the login: rtsp: authentication required
+  failures_total: cause=login_refused count=1
+  health: Connecting
+[rtsp] refused with a status 403
+  error: connect failed: rtsp: HTTP 403 Forbidden
+  source_error: connect failed: rtsp: HTTP 403 Forbidden
+  failures_total: cause=other count=1
+  health: Connecting
+[rtsp] ended by the server
+  error: connect failed: session ended (stream completed)
+  source_error: none
+  failures_total: none
+  health: Live
+[ts_udp] no media within the connect timeout
+  error: connect failed: ts/udp handshake timed out: no media within 1s
+  source_error: connect failed: ts/udp handshake timed out: no media within 1s
+  failures_total: cause=other count=1
+  health: Connecting
+[ts_udp] stalled after media
+  error: connect failed: udp bind 127.0.0.1:<port>: Address already in use (os error <n>)
+  source_error: none
+  failures_total: none
+  health: Live
+[rtp_udp] no media within the connect timeout
+  error: connect failed: session ended (stream completed)
+  source_error: none
+  failures_total: none
+  health: Live
+[rtp_udp] stalled after media
+  error: connect failed: udp bind 127.0.0.1:<port>: Address already in use (os error <n>)
+  source_error: none
+  failures_total: none
+  health: Live
+[ts_udp] connect refused
+  not applicable: a datagram input has no connection to lose
+[ts_udp] tls failure
+  not applicable: a datagram input has no connection to lose
+[ts_udp] closed before media
+  not applicable: a datagram input has no connection to lose
+[ts_udp] cut short
+  not applicable: a datagram input has no connection to lose
+[ts_udp] refused with a status
+  not applicable: a datagram input has no connection to lose
+[ts_udp] ended by the server
+  not applicable: a datagram input has no connection to lose
+[rtp_udp] connect refused
+  not applicable: a datagram input has no connection to lose
+[rtp_udp] tls failure
+  not applicable: a datagram input has no connection to lose
+[rtp_udp] closed before media
+  not applicable: a datagram input has no connection to lose
+[rtp_udp] cut short
+  not applicable: a datagram input has no connection to lose
+[rtp_udp] refused with a status
+  not applicable: a datagram input has no connection to lose
+[rtp_udp] ended by the server
+  not applicable: a datagram input has no connection to lose
+[srt] connect refused
+  error: connect failed: srt stream read: no data within 2s
+  source_error: connect failed: srt stream read: no data within 2s
+  failures_total: cause=other count=1
+  health: Connecting
+[srt] no media within the connect timeout
+  error: connect failed: srt: srt_handshake_timeout
+  source_error: connect failed: srt: srt_handshake_timeout
+  failures_total: cause=other count=1
+  health: Connecting
+[srt] tls failure
+  not applicable: SRT has no TLS
+[srt] closed before media
+  error: connect failed: srt handshake timed out: no media within 5s
+  source_error: connect failed: srt handshake timed out: no media within 5s
+  failures_total: cause=other count=1
+  health: Connecting
+[srt] stalled after media
+  error: connect failed: srt stream read: no data within 2s
+  source_error: none
+  failures_total: none
+  health: Live
+[srt] cut short
+  not applicable: an SRT stream has no length
+[srt] refused with a status
+  not applicable: the peer's refusal is a handshake rejection, recorded below
+[srt] ended by the server
+  error: none
+  source_error: none
+  failures_total: none
+  health: Live
