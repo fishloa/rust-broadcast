@@ -32,13 +32,11 @@ pub(crate) struct Ingest {
 
 impl Ingest {
     pub(crate) fn new(rtp: bool, config: &UdpConfig, profile: broadcast_core::Profile) -> Self {
-        let limits = crate::bounds::UdpReorderLimits {
-            reorder_packets: config.reorder_packets,
-            reorder_bytes: config.reorder_bytes,
-            reorder_wait: config.reorder_wait,
-            source: config.source,
-        }
-        .into_limits(profile);
+        let limits = rtp_packet::IngestLimits::for_profile(profile)
+            .with_reorder_packets(config.reorder_packets)
+            .with_reorder_bytes(config.reorder_bytes)
+            .with_reorder_wait(config.reorder_wait)
+            .with_source(config.source);
         Self {
             is_rtp: rtp,
             rtp: RtpIngest::new(limits),
@@ -72,35 +70,34 @@ impl Ingest {
         core::mem::take(&mut self.reset_damage)
     }
 
-    pub(crate) fn push(&mut self, datagram: &[u8], now: Instant) -> rtp_packet::PushOut {
+    pub(crate) fn push(&mut self, datagram: &[u8], now: Instant) -> PushOut {
         self.datagrams = self.datagrams.saturating_add(1);
         if !self.is_rtp {
-            let mut out = rtp_packet::PushOut::default();
+            let mut out = PushOut::default();
             self.push_ts(datagram, &mut out);
             return out;
         }
         let Ok(packet) = RtpPacket::parse(datagram) else {
             self.malformed = self.malformed.saturating_add(1);
-            return rtp_packet::PushOut::default();
+            return PushOut::default();
         };
         if packet.payload_type != mp2t::PAYLOAD_TYPE
             || !mp2t::is_aligned_ts(packet.payload, SyncCheck::Every)
         {
             self.malformed = self.malformed.saturating_add(1);
-            return rtp_packet::PushOut::default();
+            return PushOut::default();
         }
-        let out = self.rtp.push(
+        let mut out = self.rtp.push(
             packet.sequence_number.get(),
             packet.ssrc.get(),
             packet.payload,
             now,
         );
-        let mut released = out;
-        self.released(&mut released);
-        released
+        self.released(&mut out);
+        out
     }
 
-    pub(crate) fn poll(&mut self, now: Instant) -> rtp_packet::PushOut {
+    pub(crate) fn poll(&mut self, now: Instant) -> PushOut {
         let mut out = self.rtp.poll(now);
         self.released(&mut out);
         out
@@ -127,10 +124,10 @@ impl Ingest {
 
     #[cfg(test)]
     fn held_source_packets(&self) -> usize {
-        0
+        self.rtp.held_source_packets()
     }
 
-    fn push_ts(&mut self, datagram: &[u8], out: &mut rtp_packet::PushOut) {
+    fn push_ts(&mut self, datagram: &[u8], out: &mut PushOut) {
         if mp2t::is_aligned_ts(datagram, SyncCheck::Every) {
             out.payloads.push(datagram.to_vec());
             return;
@@ -152,7 +149,7 @@ impl Ingest {
         }
     }
 
-    fn released(&mut self, out: &mut rtp_packet::PushOut) {
+    fn released(&mut self, out: &mut PushOut) {
         if !self.reset_damage.is_empty() {
             out.damage.splice(0..0, self.reset_damage.drain(..));
         }
@@ -766,10 +763,11 @@ mod tests {
         push_run(&mut ingest, 100, 11, SSRC_A);
         let body = payload();
         ingest.push(&rtp(112, SSRC_A, &body), at(0));
+        ingest.push(&rtp(500, SSRC_B, &body), at(0));
         assert!(ingest.held_packets() != 0);
+        assert!(ingest.held_source_packets() != 0);
         ingest.reset();
         assert_eq!(ingest.source(), None);
-        assert_eq!(ingest.held_source_packets(), 0);
         assert!(ingest.held_packets() == 0);
         assert_eq!(ingest.held_source_packets(), 0);
     }

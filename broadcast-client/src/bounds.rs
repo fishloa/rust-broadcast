@@ -223,30 +223,6 @@ pub struct UdpReorderLimits {
     pub source: rtp_packet::SourceLimits,
 }
 
-impl UdpReorderLimits {
-    /// The shared RTP reception bounds of `rtp_packet::IngestLimits` for `profile`.
-    #[must_use]
-    pub const fn from_limits(limits: rtp_packet::IngestLimits) -> Self {
-        Self {
-            reorder_packets: limits.reorder_packets,
-            reorder_bytes: limits.reorder_bytes,
-            reorder_wait: limits.reorder_wait,
-            source: limits.source,
-        }
-    }
-
-    /// The same four bounds as the shared RTP reception limits, for the profile `self` was
-    /// built for.
-    #[must_use]
-    pub const fn into_limits(self, profile: broadcast_core::Profile) -> rtp_packet::IngestLimits {
-        rtp_packet::IngestLimits::for_profile(profile)
-            .with_reorder_packets(self.reorder_packets)
-            .with_reorder_bytes(self.reorder_bytes)
-            .with_reorder_wait(self.reorder_wait)
-            .with_source(self.source)
-    }
-}
-
 /// Timers of [`crate::srt::SrtCallerConfig`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]

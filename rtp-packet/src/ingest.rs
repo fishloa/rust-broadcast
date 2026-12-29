@@ -310,6 +310,12 @@ impl Ingest {
         self.source.current()
     }
 
+    /// Packets held of sources that are on probation.
+    #[must_use]
+    pub fn held_source_packets(&self) -> usize {
+        self.source.held_packets()
+    }
+
     /// Packets held in the reorder buffer.
     #[must_use]
     pub fn held_packets(&self) -> usize {

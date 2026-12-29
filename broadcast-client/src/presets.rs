@@ -1371,10 +1371,16 @@ impl TsHttpBounds {
 
 impl UdpReorderLimits {
     /// The [`Profile`] preset: the shared RTP reception preset of
-    /// [`rtp_packet::IngestLimits::for_profile`], converted in one place.
+    /// [`rtp_packet::IngestLimits::for_profile`].
     #[must_use]
     pub const fn for_profile(profile: Profile) -> Self {
-        Self::from_limits(rtp_packet::IngestLimits::for_profile(profile))
+        let limits = rtp_packet::IngestLimits::for_profile(profile);
+        Self {
+            reorder_packets: limits.reorder_packets,
+            reorder_bytes: limits.reorder_bytes,
+            reorder_wait: limits.reorder_wait,
+            source: limits.source,
+        }
     }
 
     /// Replace [`Self::reorder_packets`].
