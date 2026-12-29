@@ -58,9 +58,6 @@ pub(super) const BASIC_HEADER_3BYTE_MIN_CSID: u32 = 320;
 /// out here).
 pub(super) const BASIC_HEADER_3BYTE_MAX_CSID: u32 = 65599;
 
-/// Byte shift of a multi-byte field's second byte.
-const BYTE_SHIFT: u32 = 8;
-
 // ── Basic Header (§5.3.1.1) ─────────────────────────────────────────────
 
 /// One of the three basic header forms, chosen purely by csid range
@@ -195,7 +192,7 @@ impl Serialize for BasicHeader {
                 buf[0] = fmt_bits | BASIC_HEADER_3BYTE_MARKER;
                 let rel = self.chunk_stream_id.get() - BASIC_HEADER_CSID_OFFSET;
                 buf[1] = rel as u8;
-                buf[BASIC_HEADER_2BYTE_LEN] = (rel >> BYTE_SHIFT) as u8;
+                buf[BASIC_HEADER_2BYTE_LEN] = (rel >> 8) as u8;
                 Ok(BASIC_HEADER_3BYTE_LEN)
             }
         }
