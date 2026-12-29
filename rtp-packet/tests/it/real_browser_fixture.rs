@@ -61,7 +61,7 @@ fn real_chrome_compound_parses_all_three_packets() {
     match &compound.packets[2] {
         RtcpPacket::PayloadFeedback(PayloadFeedback::Other(fb)) => {
             // sender SSRC=1, media source SSRC=0, then the indicator "REMB".
-            assert_eq!((fb.packet_type, fb.fmt), (206, 15));
+            assert_eq!(fb.fmt, 15);
             assert_eq!(fb.sender_ssrc.get(), 1);
             assert_eq!(fb.media_ssrc.get(), 0);
             assert_eq!(&fb.fci[0..4], b"REMB");

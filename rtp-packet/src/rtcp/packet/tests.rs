@@ -1010,7 +1010,7 @@ fn payload_feedback_parses_the_pli_and_keeps_other_psfb_opaque() {
     assert_eq!(other.name(), "PSFB");
     match &other {
         PayloadFeedback::Other(fb) => {
-            assert_eq!((fb.fmt, fb.packet_type), (15, 206));
+            assert_eq!(fb.fmt, 15);
         }
         wrong => panic!("expected opaque PSFB, got {wrong:?}"),
     }

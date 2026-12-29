@@ -132,11 +132,9 @@ impl Serialize for GenericNack {
 // TransportFeedback (RFC 4585 §6.1, PT 205)
 // ---------------------------------------------------------------------------
 
-/// A feedback message of any `FMT` this crate does not type (RFC 4585 §6.1):
-/// the common feedback header (`FMT`, the packet sender and the media source)
-/// typed, the feedback control information opaque. Both packet types
-/// (`PT_RTPFB`, 205 and `PT_PSFB`, 206) carry it, and it is the `Other`
-/// variant of [`TransportFeedback`] and [`PayloadFeedback`].
+/// A transport-layer feedback message of any `FMT` other than Generic NACK
+/// (RFC 4585 §6.1): the common feedback header (`FMT`, the packet sender and
+/// the media source) typed, the feedback control information opaque.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct OtherFeedback {
@@ -150,73 +148,6 @@ pub struct OtherFeedback {
     pub fci: Vec<u8>,
     /// The trailing `P` (padding) octets, `None` when the packet carries none.
     pub padding: Option<RtcpPadding>,
-    /// The packet type the value was read from or is written to
-    /// ([`PT_RTPFB`] or [`PT_PSFB`]). [`OtherFeedback::parse`] takes it from
-    /// the header; a literal takes it from [`OtherFeedback::rtpfb`] or
-    /// [`OtherFeedback::psfb`].
-    pub packet_type: u8,
-}
-
-impl OtherFeedback {
-    /// An uninterpreted transport-layer feedback message (PT 205).
-    pub fn rtpfb(
-        fmt: u8,
-        sender_ssrc: Ssrc,
-        media_ssrc: Ssrc,
-        fci: Vec<u8>,
-        padding: Option<RtcpPadding>,
-    ) -> Result<Self> {
-        Self::build(PT_RTPFB, fmt, sender_ssrc, media_ssrc, fci, padding)
-    }
-
-    /// An uninterpreted payload-specific feedback message (PT 206).
-    pub fn psfb(
-        fmt: u8,
-        sender_ssrc: Ssrc,
-        media_ssrc: Ssrc,
-        fci: Vec<u8>,
-        padding: Option<RtcpPadding>,
-    ) -> Result<Self> {
-        Self::build(PT_PSFB, fmt, sender_ssrc, media_ssrc, fci, padding)
-    }
-
-    fn build(
-        packet_type: u8,
-        fmt: u8,
-        sender_ssrc: Ssrc,
-        media_ssrc: Ssrc,
-        fci: Vec<u8>,
-        padding: Option<RtcpPadding>,
-    ) -> Result<Self> {
-        if fmt > RTCP_COUNT_MASK {
-            return Err(Error::InvalidValue(
-                broadcast_core::error::InvalidValue::new(
-                    "feedback_fmt",
-                    u64::from(fmt),
-                    "exceeds 5-bit FMT field",
-                ),
-            ));
-        }
-        let len =
-            GENERIC_NACK_FIXED_LEN + fci.len() + padding.as_ref().map_or(0, |p| p.octets().len());
-        if !len.is_multiple_of(WORD_LEN) {
-            return Err(Error::InvalidValue(
-                broadcast_core::error::InvalidValue::new(
-                    "feedback_fci_len",
-                    fci.len() as u64,
-                    "feedback control information plus padding must be 32-bit aligned",
-                ),
-            ));
-        }
-        Ok(Self {
-            fmt,
-            sender_ssrc,
-            media_ssrc,
-            fci,
-            padding,
-            packet_type,
-        })
-    }
 }
 
 impl<'a> Parse<'a> for OtherFeedback {
@@ -224,35 +155,31 @@ impl<'a> Parse<'a> for OtherFeedback {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let hdr = CommonHeader::parse(bytes)?;
-        if !matches!(hdr.packet_type, PT_RTPFB | PT_PSFB) {
+        if hdr.packet_type != PT_RTPFB {
             return Err(Error::InvalidPacketType {
                 expected: PT_RTPFB,
                 got: hdr.packet_type,
             });
         }
         let total = hdr.total_len();
-        need_in(bytes, total, "RTCP feedback")?;
-        need_in(&bytes[..total], GENERIC_NACK_FIXED_LEN, "RTCP feedback")?;
-        let padding = RtcpPadding::from_wire(
-            &bytes[RTCP_HEADER_LEN..total],
-            hdr.padding,
-            "RTCP feedback padding",
-        )?;
+        need_in(bytes, total, "RTPFB")?;
+        need_in(&bytes[..total], GENERIC_NACK_FIXED_LEN, "RTPFB")?;
+        let padding =
+            RtcpPadding::from_wire(&bytes[RTCP_HEADER_LEN..total], hdr.padding, "RTPFB padding")?;
         let end = total - padding.as_ref().map_or(0, |p| p.octets().len());
-        need_in(&bytes[..end], GENERIC_NACK_FIXED_LEN, "RTCP feedback")?;
+        need_in(&bytes[..end], GENERIC_NACK_FIXED_LEN, "RTPFB")?;
         Ok(OtherFeedback {
             fmt: hdr.count,
             sender_ssrc: Ssrc::new(
                 broadcast_core::wire::Reader::at(bytes, NACK_SENDER_SSRC_OFFSET)
-                    .u32("feedback sender SSRC")?,
+                    .u32("RTPFB sender SSRC")?,
             ),
             media_ssrc: Ssrc::new(
                 broadcast_core::wire::Reader::at(bytes, NACK_MEDIA_SSRC_OFFSET)
-                    .u32("feedback media SSRC")?,
+                    .u32("RTPFB media SSRC")?,
             ),
             fci: bytes[GENERIC_NACK_FIXED_LEN..end].to_vec(),
             padding,
-            packet_type: hdr.packet_type,
         })
     }
 }
@@ -272,28 +199,22 @@ impl Serialize for OtherFeedback {
         if !len.is_multiple_of(WORD_LEN) {
             return Err(Error::InvalidValue(
                 broadcast_core::error::InvalidValue::new(
-                    "feedback_fci_len",
+                    "rtpfb_fci_len",
                     self.fci.len() as u64,
-                    "feedback control information plus padding must be 32-bit aligned",
+                    "RTPFB feedback plus padding must be 32-bit aligned",
                 ),
             ));
         }
         if self.fmt > RTCP_COUNT_MASK {
             return Err(Error::InvalidValue(
                 broadcast_core::error::InvalidValue::new(
-                    "feedback_fmt",
+                    "rtpfb_fmt",
                     u64::from(self.fmt),
                     "exceeds 5-bit FMT field",
                 ),
             ));
         }
-        if !matches!(self.packet_type, PT_RTPFB | PT_PSFB) {
-            return Err(Error::InvalidPacketType {
-                expected: PT_RTPFB,
-                got: self.packet_type,
-            });
-        }
-        let mut hdr = CommonHeader::new(self.fmt, self.packet_type, length_words_minus_one(len)?);
+        let mut hdr = CommonHeader::new(self.fmt, PT_RTPFB, length_words_minus_one(len)?);
         hdr.padding = self.padding.is_some();
         hdr.write(&mut buf[..RTCP_HEADER_LEN])?;
         buf[NACK_SENDER_SSRC_OFFSET..NACK_MEDIA_SSRC_OFFSET]
@@ -479,6 +400,104 @@ impl Serialize for PictureLossIndication {
     }
 }
 
+/// A payload-specific feedback message of any `FMT` other than the Picture
+/// Loss Indication (RFC 4585 §6.1, PT 206): the common feedback header (`FMT`,
+/// the packet sender and the media source) typed, the feedback control
+/// information opaque.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct OtherPayloadFeedback {
+    /// The feedback message type (the header's 5-bit `FMT`).
+    pub fmt: u8,
+    /// SSRC of the packet sender.
+    pub sender_ssrc: Ssrc,
+    /// SSRC of the media source the feedback is about.
+    pub media_ssrc: Ssrc,
+    /// The feedback control information, uninterpreted.
+    pub fci: Vec<u8>,
+    /// The trailing `P` (padding) octets, `None` when the packet carries none.
+    pub padding: Option<RtcpPadding>,
+}
+
+impl<'a> Parse<'a> for OtherPayloadFeedback {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let hdr = CommonHeader::parse(bytes)?;
+        if hdr.packet_type != PT_PSFB {
+            return Err(Error::InvalidPacketType {
+                expected: PT_PSFB,
+                got: hdr.packet_type,
+            });
+        }
+        let total = hdr.total_len();
+        need_in(bytes, total, "PSFB")?;
+        need_in(&bytes[..total], GENERIC_NACK_FIXED_LEN, "PSFB")?;
+        let padding =
+            RtcpPadding::from_wire(&bytes[RTCP_HEADER_LEN..total], hdr.padding, "PSFB padding")?;
+        let end = total - padding.as_ref().map_or(0, |p| p.octets().len());
+        need_in(&bytes[..end], GENERIC_NACK_FIXED_LEN, "PSFB")?;
+        Ok(OtherPayloadFeedback {
+            fmt: hdr.count,
+            sender_ssrc: Ssrc::new(
+                broadcast_core::wire::Reader::at(bytes, NACK_SENDER_SSRC_OFFSET)
+                    .u32("PSFB sender SSRC")?,
+            ),
+            media_ssrc: Ssrc::new(
+                broadcast_core::wire::Reader::at(bytes, NACK_MEDIA_SSRC_OFFSET)
+                    .u32("PSFB media SSRC")?,
+            ),
+            fci: bytes[GENERIC_NACK_FIXED_LEN..end].to_vec(),
+            padding,
+        })
+    }
+}
+
+impl Serialize for OtherPayloadFeedback {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        GENERIC_NACK_FIXED_LEN
+            + self.fci.len()
+            + self.padding.as_ref().map_or(0, |p| p.octets().len())
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let len = self.serialized_len();
+        need_out(buf, len, "OtherPayloadFeedback")?;
+        if !len.is_multiple_of(WORD_LEN) {
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "psfb_fci_len",
+                    self.fci.len() as u64,
+                    "PSFB feedback plus padding must be 32-bit aligned",
+                ),
+            ));
+        }
+        if self.fmt > RTCP_COUNT_MASK {
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "psfb_fmt",
+                    u64::from(self.fmt),
+                    "exceeds 5-bit FMT field",
+                ),
+            ));
+        }
+        let mut hdr = CommonHeader::new(self.fmt, PT_PSFB, length_words_minus_one(len)?);
+        hdr.padding = self.padding.is_some();
+        hdr.write(&mut buf[..RTCP_HEADER_LEN])?;
+        buf[NACK_SENDER_SSRC_OFFSET..NACK_MEDIA_SSRC_OFFSET]
+            .copy_from_slice(&self.sender_ssrc.get().to_be_bytes());
+        buf[NACK_MEDIA_SSRC_OFFSET..GENERIC_NACK_FIXED_LEN]
+            .copy_from_slice(&self.media_ssrc.get().to_be_bytes());
+        let mut off = GENERIC_NACK_FIXED_LEN;
+        buf[off..off + self.fci.len()].copy_from_slice(&self.fci);
+        off += self.fci.len();
+        write_padding_tail(buf, off, &self.padding);
+        Ok(len)
+    }
+}
+
 /// A payload-specific feedback packet (RFC 4585 §6.1, PT 206): Picture Loss
 /// Indication (`FMT` 1) typed, any other `FMT` as its typed header and opaque
 /// feedback control information.
@@ -490,7 +509,7 @@ pub enum PayloadFeedback {
     PictureLossIndication(PictureLossIndication),
     /// Any other feedback message type of PT 206 (slice loss, reference picture
     /// selection, application layer feedback, REMB and the like).
-    Other(OtherFeedback),
+    Other(OtherPayloadFeedback),
 }
 
 impl PayloadFeedback {
@@ -525,7 +544,7 @@ impl<'a> Parse<'a> for PayloadFeedback {
         if hdr.count == FMT_PLI {
             PictureLossIndication::parse(bytes).map(PayloadFeedback::PictureLossIndication)
         } else {
-            OtherFeedback::parse(bytes).map(PayloadFeedback::Other)
+            OtherPayloadFeedback::parse(bytes).map(PayloadFeedback::Other)
         }
     }
 }
