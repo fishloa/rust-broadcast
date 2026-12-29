@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `packed_language_code` is `const` and is `packed_language`: a character outside `a..=z` fills only its own 5-bit subfield instead of spilling into the neighbouring subfields and the pad bit (ISO/IEC 14496-12:2026 8.4.2.3, 8.10.2). Letters pack as before (#5349).
+
 ### Added
 
 - Typed sample group description entries of ISO/IEC 14496-12:2026 clause 10 and the rest of the held sample group standards (#5307): `casg` (`CleanApertureEntry`), `drap` (`VisualDrapEntry`), `pasr` (`PixelAspectRatioEntry`), `stmi` (`SampleToMetadataItemEntry`); `avss` (`AvcSubSequenceEntry`), `avll` (`AvcLayerEntry`), `sync` (`SyncSampleEntry`), `tscl` (`TemporalLayerEntry`), `tsas` (`TemporalSubLayerEntry`), `stsa` (`StepwiseTemporalLayerEntry`), `lbli` (`LhvcExternalBaseLayerInfo`), `linf` (`LayerInfoGroupEntry`), `nalm` (`NaluMapEntry`), `scif` (`ScalableGroupEntry`), `mvif` (`MultiviewGroupEntry`), `scnm` (`ScalableNaluMapEntry`), `dtrt` (`DecodeRetimingEntry`), `vipr` (`ViewPriorityEntry`) of ISO/IEC 14496-15:2017; `av1f`, `av1m`, `av1s`, `av1M` (`Av1ForwardKeyFrameSampleGroupEntry`, `Av1MultiFrameSampleGroupEntry`, `Av1SwitchFrameSampleGroupEntry`, `Av1MetadataSampleGroupEntry`) of the AV1 ISOBMFF binding; `3gag` (`PssAnnexGSampleGroupEntry`) and `avcb` (`VideoHrdSampleGroupEntry`) of ETSI TS 126 244. Each is a `SgpdEntry` variant read field by field and written byte for byte, with reserved bits carried as read, counts bounded by the bytes present and a non-conforming body staying `Unknown`. `scif`/`mvif` children reuse the crate's typed boxes (`TierInfoBox`, `ViewPriorityBox`, ...); the `vipr` entry is a whole `ViewPriorityBox` (`ViewPriorityEntry`), a body without the box header stays `Unknown`. The `aud `, `eob `, `eos ` and `pase` grouping types are not in ISO/IEC 14496-15:2017 and stay `Unknown`. The `SampleGroupType` clauses of ISO/IEC 14496-12:2026 are corrected to their headings (e.g. `sap ` 10.6, `alst` 10.3, `rash` 10.2, `edrp` 10.11, `esgh` 10.12, `it35` 10.13) and a test checks every one against the private transcription.
