@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The RTP packetiser refuses a NAL unit without its header (an empty AVC NAL, an HEVC NAL under two octets; RFC 6184 §5.6, RFC 7798 §4.4.1) with `Error::InvalidInput` for both codecs; it used to send an empty or truncated single NAL unit packet. The error for an MTU too small to fragment names `FU` instead of `FU-A`.
+- The RTP packetiser leaves out a NAL unit without its header (an empty AVC NAL, an HEVC NAL under two octets; RFC 6184 §5.6, RFC 7798 §4.4.1) and goes on with the access unit, the marker bit on the last packet sent; it used to send an empty or truncated single NAL unit packet. The error for an MTU too small to fragment names `FU` instead of `FU-A`.
 
 - `rtp::TsRtpSender` (`rtp::TsRtpSenderConfig`, `rtp::TsRtpPacket`, `rtp::NotTsAligned`, `rtp::RTCP_SENDER_REPORT_INTERVAL`; feature `rtp` with `std`): the one sans-IO RTP sender of an MPEG-2 TS stream (RFC 2250 §2): `plan` turns one message's TS packets into RTP packets (the rows of up to seven TS packets, transmission-time stamped by `Mp2tTransmissionClock`; sequence numbers are committed only by `sent`, so a retry stays gapless), and `report_due(now, wall)` gives the RTCP sender report (RFC 3550 §6.4.1) when one is due (the stream's start, then one per interval), committed by `reported`. The RTP-over-UDP and RTSP push of multimux both run it.
 - `pending_avc_config` is public: the placeholder `avcC` of an H.264 track whose parameter sets arrive in-band (also `rtp_sdp::pending_avc_config`); multimux's WHIP ingest uses it.
