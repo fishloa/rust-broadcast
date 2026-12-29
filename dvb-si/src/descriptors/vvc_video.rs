@@ -36,8 +36,6 @@ const RESERVED_BEFORE_TEMPORAL_ID_READ_BITS: usize = RESERVED_BEFORE_TEMPORAL_ID
 /// Width of `reserved(2)` in reader terms.
 const RESERVED_BEFORE_VIDEO_PROPERTIES_TAG_READ_BITS: usize =
     RESERVED_BEFORE_VIDEO_PROPERTIES_TAG_BITS as usize;
-/// Width of `temporal_id_min` / `temporal_id_max` (3 bits).
-const TEMPORAL_ID_BITS: usize = 3;
 
 /// The `temporal_id_min` / `temporal_id_max` block (present iff
 /// `temporal_layer_subset_flag == '1'`), shared by the VVC and EVC descriptors.
@@ -84,21 +82,13 @@ impl TemporalIdRange {
             RESERVED_BEFORE_TEMPORAL_ID_READ_BITS,
             "reserved",
         )?;
-        w.put(
-            u64::from(self.temporal_id_min),
-            TEMPORAL_ID_BITS,
-            "temporal_id_min",
-        )?;
+        w.put(u64::from(self.temporal_id_min), 3, "temporal_id_min")?;
         w.put(
             self.reserved_max.get(),
             RESERVED_BEFORE_TEMPORAL_ID_READ_BITS,
             "reserved",
         )?;
-        w.put(
-            u64::from(self.temporal_id_max),
-            TEMPORAL_ID_BITS,
-            "temporal_id_max",
-        )
+        w.put(u64::from(self.temporal_id_max), 3, "temporal_id_max")
     }
 }
 

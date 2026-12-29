@@ -30,8 +30,6 @@ const VVC1_CODEC_STRING_CAPACITY: usize = 24;
 const MP4A_CODEC_STRING_CAPACITY: usize = 16;
 /// Decimal digits of a `u8` (0..=255).
 const U8_DECIMAL_DIGITS: usize = 3;
-/// Radix of the decimal conversion.
-const DECIMAL_RADIX: u8 = 10;
 
 // ---------------------------------------------------------------------------
 // RFC 6381 helpers
@@ -166,8 +164,8 @@ fn write_decimal(s: &mut String, mut n: u8) {
     let mut buf = [0u8; U8_DECIMAL_DIGITS + 1];
     let mut len = 0;
     while n > 0 {
-        buf[len] = b'0' + (n % DECIMAL_RADIX);
-        n /= DECIMAL_RADIX;
+        buf[len] = b'0' + (n % 10);
+        n /= 10;
         len += 1;
     }
     for i in (0..len).rev() {

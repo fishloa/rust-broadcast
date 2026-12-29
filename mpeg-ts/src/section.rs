@@ -91,8 +91,6 @@ const PRIVATE_INDICATOR_SHIFT: u32 = 6;
 const VERSION_NUMBER_SHIFT: u32 = 1;
 /// What the section CRC_32 protects, named in a mismatch.
 const SECTION_CRC_WHAT: &str = "section";
-/// Bit shift that places a 16-bit field's high byte in position.
-const HIGH_BYTE_SHIFT: u32 = 8;
 
 /// Read the big-endian CRC_32 at `off` (ISO/IEC 13818-1 §2.4.4.1).
 fn read_crc32(bytes: &[u8], off: usize) -> u32 {
@@ -260,7 +258,7 @@ impl<'a> Section<'a> {
             (u8::from(self.section_syntax_indicator) << SSI_SHIFT)
                 | (u8::from(self.private_indicator) << PRIVATE_INDICATOR_SHIFT)
                 | self.byte1_reserved
-                | ((length >> HIGH_BYTE_SHIFT) as u8 & crate::ts::SECTION_LENGTH_HI_MASK),
+                | ((length >> 8) as u8 & crate::ts::SECTION_LENGTH_HI_MASK),
             length.to_be_bytes()[1],
         ])
     }
@@ -272,7 +270,7 @@ impl<'a> Section<'a> {
             "version_number",
         )? as u8;
         Ok([
-            (self.extension_id >> HIGH_BYTE_SHIFT) as u8,
+            (self.extension_id >> 8) as u8,
             self.extension_id.to_be_bytes()[1],
             fit_u8(
                 usize::from(self.byte5_reserved) << VERSION_BYTE_RESERVED_SHIFT

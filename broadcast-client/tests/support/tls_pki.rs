@@ -27,7 +27,7 @@ pub struct Leaf {
 }
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    rtsp_runtime::tls_provider::crypto_provider()
 }
 
 impl Ca {

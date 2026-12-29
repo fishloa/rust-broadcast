@@ -32,7 +32,6 @@ use crate::time::{TimeBase, TimeContext, TimeExpression, parse_time_expression};
 
 const PERCENT_SCALE: i64 = 1000;
 const PERCENT_DIGITS: usize = 3;
-const DECIMAL_BASE: i64 = 10;
 
 /// A percentage kept as an exact count of thousandths of a percent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -82,10 +81,10 @@ impl Percent {
         for (i, b) in frac.bytes().enumerate() {
             let digit = i64::from(b - b'0');
             if i < PERCENT_DIGITS {
-                scale /= DECIMAL_BASE;
+                scale /= 10;
                 frac_value += digit * scale;
             } else if i == PERCENT_DIGITS {
-                round_up = digit >= DECIMAL_BASE - digit;
+                round_up = digit >= 10 - digit;
             }
         }
         value = value

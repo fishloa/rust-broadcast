@@ -67,10 +67,6 @@ const DSGD_COUNTS_LEN: usize = 2 * U32_LEN;
 /// `CP_system_id`.
 const CP_SYSTEM_ID_LEN: usize = U16_LEN;
 
-/// `reserved(13)` ahead of the three index configuration flags.
-const CONFIG_RESERVED_BITS: u32 = 13;
-/// `reserved(7)` ahead of `any_instance_info_flag`.
-const CHARACTERISTICS_RESERVED_BITS: u32 = 7;
 /// Each accuracy field is four bits.
 const ACCURACY_BITS: u32 = 4;
 /// Bits in a flag.
@@ -549,12 +545,8 @@ impl IndexCharacteristics {
         let instance_info = r.u32(what)?;
         let flags = r.bytes(U8_LEN, what)?;
         let mut reader = BitReader::new(flags);
-        let reserved = u8::try_from(
-            reader
-                .read_bits(CHARACTERISTICS_RESERVED_BITS, "reserved")
-                .map_err(bit_error(what))?,
-        )
-        .map_err(|_| Error::InvalidInput(what))?;
+        let reserved = u8::try_from(reader.read_bits(7, "reserved").map_err(bit_error(what))?)
+            .map_err(|_| Error::InvalidInput(what))?;
         let any_instance_info = reader
             .read_bool("any_instance_info")
             .map_err(bit_error(what))?;
@@ -590,11 +582,7 @@ impl IndexCharacteristics {
         let mut flags = [0u8; U8_LEN];
         let mut writer = BitWriter::new(&mut flags);
         writer
-            .write_bits(
-                u64::from(self.reserved),
-                CHARACTERISTICS_RESERVED_BITS,
-                "reserved",
-            )
+            .write_bits(u64::from(self.reserved), 7, "reserved")
             .map_err(bit_error(what))?;
         writer
             .write_bool(self.any_instance_info, "any_instance_info")
@@ -755,12 +743,8 @@ impl IndexConfiguration {
         let mut cursor = Reader::at(bytes, used);
         let word = cursor.bytes(U16_LEN, what)?;
         let mut reader = BitReader::new(word);
-        let reserved = u16::try_from(
-            reader
-                .read_bits(CONFIG_RESERVED_BITS, "reserved")
-                .map_err(bit_error(what))?,
-        )
-        .map_err(|_| Error::InvalidInput(what))?;
+        let reserved = u16::try_from(reader.read_bits(13, "reserved").map_err(bit_error(what))?)
+            .map_err(|_| Error::InvalidInput(what))?;
         let instance_info_in_event = reader
             .read_bool("instance_info_in_event")
             .map_err(bit_error(what))?;
@@ -812,7 +796,7 @@ impl IndexConfiguration {
         let mut word = [0u8; U16_LEN];
         let mut writer = BitWriter::new(&mut word);
         writer
-            .write_bits(u64::from(self.reserved), CONFIG_RESERVED_BITS, "reserved")
+            .write_bits(u64::from(self.reserved), 13, "reserved")
             .map_err(bit_error(what))?;
         for flag in [
             self.instance_info_in_event,

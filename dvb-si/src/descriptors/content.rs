@@ -17,8 +17,6 @@ const ENTRY_LEN: usize = 2;
 /// masked at parse *and* serialize so a wider value can never silently
 /// corrupt its neighbour nibble (r03-W2).
 const NIBBLE_MASK: u8 = 0x0F;
-/// Shift between the two 4-bit genre nibbles of the first entry byte.
-const NIBBLE_SHIFT: u8 = 4;
 
 /// Content genre level-1 broad category — EN 300 468 Table 29.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -348,7 +346,7 @@ impl<'a> Parse<'a> for ContentDescriptor {
 
         for chunk in body.chunks_exact(ENTRY_LEN) {
             entries.push(ContentEntry {
-                nibble_1: (chunk[0] >> NIBBLE_SHIFT) & NIBBLE_MASK,
+                nibble_1: (chunk[0] >> 4) & NIBBLE_MASK,
                 nibble_2: chunk[0] & NIBBLE_MASK,
                 user_byte: chunk[1],
             });
@@ -371,7 +369,7 @@ impl Serialize for ContentDescriptor {
         let mut pos = HEADER_LEN;
         for entry in &self.entries {
             buf[pos] = (broadcast_core::len::fit_mask(entry.nibble_1, NIBBLE_MASK, "nibble_1")?
-                << NIBBLE_SHIFT)
+                << 4)
                 | broadcast_core::len::fit_mask(entry.nibble_2, NIBBLE_MASK, "nibble_2")?;
             buf[pos + 1] = entry.user_byte;
             pos += ENTRY_LEN;

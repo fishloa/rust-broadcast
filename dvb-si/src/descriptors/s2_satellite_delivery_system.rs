@@ -86,7 +86,7 @@ pub const RESERVED_BEFORE_SCRAMBLING_INDEX_BITS: u32 = 6;
 const SCRAMBLING_INDEX_HI_MASK: u8 = 0x03;
 const SCRAMBLING_INDEX_MAX: u32 = 0x3FFFF;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// TS/GS mode — ETSI EN 300 468 Table 43.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

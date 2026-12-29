@@ -16,7 +16,7 @@ pub const TAG: u8 = 0x0A;
 const HEADER_LEN: usize = 2;
 const BODY_LEN: usize = 1;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `SSU_module_type` (TS 102 006 Table 10).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

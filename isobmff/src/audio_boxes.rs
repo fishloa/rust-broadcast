@@ -64,16 +64,10 @@ const V1_ORDER_DEFINITION_BITS: u32 = 3;
 
 /// Bit width of an ISO/IEC 23091-3 `OutputChannelPosition`.
 const SPEAKER_POSITION_BITS: u32 = 8;
-/// Bit width of an explicit `azimuth`.
-const AZIMUTH_BITS: u32 = 16;
-/// Bit width of an explicit `elevation`.
-const ELEVATION_BITS: u32 = 8;
 /// Bits of the 64-bit `omittedChannelsMap`.
 const OMITTED_CHANNELS_MAP_BITS: u32 = 64;
 /// Bit width of a version-0 `stream_structure`.
 const CHNL_V0_STREAM_STRUCTURE_BITS: u32 = 8;
-/// Bit width of `targetLayout` in a downmix instruction.
-const DMIX_TARGET_LAYOUT_BITS: u32 = 8;
 /// Bit width of `mae_group_ID`.
 const LOUDNESS_MAE_GROUP_ID_BITS: u32 = 7;
 /// Bit width of `mae_group_preset_ID`.
@@ -160,8 +154,8 @@ impl SpeakerPosition {
         let speaker_position =
             wire_bits(reader, SPEAKER_POSITION_BITS, "chnl speaker_position")? as u8;
         let (azimuth, elevation) = if speaker_position == SPEAKER_POSITION_EXPLICIT {
-            let azimuth = wire_bits(reader, AZIMUTH_BITS, "chnl azimuth")? as u16 as i16;
-            let elevation = wire_bits(reader, ELEVATION_BITS, "chnl elevation")? as u8 as i8;
+            let azimuth = wire_bits(reader, 16, "chnl azimuth")? as u16 as i16;
+            let elevation = wire_bits(reader, 8, "chnl elevation")? as u8 as i8;
             (Some(azimuth), Some(elevation))
         } else {
             (None, None)
@@ -187,18 +181,8 @@ impl SpeakerPosition {
             let Some(elevation) = self.elevation else {
                 return Err(invalid("chnl explicit position without elevation"));
             };
-            write_bits(
-                writer,
-                u64::from(azimuth as u16),
-                AZIMUTH_BITS,
-                "chnl azimuth",
-            )?;
-            write_bits(
-                writer,
-                u64::from(elevation as u8),
-                ELEVATION_BITS,
-                "chnl elevation",
-            )?;
+            write_bits(writer, u64::from(azimuth as u16), 16, "chnl azimuth")?;
+            write_bits(writer, u64::from(elevation as u8), 8, "chnl elevation")?;
         }
         Ok(())
     }
@@ -759,7 +743,7 @@ impl ReservedRuns {
     }
 
     fn take_alignment(&mut self, reader: &mut BitReader<'_>) -> Result<()> {
-        let pad = (BITS_PER_BYTE - reader.bits_read() % BITS_PER_BYTE) % BITS_PER_BYTE;
+        let pad = (8 - reader.bits_read() % 8) % 8;
         if pad != 0 {
             self.take(reader, pad as u32, "reserved alignment")?;
         }
@@ -787,7 +771,7 @@ impl ReservedWriter<'_> {
     }
 
     fn put_alignment(&mut self, writer: &mut BitBuf) -> Result<()> {
-        let pad = (BITS_PER_BYTE - writer.bits_written() % BITS_PER_BYTE) % BITS_PER_BYTE;
+        let pad = (8 - writer.bits_written() % 8) % 8;
         if pad != 0 {
             self.put(writer, pad as u32, "reserved alignment")?;
         }
@@ -815,8 +799,6 @@ const DMIX_COEFF_V0_BITS: u32 = 4;
 const DMIX_COEFF_V1_BITS: u32 = 5;
 /// Bits in `bs_downmix_offset` (version 1).
 const DMIX_OFFSET_BITS: u32 = 4;
-/// Bits in one byte, for the padding calculation.
-const BITS_PER_BYTE: usize = 8;
 
 /// One downmix instruction of a [`DownMixInstructionsBox`] (§12.2.5.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -992,8 +974,7 @@ impl DownMixInstructionsBox {
         let mut instructions =
             Vec::with_capacity(bounded_entry_count(body.len(), FULLBOX_EXTRA_SIZE, count));
         for _ in 0..count {
-            let target_layout =
-                wire_bits(&mut reader, DMIX_TARGET_LAYOUT_BITS, "dmix targetLayout")? as u8;
+            let target_layout = wire_bits(&mut reader, 8, "dmix targetLayout")? as u8;
             reserved.take(&mut reader, 1, "dmix reserved")?;
             let target_channel_count = wire_bits(
                 &mut reader,
@@ -1081,17 +1062,13 @@ impl Serialize for DownMixInstructionsBox {
             if self.version != 0 {
                 if !instruction.in_stream {
                     bits += DMIX_OFFSET_BITS as usize + instruction.coefficient_bits(self.version);
-                    bits = round_up(bits, BITS_PER_BYTE);
+                    bits = round_up(bits, 8);
                 }
             } else if !instruction.in_stream {
                 bits += instruction.coefficient_bits(self.version);
             }
         }
-        box_len(
-            BOX_HEADER_MIN_SIZE
-                + FULLBOX_EXTRA_SIZE
-                + round_up(bits, BITS_PER_BYTE) / BITS_PER_BYTE,
-        )
+        box_len(BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + round_up(bits, 8) / 8)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -1109,7 +1086,7 @@ impl Serialize for DownMixInstructionsBox {
             write_bits(
                 &mut writer,
                 u64::from(instruction.target_layout),
-                DMIX_TARGET_LAYOUT_BITS,
+                8,
                 "dmix targetLayout",
             )?;
             reserved.put(&mut writer, 1, "dmix reserved")?;
@@ -1540,7 +1517,7 @@ impl LoudnessBaseBox {
             entries.push(parse_loudness_entry(version, &mut reader, &mut reserved)?);
         }
         reserved.take_alignment(&mut reader)?;
-        box_.trailing = body[FULLBOX_EXTRA_SIZE + reader.bits_read() / BITS_PER_BYTE..].to_vec();
+        box_.trailing = body[FULLBOX_EXTRA_SIZE + reader.bits_read() / 8..].to_vec();
         box_.entries = entries;
         box_.reserved = reserved.finish();
         Ok(box_)
@@ -1867,7 +1844,7 @@ macro_rules! loudness_wrapper {
                 let need = box_len(
                     BOX_HEADER_MIN_SIZE
                         + FULLBOX_EXTRA_SIZE
-                        + self.inner.body_bits().div_ceil(BITS_PER_BYTE)
+                        + self.inner.body_bits().div_ceil(8)
                         + self.inner.trailing.len(),
                 );
                 need

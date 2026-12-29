@@ -7,8 +7,6 @@ use super::tables::{STREAM_CDEF, STREAM_OUT, STREAM_SBOX};
 
 /// Bits in a nibble — the shift registers advance one nibble per round.
 pub(crate) const NIBBLE_BITS: usize = 4;
-/// Mask of a nibble.
-const NIBBLE_MASK: u32 = 0xf;
 /// Bit of `pqzyx` selecting the B-register feedback rotation (`tstp`).
 const P_BIT_MASK: u32 = 0x1000;
 /// Nibble of A read back after the register shift (`nbget(a, 10)`).
@@ -166,27 +164,27 @@ impl StreamCipher {
         for byte in data.iter_mut() {
             // 4 rounds produce one keystream byte
             self.generate_round();
-            *byte ^= STREAM_OUT[(self.getd() & NIBBLE_MASK) as usize] & KEYSTREAM_PAIR_HI_MASK;
+            *byte ^= STREAM_OUT[(self.getd() & 0xf) as usize] & KEYSTREAM_PAIR_HI_MASK;
 
             self.generate_round();
-            *byte ^= STREAM_OUT[(self.getd() & NIBBLE_MASK) as usize] & KEYSTREAM_PAIR_MID_HI_MASK;
+            *byte ^= STREAM_OUT[(self.getd() & 0xf) as usize] & KEYSTREAM_PAIR_MID_HI_MASK;
 
             self.generate_round();
-            *byte ^= STREAM_OUT[(self.getd() & NIBBLE_MASK) as usize] & KEYSTREAM_PAIR_MID_LO_MASK;
+            *byte ^= STREAM_OUT[(self.getd() & 0xf) as usize] & KEYSTREAM_PAIR_MID_LO_MASK;
 
             self.generate_round();
-            *byte ^= STREAM_OUT[(self.getd() & NIBBLE_MASK) as usize] & KEYSTREAM_PAIR_LO_MASK;
+            *byte ^= STREAM_OUT[(self.getd() & 0xf) as usize] & KEYSTREAM_PAIR_LO_MASK;
         }
     }
 
     fn getx(&self) -> u32 {
-        self.pqzyx & NIBBLE_MASK
+        self.pqzyx & 0xf
     }
     fn gety(&self) -> u32 {
-        (self.pqzyx >> NIBBLE_BITS) & NIBBLE_MASK
+        (self.pqzyx >> NIBBLE_BITS) & 0xf
     }
     fn getd(&self) -> u32 {
-        self.cfed & NIBBLE_MASK
+        self.cfed & 0xf
     }
     fn tstp(&self) -> bool {
         (self.pqzyx & P_BIT_MASK) != 0
@@ -200,13 +198,13 @@ impl StreamCipher {
             ^ u64::from(self.getx())
             ^ u64::from(self.getd())
             ^ u64::from(iv >> NIBBLE_BITS))
-            & u64::from(NIBBLE_MASK);
+            & 0xf;
 
         let mut tmp = (nbget(self.b, B_FEEDBACK_NIBBLE_0)
             ^ nbget(self.b, B_FEEDBACK_NIBBLE_1)
             ^ u64::from(self.gety())
             ^ u64::from(iv))
-            & u64::from(NIBBLE_MASK);
+            & 0xf;
         tmp = csa_stream_rotate(self.tstp(), tmp as u32) as u64;
 
         self.b <<= NIBBLE_BITS;
@@ -219,13 +217,12 @@ impl StreamCipher {
 
     fn generate_round(&mut self) {
         self.a <<= NIBBLE_BITS;
-        self.a |=
-            (nbget(self.a, A_FEEDBACK_NIBBLE) ^ u64::from(self.getx())) & u64::from(NIBBLE_MASK);
+        self.a |= (nbget(self.a, A_FEEDBACK_NIBBLE) ^ u64::from(self.getx())) & 0xf;
 
         let mut tmp = (nbget(self.b, B_FEEDBACK_NIBBLE_0)
             ^ nbget(self.b, B_FEEDBACK_NIBBLE_1)
             ^ u64::from(self.gety()))
-            & u64::from(NIBBLE_MASK);
+            & 0xf;
         tmp = csa_stream_rotate(self.tstp(), tmp as u32) as u64;
 
         self.b <<= NIBBLE_BITS;
@@ -243,7 +240,7 @@ fn swap_nbl(byte: u8) -> u8 {
 
 fn csa_stream_rotate(p: bool, x: u32) -> u32 {
     if p {
-        ((x << 1) | ((x >> (NIBBLE_BITS - 1)) & 1)) & NIBBLE_MASK
+        ((x << 1) | ((x >> (NIBBLE_BITS - 1)) & 1)) & 0xf
     } else {
         x
     }

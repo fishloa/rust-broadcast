@@ -50,9 +50,6 @@ mod tracks;
 
 pub use rates::TrackRates;
 
-/// Divisor of the rounding term added before a nanosecond-to-tick conversion.
-const ROUNDING_DIVISOR: u128 = 2;
-
 /// Milliseconds in one second, as the float the xs:duration writer and the
 /// millisecond truncation work in.
 const MILLIS_PER_SEC_F64: f64 = 1000.0;
@@ -1256,7 +1253,7 @@ fn set_presentation_time_offset(period: &mut Period, media_start_ns: u64) -> Opt
             let timescale = template.multi.base.effective_timescale();
             let nanos_per_sec = u128::from(NANOS_PER_SEC);
             let ticks = (u128::from(media_start_ns) * u128::from(timescale.get())
-                + nanos_per_sec / ROUNDING_DIVISOR)
+                + nanos_per_sec / 2)
                 / nanos_per_sec;
             let ticks = u64::try_from(ticks).ok()?;
             template.multi.base.presentation_time_offset = (ticks > 0).then_some(ticks);
@@ -1571,7 +1568,7 @@ fn render_representation(
     let scaled = target_duration
         .as_nanos()
         .saturating_mul(u128::from(timescale.get()))
-        .saturating_add(u128::from(NANOS_PER_SEC) / ROUNDING_DIVISOR)
+        .saturating_add(u128::from(NANOS_PER_SEC) / 2)
         / u128::from(NANOS_PER_SEC);
     let nominal_ticks = match u64::try_from(scaled) {
         Ok(ticks) if ticks > 0 => ticks,

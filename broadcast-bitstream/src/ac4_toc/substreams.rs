@@ -29,9 +29,6 @@ const TOP_CHANNELS_PRESENT_BITS: u32 = 2;
 const N_FULLBAND_DMX_MINUS1_BITS: u32 = 4;
 /// `n_fullband_upmix_signals_minus1`: 4 bits, extended by `variable_bits(3)`.
 const N_FULLBAND_UPMIX_MINUS1: Extended = Extended::new(4, 3);
-const N_OBJECTS_CODE_BITS: u32 = 3;
-const ISF_CONFIG_BITS: u32 = 3;
-const RES_BYTES_BITS: u32 = 4;
 /// `n_lf_substreams_minus2`: 2 bits, extended by `variable_bits(2)` (§6.2.1.6).
 const N_LF_SUBSTREAMS_MINUS2: Extended = Extended::new(2, 2);
 const N_LF_SUBSTREAMS_BASE: u32 = 2;
@@ -619,12 +616,12 @@ impl Ac4ObjectAssignment {
         }
         if c.flag("b_isf")? {
             return Ok(Self::Isf(if c.flag("b_isf_start")? {
-                Some(c.u8(ISF_CONFIG_BITS, "isf_config")?)
+                Some(c.u8(3, "isf_config")?)
             } else {
                 None
             }));
         }
-        let res_bytes = c.bits(RES_BYTES_BITS, "res_bytes")?;
+        let res_bytes = c.bits(4, "res_bytes")?;
         Ok(Self::Reserved(c.bytes(res_bytes, "reserved_data")?))
     }
 
@@ -642,11 +639,11 @@ impl Ac4ObjectAssignment {
         if let Self::Isf(start) = self {
             w.flag(start.is_some(), "b_isf_start")?;
             return start.map_or(Ok(()), |isf_config| {
-                w.bits(u64::from(isf_config), ISF_CONFIG_BITS, "isf_config")
+                w.bits(u64::from(isf_config), 3, "isf_config")
             });
         }
         if let Self::Reserved(bytes) = self {
-            w.bits(bytes.len() as u64, RES_BYTES_BITS, "res_bytes")?;
+            w.bits(bytes.len() as u64, 4, "res_bytes")?;
             w.bytes(bytes, "reserved_data")?;
         }
         Ok(())
@@ -670,7 +667,7 @@ pub struct Ac4SubstreamInfoObj {
 
 impl Ac4SubstreamInfoObj {
     fn parse(c: &mut Cursor<'_>, ctx: SubstreamContext) -> Result<Self> {
-        let n_objects_code = c.u8(N_OBJECTS_CODE_BITS, "n_objects_code")?;
+        let n_objects_code = c.u8(3, "n_objects_code")?;
         let assignment = Ac4ObjectAssignment::parse(c)?;
         let rate = CodedRate::parse(c, ctx.toc.fs_index)?;
         Ok(Self {
@@ -685,11 +682,7 @@ impl Ac4SubstreamInfoObj {
     }
 
     fn write(&self, w: &mut Sink, ctx: SubstreamContext) -> Result<()> {
-        w.bits(
-            u64::from(self.n_objects_code),
-            N_OBJECTS_CODE_BITS,
-            "n_objects_code",
-        )?;
+        w.bits(u64::from(self.n_objects_code), 3, "n_objects_code")?;
         self.assignment.write(w)?;
         CodedRate {
             sf_multiplier: self.sf_multiplier,

@@ -58,8 +58,6 @@ const B6_OFFSET: usize = B5_OFFSET + 1;
 const SATELLITE_ID_OFFSET: usize = B6_OFFSET + 1;
 /// Width of `satellite_id`.
 const SATELLITE_ID_LEN: usize = 3;
-/// Width of `satellite_id` in bits.
-const SATELLITE_ID_BITS: u32 = 24;
 /// Offset of the 3 `satellite_id` bytes within the `u32`.
 const SATELLITE_ID_U32_OFFSET: usize = core::mem::size_of::<u32>() - SATELLITE_ID_LEN;
 /// Offset of the low `satellite_id` byte.
@@ -74,8 +72,6 @@ const SYMBOL_RATE_OFFSET: usize = FREQUENCY_OFFSET + FREQUENCY_LEN;
 const SYMBOL_RATE_LEN: usize = core::mem::size_of::<u32>();
 /// Width of a `secondary_delivery_system_id`.
 const SECONDARY_DS_ID_LEN: usize = core::mem::size_of::<u32>();
-/// Shift of a high byte into a 24/32-bit value.
-const HIGH_BYTE_SHIFT: u32 = 16;
 /// Shift of a middle byte into a 24/32-bit value.
 const MID_BYTE_SHIFT: u32 = 8;
 /// Shift of `S2Xv2_mode`.
@@ -152,10 +148,6 @@ const SUPERFRAME_FIXED_LEN: usize = 7;
 const SUPERFRAME_SCRAMBLING_BITS: u32 = 20;
 /// Shift of the superframe byte-4 reserved field.
 const SUPERFRAME_B4_RESERVED_SHIFT: u32 = 4;
-/// Mask of a 4-bit nibble.
-const NIBBLE_MASK: u8 = 0x0F;
-/// Shift of a 4-bit nibble.
-const NIBBLE_SHIFT: u32 = 4;
 /// Width of `beamhopping_time_plan_id`.
 const BH_PLAN_ID_LEN: usize = core::mem::size_of::<u32>();
 /// Shift of `superframe_pilots_wh_sequence_number`.
@@ -165,7 +157,7 @@ const PILOTS_MASK: u8 = 0x1F;
 /// Mask of `postamble_pli`.
 const POSTAMBLE_MASK: u8 = 0x07;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// S2Xv2 mode — ETSI EN 300 468 Table 144c.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -420,7 +412,7 @@ impl<'a> Parse<'a> for S2Xv2SatelliteDeliverySystem<'a> {
             ReservedZero::default()
         };
         // Bytes 7–9: satellite_id (24 bits, big-endian).
-        let satellite_id = (u32::from(sel[SATELLITE_ID_OFFSET]) << HIGH_BYTE_SHIFT)
+        let satellite_id = (u32::from(sel[SATELLITE_ID_OFFSET]) << 16)
             | (u32::from(sel[SATELLITE_ID_OFFSET + 1]) << MID_BYTE_SHIFT)
             | u32::from(sel[SATELLITE_ID_OFFSET + SATELLITE_ID_LOW_OFFSET]);
         // Bytes 10–13: frequency (32 bits).
@@ -460,7 +452,7 @@ impl<'a> Parse<'a> for S2Xv2SatelliteDeliverySystem<'a> {
             // reserved(6) | scrambling_sequence_index(18).
             reserved_zero_future_use_6 =
                 ReservedZero::from_bits(u64::from(sel[pos] >> SCRAMBLING_RESERVED_SHIFT));
-            let idx = (u32::from(sel[pos] & SCRAMBLING_INDEX_HIGH_MASK) << HIGH_BYTE_SHIFT)
+            let idx = (u32::from(sel[pos] & SCRAMBLING_INDEX_HIGH_MASK) << 16)
                 | u32::from(crate::wire::be_u16(
                     sel,
                     pos + SCRAMBLING_INDEX_LOW_OFFSET,
@@ -532,7 +524,7 @@ impl<'a> Parse<'a> for S2Xv2SatelliteDeliverySystem<'a> {
             let sf_reserved_zero_future_use_2 =
                 ReservedZero::from_bits(u64::from(b1 >> SUPERFRAME_B1_RESERVED_SHIFT));
             let ref_scram_hi = u32::from(b1 & REF_SCRAMBLING_HIGH_MASK);
-            let reference_scrambling_index = (ref_scram_hi << HIGH_BYTE_SHIFT)
+            let reference_scrambling_index = (ref_scram_hi << 16)
                 | (u32::from(sel[pos + SUPERFRAME_REF_MID_OFFSET]) << MID_BYTE_SHIFT)
                 | u32::from(sel[pos + SUPERFRAME_REF_LOW_OFFSET]);
             // pos+4: SFFI_or_reserved(4) | psi_hi(4).
@@ -547,8 +539,8 @@ impl<'a> Parse<'a> for S2Xv2SatelliteDeliverySystem<'a> {
             } else {
                 ReservedZero::from_bits(u64::from(b4s >> SUPERFRAME_B4_RESERVED_SHIFT))
             };
-            let psi_hi = u32::from(b4s & NIBBLE_MASK);
-            let payload_scrambling_index = (psi_hi << HIGH_BYTE_SHIFT)
+            let psi_hi = u32::from(b4s & 0x0F);
+            let payload_scrambling_index = (psi_hi << 16)
                 | (u32::from(sel[pos + SUPERFRAME_PSI_MID_OFFSET]) << MID_BYTE_SHIFT)
                 | u32::from(sel[pos + SUPERFRAME_PSI_LOW_OFFSET]);
             pos += SUPERFRAME_FIXED_LEN;
@@ -693,11 +685,7 @@ impl Serialize for S2Xv2SatelliteDeliverySystem<'_> {
                 "receiver_profiles",
             )?;
         // Bytes 7–9: satellite_id (24 bits): reject, never drop the top byte.
-        let _ = broadcast_core::len::fit_bits(
-            u64::from(self.satellite_id),
-            SATELLITE_ID_BITS,
-            "satellite_id",
-        )?;
+        let _ = broadcast_core::len::fit_bits(u64::from(self.satellite_id), 24, "satellite_id")?;
         let satellite_id = self.satellite_id.to_be_bytes();
         buf[SATELLITE_ID_OFFSET..SATELLITE_ID_OFFSET + SATELLITE_ID_LEN]
             .copy_from_slice(&satellite_id[SATELLITE_ID_U32_OFFSET..]);
@@ -725,7 +713,7 @@ impl Serialize for S2Xv2SatelliteDeliverySystem<'_> {
                 "scrambling_sequence_index",
             )?;
             buf[p] = ((self.reserved_zero_future_use_6.get() as u8) << SCRAMBLING_RESERVED_SHIFT)
-                | ((idx >> HIGH_BYTE_SHIFT) as u8 & SCRAMBLING_INDEX_HIGH_MASK);
+                | ((idx >> 16) as u8 & SCRAMBLING_INDEX_HIGH_MASK);
             buf[p + SCRAMBLING_INDEX_LOW_OFFSET] = (idx >> MID_BYTE_SHIFT) as u8;
             buf[p + SCRAMBLING_INDEX_LOW_OFFSET + 1] = idx as u8;
             p += S2XV2_SCRAMBLING_LEN;
@@ -764,8 +752,7 @@ impl Serialize for S2Xv2SatelliteDeliverySystem<'_> {
                 "payload_scrambling_index",
             )?;
             buf[p] = sf.sosf_wh_sequence_number;
-            let ref_hi =
-                (sf.reference_scrambling_index >> HIGH_BYTE_SHIFT) as u8 & REF_SCRAMBLING_HIGH_MASK;
+            let ref_hi = (sf.reference_scrambling_index >> 16) as u8 & REF_SCRAMBLING_HIGH_MASK;
             buf[p + SUPERFRAME_B1_OFFSET] = (u8::from(sf.sffi_selector) << SFFI_SELECTOR_SHIFT)
                 | (u8::from(sf.beam_hopping_time_plan_selector) << BH_SELECTOR_SHIFT)
                 | ((sf.reserved_zero_future_use_2.get() as u8) << SUPERFRAME_B1_RESERVED_SHIFT)
@@ -784,9 +771,9 @@ impl Serialize for S2Xv2SatelliteDeliverySystem<'_> {
                 // The nibble is reserved_zero_future_use when SFFI is absent.
                 sf.reserved_zero_future_use_4.get() as u8
             };
-            let sffi_nibble = broadcast_core::len::fit_mask(sffi_nibble, NIBBLE_MASK, "sffi")?;
-            let psi_hi = (sf.payload_scrambling_index >> HIGH_BYTE_SHIFT) as u8 & NIBBLE_MASK;
-            buf[p + SUPERFRAME_B4_OFFSET] = (sffi_nibble << NIBBLE_SHIFT) | psi_hi;
+            let sffi_nibble = broadcast_core::len::fit_mask(sffi_nibble, 0x0F, "sffi")?;
+            let psi_hi = (sf.payload_scrambling_index >> 16) as u8 & 0x0F;
+            buf[p + SUPERFRAME_B4_OFFSET] = (sffi_nibble << 4) | psi_hi;
             buf[p + SUPERFRAME_PSI_MID_OFFSET] =
                 (sf.payload_scrambling_index >> MID_BYTE_SHIFT) as u8;
             buf[p + SUPERFRAME_PSI_LOW_OFFSET] = sf.payload_scrambling_index as u8;

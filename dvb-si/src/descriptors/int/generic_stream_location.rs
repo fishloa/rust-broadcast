@@ -31,7 +31,7 @@ const PHY_STREAM_ID_OFFSET: usize = 5;
 /// Body offset of `selector_byte`.
 const SELECTOR_BYTE_OFFSET: usize = 7;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `modulation_system_type` — ETSI EN 301 192 §8.4.5.15 Table 34.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

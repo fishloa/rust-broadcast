@@ -31,8 +31,6 @@ const N_GROUPS_BASE: u32 = 2;
 const GROUP_INDEX: Extended = Extended::new(3, 2);
 /// `md_compat` is 3 bits (§6.2.1.3).
 const MD_COMPAT_BITS: u32 = 3;
-/// `presentation_id = variable_bits(2)`.
-const PRESENTATION_ID_GROUP_BITS: u32 = 2;
 /// `n_skip_bytes`: 5 bits, more with `variable_bits(2) << 5` (§6.2.1.5).
 const N_SKIP_BYTES_BITS: u32 = 5;
 const N_SKIP_BYTES_EXTENSION: u32 = 2;
@@ -272,7 +270,7 @@ pub(super) fn read_presentation_id(c: &mut Cursor<'_>) -> Result<Option<u32>> {
     if !c.flag("b_presentation_id")? {
         return Ok(None);
     }
-    let id = c.variable_bits(PRESENTATION_ID_GROUP_BITS, "presentation_id")?;
+    let id = c.variable_bits(2, "presentation_id")?;
     u32::try_from(id)
         .map(Some)
         .map_err(|_| inconsistent("presentation_id", id, "presentation_id exceeds u32"))
@@ -282,7 +280,7 @@ pub(super) fn read_presentation_id(c: &mut Cursor<'_>) -> Result<Option<u32>> {
 pub(super) fn write_presentation_id(w: &mut Sink, id: Option<u32>) -> Result<()> {
     w.flag(id.is_some(), "b_presentation_id")?;
     match id {
-        Some(id) => w.variable_bits(u64::from(id), PRESENTATION_ID_GROUP_BITS, "presentation_id"),
+        Some(id) => w.variable_bits(u64::from(id), 2, "presentation_id"),
         None => Ok(()),
     }
 }

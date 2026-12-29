@@ -43,18 +43,12 @@ pub const STATISTICS_TAGS: &str = "_STATISTICS_TAGS";
 /// The `TargetTypeValue` mkvmerge writes for a whole-file statistics tag.
 pub const MOVIE_TARGET_TYPE_VALUE: u64 = 50;
 
-/// Seconds in a minute.
-const SECONDS_PER_MINUTE: u64 = 60;
-/// Minutes in an hour.
-const MINUTES_PER_HOUR: u64 = 60;
 /// The most fractional-second digits a duration may carry.
 const MAX_FRACTION_DIGITS: u32 = 9;
 /// The digits a four-digit year carries.
 const YEAR_DIGITS: usize = 4;
 /// The digits a month or day carries.
 const MONTH_DAY_DIGITS: usize = 2;
-/// The radix every decimal integer and fraction digit is read in.
-const DECIMAL_RADIX: u64 = 10;
 /// The largest month a date may name.
 const MAX_MONTH: u8 = 12;
 /// The largest day any month may name.
@@ -312,7 +306,7 @@ fn parse_duration_nanoseconds(text: &str) -> Option<u64> {
     let hours = fields.next()?.parse::<u64>().ok()?;
     let minutes = fields.next()?.parse::<u64>().ok()?;
     let seconds_field = fields.next()?;
-    if fields.next().is_some() || minutes >= SECONDS_PER_MINUTE {
+    if fields.next().is_some() || minutes >= 60 {
         return None;
     }
     let (seconds, fraction) = match seconds_field.split_once('.') {
@@ -320,13 +314,13 @@ fn parse_duration_nanoseconds(text: &str) -> Option<u64> {
         None => (seconds_field, None),
     };
     let seconds = seconds.parse::<u64>().ok()?;
-    if seconds >= SECONDS_PER_MINUTE {
+    if seconds >= 60 {
         return None;
     }
     let mut nanoseconds = hours
-        .checked_mul(MINUTES_PER_HOUR)?
+        .checked_mul(60)?
         .checked_add(minutes)?
-        .checked_mul(SECONDS_PER_MINUTE)?
+        .checked_mul(60)?
         .checked_add(seconds)?
         .checked_mul(NANOS_PER_SEC)?;
     if let Some(fraction) = fraction {
@@ -338,10 +332,8 @@ fn parse_duration_nanoseconds(text: &str) -> Option<u64> {
         let mut scale = NANOS_PER_SEC;
         let mut value = 0u64;
         for byte in fraction.bytes() {
-            value = value
-                .checked_mul(DECIMAL_RADIX)?
-                .checked_add(u64::from(byte - b'0'))?;
-            scale /= DECIMAL_RADIX;
+            value = value.checked_mul(10)?.checked_add(u64::from(byte - b'0'))?;
+            scale /= 10;
         }
         nanoseconds = nanoseconds.checked_add(value.checked_mul(scale)?)?;
     }

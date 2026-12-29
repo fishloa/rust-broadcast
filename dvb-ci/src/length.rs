@@ -35,8 +35,6 @@ const LENGTH_LOW_BITS_MASK: u8 = 0x7F;
 const SHORT_FORM_MAX: usize = 0x7F;
 /// Largest length one long-form octet can carry.
 const SINGLE_OCTET_MAX: usize = 0xFF;
-/// Bits in one length octet.
-const OCTET_BITS: u32 = 8;
 /// Offset of the first length octet following the size-indicator byte.
 const LONG_FORM_FIRST_OCTET: usize = 1;
 /// Length octets in the minimal long form of a length above [`SINGLE_OCTET_MAX`].
@@ -129,7 +127,7 @@ pub fn decode_form(bytes: &[u8]) -> Result<(usize, usize, LengthForm)> {
     need_in(bytes, LONG_FORM_FIRST_OCTET + n, "length_field (long form)")?;
     let mut value = 0usize;
     for &b in &bytes[LONG_FORM_FIRST_OCTET..LONG_FORM_FIRST_OCTET + n] {
-        value = (value << OCTET_BITS) | usize::from(b);
+        value = (value << 8) | usize::from(b);
     }
     if value > MAX_LENGTH {
         return Err(Error::LengthTooLarge(value));
@@ -205,7 +203,7 @@ pub fn encode_with(value: usize, form: LengthForm, buf: &mut [u8]) -> Result<usi
         return Err(Error::InvalidLength("length_field_size must be 1..=4"));
     }
     let n = octets as usize;
-    if n < MAX_LENGTH_OCTETS as usize && value >> (OCTET_BITS as usize * n) != 0 {
+    if n < MAX_LENGTH_OCTETS as usize && value >> (8 * n) != 0 {
         return Err(Error::InvalidLength(
             "length value does not fit the recorded length_field_size",
         ));
@@ -224,7 +222,7 @@ pub fn encode_with(value: usize, form: LengthForm, buf: &mut [u8]) -> Result<usi
     need_out(buf, need, "encode_with")?;
     buf[0] = SIZE_INDICATOR_MASK | octets;
     for (i, slot) in buf[LONG_FORM_FIRST_OCTET..need].iter_mut().enumerate() {
-        let shift = OCTET_BITS as usize * (n - 1 - i);
+        let shift = 8 * (n - 1 - i);
         *slot = (value >> shift) as u8;
     }
     Ok(need)
@@ -247,7 +245,7 @@ pub fn encode_into(value: usize, buf: &mut [u8]) -> Result<usize> {
         buf[LONG_FORM_FIRST_OCTET] = value as u8;
     } else {
         buf[0] = SIZE_INDICATOR_MASK | WIDE_LENGTH_OCTETS as u8;
-        buf[LONG_FORM_FIRST_OCTET] = (value >> OCTET_BITS) as u8;
+        buf[LONG_FORM_FIRST_OCTET] = (value >> 8) as u8;
         buf[LONG_FORM_FIRST_OCTET + 1] = value as u8;
     }
     Ok(need)

@@ -53,7 +53,7 @@ impl Pki {
             std::fs::write(dir.join(name), pem).expect("PEM file");
         }
 
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = rtsp_runtime::tls_provider::crypto_provider();
         let mut roots = rustls::RootCertStore::empty();
         roots.add(ca_certificate.der().clone()).expect("CA");
         let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(

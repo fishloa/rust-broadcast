@@ -127,62 +127,23 @@ impl Serialize for SpliceScheduleTime {
     }
 }
 
-/// `time_type` values for [`Timestamp`] — §12.5.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum TimeType {
-    /// No timestamp — immediate processing.
-    None,
-    /// UTC time (§12.5: seconds since the GPS epoch 1980-01-06 + microseconds).
-    Utc,
-    /// SMPTE VITC timecode (hours, minutes, seconds, frames).
-    SmpteVitc,
-    /// GPI trigger (GPI number + edge).
-    Gpi,
-    /// Reserved `time_type` value.
-    Reserved(u8),
-}
-
-impl TimeType {
-    /// Parse from the `time_type` byte in the wire format.
-    #[must_use]
-    pub fn from_byte(b: u8) -> Self {
-        match b {
-            0 => Self::None,
-            1 => Self::Utc,
-            2 => Self::SmpteVitc,
-            3 => Self::Gpi,
-            _ => Self::Reserved(b),
-        }
-    }
-
-    /// Return the wire byte for this `time_type`.
-    #[must_use]
-    pub fn to_byte(self) -> u8 {
-        match self {
-            Self::None => 0,
-            Self::Utc => 1,
-            Self::SmpteVitc => 2,
-            Self::Gpi => 3,
-            Self::Reserved(b) => b,
-        }
-    }
-
-    /// Label per the project's `name()` convention.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Utc => "utc",
-            Self::SmpteVitc => "smpte vitc",
-            Self::Gpi => "gpi",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// `time_type` values for [`Timestamp`] — §12.5.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum TimeType: u8 = pub from_byte / pub to_byte {
+        /// No timestamp — immediate processing.
+        0 => None "none",
+        /// UTC time (§12.5: seconds since the GPS epoch 1980-01-06 + microseconds).
+        1 => Utc "utc",
+        /// SMPTE VITC timecode (hours, minutes, seconds, frames).
+        2 => SmpteVitc "smpte vitc",
+        /// GPI trigger (GPI number + edge).
+        3 => Gpi "gpi",
+        _ => Reserved,
     }
 }
-
-broadcast_core::impl_spec_display!(TimeType, Reserved);
 
 /// UTC payload of [`Timestamp`] when `time_type == 1` — §12.5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

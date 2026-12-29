@@ -47,7 +47,6 @@ pub const SAMPLING_FREQUENCY_INDEX_EXPLICIT: u8 = 0xF;
 const AUDIO_CODEC_ID_GENERAL_HIGH: u8 = 0;
 /// `audio_codec_id` of a General Bitrate config.
 const AUDIO_CODEC_ID_GENERAL_BITRATE: u8 = 2;
-const AUDIO_CODEC_ID_BITS: u32 = 4;
 const AUDIO_CODEC_ID_SHIFT: u32 = 4;
 const SAMPLING_FREQUENCY_INDEX_BITS: u32 = 4;
 const SAMPLING_FREQUENCY_BITS: u32 = 24;
@@ -390,7 +389,7 @@ impl<'a> Parse<'a> for Ca3SpecificBox {
             )))?;
         let id = first >> AUDIO_CODEC_ID_SHIFT;
         let mut r = BitReader::new(bytes);
-        r.skip_bits(AUDIO_CODEC_ID_BITS as usize, "dca3 body")
+        r.skip_bits(4, "dca3 body")
             .map_err(|_| short("dca3 body"))?;
         let config = match id {
             2 => Ca3Config::GeneralBitrate(parse_ga(&mut r)?),
@@ -498,11 +497,7 @@ impl Serialize for Ca3SpecificBox {
         }
         buf[..need].fill(0);
         let mut w = BitWriter::new(&mut buf[..need]);
-        w.write_field::<Error>(
-            u64::from(self.config.audio_codec_id()),
-            AUDIO_CODEC_ID_BITS,
-            "audio_codec_id",
-        )?;
+        w.write_field::<Error>(u64::from(self.config.audio_codec_id()), 4, "audio_codec_id")?;
         match &self.config {
             Ca3Config::GeneralBitrate(g) => {
                 w.write_field::<Error>(

@@ -16,8 +16,6 @@ const LANGUAGE_CODE_OFFSET: usize = ISO_639_LEN;
 const REGION_DEPTH_SHIFT: u32 = 6;
 /// Mask of `region_name_length` in the entry flags byte.
 const REGION_NAME_LENGTH_MASK: u8 = 0x3F;
-/// Width of `region_name_length`.
-const REGION_NAME_LENGTH_BITS: u32 = 6;
 /// Mask of `region_depth`.
 const REGION_DEPTH_MASK: u8 = 0x03;
 /// Lowest `region_depth` that carries a secondary region code.
@@ -168,11 +166,8 @@ impl Serialize for TargetRegionName<'_> {
         let mut pos = HEADER_LEN;
         for region in &self.regions {
             let raw = region.region_name.raw();
-            let region_name_length = broadcast_core::len::fit_bits(
-                raw.len() as u64,
-                REGION_NAME_LENGTH_BITS,
-                "region_name_length",
-            )? as u8;
+            let region_name_length =
+                broadcast_core::len::fit_bits(raw.len() as u64, 6, "region_name_length")? as u8;
             buf[pos] = (broadcast_core::len::fit_mask(
                 region.region_depth,
                 REGION_DEPTH_MASK,

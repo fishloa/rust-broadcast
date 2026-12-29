@@ -546,7 +546,6 @@ const CHANNEL_ORDER_PARAM: &str = "channel-order";
 const FMTP_SEPARATOR: &str = "; ";
 const UNDEFINED_PREFIX: char = 'U';
 const UNDEFINED_DIGITS: usize = 2;
-const DECIMAL_RADIX: u32 = 10;
 const MONO_CHANNELS: u8 = 1;
 const PAIR_CHANNELS: u8 = 2;
 const SDI_GROUP_CHANNELS: u8 = 4;
@@ -671,7 +670,8 @@ impl ChannelGroup {
             .or_else(|| symbol.strip_prefix(UNDEFINED_PREFIX.to_ascii_lowercase()))
             .filter(|d| d.len() == UNDEFINED_DIGITS && d.bytes().all(|b| b.is_ascii_digit()))
             .ok_or_else(|| invalid("channel_group", 0, "not a Table 1 grouping symbol"))?;
-        let count = u8::from_str_radix(digits, DECIMAL_RADIX)
+        let count = digits
+            .parse::<u8>()
             .map_err(|_| invalid("channel_group", 0, "not a Table 1 grouping symbol"))?;
         UndefinedChannels::new(count).map(Self::Undefined)
     }

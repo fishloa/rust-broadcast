@@ -135,8 +135,6 @@ const PMT_PID_HIGH_MASK: u8 = 0x1F;
 const INFO_LENGTH_HIGH_MASK: u8 = 0x0F;
 /// Shift placing `program_info_length`'s low byte.
 const INFO_LENGTH_SHIFT: u32 = 8;
-/// Bit width of `program_info_length`.
-const INFO_LENGTH_BITS: u32 = 12;
 
 impl<'a> Parse<'a> for MsCaPmt<'a> {
     type Error = Error;
@@ -217,7 +215,7 @@ impl Serialize for MsCaPmt<'_> {
         let program_info_length = info_block_len(self.cmd_id, self.program_ca_descriptors);
         objects::fit_bits(
             program_info_length as u64,
-            INFO_LENGTH_BITS,
+            12,
             "ms ca_pmt program_info_length",
         )?;
         let body = MS_CA_PMT_PREFIX

@@ -27,7 +27,7 @@ pub mod tag {
     pub const CP_RESPONSE: ApduTag = ApduTag::from_bytes(0x9F, 0x80, 0x03);
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `Status` — copy-protection status (Table 71).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

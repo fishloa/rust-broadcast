@@ -29,72 +29,26 @@ const NOT_AN_ENTRY_FLAG_OFFSET: usize = 14;
 // pre_roll_time(2) + break_duration(2) + avail_num(1) + avails_expected(1) +
 // auto_return_flag(1) + not_an_entry_flag(1)
 
-/// `splice_insert_type` values — §9.3.1, Table 9-6.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum SpliceInsertType {
-    /// Reserved.
-    Reserved,
-    /// spliceStart_normal — at least one section before the splice point.
-    SpliceStartNormal,
-    /// spliceStart_immediate — at the splice point.
-    SpliceStartImmediate,
-    /// spliceEnd_normal — terminate a splice.
-    SpliceEndNormal,
-    /// spliceEnd_immediate — terminate before the splice point.
-    SpliceEndImmediate,
-    /// splice_cancel — cancel a recently sent spliceStart_normal.
-    SpliceCancel,
-    /// Unknown value.
-    Unknown(u8),
-}
-
-impl SpliceInsertType {
-    /// Parse from a wire byte.
-    #[must_use]
-    pub fn from_byte(b: u8) -> Self {
-        match b {
-            0 => Self::Reserved,
-            1 => Self::SpliceStartNormal,
-            2 => Self::SpliceStartImmediate,
-            3 => Self::SpliceEndNormal,
-            4 => Self::SpliceEndImmediate,
-            5 => Self::SpliceCancel,
-            _ => Self::Unknown(b),
-        }
-    }
-
-    /// Wire byte.
-    #[must_use]
-    pub fn to_byte(self) -> u8 {
-        match self {
-            Self::Reserved => 0,
-            Self::SpliceStartNormal => 1,
-            Self::SpliceStartImmediate => 2,
-            Self::SpliceEndNormal => 3,
-            Self::SpliceEndImmediate => 4,
-            Self::SpliceCancel => 5,
-            Self::Unknown(b) => b,
-        }
-    }
-
-    /// Label per the project's `name()` convention.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Reserved => "reserved",
-            Self::SpliceStartNormal => "splice start normal",
-            Self::SpliceStartImmediate => "splice start immediate",
-            Self::SpliceEndNormal => "splice end normal",
-            Self::SpliceEndImmediate => "splice end immediate",
-            Self::SpliceCancel => "splice cancel",
-            Self::Unknown(_) => "unknown",
-        }
+broadcast_core::spec_enum! {
+    /// `splice_insert_type` values — §9.3.1, Table 9-6.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum SpliceInsertType: u8 = pub from_byte / pub to_byte {
+        0 => Reserved "reserved",
+        /// spliceStart_normal — at least one section before the splice point.
+        1 => SpliceStartNormal "splice start normal",
+        /// spliceStart_immediate — at the splice point.
+        2 => SpliceStartImmediate "splice start immediate",
+        /// spliceEnd_normal — terminate a splice.
+        3 => SpliceEndNormal "splice end normal",
+        /// spliceEnd_immediate — terminate before the splice point.
+        4 => SpliceEndImmediate "splice end immediate",
+        /// splice_cancel — cancel a recently sent spliceStart_normal.
+        5 => SpliceCancel "splice cancel",
+        _ => Unknown "unknown",
     }
 }
-
-broadcast_core::impl_spec_display!(SpliceInsertType, Unknown);
 
 /// splice_request_data() — §9.3.1, Table 9-5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

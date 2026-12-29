@@ -159,7 +159,7 @@ impl ModulationType {
 }
 broadcast_core::impl_spec_display!(ModulationType);
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Roll-off factor (§6.2.13.2 Table 39, DVB-S2 only; also used by S2X
     /// with extended values per Table 144).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

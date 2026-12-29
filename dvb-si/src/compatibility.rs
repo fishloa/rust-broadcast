@@ -54,64 +54,25 @@ const DESC_FIXED_LEN: usize = SUB_DESC_COUNT_OFFSET + 1;
 const SUB_DESC_HEADER_LEN: usize = 2;
 const EMPTY_FORM: [u8; COMPAT_DESC_LEN_FIELD] = [0x00, 0x00];
 
-/// Compatibility descriptor type — TS 102 006 Table 16 / ISO/IEC 13818-6.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum DescriptorType {
-    /// 0x00 — pad descriptor.
-    Pad,
-    /// 0x01 — system hardware descriptor.
-    SystemHardware,
-    /// 0x02 — system software descriptor.
-    SystemSoftware,
-    /// 0x03..=0x3F — ISO/IEC 13818-6 reserved.
-    IsoReserved(u8),
-    /// 0x40..=0x7F — reserved for future use.
-    DvbReserved(u8),
-    /// 0x80..=0xFF — user defined.
-    UserDefined(u8),
-}
-
-impl DescriptorType {
-    #[must_use]
-    /// Decode from the wire value.  Every value maps (lossless).
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Pad,
-            0x01 => Self::SystemHardware,
-            0x02 => Self::SystemSoftware,
-            v @ 0x03..0x40 => Self::IsoReserved(v),
-            v @ 0x40..0x80 => Self::DvbReserved(v),
-            v => Self::UserDefined(v),
-        }
-    }
-
-    #[must_use]
-    /// Encode to the wire value.  Inverse of `from_u8` / `from_u16`.
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Pad => 0x00,
-            Self::SystemHardware => 0x01,
-            Self::SystemSoftware => 0x02,
-            Self::IsoReserved(v) | Self::DvbReserved(v) | Self::UserDefined(v) => v,
-        }
-    }
-
-    #[must_use]
-    /// Human-readable spec display name.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Pad => "Pad",
-            Self::SystemHardware => "System Hardware",
-            Self::SystemSoftware => "System Software",
-            Self::IsoReserved(_) => "ISO Reserved",
-            Self::DvbReserved(_) => "DVB Reserved",
-            Self::UserDefined(_) => "User Defined",
-        }
+broadcast_core::spec_enum! {
+    /// Compatibility descriptor type — TS 102 006 Table 16 / ISO/IEC 13818-6.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum DescriptorType: u8, name(self) {
+        /// pad descriptor.
+        0x00 => Pad "Pad",
+        /// system hardware descriptor.
+        0x01 => SystemHardware "System Hardware",
+        /// system software descriptor.
+        0x02 => SystemSoftware "System Software",
+        /// ISO/IEC 13818-6 reserved.
+        0x03..=0x3F => IsoReserved "ISO Reserved",
+        /// reserved for future use.
+        0x40..=0x7F => DvbReserved "DVB Reserved",
+        _ => UserDefined "User Defined",
     }
 }
-broadcast_core::impl_spec_display!(DescriptorType, IsoReserved, DvbReserved, UserDefined);
 
 /// Compatibility specifier type — TS 102 006 Table 15 / ISO/IEC 13818-6.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

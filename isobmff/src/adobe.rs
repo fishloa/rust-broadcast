@@ -77,9 +77,6 @@ const U64_LEN: usize = core::mem::size_of::<u64>();
 const ADAF_RESERVED_BITS: u32 = 7;
 /// `adaf`: the flag byte, the reserved byte and `IVLength`.
 const ADAF_FIELDS_LEN: usize = U8_LEN + U8_LEN + U8_LEN;
-const PROFILE_BITS: u32 = 2;
-const ABST_RESERVED_BITS: u32 = 4;
-const AFRA_RESERVED_BITS: u32 = 5;
 /// `FirstSegment` and `FragmentsPerSegment`.
 const SEGMENT_RUN_ENTRY_LEN: usize = U32_LEN + U32_LEN;
 /// `FirstFragment`, `FirstFragmentTimestamp` and `FragmentDuration`.
@@ -1599,16 +1596,11 @@ impl<'a> Parse<'a> for BootstrapInfoBox {
         let mut cursor = Reader::new(body);
         let bootstrap_info_version = cursor.u32("bootstrap_info_version")?;
         let mut bits = BitReader::new(cursor.bytes(U8_LEN, what)?);
-        let profile = narrow_u8(
-            bits.read_bits(PROFILE_BITS, "profile")
-                .map_err(bit_error(what))?,
-            what,
-        )?;
+        let profile = narrow_u8(bits.read_bits(2, "profile").map_err(bit_error(what))?, what)?;
         let live = bits.read_bool("live").map_err(bit_error(what))?;
         let update = bits.read_bool("update").map_err(bit_error(what))?;
         let reserved = narrow_u8(
-            bits.read_bits(ABST_RESERVED_BITS, "reserved")
-                .map_err(bit_error(what))?,
+            bits.read_bits(4, "reserved").map_err(bit_error(what))?,
             what,
         )?;
         let time_scale = cursor.u32("time_scale")?;
@@ -1706,12 +1698,10 @@ impl Serialize for BootstrapInfoBox {
         put(buf, &mut cursor, &self.bootstrap_info_version.to_be_bytes());
         let mut packed = [0u8; U8_LEN];
         let mut bits = BitWriter::new(&mut packed);
-        bits.write_bits(u64::from(self.profile), PROFILE_BITS, "profile")
+        bits.write_bits(u64::from(self.profile), 2, "profile")
             .and_then(|()| bits.write_bool(self.live, "live"))
             .and_then(|()| bits.write_bool(self.update, "update"))
-            .and_then(|()| {
-                bits.write_bits(u64::from(self.reserved), ABST_RESERVED_BITS, "reserved")
-            })
+            .and_then(|()| bits.write_bits(u64::from(self.reserved), 4, "reserved"))
             .map_err(bit_error("abst Profile/Live/Update/Reserved"))?;
         put(buf, &mut cursor, &packed);
         put(buf, &mut cursor, &self.time_scale.to_be_bytes());
@@ -2049,8 +2039,7 @@ impl<'a> Parse<'a> for FragmentRandomAccessBox {
             .read_bool("global_entries_present")
             .map_err(bit_error(what))?;
         let reserved = narrow_u8(
-            bits.read_bits(AFRA_RESERVED_BITS, "reserved")
-                .map_err(bit_error(what))?,
+            bits.read_bits(5, "reserved").map_err(bit_error(what))?,
             what,
         )?;
         let time_scale = cursor.u32("time_scale")?;
@@ -2137,9 +2126,7 @@ impl Serialize for FragmentRandomAccessBox {
         bits.write_bool(self.long_ids, "long_ids")
             .and_then(|()| bits.write_bool(self.long_offsets, "long_offsets"))
             .and_then(|()| bits.write_bool(self.global_entries_present, "global_entries_present"))
-            .and_then(|()| {
-                bits.write_bits(u64::from(self.reserved), AFRA_RESERVED_BITS, "reserved")
-            })
+            .and_then(|()| bits.write_bits(u64::from(self.reserved), 5, "reserved"))
             .map_err(bit_error("afra LongIDs/LongOffsets/GlobalEntries/Reserved"))?;
         put(buf, &mut cursor, &packed);
         put(buf, &mut cursor, &self.time_scale.to_be_bytes());

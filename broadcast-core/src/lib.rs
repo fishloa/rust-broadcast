@@ -99,6 +99,8 @@
 //! - Write a streaming stage: [`stage::Stage`], [`stage::Demand`],
 //!   [`stage::Instant`]; the [`Stage`](stage::Stage) documentation carries a
 //!   runnable stage.
+//! - Declare a spec enum from the table of the standard, one row per code:
+//!   [`spec_enum!`]; see its documentation.
 //! - Give a spec enum its `Display`: [`impl_spec_display!`]; see its
 //!   documentation.
 //! - Size a limit struct for a class of deployment: [`Profile`] and the
@@ -176,6 +178,7 @@ pub mod len;
 pub mod profile;
 pub mod range;
 pub mod reserved;
+mod spec_enum;
 pub mod stage;
 pub mod timescale;
 pub mod traits;

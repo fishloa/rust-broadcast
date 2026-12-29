@@ -269,7 +269,7 @@ def read_items(src: Path, skip_dirs: tuple[str, ...] = ("tests", "coverage")) ->
                             else:
                                 it.private_fields = True
                         else:
-                            vm = re.match(r"(?:\w+|_)\s*=>\s*(\w+)" if spec_enum else r"(\w+)", rest)
+                            vm = re.match(r"(?:\w+|_)(?:\s*\.\.=\s*\w+)?\s*=>\s*(\w+)" if spec_enum else r"(\w+)", rest)
                             if vm:
                                 it.variants.append(vm.group(1))
                 items.append(it)

@@ -11,7 +11,7 @@ use crate::traits::ApduDef;
 use broadcast_core::len::need_in;
 use broadcast_core::{Parse, Serialize};
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `application_type` (Table, p. 28).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

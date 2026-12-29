@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 /// #1117).
 fn bcd_field(field: &'static str, tens: u8, units: u8) -> Result<u8> {
     bcd_to_decimal(
-        u64::from(tens) << NIBBLE_SHIFT | u64::from(units),
+        u64::from(tens) << 4 | u64::from(units),
         TIME_FIELD_BCD_NIBBLES,
     )
     .map(|v| v as u8)
@@ -67,15 +67,11 @@ const BINARY_GROUP_6: usize = 5;
 const BINARY_GROUP_7: usize = 6;
 const BINARY_GROUP_8: usize = 7;
 
-/// Decimal radix of each BCD digit.
-const DECIMAL_RADIX: u8 = 10;
 /// Number of BCD nibbles in a two-digit time field.
 const TIME_FIELD_BCD_NIBBLES: u8 = 2;
 
-/// Shift of the high nibble within a packed byte.
-const NIBBLE_SHIFT: u32 = 4;
 /// Mask of a full 4-bit BCD nibble.
-const NIBBLE_MASK: u8 = (1 << NIBBLE_SHIFT) - 1;
+const NIBBLE_MASK: u8 = (1 << 4) - 1;
 /// Shift of the lower flag bit within its byte.
 const LOWER_FLAG_SHIFT: u32 = 2;
 /// Shift of the upper flag bit within its byte.
@@ -413,34 +409,34 @@ impl<'a> Parse<'a> for LtcFrame {
         }
 
         let frame_units = bytes[0] & NIBBLE_MASK;
-        let user_bits_1 = bytes[0] >> NIBBLE_SHIFT;
+        let user_bits_1 = bytes[0] >> 4;
 
         let frame_tens = bytes[1] & NARROW_TENS_MASK;
         let drop_frame_flag = bytes[1] & LOWER_FLAG_MASK != 0;
         let color_frame_flag = bytes[1] & UPPER_FLAG_MASK != 0;
-        let user_bits_2 = bytes[1] >> NIBBLE_SHIFT;
+        let user_bits_2 = bytes[1] >> 4;
 
         let seconds_units = bytes[SECONDS_UNITS_OFFSET] & NIBBLE_MASK;
-        let user_bits_3 = bytes[SECONDS_UNITS_OFFSET] >> NIBBLE_SHIFT;
+        let user_bits_3 = bytes[SECONDS_UNITS_OFFSET] >> 4;
 
         let seconds_tens = bytes[SECONDS_TENS_OFFSET] & WIDE_TENS_MASK;
         let flag_bit_27 = bytes[SECONDS_TENS_OFFSET] & UPPER_FLAG_MASK != 0;
-        let user_bits_4 = bytes[SECONDS_TENS_OFFSET] >> NIBBLE_SHIFT;
+        let user_bits_4 = bytes[SECONDS_TENS_OFFSET] >> 4;
 
         let minutes_units = bytes[MINUTES_UNITS_OFFSET] & NIBBLE_MASK;
-        let user_bits_5 = bytes[MINUTES_UNITS_OFFSET] >> NIBBLE_SHIFT;
+        let user_bits_5 = bytes[MINUTES_UNITS_OFFSET] >> 4;
 
         let minutes_tens = bytes[MINUTES_TENS_OFFSET] & WIDE_TENS_MASK;
         let flag_bit_43 = bytes[MINUTES_TENS_OFFSET] & UPPER_FLAG_MASK != 0;
-        let user_bits_6 = bytes[MINUTES_TENS_OFFSET] >> NIBBLE_SHIFT;
+        let user_bits_6 = bytes[MINUTES_TENS_OFFSET] >> 4;
 
         let hours_units = bytes[HOURS_UNITS_OFFSET] & NIBBLE_MASK;
-        let user_bits_7 = bytes[HOURS_UNITS_OFFSET] >> NIBBLE_SHIFT;
+        let user_bits_7 = bytes[HOURS_UNITS_OFFSET] >> 4;
 
         let hours_tens = bytes[HOURS_TENS_OFFSET] & NARROW_TENS_MASK;
         let flag_bit_58 = bytes[HOURS_TENS_OFFSET] & LOWER_FLAG_MASK != 0;
         let flag_bit_59 = bytes[HOURS_TENS_OFFSET] & UPPER_FLAG_MASK != 0;
-        let user_bits_8 = bytes[HOURS_TENS_OFFSET] >> NIBBLE_SHIFT;
+        let user_bits_8 = bytes[HOURS_TENS_OFFSET] >> 4;
 
         let frame = Self {
             hours: bcd_field("hours", hours_tens, hours_units)?,
@@ -480,35 +476,33 @@ impl Serialize for LtcFrame {
         need_out(buf, FRAME_LEN, "LtcFrame")?;
         self.validate()?;
 
-        let frame_units = self.frames % DECIMAL_RADIX;
-        let frame_tens = self.frames / DECIMAL_RADIX;
-        let seconds_units = self.seconds % DECIMAL_RADIX;
-        let seconds_tens = self.seconds / DECIMAL_RADIX;
-        let minutes_units = self.minutes % DECIMAL_RADIX;
-        let minutes_tens = self.minutes / DECIMAL_RADIX;
-        let hours_units = self.hours % DECIMAL_RADIX;
-        let hours_tens = self.hours / DECIMAL_RADIX;
+        let frame_units = self.frames % 10;
+        let frame_tens = self.frames / 10;
+        let seconds_units = self.seconds % 10;
+        let seconds_tens = self.seconds / 10;
+        let minutes_units = self.minutes % 10;
+        let minutes_tens = self.minutes / 10;
+        let hours_units = self.hours % 10;
+        let hours_tens = self.hours / 10;
 
-        buf[FRAME_UNITS_OFFSET] = frame_units | (self.user_bits[BINARY_GROUP_1] << NIBBLE_SHIFT);
+        buf[FRAME_UNITS_OFFSET] = frame_units | (self.user_bits[BINARY_GROUP_1] << 4);
         buf[FRAME_TENS_OFFSET] = frame_tens
             | (u8::from(self.drop_frame_flag) << LOWER_FLAG_SHIFT)
             | (u8::from(self.color_frame_flag) << UPPER_FLAG_SHIFT)
-            | (self.user_bits[BINARY_GROUP_2] << NIBBLE_SHIFT);
-        buf[SECONDS_UNITS_OFFSET] =
-            seconds_units | (self.user_bits[BINARY_GROUP_3] << NIBBLE_SHIFT);
+            | (self.user_bits[BINARY_GROUP_2] << 4);
+        buf[SECONDS_UNITS_OFFSET] = seconds_units | (self.user_bits[BINARY_GROUP_3] << 4);
         buf[SECONDS_TENS_OFFSET] = seconds_tens
             | (u8::from(self.flag_bit_27) << UPPER_FLAG_SHIFT)
-            | (self.user_bits[BINARY_GROUP_4] << NIBBLE_SHIFT);
-        buf[MINUTES_UNITS_OFFSET] =
-            minutes_units | (self.user_bits[BINARY_GROUP_5] << NIBBLE_SHIFT);
+            | (self.user_bits[BINARY_GROUP_4] << 4);
+        buf[MINUTES_UNITS_OFFSET] = minutes_units | (self.user_bits[BINARY_GROUP_5] << 4);
         buf[MINUTES_TENS_OFFSET] = minutes_tens
             | (u8::from(self.flag_bit_43) << UPPER_FLAG_SHIFT)
-            | (self.user_bits[BINARY_GROUP_6] << NIBBLE_SHIFT);
-        buf[HOURS_UNITS_OFFSET] = hours_units | (self.user_bits[BINARY_GROUP_7] << NIBBLE_SHIFT);
+            | (self.user_bits[BINARY_GROUP_6] << 4);
+        buf[HOURS_UNITS_OFFSET] = hours_units | (self.user_bits[BINARY_GROUP_7] << 4);
         buf[HOURS_TENS_OFFSET] = hours_tens
             | (u8::from(self.flag_bit_58) << LOWER_FLAG_SHIFT)
             | (u8::from(self.flag_bit_59) << UPPER_FLAG_SHIFT)
-            | (self.user_bits[BINARY_GROUP_8] << NIBBLE_SHIFT);
+            | (self.user_bits[BINARY_GROUP_8] << 4);
         buf[SYNC_WORD_OFFSET..SYNC_WORD_OFFSET + SYNC_WORD_LEN].copy_from_slice(&SYNC_WORD);
 
         Ok(FRAME_LEN)

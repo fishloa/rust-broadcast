@@ -46,10 +46,6 @@ pub const RESERVED3_BITS: u32 = 3;
 const RESERVED6_BITS: u32 = 6;
 const RESERVED6_ONES: ReservedOnes<RESERVED6_BITS> = ReservedOnes::<RESERVED6_BITS>::FILL;
 const RESERVED3_ONES: ReservedOnes<RESERVED3_BITS> = ReservedOnes::<RESERVED3_BITS>::FILL;
-/// Shift between the two nibbles of a packed byte.
-const NIBBLE_SHIFT: u8 = 4;
-/// Width of a 4-bit field, bits.
-const NIBBLE_BITS: u32 = 4;
 /// Width of one 16-bit text character, bytes.
 const TEXT_CHAR_LEN: usize = 2;
 /// Mask of `avs_version_flag` in the flags byte.
@@ -66,13 +62,11 @@ const ANC_DATA_INDEX_MASK: u8 = 0x08;
 const ANC_DATA_INDEX_SHIFT: u8 = 3;
 /// Mask of `coding_profile` in the version byte.
 const CODING_PROFILE_MASK: u8 = 0x07;
-const CODING_PROFILE_BITS: u32 = 3;
 /// Mask of `bitstream_type` in the codec-0 byte.
 const BITSTREAM_TYPE_MASK: u8 = 0x08;
 const BITSTREAM_TYPE_SHIFT: u8 = 3;
 /// Shift of `resolution` in its byte.
 const RESOLUTION_SHIFT: u8 = 6;
-const RESOLUTION_BITS: u32 = 2;
 /// Highest `audio_codec_id` value.
 const AUDIO_CODEC_ID_MAX: u8 = 15;
 
@@ -238,13 +232,13 @@ impl<'a> Parse<'a> for Avs2AudioDescriptor {
         };
         let version = if avs_version_flag {
             let v0 = c.u8()?;
-            let audio_codec_id = v0 >> NIBBLE_SHIFT;
+            let audio_codec_id = v0 >> 4;
             let codec0 = if audio_codec_id == 0 {
                 let x = c.u8()?;
                 let hi = c.u8()?;
                 let lo = c.u8()?;
                 Some(Avs2AudioCodec0 {
-                    bitrate_index: x >> NIBBLE_SHIFT,
+                    bitrate_index: x >> 4,
                     bitstream_type: x & BITSTREAM_TYPE_MASK != 0,
                     reserved: ReservedOnes::from_bits(u64::from(x)),
                     raw_frame_length: u16::from_be_bytes([hi, lo]),
@@ -266,7 +260,7 @@ impl<'a> Parse<'a> for Avs2AudioDescriptor {
         };
         Ok(Self {
             num_channels,
-            sample_rate_index: b1 >> NIBBLE_SHIFT,
+            sample_rate_index: b1 >> 4,
             reserved: ReservedZero::from_bits(u64::from(b1)),
             text,
             language,
@@ -280,14 +274,10 @@ impl Avs2AudioDescriptor {
     fn body_bytes(&self) -> Result<Vec<u8>> {
         let mut out = Vec::new();
         out.push(self.num_channels);
-        let sri = fit_bits(
-            u64::from(self.sample_rate_index),
-            NIBBLE_BITS,
-            "sample_rate_index",
-        )? as u8;
+        let sri = fit_bits(u64::from(self.sample_rate_index), 4, "sample_rate_index")? as u8;
         let rsv = self.reserved.get() as u8;
         out.push(
-            (sri << NIBBLE_SHIFT)
+            (sri << 4)
                 | (u8::from(self.version.is_some()) << AVS_VERSION_FLAG_SHIFT)
                 | (u8::from(self.text.is_some()) << TEXT_PRESENT_SHIFT)
                 | (u8::from(self.language.is_some()) << LANGUAGE_PRESENT_SHIFT)
@@ -303,25 +293,14 @@ impl Avs2AudioDescriptor {
             out.extend_from_slice(&l.get());
         }
         if let Some(v) = &self.version {
-            let id = fit_bits(u64::from(v.audio_codec_id), NIBBLE_BITS, "audio_codec_id")? as u8;
-            let prof = fit_bits(
-                u64::from(v.coding_profile),
-                CODING_PROFILE_BITS,
-                "coding_profile",
-            )? as u8;
-            out.push(
-                (id << NIBBLE_SHIFT) | (u8::from(v.anc_data_index) << ANC_DATA_INDEX_SHIFT) | prof,
-            );
+            let id = fit_bits(u64::from(v.audio_codec_id), 4, "audio_codec_id")? as u8;
+            let prof = fit_bits(u64::from(v.coding_profile), 3, "coding_profile")? as u8;
+            out.push((id << 4) | (u8::from(v.anc_data_index) << ANC_DATA_INDEX_SHIFT) | prof);
             match (id, &v.codec0) {
                 (0, Some(c)) => {
-                    let br =
-                        fit_bits(u64::from(c.bitrate_index), NIBBLE_BITS, "bitrate_index")? as u8;
+                    let br = fit_bits(u64::from(c.bitrate_index), 4, "bitrate_index")? as u8;
                     let rs = c.reserved.get() as u8;
-                    out.push(
-                        (br << NIBBLE_SHIFT)
-                            | (u8::from(c.bitstream_type) << BITSTREAM_TYPE_SHIFT)
-                            | rs,
-                    );
+                    out.push((br << 4) | (u8::from(c.bitstream_type) << BITSTREAM_TYPE_SHIFT) | rs);
                     out.extend_from_slice(&c.raw_frame_length.to_be_bytes());
                 }
                 (0, None) | (1..=AUDIO_CODEC_ID_MAX, Some(_)) => {
@@ -332,7 +311,7 @@ impl Avs2AudioDescriptor {
                 }
                 _ => {}
             }
-            let res = fit_bits(u64::from(v.resolution), RESOLUTION_BITS, "resolution")? as u8;
+            let res = fit_bits(u64::from(v.resolution), 2, "resolution")? as u8;
             let rs6 = v.reserved.get() as u8;
             out.push((res << RESOLUTION_SHIFT) | rs6);
         }

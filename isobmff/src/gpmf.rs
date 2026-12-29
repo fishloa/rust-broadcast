@@ -62,8 +62,6 @@ const Q32_32_UNIT: f64 = 4_294_967_296.0;
 const ARRAY_OPEN: u8 = b'[';
 /// The byte that closes a field's array count in a `TYPE` string.
 const ARRAY_CLOSE: u8 = b']';
-/// The base of the decimal digits in an array count.
-const DECIMAL_BASE: u32 = 10;
 /// The code a `TYPE` string ends at.
 const TYPE_STRING_END: u8 = 0;
 
@@ -682,8 +680,8 @@ impl GpmfStructure {
                 }
                 count = 0;
                 for digit in digits {
-                    let value = char::from(*digit).to_digit(DECIMAL_BASE)?;
-                    count = count.checked_mul(DECIMAL_BASE)?.checked_add(value)?;
+                    let value = char::from(*digit).to_digit(10)?;
+                    count = count.checked_mul(10)?.checked_add(value)?;
                 }
                 if count == 0 {
                     return None;

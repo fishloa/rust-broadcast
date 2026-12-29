@@ -37,7 +37,7 @@ pub const DVB_IDENTIFIER: u32 = 0x4456_425F;
 /// `break_num` (1) + `breaks_expected` (1) + reserved/equivalent_segmentation_type (1).
 const FIXED_BODY_LEN: usize = 3;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `equivalent_segmentation_type` — §5.3.5.16, Table 2 (4 bits).
     ///
     /// Identifies the `segmentation_type` that would be used for the equivalent
@@ -56,7 +56,6 @@ broadcast_common::spec_enum! {
     }
 }
 
-const NIBBLE_SHIFT: u32 = 4;
 const DAS_TYPE_NIBBLE_OFFSET: usize = 2;
 const MAX_DAS_BODY_LEN: usize = u8::MAX as usize - 1 - core::mem::size_of::<u32>();
 
@@ -122,8 +121,8 @@ impl DasNibbleOrder {
     pub const fn join(self, equivalent_segmentation_type: u8, reserved: u8) -> u8 {
         let (t, r) = (equivalent_segmentation_type & 0x0F, reserved & 0x0F);
         match self {
-            Self::TypeHigh => (t << NIBBLE_SHIFT) | r,
-            Self::TypeLow => (r << NIBBLE_SHIFT) | t,
+            Self::TypeHigh => (t << 4) | r,
+            Self::TypeLow => (r << 4) | t,
         }
     }
 

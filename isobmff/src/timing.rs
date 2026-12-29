@@ -42,9 +42,6 @@ const SIDX_REFERENCED_SIZE_MASK: u32 = 0x7FFF_FFFF;
 const SIDX_SAP_TYPE_SHIFT: u32 = u32::BITS - 4;
 const SIDX_SAP_TYPE_MASK: u32 = 0x7;
 const SIDX_SAP_DELTA_TIME_MASK: u32 = 0x0FFF_FFFF;
-const SIDX_REFERENCED_SIZE_BITS: u32 = 31;
-const SIDX_SAP_TYPE_BITS: u32 = 3;
-const SIDX_SAP_DELTA_TIME_BITS: u32 = 28;
 
 /// The `tfra` reserved field occupies the top 26 bits of the word that carries
 /// the three field-width fields (§8.8.10.2).
@@ -894,11 +891,9 @@ impl Serialize for SegmentIndexBox {
             let reference_type =
                 broadcast_core::len::fit_bits(u64::from(r.reference_type), 1, "reference_type")?
                     as u32;
-            let referenced_size = broadcast_core::len::fit_bits(
-                u64::from(r.referenced_size),
-                SIDX_REFERENCED_SIZE_BITS,
-                "referenced_size",
-            )? as u32;
+            let referenced_size =
+                broadcast_core::len::fit_bits(u64::from(r.referenced_size), 31, "referenced_size")?
+                    as u32;
             let raw_ref = (reference_type << SIDX_REFERENCE_TYPE_SHIFT) | referenced_size;
             buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&raw_ref.to_be_bytes());
             c += core::mem::size_of::<u32>();
@@ -908,16 +903,11 @@ impl Serialize for SegmentIndexBox {
             let starts_with_sap =
                 broadcast_core::len::fit_bits(u64::from(r.starts_with_sap), 1, "starts_with_sap")?
                     as u32;
-            let sap_type = broadcast_core::len::fit_bits(
-                u64::from(r.sap_type),
-                SIDX_SAP_TYPE_BITS,
-                "sap_type",
-            )? as u32;
-            let sap_delta_time = broadcast_core::len::fit_bits(
-                u64::from(r.sap_delta_time),
-                SIDX_SAP_DELTA_TIME_BITS,
-                "sap_delta_time",
-            )? as u32;
+            let sap_type =
+                broadcast_core::len::fit_bits(u64::from(r.sap_type), 3, "sap_type")? as u32;
+            let sap_delta_time =
+                broadcast_core::len::fit_bits(u64::from(r.sap_delta_time), 28, "sap_delta_time")?
+                    as u32;
             let raw_sap = (starts_with_sap << SIDX_REFERENCE_TYPE_SHIFT)
                 | (sap_type << SIDX_SAP_TYPE_SHIFT)
                 | sap_delta_time;

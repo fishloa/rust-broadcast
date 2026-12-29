@@ -76,7 +76,7 @@ pub const REJECTION_CODE_BASE: u32 = 1000;
 /// [`RejectionReason::from_handshake_type`]).
 pub const REJECTION_CODE_LIMIT: u32 = 0x8000_0000;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Handshake Rejection Reason (`draft-sharabayko-srt-01` §4.3, Table 7). Sent
     /// in place of a normal `Handshake Type` value (`1000 + code`, decoded via
     /// [`HandshakeType::Reserved`]) when a connection attempt is refused.

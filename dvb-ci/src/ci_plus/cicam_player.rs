@@ -84,7 +84,7 @@ pub mod tag {
 
 // --- player_verify_status (Table 51) ---
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `player_verify_status` values (Table 51).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -100,7 +100,7 @@ broadcast_common::spec_enum! {
 
 // --- input_status (Table 56) ---
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `input_status` values (Table 56).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -120,7 +120,7 @@ broadcast_common::spec_enum! {
 
 // --- play_status (Table 59) ---
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `play_status` values (Table 59), carried in `CICAM_player_status_error`.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -138,7 +138,7 @@ broadcast_common::spec_enum! {
 
 // --- Command (Table 61) / seek_mode (Table 62) ---
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `seek_mode` values (Table 62).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -153,7 +153,7 @@ broadcast_common::spec_enum! {
 
 // --- update_status (Table 70) ---
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `update_status` values (Table 70).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

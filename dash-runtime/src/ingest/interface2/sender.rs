@@ -130,8 +130,6 @@ const DASH_TIMESCALE: u32 = 1000;
 const DASH_FULL_PROFILE: &str = "urn:mpeg:dash:profile:full:2011";
 /// The MPD's Period and Representation id.
 const DASH_ONLY_ID: &str = "0";
-/// Bits per byte, for `Representation@bandwidth`.
-const BITS_PER_BYTE: u64 = 8;
 /// The scheme a redirect may always move to (§5.2 item 1: HTTP over TLS).
 const SECURE_SCHEME: &str = "https";
 
@@ -1612,7 +1610,7 @@ fn dash_period(dash: &DashManifest, run: &[&WindowEntry], facts: Option<&InitFac
         url.media = Some(entry.name.clone());
         list.urls.push(url);
         let ms = millis(entry.duration).max(1);
-        let bits = (entry.bytes as u64).saturating_mul(BITS_PER_BYTE);
+        let bits = (entry.bytes as u64).saturating_mul(8);
         bandwidth = bandwidth.max(bits.saturating_mul(u64::from(DASH_TIMESCALE)) / ms);
     }
     list.multi.base.timescale = broadcast_core::timescale::Timescale::new(DASH_TIMESCALE);

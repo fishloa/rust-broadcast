@@ -51,16 +51,8 @@ const INTL_AREA_CODE_LENGTH_SHIFT: u8 = 2;
 const NATIONAL_AREA_CODE_LENGTH_SHIFT: u8 = 4;
 /// Mask of the 4-bit `core_number_length`.
 const CORE_NUMBER_LENGTH_MASK: u8 = 0x0F;
-/// Bit width of `country_prefix_length`.
-const COUNTRY_PREFIX_LENGTH_BITS: u32 = 2;
 /// Bit width of `international_area_code_length`.
 const INTL_AREA_CODE_LENGTH_BITS: u32 = 3;
-/// Bit width of `operator_code_length`.
-const OPERATOR_CODE_LENGTH_BITS: u32 = 2;
-/// Bit width of `national_area_code_length`.
-const NATIONAL_AREA_CODE_LENGTH_BITS: u32 = 3;
-/// Bit width of `core_number_length`.
-const CORE_NUMBER_LENGTH_BITS: u32 = 4;
 /// Spec default of the 2-bit `reserved_future_use` in byte 0: all ones
 /// (EN 300 468 V1.3.1-V1.20.1 Table 100, TS 102 006 V1.2.1-V1.4.1, EN 301 192
 /// V1.3.1-V1.8.1; audit `private/specs-verified/dvb/dvb-si/reserved-bits-edition-audit.md` §6.1,
@@ -244,7 +236,7 @@ impl Serialize for TelephoneDescriptor<'_> {
         crate::descriptors::write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         let country_prefix_len = broadcast_core::len::fit_bits(
             self.country_prefix.raw().len() as u64,
-            COUNTRY_PREFIX_LENGTH_BITS,
+            2,
             "country_prefix",
         )? as u8;
         let intl_area_len = broadcast_core::len::fit_bits(
@@ -254,19 +246,17 @@ impl Serialize for TelephoneDescriptor<'_> {
         )? as u8;
         let operator_code_len = broadcast_core::len::fit_bits(
             self.operator_code.raw().len() as u64,
-            OPERATOR_CODE_LENGTH_BITS,
+            2,
             "operator_code",
         )? as u8;
         let national_area_len = broadcast_core::len::fit_bits(
             self.national_area_code.raw().len() as u64,
-            NATIONAL_AREA_CODE_LENGTH_BITS,
+            3,
             "national_area_code",
         )? as u8;
-        let core_number_len = broadcast_core::len::fit_bits(
-            self.core_number.raw().len() as u64,
-            CORE_NUMBER_LENGTH_BITS,
-            "core_number",
-        )? as u8;
+        let core_number_len =
+            broadcast_core::len::fit_bits(self.core_number.raw().len() as u64, 4, "core_number")?
+                as u8;
         buf[HEADER_LEN] = ((self.reserved_future_use_before_foreign_availability.get() as u8)
             << FIRST_BYTE_RESERVED_SHIFT)
             | if self.foreign_availability {

@@ -90,16 +90,10 @@ pub const DISPARITY_ADJUSTMENT_LIMIT: i32 = 10_000;
 const WORD_LEN: usize = 4;
 /// Offset of the FullBox flags after the version byte.
 const FLAGS_OFFSET: usize = 1;
-/// Bits of the `stri` reserved field.
-const STRI_RESERVED_BITS: u32 = 4;
 /// Bytes of the `stri` flag byte.
 const STRI_FLAGS_LEN: usize = 1;
 /// Bytes of the `hero` indicator.
 const HERO_LEN: usize = 1;
-/// `hero_eye_indicator` value for the left eye.
-const HERO_LEFT: u8 = 1;
-/// `hero_eye_indicator` value for the right eye.
-const HERO_RIGHT: u8 = 2;
 
 fn stri_bits(_: BitError) -> Error {
     Error::InvalidInput("stri flag byte")
@@ -334,11 +328,8 @@ impl<'a> Parse<'a> for StereoViewInformationBox {
         let fixed = FULLBOX_EXTRA_SIZE + STRI_FLAGS_LEN;
         need_in(body, fixed, "stri flag byte")?;
         let mut bits = BitReader::new(&body[FULLBOX_EXTRA_SIZE..fixed]);
-        let reserved = u8::try_from(
-            bits.read_bits(STRI_RESERVED_BITS, "reserved")
-                .map_err(stri_bits)?,
-        )
-        .map_err(|_| Error::InvalidInput("stri reserved bits"))?;
+        let reserved = u8::try_from(bits.read_bits(4, "reserved").map_err(stri_bits)?)
+            .map_err(|_| Error::InvalidInput("stri reserved bits"))?;
         Ok(Self {
             version,
             flags,
@@ -365,7 +356,7 @@ impl Serialize for StereoViewInformationBox {
         write_full_box_fields(buf, self.version, self.flags, "stri.flags")?;
         let fixed = FULLBOX_EXTRA_SIZE + STRI_FLAGS_LEN;
         let mut bits = BitWriter::new(&mut buf[FULLBOX_EXTRA_SIZE..fixed]);
-        bits.write_bits(u64::from(self.reserved), STRI_RESERVED_BITS, "reserved")
+        bits.write_bits(u64::from(self.reserved), 4, "reserved")
             .map_err(stri_bits)?;
         bits.write_bool(self.eye_views_reversed, "eye_views_reversed")
             .map_err(stri_bits)?;
@@ -380,57 +371,21 @@ impl Serialize for StereoViewInformationBox {
     }
 }
 
-/// `hero_eye_indicator`: which stereo eye, if any, is the hero eye.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum HeroEye {
-    /// 0: not specified.
-    NotSpecified,
-    /// 1: the left eye.
-    Left,
-    /// 2: the right eye.
-    Right,
-    /// 3 and above: reserved, read as if no hero eye were specified.
-    Reserved(u8),
-}
-
-impl HeroEye {
-    /// The eye a `hero_eye_indicator` value names.
-    #[must_use]
-    pub const fn from_u8(value: u8) -> Self {
-        match value {
-            0 => Self::NotSpecified,
-            HERO_LEFT => Self::Left,
-            HERO_RIGHT => Self::Right,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The `hero_eye_indicator` value.
-    #[must_use]
-    pub const fn value(self) -> u8 {
-        match self {
-            Self::NotSpecified => 0,
-            Self::Left => HERO_LEFT,
-            Self::Right => HERO_RIGHT,
-            Self::Reserved(value) => value,
-        }
-    }
-
-    /// The indicator's meaning in clause 1.5.3.
-    #[must_use]
-    pub const fn name(&self) -> &'static str {
-        match self {
-            Self::NotSpecified => "none",
-            Self::Left => "left",
-            Self::Right => "right",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// `hero_eye_indicator`: which stereo eye, if any, is the hero eye.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum HeroEye: u8 = pub from_u8 / pub value {
+        /// not specified.
+        0 => NotSpecified "none",
+        /// the left eye.
+        1 => Left "left",
+        /// the right eye.
+        2 => Right "right",
+        _ => Reserved "reserved" ("3 and above: reserved, read as if no hero eye were specified."),
     }
 }
-
-broadcast_core::impl_spec_display!(HeroEye, Reserved);
 
 /// The hero stereo eye description box (`hero`).
 #[derive(Debug, Clone, PartialEq, Eq)]

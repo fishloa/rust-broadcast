@@ -16,7 +16,7 @@ pub const TAG: u8 = 0x14;
 const HEADER_LEN: usize = 2;
 const BODY_LEN: usize = 1;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `access_mode` — ETSI EN 301 192 §8.4.5.16 Table 37.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

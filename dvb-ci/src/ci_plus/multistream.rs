@@ -150,8 +150,6 @@ const PID_RESERVED_SHIFT: u32 = 6;
 const PID_RESERVED_PACK_SHIFT: u32 = 6;
 // Shift placing PID_selection_flag's reserved bits.
 const PID_SELECTION_RESERVED_SHIFT: u32 = 1;
-// Bit width of num_PID.
-const NUM_PID_BITS: u32 = 8;
 // Offsets of the CAPABILITY fields.
 const MAX_LOCAL_TS_OFFSET: usize = 0;
 const MAX_DESCRAMBLERS_OFFSET: usize = 1;
@@ -204,11 +202,7 @@ impl Serialize for PidSelectReq {
         )
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        objects::fit_bits(
-            self.pids.len() as u64,
-            NUM_PID_BITS,
-            "PID_select_req num_PID",
-        )?;
+        objects::fit_bits(self.pids.len() as u64, 8, "PID_select_req num_PID")?;
         let body_len = PID_SELECT_REQ_PREFIX + self.pids.len() * PID_ENTRY_LEN;
         let mut pos =
             objects::write_apdu_header(tag::PID_SELECT_REQ, body_len, self.length_form, buf)?;
@@ -317,11 +311,7 @@ impl Serialize for PidSelectReply {
         )
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        objects::fit_bits(
-            self.pids.len() as u64,
-            NUM_PID_BITS,
-            "PID_select_reply num_PID",
-        )?;
+        objects::fit_bits(self.pids.len() as u64, 8, "PID_select_reply num_PID")?;
         let body_len = PID_SELECT_REPLY_PREFIX + self.pids.len() * PID_ENTRY_LEN;
         let mut pos =
             objects::write_apdu_header(tag::PID_SELECT_REPLY, body_len, self.length_form, buf)?;

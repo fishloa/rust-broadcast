@@ -35,7 +35,7 @@ const CRID_DATA_OFFSET: usize = CRID_HEADER_LEN + CRID_LENGTH_LEN;
 /// `crid_location` value selecting an indirect (reference) CRID.
 const CRID_LOCATION_REFERENCE: u8 = 0x01;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// CRID type — ETSI TS 102 323 Table 117.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

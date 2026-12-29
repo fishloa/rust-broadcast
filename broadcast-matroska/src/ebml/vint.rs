@@ -15,8 +15,6 @@ use crate::error::{Error, Result};
 pub const MAX_ELEMENT_ID_OCTETS: usize = 4;
 /// Most octets an Element Data Size may occupy (RFC 8794 §6.1).
 pub const MAX_VINT_OCTETS: usize = 8;
-/// Bits carried by one octet.
-const OCTET_BITS: u32 = 8;
 /// Data bits carried by one VINT octet, the marker taking the eighth.
 const VINT_DATA_BITS: u32 = 7;
 /// The VINT marker bit in the first octet.
@@ -76,7 +74,7 @@ impl ElementId {
         if octets > MAX_ELEMENT_ID_OCTETS {
             return Err(Error::ElementIdWidth { width: octets });
         }
-        let top_octet = value >> (OCTET_BITS * (octets as u32 - 1));
+        let top_octet = value >> (8 * (octets as u32 - 1));
         if vint_width_from_first(top_octet as u8) != octets {
             return Err(Error::InvalidElementId { value });
         }
@@ -114,7 +112,7 @@ impl ElementId {
             broadcast_core::error::BufferTooShort::new(width, have, "Element ID output"),
         ))?;
         for (index, slot) in target.iter_mut().enumerate() {
-            let shift = OCTET_BITS * (width - index - 1) as u32;
+            let shift = 8 * (width - index - 1) as u32;
             *slot = (self.0 >> shift) as u8;
         }
         Ok(width)
@@ -142,7 +140,7 @@ impl<'a> ParsePrefix<'a> for ElementId {
         ))?;
         let mut value = 0u32;
         for &octet in taken {
-            value = (value << OCTET_BITS) | u32::from(octet);
+            value = (value << 8) | u32::from(octet);
         }
         Ok((Self::try_from_raw(value)?, width))
     }
@@ -253,7 +251,7 @@ impl VintSize {
         let marker = u64::from(VINT_MARKER) << marker_shift;
         let packed = marker | raw;
         for (index, slot) in target.iter_mut().enumerate() {
-            let shift = OCTET_BITS * (octets - index - 1) as u32;
+            let shift = 8 * (octets - index - 1) as u32;
             *slot = (packed >> shift) as u8;
         }
         Ok(octets)
@@ -283,7 +281,7 @@ impl<'a> ParsePrefix<'a> for VintSize {
         let first_data = first & (VINT_FIRST_DATA_MASK >> (width.get() - 1));
         let mut value = u64::from(first_data);
         for &octet in &taken[1..] {
-            value = (value << OCTET_BITS) | u64::from(octet);
+            value = (value << 8) | u64::from(octet);
         }
         if value == data_mask(width) {
             return Ok((Self::Unknown { width }, width.get()));
@@ -324,7 +322,7 @@ const fn octets_for(value: u32) -> usize {
     if significant == 0 {
         return 1;
     }
-    significant.div_ceil(OCTET_BITS as usize)
+    significant.div_ceil(8)
 }
 
 /// VINT_DATA mask for a width.

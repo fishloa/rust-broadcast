@@ -33,16 +33,12 @@ const RAP_ENTRY_LEN: usize = 1;
 const RAP_LEADING_SAMPLES_BITS: u32 = 7;
 
 const TELE_ENTRY_LEN: usize = 1;
-const TELE_RESERVED_BITS: u32 = 7;
 
 const SAP_ENTRY_LEN: usize = 1;
-const SAP_RESERVED_BITS: u32 = 3;
-const SAP_TYPE_BITS: u32 = 4;
 
 const EDRP_HEADER_LEN: usize = 1;
 const EDRP_TYPE_BITS: u32 = 3;
 const EDRP_COUNT_BITS: u32 = 3;
-const EDRP_RESERVED_BITS: u32 = 2;
 const EDRP_TYPE_MAX: u8 = (1 << EDRP_TYPE_BITS) - 1;
 const EDRP_COUNT_MAX: usize = (1 << EDRP_COUNT_BITS) - 1;
 /// One `ref_sap_or_edrap_idx_delta` entry.
@@ -66,7 +62,6 @@ const RASH_SINGLE_POINT_COUNT: u16 = 1;
 const ESGH_COUNT_LEN: usize = U32_LEN;
 
 const T35_HEADER_LEN: usize = 1;
-const T35_RESERVED_BITS: u32 = 7;
 
 fn bit_err(what: &'static str) -> impl Fn(BitError) -> Error {
     move |_| Error::InvalidInput(what)
@@ -210,7 +205,7 @@ impl TemporalLevelEntry {
             .read_bool("tele level_independently_decodable")
             .map_err(bit_err("tele level_independently_decodable"))?;
         let reserved = bits
-            .read_bits(TELE_RESERVED_BITS, "tele reserved")
+            .read_bits(7, "tele reserved")
             .map_err(bit_err("tele reserved"))?;
         Ok(Self {
             level_independently_decodable: decodable,
@@ -227,12 +222,8 @@ impl TemporalLevelEntry {
             "tele level_independently_decodable",
         )
         .map_err(bit_err("tele level_independently_decodable"))?;
-        bits.write_bits(
-            u64::from(self.reserved),
-            TELE_RESERVED_BITS,
-            "tele reserved",
-        )
-        .map_err(bit_err("tele reserved"))?;
+        bits.write_bits(u64::from(self.reserved), 7, "tele reserved")
+            .map_err(bit_err("tele reserved"))?;
         Ok(TELE_ENTRY_LEN)
     }
 }
@@ -300,10 +291,10 @@ impl SAPEntry {
             .read_bool("sap dependent_flag")
             .map_err(bit_err("sap dependent_flag"))?;
         let reserved = bits
-            .read_bits(SAP_RESERVED_BITS, "sap reserved")
+            .read_bits(3, "sap reserved")
             .map_err(bit_err("sap reserved"))?;
         let sap_type = bits
-            .read_bits(SAP_TYPE_BITS, "sap SAP_type")
+            .read_bits(4, "sap SAP_type")
             .map_err(bit_err("sap SAP_type"))?;
         Ok(Self {
             dependent_flag: dependent,
@@ -318,9 +309,9 @@ impl SAPEntry {
         let mut bits = BitWriter::new(&mut buf[..SAP_ENTRY_LEN]);
         bits.write_bool(self.dependent_flag, "sap dependent_flag")
             .map_err(bit_err("sap dependent_flag"))?;
-        bits.write_bits(u64::from(self.reserved), SAP_RESERVED_BITS, "sap reserved")
+        bits.write_bits(u64::from(self.reserved), 3, "sap reserved")
             .map_err(bit_err("sap reserved"))?;
-        bits.write_bits(u64::from(self.sap_type), SAP_TYPE_BITS, "sap SAP_type")
+        bits.write_bits(u64::from(self.sap_type), 4, "sap SAP_type")
             .map_err(bit_err("sap SAP_type"))?;
         Ok(SAP_ENTRY_LEN)
     }
@@ -408,7 +399,7 @@ impl VisualEdrapEntry {
             .read_bits(EDRP_COUNT_BITS, "edrp num_ref_sap_or_edrap_samples_minus1")
             .map_err(bit_err("edrp num_ref_sap_or_edrap_samples_minus1"))?;
         let reserved = bits
-            .read_bits(EDRP_RESERVED_BITS, "edrp reserved")
+            .read_bits(2, "edrp reserved")
             .map_err(bit_err("edrp reserved"))?;
         let count = usize::try_from(count).map_err(|_| Error::InvalidInput("edrp count"))? + 1;
         let need = EDRP_HEADER_LEN + count * EDRP_DELTA_LEN;
@@ -443,12 +434,8 @@ impl VisualEdrapEntry {
         .map_err(bit_err("edrp edrap_type"))?;
         bits.write_bits(u64::from(count), EDRP_COUNT_BITS, "edrp count")
             .map_err(bit_err("edrp count"))?;
-        bits.write_bits(
-            u64::from(self.reserved),
-            EDRP_RESERVED_BITS,
-            "edrp reserved",
-        )
-        .map_err(bit_err("edrp reserved"))?;
+        bits.write_bits(u64::from(self.reserved), 2, "edrp reserved")
+            .map_err(bit_err("edrp reserved"))?;
         let mut writer = Writer::at(buf, EDRP_HEADER_LEN);
         for delta in &self.ref_sap_or_edrap_idx_deltas {
             writer.u16(*delta, "edrp ref_sap_or_edrap_idx_delta")?;
@@ -936,7 +923,7 @@ impl T35SampleGroupEntry {
             .read_bool("it35 complete_message_flag")
             .map_err(bit_err("it35 complete_message_flag"))?;
         let reserved = bits
-            .read_bits(T35_RESERVED_BITS, "it35 reserved")
+            .read_bits(7, "it35 reserved")
             .map_err(bit_err("it35 reserved"))?;
         Ok(Self {
             complete_message_flag: complete,
@@ -952,7 +939,7 @@ impl T35SampleGroupEntry {
         let mut bits = BitWriter::new(&mut buf[..T35_HEADER_LEN]);
         bits.write_bool(self.complete_message_flag, "it35 complete_message_flag")
             .map_err(bit_err("it35 complete_message_flag"))?;
-        bits.write_bits(u64::from(self.reserved), T35_RESERVED_BITS, "it35 reserved")
+        bits.write_bits(u64::from(self.reserved), 7, "it35 reserved")
             .map_err(bit_err("it35 reserved"))?;
         buf[T35_HEADER_LEN..need].copy_from_slice(&self.itu_t_t35_data);
         Ok(need)

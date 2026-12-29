@@ -451,57 +451,39 @@ const CELL_ID_WAIT_FOR_ENABLE_MASK: u8 = 0x80;
 
 /// Shift placing `wait_for_enable_flag` in the bandwidth body byte.
 const CH_BANDWIDTH_SHIFT: u32 = 1;
-/// Bit width of `ch_bandwidth`.
-const CH_BANDWIDTH_BITS: u32 = 7;
 
 /// Shift placing `ace_gain` in its body byte.
 const ACE_GAIN_SHIFT: u32 = 3;
 /// Mask of `ace_gain`.
 const ACE_GAIN_MASK: u8 = 0x1F;
-/// Bit width of `ace_gain`.
-const ACE_GAIN_BITS: u32 = 5;
 /// Mask of `ace_maximal_extension`.
 const ACE_MAXIMAL_EXTENSION_MASK: u8 = 0x07;
-/// Bit width of `ace_maximal_extension`.
-const ACE_MAXIMAL_EXTENSION_BITS: u32 = 3;
 /// Shift placing `ace_clipping_threshold` in its body byte.
 const ACE_CLIPPING_THRESHOLD_SHIFT: u32 = 1;
 /// Mask of `ace_clipping_threshold`.
 const ACE_CLIPPING_THRESHOLD_MASK: u8 = 0x7F;
-/// Bit width of `ace_clipping_threshold`.
-const ACE_CLIPPING_THRESHOLD_BITS: u32 = 7;
 
 /// Mask of the `miso_group` flag bit.
 const MISO_GROUP_FLAG_MASK: u8 = 0x80;
-/// Bit width of the miso_group body's `reserved_future_use`.
-const MISO_GROUP_RFU_BITS: u32 = 7;
 
 /// Shift placing `rfu1` in the TR-PAPR body.
 const TR_PAPR_RFU1_SHIFT: u32 = 4;
 /// Mask of the TR-PAPR `rfu1` nibble.
 const TR_PAPR_RFU1_MASK: u8 = 0x0F;
-/// Bit width of the TR-PAPR `rfu1`.
-const TR_PAPR_RFU1_BITS: u32 = 4;
 /// Mask of the high nibble of `tr_clipping_threshold` within its first byte.
 const TR_CLIPPING_THRESHOLD_HI_MASK: u16 = 0x0F;
 /// Shift placing `tr_clipping_threshold`'s low byte below its high bits.
 const TR_CLIPPING_THRESHOLD_SHIFT: u32 = 8;
-/// Bit width of `tr_clipping_threshold`.
-const TR_CLIPPING_THRESHOLD_BITS: u32 = 12;
 /// Shift placing `rfu2`'s high bits in its first byte.
 const TR_PAPR_RFU2_SHIFT: u32 = 6;
 /// Mask of `rfu2`'s low six bits.
 const TR_PAPR_RFU2_MASK: u16 = 0x3F;
 /// Shift placing `rfu2`'s low bits above `number_of_iterations`.
 const TR_PAPR_RFU2_LOW_SHIFT: u32 = 2;
-/// Bit width of the TR-PAPR `rfu2`.
-const TR_PAPR_RFU2_BITS: u32 = 14;
 /// Mask of `number_of_iterations`' high bits within the TR-PAPR third byte.
 const NUMBER_OF_ITERATIONS_HI_MASK: u16 = 0x03;
 /// Shift placing `number_of_iterations`' low byte below its high bits.
 const NUMBER_OF_ITERATIONS_SHIFT: u32 = 8;
-/// Bit width of `number_of_iterations`.
-const NUMBER_OF_ITERATIONS_BITS: u32 = 10;
 
 /// Offset of `rfu` within the L1-ACE-PAPR body.
 const L1_ACE_PAPR_RFU_OFFSET: usize = core::mem::size_of::<u16>();
@@ -527,8 +509,6 @@ const TX_SIG_RFU3_SHIFT_MID: u32 = 8;
 const TX_SIG_AUX_TX_ID_SHIFT: u32 = 4;
 /// Mask of the low nibble of `tx_sig_aux_tx_id` / `rfu`.
 const TX_SIG_AUX_LOW_NIBBLE_MASK: u16 = 0x0F;
-/// Bit width of `tx_sig_aux_tx_id`.
-const TX_SIG_AUX_TX_ID_BITS: u32 = 12;
 /// Bit width of the TX-SIG aux `rfu` field.
 const TX_SIG_AUX_RFU_BITS: u32 = 20;
 /// Shift placing the second byte of the TX-SIG aux `rfu`.
@@ -540,12 +520,8 @@ const TX_SIG_AUX_RFU_SHIFT_MID: u32 = 8;
 const RF_IDX_SHIFT: u32 = 5;
 /// Mask of `rf_idx`.
 const RF_IDX_MASK: u8 = 0x07;
-/// Bit width of `rf_idx`.
-const RF_IDX_BITS: u32 = 3;
 /// Mask of the Frequency body's `reserved_future_use`.
 const FREQUENCY_RFU_MASK: u8 = 0x1F;
-/// Bit width of the Frequency body's `reserved_future_use`.
-const FREQUENCY_RFU_BITS: u32 = 5;
 /// Mask of the `frequency` bits carried in the Frequency body's first byte.
 const FREQUENCY_HI_MASK: u8 = 0x1F;
 /// Mask of the `frequency` bits carried in the Frequency body's last byte.
@@ -1023,25 +999,21 @@ fn serialize_cell_id(body: &CellIdBody, buf: &mut [u8]) -> Result<(), crate::err
 }
 
 fn serialize_bandwidth(body: &BandwidthBody, buf: &mut [u8]) -> Result<(), crate::error::Error> {
-    check_bits(
-        u64::from(body.ch_bandwidth),
-        CH_BANDWIDTH_BITS,
-        "ch_bandwidth",
-    )?;
+    check_bits(u64::from(body.ch_bandwidth), 7, "ch_bandwidth")?;
     buf[0] = body.ch_bandwidth << CH_BANDWIDTH_SHIFT | u8::from(body.wait_for_enable_flag);
     Ok(())
 }
 
 fn serialize_ace_papr(body: &AcePaprBody, buf: &mut [u8]) -> Result<(), crate::error::Error> {
-    check_bits(u64::from(body.ace_gain), ACE_GAIN_BITS, "ace_gain")?;
+    check_bits(u64::from(body.ace_gain), 5, "ace_gain")?;
     check_bits(
         u64::from(body.ace_maximal_extension),
-        ACE_MAXIMAL_EXTENSION_BITS,
+        3,
         "ace_maximal_extension",
     )?;
     check_bits(
         u64::from(body.ace_clipping_threshold),
-        ACE_CLIPPING_THRESHOLD_BITS,
+        7,
         "ace_clipping_threshold",
     )?;
     buf[0] = body.ace_gain << ACE_GAIN_SHIFT | body.ace_maximal_extension;
@@ -1051,7 +1023,7 @@ fn serialize_ace_papr(body: &AcePaprBody, buf: &mut [u8]) -> Result<(), crate::e
 }
 
 fn serialize_miso_group(body: &MisoGroupBody, buf: &mut [u8]) -> Result<(), crate::error::Error> {
-    check_bits(u64::from(body.rfu), MISO_GROUP_RFU_BITS, "miso_group rfu")?;
+    check_bits(u64::from(body.rfu), 7, "miso_group rfu")?;
     buf[0] = if body.miso_group {
         MISO_GROUP_FLAG_MASK
     } else {
@@ -1061,16 +1033,16 @@ fn serialize_miso_group(body: &MisoGroupBody, buf: &mut [u8]) -> Result<(), crat
 }
 
 fn serialize_tr_papr(body: &TrPaprBody, buf: &mut [u8]) -> Result<(), crate::error::Error> {
-    check_bits(u64::from(body.rfu1), TR_PAPR_RFU1_BITS, "tr_papr rfu1")?;
+    check_bits(u64::from(body.rfu1), 4, "tr_papr rfu1")?;
     check_bits(
         u64::from(body.tr_clipping_threshold),
-        TR_CLIPPING_THRESHOLD_BITS,
+        12,
         "tr_clipping_threshold",
     )?;
-    check_bits(u64::from(body.rfu2), TR_PAPR_RFU2_BITS, "tr_papr rfu2")?;
+    check_bits(u64::from(body.rfu2), 14, "tr_papr rfu2")?;
     check_bits(
         u64::from(body.number_of_iterations),
-        NUMBER_OF_ITERATIONS_BITS,
+        10,
         "number_of_iterations",
     )?;
     buf[0] = (body.rfu1 << TR_PAPR_RFU1_SHIFT)
@@ -1122,11 +1094,7 @@ fn serialize_tx_sig_aux_stream_tx_id(
     body: &TxSigAuxStreamTxIdBody,
     buf: &mut [u8],
 ) -> Result<(), crate::error::Error> {
-    check_bits(
-        u64::from(body.tx_sig_aux_tx_id),
-        TX_SIG_AUX_TX_ID_BITS,
-        "tx_sig_aux_tx_id",
-    )?;
+    check_bits(u64::from(body.tx_sig_aux_tx_id), 12, "tx_sig_aux_tx_id")?;
     check_bits(
         u64::from(body.rfu),
         TX_SIG_AUX_RFU_BITS,
@@ -1143,8 +1111,8 @@ fn serialize_tx_sig_aux_stream_tx_id(
 }
 
 fn serialize_frequency(body: &FrequencyBody, buf: &mut [u8]) -> Result<(), crate::error::Error> {
-    check_bits(u64::from(body.rf_idx), RF_IDX_BITS, "rf_idx")?;
-    check_bits(u64::from(body.rfu), FREQUENCY_RFU_BITS, "frequency rfu")?;
+    check_bits(u64::from(body.rf_idx), 3, "rf_idx")?;
+    check_bits(u64::from(body.rfu), 5, "frequency rfu")?;
     buf[0] = (body.rf_idx << RF_IDX_SHIFT)
         | ((body.frequency >> FREQUENCY_SHIFT_SECOND_BYTE) & u32::from(FREQUENCY_HI_MASK)) as u8;
     buf[TRANSMITTER_ID_LO_OFFSET] =

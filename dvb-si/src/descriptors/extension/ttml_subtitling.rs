@@ -41,8 +41,6 @@ const QUALIFIER_PRESENT_SHIFT: u32 = 6;
 const RESERVED_FUTURE_USE_SHIFT: u32 = 4;
 /// Mask of `dvb_ttml_profile_count`.
 const PROFILE_COUNT_MASK: u8 = 0x0F;
-/// Width of `dvb_ttml_profile_count`.
-const PROFILE_COUNT_BITS: u32 = 4;
 /// Shift of the per-font `reserved_zero_future_use`.
 const FONT_RESERVED_SHIFT: u32 = 7;
 /// Width of `qualifier`.
@@ -261,7 +259,7 @@ impl Serialize for TtmlSubtitling<'_> {
         //         | reserved_zero_future_use(2) (preserved) | dvb_ttml_profile_count(4)
         let dvb_ttml_profile_count = broadcast_core::len::fit_bits(
             self.dvb_ttml_profiles.len() as u64,
-            PROFILE_COUNT_BITS,
+            4,
             "dvb_ttml_profile_count",
         )? as u8;
         buf[ISO_639_LEN + 1] = (if self.font_ids.is_some() {

@@ -28,8 +28,6 @@ const MIN_SECTION_LEN: usize = MIN_HEADER_LEN + PTS_FIELD_LEN + CRC_LEN;
 
 /// The literal `'0010'` ahead of `Display_in_PTS[32..30]`.
 const PTS_PREFIX: u8 = 0b0010;
-/// A 33-bit PTS.
-const PTS_BITS: u32 = 33;
 
 /// `Green_access_unit_section_message()` — Table 2-162.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,7 +114,7 @@ impl Serialize for GreenAccessUnitSection<'_> {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let pts = broadcast_core::len::fit_bits(self.display_in_pts, PTS_BITS, "Display_in_PTS")?;
+        let pts = broadcast_core::len::fit_bits(self.display_in_pts, 33, "Display_in_PTS")?;
         let len = self.serialized_len();
         need_out(buf, len, "GreenAccessUnitSection")?;
         buf[0] = TABLE_ID;

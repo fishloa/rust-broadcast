@@ -25,7 +25,7 @@ const RUNNING_STATUS_OFFSET: usize = 2;
 /// Shift of `reserved` in the packed status byte.
 const RESERVED_SHIFT: u8 = 3;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// TVA running status — ETSI TS 102 323 Table 115.
     ///
     /// NOTE: This is the TVA-specific running_status table, NOT the

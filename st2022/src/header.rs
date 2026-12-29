@@ -241,7 +241,7 @@ fn be<const N: usize>(bytes: &[u8], offset: usize) -> Result<[u8; N]> {
 // VideoSourceId — VSID field, §6.4
 // ---------------------------------------------------------------------------
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `VSID` — Video source ID / protection profile, 3 bits (§6.4).
     ///
     /// Per ST 2022-7 (see `private/specs-verified/smpte/st2022/st2022-7-hitless.md`), this field's value is
@@ -411,7 +411,7 @@ broadcast_core::impl_spec_display!(FecUsage, Reserved);
 // ClockFrequency — CF field, §6.4
 // ---------------------------------------------------------------------------
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `CF` — Clock Frequency, 4 bits (§6.4). Non-[`ClockFrequency::NoTimestamp`]
     /// requires the sender to include the 32-bit Video Timestamp row;
     /// [`ClockFrequency::NoTimestamp`] requires the sender to omit it.
@@ -474,7 +474,7 @@ impl core::fmt::Display for VideoTimestamp {
 // MapStructure — MAP field, §6.4 (Video Source Format row)
 // ---------------------------------------------------------------------------
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `MAP` — top-level structure of the data stream, 4 bits (§6.4).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -495,7 +495,7 @@ broadcast_common::spec_enum! {
 // FrameStructure — FRAME field, §6.4 (Video Source Format row)
 // ---------------------------------------------------------------------------
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `FRAME` — luminance active pixel structure, 8 bits (§6.4).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -528,7 +528,7 @@ broadcast_common::spec_enum! {
 // FrameRate — FRATE field, §6.4 (Video Source Format row)
 // ---------------------------------------------------------------------------
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `FRATE` — frame rate of the payload, 8 bits (§6.4).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -562,7 +562,7 @@ broadcast_common::spec_enum! {
 // SampleStructure — SAMPLE field, §6.4 (Video Source Format row)
 // ---------------------------------------------------------------------------
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `SAMPLE` — component pixel sampling structure and bit depth, 4 bits
     /// (§6.4).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

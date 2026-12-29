@@ -12,8 +12,6 @@ use crate::error::{Error, Result};
 
 /// Octets in a signed or unsigned integer payload (RFC 8794 §7.1, §7.2).
 pub const MAX_INTEGER_OCTETS: usize = 8;
-/// Bits in one octet.
-const OCTET_BITS: u32 = 8;
 /// Octets in a four-octet IEEE 754 float.
 const FLOAT32_OCTETS: usize = 4;
 /// Octets in an eight-octet IEEE 754 float.
@@ -145,7 +143,7 @@ impl<'a> Parse<'a> for Unsigned {
         let width = IntegerWidth::try_new(bytes.len())?;
         let mut value = 0u64;
         for &octet in bytes {
-            value = (value << OCTET_BITS) | u64::from(octet);
+            value = (value << 8) | u64::from(octet);
         }
         Ok(Self { value, width })
     }
@@ -185,7 +183,7 @@ impl Serialize for Unsigned {
             ));
         }
         for (index, slot) in target.iter_mut().enumerate() {
-            let shift = OCTET_BITS * (width - index - 1) as u32;
+            let shift = 8 * (width - index - 1) as u32;
             *slot = (self.value >> shift) as u8;
         }
         Ok(width)
@@ -228,7 +226,7 @@ impl Signed {
 
     /// Whether `value` fits a two's-complement payload of `width` octets.
     fn check_width(self) -> Result<()> {
-        let bits = (self.width.get() * OCTET_BITS as usize) as u32;
+        let bits = (self.width.get() * 8) as u32;
         if bits == 0 {
             return if self.value == 0 {
                 Ok(())
@@ -259,7 +257,7 @@ impl<'a> Parse<'a> for Signed {
         }
         let mut value = i64::from(bytes[0] as i8);
         for &octet in &bytes[1..] {
-            value = (value << OCTET_BITS) | i64::from(octet);
+            value = (value << 8) | i64::from(octet);
         }
         Ok(Self { value, width })
     }
@@ -554,7 +552,7 @@ fn missing_output(need: usize, have: usize) -> Error {
 /// Narrowest non-empty width that holds `value`.
 fn minimal_unsigned_width(value: u64) -> IntegerWidth {
     let significant = (u64::BITS - value.leading_zeros()) as usize;
-    let octets = significant.div_ceil(OCTET_BITS as usize).max(1);
+    let octets = significant.div_ceil(8).max(1);
     IntegerWidth(octets as u8)
 }
 
@@ -562,7 +560,7 @@ fn minimal_unsigned_width(value: u64) -> IntegerWidth {
 fn minimal_signed_width(value: i64) -> IntegerWidth {
     let mut octets = 1usize;
     while octets < MAX_INTEGER_OCTETS {
-        let bits = (octets * OCTET_BITS as usize) as u32;
+        let bits = (octets * 8) as u32;
         let bound = 1i64 << (bits - 1);
         if value >= -bound && value < bound {
             return IntegerWidth(octets as u8);
