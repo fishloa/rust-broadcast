@@ -339,6 +339,13 @@ fn check_transmux(run: &mut Run) {
     run.media("RtpStreamLimits::max_au_bytes", &rtp, |l| l.max_au_bytes);
 
     run.all(rtp_packet::SourceLimits::for_profile);
+    let ingest = run.all(rtp_packet::ingest::IngestLimits::for_profile);
+    run.non_decreasing("IngestLimits::reorder_packets", &ingest, |l| {
+        l.reorder_packets as u64
+    });
+    run.non_decreasing("IngestLimits::reorder_bytes", &ingest, |l| {
+        l.reorder_bytes as u64
+    });
     let st2110 = run.all(rtp_packet::payload::st2110_20::DepacketiseLimits::for_profile);
     run.media("DepacketiseLimits::max_picture_octets", &st2110, |l| {
         l.max_picture_octets

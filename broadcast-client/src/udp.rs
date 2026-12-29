@@ -52,7 +52,7 @@ pub const SSRC_PROBATION: u8 = 3;
 
 impl UdpConfig {
     /// A configuration for a bind with the caller's socket `options` and `reorder` bounds and no
-    /// SDP.
+    /// SDP, for the profile `reorder` was built for.
     #[must_use]
     pub fn new(options: UdpOptions, reorder: crate::bounds::UdpReorderLimits) -> Self {
         Self {

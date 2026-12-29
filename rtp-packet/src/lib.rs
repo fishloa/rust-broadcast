@@ -138,6 +138,7 @@ extern crate alloc;
 mod error;
 mod header;
 mod ids;
+pub mod ingest;
 pub mod keyframe_request;
 pub mod payload;
 pub mod reorder;
@@ -153,6 +154,7 @@ pub use header::{
     RTP_VERSION, RtpPacket,
 };
 pub use ids::{ExtendedSeqNo, SeqNo, Ssrc};
+pub use ingest::{Ingest, IngestLimits, IngestStats, PushOut};
 pub use keyframe_request::{
     KeyframeEvent, KeyframeRequest, KeyframeRequester, RequestPolicy, RequestReason,
 };
