@@ -137,7 +137,7 @@ fn a_tfrf_naming_fragments_that_never_come_changes_nothing() {
     assert_eq!(played, video, "same samples as the honest run");
     assert!(host.has(is_ended));
     assert_eq!(
-        host.count_requests(&format!("Fragments(video=30000000)")),
+        host.count_requests("Fragments(video=30000000)"),
         0,
         "no request for a fragment only the tfrf names"
     );
