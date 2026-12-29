@@ -17,8 +17,10 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::ConnId;
+use crate::error::TransportError;
 use crate::events::{Action, ErrorKind, Event, LossCause, RequestPhase, Status};
 use crate::redirect;
+use crate::source::api::{Arrived, Facts, RtpCounts, Source};
 use crate::source::fetch::retry::ReconnectTimer;
 use crate::source::rtp_sdp::loss_damage;
 use crate::source::rtsp_sdp::{
@@ -345,32 +347,12 @@ impl RtspSource {
         Ok(me)
     }
 
-    pub(crate) fn take_actions(&mut self) -> VecDeque<Action> {
-        core::mem::take(&mut self.actions)
-    }
-
-    pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
-        core::mem::take(&mut self.events)
-    }
-
     /// The media bytes received since the last call: what the read-ahead gate counts, without the
     /// answers, keep-alives and RTCP that share the connection.
     pub(crate) fn take_media_bytes(&mut self) -> usize {
         self.live
             .as_mut()
             .map_or(0, |live| core::mem::take(&mut live.media_bytes))
-    }
-
-    pub(crate) fn loss_events(&self) -> u64 {
-        self.loss_events
-    }
-
-    pub(crate) fn malformed_frames(&self) -> u64 {
-        self.malformed_frames
-    }
-
-    pub(crate) fn rtcp_frames(&self) -> u64 {
-        self.rtcp_frames
     }
 
     pub(crate) fn rtcp_rejected(&self) -> u64 {
@@ -387,30 +369,6 @@ impl RtspSource {
         self.live.as_ref().map(Live::conn_id)
     }
 
-    /// Hold or release the stall timers because the host stopped or resumed
-    /// reading this connection for the read-ahead gate. While held no stall
-    /// notice, no no-data starvation and no stall reconnect can fire;
-    /// releasing restarts them cleanly from `now`.
-    pub(crate) fn set_read_paused(&mut self, paused: bool, now: Instant) {
-        let Some(live) = self.live.as_mut() else {
-            return;
-        };
-        if live.read_paused == paused {
-            return;
-        }
-        live.read_paused = paused;
-        if !paused {
-            live.last_byte_at = now;
-            live.last_sample_at = now;
-            live.notices.reset();
-            live.starved_data_fired = false;
-            live.starved_nodata_fired = false;
-            live.stalled = false;
-        }
-        live.conn.set_reading(!paused, now);
-        self.refresh_wake();
-    }
-
     /// The tracks of the live connection (empty when there is none).
     fn tracks(&self) -> &[TrackInit] {
         self.live.as_ref().map_or(&[], |l| &l.tracks)
@@ -422,169 +380,6 @@ impl RtspSource {
 
     fn plan_mut(&mut self) -> Option<&mut PlayPlan> {
         self.live.as_mut().and_then(|l| l.plan.as_mut())
-    }
-
-    pub(crate) fn poll(&mut self, now: Instant, auth: &AuthState) {
-        if self.standby == Standby::Closed {
-            return;
-        }
-        self.reconnect_if_due(now, auth);
-        self.run_timers(now, auth);
-        self.reconnect_if_due(now, auth);
-    }
-
-    pub(crate) fn on_connected(&mut self, conn: ConnId, now: Instant) {
-        let Some(live) = self.live.as_mut() else {
-            return;
-        };
-        if live.id != conn || live.phase != Phase::Connecting {
-            return;
-        }
-        self.connections = self.connections.saturating_add(1);
-        self.events.push_back(Event::Status(Status::Establishing));
-        live.connected_at = now;
-        live.last_byte_at = now;
-        live.last_sample_at = now;
-        if live.conn.host_describes() == Some(true) {
-            if !self.send(Req::Describe, now) {
-                self.fail_connection(now, LossCause::Transport);
-                return;
-            }
-        } else {
-            live.phase = Phase::Awaiting(Req::Describe);
-        }
-        self.pump(conn, now, None);
-    }
-
-    /// Whether a protocol error ended the live connection and the next connection's media will
-    /// be preceded by [`Event::Discontinuity`].
-    pub(crate) fn on_data(
-        &mut self,
-        conn: ConnId,
-        bytes: &[u8],
-        now: Instant,
-        auth: &mut AuthState,
-    ) -> bool {
-        let Some(live) = self.live.as_mut() else {
-            return false;
-        };
-        if live.id != conn {
-            return false;
-        }
-        live.conn.on_data(bytes, now);
-        self.pump(conn, now, Some(auth));
-        if self.conn() != Some(conn) {
-            return self.discontinuity_pending;
-        }
-        false
-    }
-
-    /// Whether the live connection ended and the next connection's media will be preceded by
-    /// [`Event::Discontinuity`].
-    pub(crate) fn on_closed(&mut self, conn: ConnId, now: Instant) -> bool {
-        let Some(live) = self.live.as_mut() else {
-            return false;
-        };
-        if live.id != conn {
-            return false;
-        }
-        live.conn.on_closed(now);
-        self.pump_with(conn, now, None, true);
-        if self.conn() != Some(conn) {
-            return self.discontinuity_pending;
-        }
-        let Some(live) = self.live.as_ref() else {
-            return false;
-        };
-        match live.phase {
-            Phase::WaitingAuth(req) => {
-                self.live = None;
-                self.standby = Standby::WaitingAuth(req);
-                false
-            }
-            Phase::Connecting | Phase::Awaiting(_) | Phase::Playing => {
-                self.flush_depacketiser(now);
-                let ended = self.end_of();
-                self.live = None;
-                self.after_connection_end(ended, now);
-                self.discontinuity_pending
-            }
-        }
-    }
-
-    pub(crate) fn on_credentials(&mut self, now: Instant, auth: &AuthState) {
-        if let Some(live) = self.live.as_mut() {
-            live.stale_replayed = false;
-        }
-        if let Some(creds) = auth
-            .credentials()
-            .filter(|_| self.credentials_in_scope)
-            .cloned()
-        {
-            if let Some(live) = self.live.as_mut() {
-                live.conn.set_credentials(creds, self.challenge.as_deref());
-            }
-            self.refresh_wake();
-        }
-        let Some(live) = self.live.as_mut() else {
-            if let Standby::WaitingAuth(_) = self.standby {
-                self.start_connect(now, Some(auth));
-            }
-            return;
-        };
-        let Phase::WaitingAuth(req) = live.phase else {
-            return;
-        };
-        live.connected_at = now;
-        self.retry.on_connected(now);
-        live.last_byte_at = now;
-        live.last_sample_at = now;
-        if !self.send(req, now) {
-            self.fail_connection(now, LossCause::Transport);
-        }
-    }
-
-    pub(crate) fn reconnect(&mut self, now: Instant) {
-        let Some(live) = self.live.as_ref() else {
-            return;
-        };
-        match live.phase {
-            Phase::WaitingAuth(_) => {}
-            Phase::Connecting | Phase::Awaiting(_) | Phase::Playing => {
-                let ended = self.end_of();
-                self.discontinuity_pending |= ended.played;
-                self.flush_depacketiser(now);
-                self.drop_connection(true, now);
-                self.backoff_after_played(ended.connected_at, now);
-            }
-        }
-    }
-
-    pub(crate) fn close(&mut self) {
-        if self.standby == Standby::Closed {
-            return;
-        }
-        let now = self.live.as_ref().map_or(Instant::ZERO, |l| l.last_byte_at);
-        self.drop_connection(true, now);
-        self.standby = Standby::Closed;
-    }
-
-    pub(crate) fn sync_wake(&mut self, now: Instant) {
-        let Some(deadline) = self.next_deadline() else {
-            return;
-        };
-        // The wake names the deadline itself, so it can never fire before it. A deadline the
-        // clock has already reached is due now, not pending, and the send that reads it arms
-        // the next one; arming it again would only queue a wake the session drops on the same
-        // poll. A wake still in the future that lands at or before this deadline is kept: the
-        // deadline that matters is the earlier.
-        let outstanding = self
-            .wake_pending
-            .is_some_and(|w| w == deadline || (now < w && w <= deadline));
-        if !outstanding {
-            self.actions.push_back(Action::WakeAt(deadline));
-            self.wake_pending = Some(deadline);
-        }
     }
 
     /// The next instant this source has to act on: the retry backoff's due time,
@@ -2431,5 +2226,239 @@ mod tests {
             source.take_events().is_empty(),
             "a hardware decoder cannot use an empty avcC"
         );
+    }
+}
+
+impl Source for RtspSource {
+    fn facts(&self) -> Facts {
+        Facts {
+            segments: false,
+            paced: true,
+        }
+    }
+
+    fn conns(&self) -> Vec<ConnId> {
+        Vec::new()
+    }
+
+    fn media_conn(&self) -> Option<ConnId> {
+        self.conn()
+    }
+
+    fn rtp_counts(&self) -> RtpCounts {
+        RtpCounts {
+            loss: self.loss_events,
+            malformed: self.malformed_frames,
+            rtcp: self.rtcp_frames,
+            rtcp_rejected: self.rtcp_rejected(),
+        }
+    }
+
+    fn take_actions(&mut self) -> VecDeque<Action> {
+        core::mem::take(&mut self.actions)
+    }
+
+    fn take_events(&mut self) -> VecDeque<Event> {
+        core::mem::take(&mut self.events)
+    }
+
+    fn poll(&mut self, now: Instant, auth: &mut AuthState) {
+        let auth = &*auth;
+        if self.standby == Standby::Closed {
+            return;
+        }
+        self.reconnect_if_due(now, auth);
+        self.run_timers(now, auth);
+        self.reconnect_if_due(now, auth);
+    }
+
+    fn on_connected(&mut self, conn: ConnId, now: Instant) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        if live.id != conn || live.phase != Phase::Connecting {
+            return;
+        }
+        self.connections = self.connections.saturating_add(1);
+        self.events.push_back(Event::Status(Status::Establishing));
+        live.connected_at = now;
+        live.last_byte_at = now;
+        live.last_sample_at = now;
+        if live.conn.host_describes() == Some(true) {
+            if !self.send(Req::Describe, now) {
+                self.fail_connection(now, LossCause::Transport);
+                return;
+            }
+        } else {
+            live.phase = Phase::Awaiting(Req::Describe);
+        }
+        self.pump(conn, now, None);
+    }
+
+    /// Whether a protocol error ended the live connection and the next connection's media will
+    /// be preceded by [`Event::Discontinuity`].
+    fn on_data(
+        &mut self,
+        conn: ConnId,
+        bytes: &[u8],
+        now: Instant,
+        auth: &mut AuthState,
+    ) -> Arrived {
+        let mut arrived = Arrived {
+            payload: bytes.len(),
+            chunk: bytes.len(),
+            ..Arrived::default()
+        };
+        let Some(live) = self.live.as_mut() else {
+            return arrived;
+        };
+        if live.id != conn {
+            return arrived;
+        }
+        live.conn.on_data(bytes, now);
+        self.pump(conn, now, Some(auth));
+        arrived.media = self.take_media_bytes();
+        arrived.lost = self.conn() != Some(conn) && self.discontinuity_pending;
+        arrived
+    }
+
+    /// Whether the live connection ended and the next connection's media will be preceded by
+    /// [`Event::Discontinuity`].
+    fn on_closed(
+        &mut self,
+        conn: ConnId,
+        _error: Option<&TransportError>,
+        now: Instant,
+        _auth: &mut AuthState,
+    ) -> bool {
+        let Some(live) = self.live.as_mut() else {
+            return false;
+        };
+        if live.id != conn {
+            return false;
+        }
+        live.conn.on_closed(now);
+        self.pump_with(conn, now, None, true);
+        if self.conn() != Some(conn) {
+            return self.discontinuity_pending;
+        }
+        let Some(live) = self.live.as_ref() else {
+            return false;
+        };
+        match live.phase {
+            Phase::WaitingAuth(req) => {
+                self.live = None;
+                self.standby = Standby::WaitingAuth(req);
+                false
+            }
+            Phase::Connecting | Phase::Awaiting(_) | Phase::Playing => {
+                self.flush_depacketiser(now);
+                let ended = self.end_of();
+                self.live = None;
+                self.after_connection_end(ended, now);
+                self.discontinuity_pending
+            }
+        }
+    }
+
+    fn on_credentials(&mut self, now: Instant, auth: &mut AuthState, _was_waiting: bool) {
+        let auth = &*auth;
+        if let Some(live) = self.live.as_mut() {
+            live.stale_replayed = false;
+        }
+        if let Some(creds) = auth
+            .credentials()
+            .filter(|_| self.credentials_in_scope)
+            .cloned()
+        {
+            if let Some(live) = self.live.as_mut() {
+                live.conn.set_credentials(creds, self.challenge.as_deref());
+            }
+            self.refresh_wake();
+        }
+        let Some(live) = self.live.as_mut() else {
+            if let Standby::WaitingAuth(_) = self.standby {
+                self.start_connect(now, Some(auth));
+            }
+            return;
+        };
+        let Phase::WaitingAuth(req) = live.phase else {
+            return;
+        };
+        live.connected_at = now;
+        self.retry.on_connected(now);
+        live.last_byte_at = now;
+        live.last_sample_at = now;
+        if !self.send(req, now) {
+            self.fail_connection(now, LossCause::Transport);
+        }
+    }
+
+    fn reconnect(&mut self, now: Instant, _auth: &mut AuthState) {
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        match live.phase {
+            Phase::WaitingAuth(_) => {}
+            Phase::Connecting | Phase::Awaiting(_) | Phase::Playing => {
+                let ended = self.end_of();
+                self.discontinuity_pending |= ended.played;
+                self.flush_depacketiser(now);
+                self.drop_connection(true, now);
+                self.backoff_after_played(ended.connected_at, now);
+            }
+        }
+    }
+
+    fn close(&mut self) -> VecDeque<Action> {
+        self.take_actions();
+        if self.standby != Standby::Closed {
+            let now = self.live.as_ref().map_or(Instant::ZERO, |l| l.last_byte_at);
+            self.drop_connection(true, now);
+            self.standby = Standby::Closed;
+        }
+        self.take_actions()
+    }
+
+    fn sync_wake(&mut self, now: Instant) {
+        let Some(deadline) = self.next_deadline() else {
+            return;
+        };
+        // The wake names the deadline itself, so it can never fire before it. A deadline the
+        // clock has already reached is due now, not pending, and the send that reads it arms
+        // the next one; arming it again would only queue a wake the session drops on the same
+        // poll. A wake still in the future that lands at or before this deadline is kept: the
+        // deadline that matters is the earlier.
+        let outstanding = self
+            .wake_pending
+            .is_some_and(|w| w == deadline || (now < w && w <= deadline));
+        if !outstanding {
+            self.actions.push_back(Action::WakeAt(deadline));
+            self.wake_pending = Some(deadline);
+        }
+    }
+
+    /// Hold or release the stall timers because the host stopped or resumed
+    /// reading this connection for the read-ahead gate. While held no stall
+    /// notice, no no-data starvation and no stall reconnect can fire;
+    /// releasing restarts them cleanly from `now`.
+    fn set_read_paused(&mut self, paused: bool, now: Instant) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        if live.read_paused == paused {
+            return;
+        }
+        live.read_paused = paused;
+        if !paused {
+            live.last_byte_at = now;
+            live.last_sample_at = now;
+            live.notices.reset();
+            live.starved_data_fired = false;
+            live.starved_nodata_fired = false;
+            live.stalled = false;
+        }
+        live.conn.set_reading(!paused, now);
+        self.refresh_wake();
     }
 }

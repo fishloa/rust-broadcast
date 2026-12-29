@@ -1,5 +1,6 @@
 //! Source adapters.
 pub(crate) mod adaptive;
+pub(crate) mod api;
 pub(crate) mod dash;
 pub(crate) mod datagram;
 pub(crate) mod fetch;

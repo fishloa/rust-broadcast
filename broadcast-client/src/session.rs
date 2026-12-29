@@ -13,11 +13,12 @@ use crate::ConnId;
 use crate::error::{Error, TransportError};
 use crate::events::{Action, Config, ErrorKind, Event, SourceKind, Status};
 use crate::headers;
-use crate::playout::{Playout, Source};
+use crate::playout::{Playout, Source as PlayoutSource};
 use crate::queue::EventQueue;
 use crate::read_ahead::{Pull, ReadAheadTracker};
 use crate::redirect;
 use crate::source::adaptive::Adaptive;
+use crate::source::api::Source;
 use crate::source::dash::DashSource;
 use crate::source::datagram::Datagram;
 use crate::source::fetch::conn::ConnAlloc;
@@ -95,12 +96,8 @@ enum Src {
         datagram: Box<Datagram>,
         ts: TsHttpSource,
     },
-    /// HLS, DASH or Smooth.
-    Adaptive(Adaptive),
-    /// RTSP over TCP.
-    Rtsp(Box<RtspSource>),
-    /// RTMP play.
-    Rtmp(Box<RtmpSource>),
+    /// HLS, DASH, Smooth, RTSP or RTMP.
+    Whole(Box<dyn Source>),
 }
 
 /// The kind of source a URL and a [`SourceKind`] name.
@@ -178,7 +175,7 @@ fn build_source(
     config: &Config,
     now: Instant,
     seed: u64,
-    auth: &AuthState,
+    auth: &mut AuthState,
 ) -> Result<Src, Error> {
     let ts = || {
         TsHttpSource::with_seed(
@@ -209,20 +206,22 @@ fn build_source(
                 ts: ts()?,
             }
         }
-        Kind::Hls => Src::Adaptive(Adaptive::Hls(Box::new(HlsSession::new(url, config, seed)?))),
-        Kind::Dash => Src::Adaptive(Adaptive::Dash(Box::new(DashSource::new(
+        Kind::Hls => Src::Whole(Box::new(Adaptive::Hls(Box::new(HlsSession::new(
+            url, config, seed,
+        )?)))),
+        Kind::Dash => Src::Whole(Box::new(Adaptive::Dash(Box::new(DashSource::new(
             url,
             config,
             ConnAlloc::new(),
             seed,
-        )?))),
-        Kind::Smooth => Src::Adaptive(Adaptive::Smooth(Box::new(SmoothSource::new(
+        )?)))),
+        Kind::Smooth => Src::Whole(Box::new(Adaptive::Smooth(Box::new(SmoothSource::new(
             url,
             config,
             ConnAlloc::new(),
             seed,
-        )?))),
-        Kind::Rtmp => Src::Rtmp(Box::new(RtmpSource::new(
+        )?)))),
+        Kind::Rtmp => Src::Whole(Box::new(RtmpSource::new(
             url,
             &config.ts_http,
             config.rtmp_play,
@@ -230,7 +229,7 @@ fn build_source(
             now,
         )?)),
         Kind::Rtsp => {
-            let rtsp = Box::new(RtspSource::new(
+            let mut rtsp = Box::new(RtspSource::new(
                 url,
                 &config.ts_http,
                 config.max_redirects,
@@ -241,11 +240,8 @@ fn build_source(
                 config.profile,
                 config.rtsp_version,
             )?);
-            let mut source = Src::Rtsp(rtsp);
-            if let Src::Rtsp(r) = &mut source {
-                r.on_credentials(now, auth);
-            }
-            source
+            rtsp.on_credentials(now, auth, false);
+            Src::Whole(rtsp)
         }
     })
 }
@@ -353,9 +349,9 @@ impl Session {
         // The retry jitter is seeded from the open instant, so two sessions opened at one instant
         // behave identically and a caller's replay is reproducible.
         let jitter_seed = now.as_micros();
-        let source = build_source(kind, &url, &config, now, jitter_seed, &auth)?;
+        let source = build_source(kind, &url, &config, now, jitter_seed, &mut auth)?;
         if kind.is_adaptive() {
-            playout.engage(Source::Live {
+            playout.engage(PlayoutSource::Live {
                 target_duration_secs: None,
             });
         }
@@ -413,26 +409,18 @@ impl Session {
         if !self.closed {
             self.now = now;
             match &mut self.source {
-                Src::Rtsp(r) => {
-                    r.poll(now, &self.auth);
-                    self.flush_rtsp();
-                }
-                Src::Rtmp(r) => {
-                    r.poll(now);
-                    self.flush_rtmp();
-                }
-                Src::Adaptive(h) => {
-                    h.poll(now, &mut self.auth);
+                Src::Whole(w) => {
+                    w.poll(now, &mut self.auth);
                     let held = self.read_ahead.is_paused();
-                    self.flush_adaptive();
+                    self.flush_whole();
                     // This poll released the gate: the requests it held go out now, there may be no
                     // other call before they are answered.
                     if held
                         && !self.read_ahead.is_paused()
-                        && let Src::Adaptive(h) = &mut self.source
+                        && let Src::Whole(w) = &mut self.source
                     {
-                        h.poll(now, &mut self.auth);
-                        self.flush_adaptive();
+                        w.poll(now, &mut self.auth);
+                        self.flush_whole();
                     }
                 }
                 Src::TsHttp(_) | Src::Datagram { .. } => {
@@ -506,10 +494,8 @@ impl Session {
         now: Instant,
     ) {
         if self.closed
-            || matches!(
-                self.source,
-                Src::Rtsp(_) | Src::Datagram { .. } | Src::Rtmp(_)
-            )
+            || matches!(&self.source, Src::Datagram { .. })
+            || matches!(&self.source, Src::Whole(w) if !w.facts().segments)
         {
             return;
         }
@@ -530,8 +516,8 @@ impl Session {
             );
             return;
         }
-        if let Src::Adaptive(h) = &mut self.source {
-            h.on_response(
+        if let Src::Whole(w) = &mut self.source {
+            w.on_response(
                 conn,
                 status,
                 headers,
@@ -539,7 +525,7 @@ impl Session {
                 self.wall.as_ref(),
                 &mut self.auth,
             );
-            self.flush_adaptive();
+            self.flush_whole();
             return;
         }
         let Some(req_url) = self.known_conns.get(&conn).cloned() else {
@@ -684,7 +670,7 @@ impl Session {
 
     fn is_pull_conn(&self, conn: ConnId) -> bool {
         match &self.source {
-            Src::Adaptive(h) => h.conns().contains(&conn),
+            Src::Whole(w) => w.conns().contains(&conn),
             _ => self.known_conns.contains_key(&conn),
         }
     }
@@ -745,29 +731,16 @@ impl Session {
             return;
         }
         match &mut self.source {
-            Src::Rtsp(r) => {
+            Src::Whole(w) => {
                 self.now = now;
-                self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
-                let lost = r.on_data(conn, bytes, now, &mut self.auth);
-                let media = r.take_media_bytes();
-                self.read_ahead.on_bytes(media);
-                self.flush_rtsp();
-                self.buffer_chunk(now, bytes.len());
-                if lost {
+                let arrived = w.on_data(conn, bytes, now, &mut self.auth);
+                self.payload_bytes = self.payload_bytes.saturating_add(arrived.payload as u64);
+                self.read_ahead.on_bytes(arrived.media);
+                self.flush_whole();
+                self.buffer_chunk(now, arrived.chunk);
+                if arrived.lost {
                     self.hint(Hint::SourceError, now);
                 }
-            }
-            Src::Rtmp(r) => {
-                self.now = now;
-                r.on_data(conn, bytes, now);
-                self.flush_rtmp();
-                self.buffer_chunk(now, bytes.len());
-            }
-            Src::Adaptive(h) => {
-                self.now = now;
-                self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
-                h.on_data(conn, bytes, now, &mut self.auth);
-                self.flush_adaptive();
             }
             Src::Datagram { datagram, .. } => {
                 if !self.known_conns.contains_key(&conn) {
@@ -835,28 +808,16 @@ impl Session {
             Hint::SourceEnded
         };
         match &mut self.source {
-            Src::Rtsp(r) => {
+            Src::Whole(w) => {
                 self.now = now;
-                let ended = r.on_closed(conn, now);
-                self.flush_rtsp();
-                self.settle_buffer();
+                let ended = w.on_closed(conn, error.as_ref(), now, &mut self.auth);
+                self.flush_whole();
+                if !self.source_facts().segments {
+                    self.settle_buffer();
+                }
                 if ended {
                     self.hint(hint, now);
                 }
-            }
-            Src::Rtmp(r) => {
-                self.now = now;
-                let ended = r.on_closed(conn, error.as_ref(), now);
-                self.flush_rtmp();
-                self.settle_buffer();
-                if ended {
-                    self.hint(hint, now);
-                }
-            }
-            Src::Adaptive(h) => {
-                self.now = now;
-                h.on_closed(conn, error.as_ref(), now, &mut self.auth);
-                self.flush_adaptive();
             }
             Src::TsHttp(_) | Src::Datagram { .. } => {
                 if self.refused_conns.remove(&conn) {
@@ -895,13 +856,9 @@ impl Session {
             return;
         }
         match &mut self.source {
-            Src::Rtsp(r) => {
-                r.on_connected(conn, self.now);
-                self.flush_rtsp();
-            }
-            Src::Rtmp(r) => {
-                r.on_connected(conn, self.now);
-                self.flush_rtmp();
+            Src::Whole(w) => {
+                w.on_connected(conn, self.now);
+                self.flush_whole();
             }
             Src::Datagram { .. } => {
                 if self.known_conns.contains_key(&conn) {
@@ -927,7 +884,7 @@ impl Session {
                     }
                 }
             }
-            Src::Adaptive(_) | Src::TsHttp(_) => {}
+            Src::TsHttp(_) => {}
         }
     }
 
@@ -956,7 +913,7 @@ impl Session {
     }
 
     fn read_ahead_applies(&self) -> bool {
-        self.read_ahead.enabled() && !matches!(self.source, Src::Rtmp(_) | Src::Datagram { .. })
+        self.read_ahead.enabled() && self.source_facts().paced
     }
 
     /// Where this source's read-ahead gate lands. A segment-pull source is held
@@ -964,10 +921,10 @@ impl Session {
     /// host reading the connection the media arrives on.
     fn read_gate(&self) -> ReadGate {
         match &self.source {
-            Src::Adaptive(_) => ReadGate::Fetch,
-            Src::Rtsp(rtsp) => rtsp.conn().map_or(ReadGate::Idle, ReadGate::Conn),
+            Src::Whole(w) if w.facts().segments => ReadGate::Fetch,
+            Src::Whole(w) => w.media_conn().map_or(ReadGate::Idle, ReadGate::Conn),
             Src::TsHttp(_) => self.live_conn.map_or(ReadGate::Idle, ReadGate::Conn),
-            Src::Datagram { .. } | Src::Rtmp(_) => ReadGate::Idle,
+            Src::Datagram { .. } => ReadGate::Idle,
         }
     }
 
@@ -1047,13 +1004,13 @@ impl Session {
         match gate {
             ReadGate::Idle => {}
             ReadGate::Fetch => {
-                if let Src::Adaptive(h) = &mut self.source {
-                    h.set_read_paused(paused);
+                if let Src::Whole(w) = &mut self.source {
+                    w.set_read_paused(paused, now);
                 }
             }
             ReadGate::Conn(conn) => {
                 match &mut self.source {
-                    Src::Rtsp(rtsp) => rtsp.set_read_paused(paused, now),
+                    Src::Whole(w) => w.set_read_paused(paused, now),
                     Src::TsHttp(ts) => ts.set_read_paused(paused, now),
                     _ => {}
                 }
@@ -1072,11 +1029,8 @@ impl Session {
     fn clear_read_ahead(&mut self, now: Instant) {
         self.paused_conn = None;
         match &mut self.source {
-            Src::Rtsp(rtsp) => rtsp.set_read_paused(false, now),
-            Src::TsHttp(ts) => ts.set_read_paused(false, now),
-            Src::Datagram { ts, .. } => ts.set_read_paused(false, now),
-            Src::Adaptive(h) => h.set_read_paused(false),
-            Src::Rtmp(_) => {}
+            Src::Whole(w) => w.set_read_paused(false, now),
+            Src::TsHttp(ts) | Src::Datagram { ts, .. } => ts.set_read_paused(false, now),
         }
         self.read_ahead.reset();
         self.track_timescales.clear();
@@ -1219,40 +1173,49 @@ impl Session {
         }
     }
 
+    fn rtp_counts(&self) -> crate::source::api::RtpCounts {
+        match &self.source {
+            Src::Whole(w) => w.rtp_counts(),
+            _ => Default::default(),
+        }
+    }
+
+    fn source_facts(&self) -> crate::source::api::Facts {
+        match &self.source {
+            Src::Whole(w) => w.facts(),
+            Src::TsHttp(_) => crate::source::api::Facts {
+                segments: false,
+                paced: true,
+            },
+            Src::Datagram { .. } => crate::source::api::Facts {
+                segments: false,
+                paced: false,
+            },
+        }
+    }
+
     /// RTP packets the RTSP depayloader reported as lost or damaged so far (sequence gaps and
     /// unrecoverable access units); the stream continues past them.
     pub fn rtp_loss_count(&self) -> u64 {
-        match &self.source {
-            Src::Rtsp(r) => r.loss_events(),
-            _ => 0,
-        }
+        self.rtp_counts().loss
     }
 
     /// Interleaved RTP frames the RTSP depayloader rejected as malformed so far; each costs only
     /// itself.
     pub fn rtp_malformed_count(&self) -> u64 {
-        match &self.source {
-            Src::Rtsp(r) => r.malformed_frames(),
-            _ => 0,
-        }
+        self.rtp_counts().malformed
     }
 
     /// Interleaved RTCP frames routed to the RTSP depayloader so far (sender reports etc.).
     pub fn rtcp_packet_count(&self) -> u64 {
-        match &self.source {
-            Src::Rtsp(r) => r.rtcp_frames(),
-            _ => 0,
-        }
+        self.rtp_counts().rtcp
     }
 
     /// Sender Reports the RTSP source could not use in this session: those carrying NTP time zero
     /// (an unsynchronised sender) plus each fresh set refused because the tracks' NTP clocks were
     /// more than an hour apart. Either leaves audio and video on their provisional placement.
     pub fn rtcp_rejected_count(&self) -> u64 {
-        match &self.source {
-            Src::Rtsp(r) => r.rtcp_rejected(),
-            _ => 0,
-        }
+        self.rtp_counts().rtcp_rejected
     }
 
     /// Set credentials. `now` is the host clock at the call, as for every other input: the
@@ -1275,19 +1238,17 @@ impl Session {
         if self.config.preemptive_basic {
             self.auth.preauthorize_basic();
         }
-        if let Src::Rtsp(r) = &mut self.source {
-            r.on_credentials(now, &self.auth);
-            self.flush_rtsp();
+        if let Src::Whole(w) = &mut self.source {
+            self.now = now;
+            w.on_credentials(now, &mut self.auth, was_waiting);
+            if was_waiting || !self.source_facts().segments {
+                self.flush_whole();
+            }
             return Ok(());
         }
         // Every source resumes from the instant this call is given, not from the last one the
         // session saw: a host that idled would otherwise schedule its next request in the past.
         self.now = now;
-        if was_waiting && let Src::Adaptive(h) = &mut self.source {
-            h.resume(self.now, &mut self.auth);
-            self.flush_adaptive();
-            return Ok(());
-        }
         if was_waiting {
             if let Src::TsHttp(ts) | Src::Datagram { ts, .. } = &mut self.source {
                 ts.reconnect(self.now);
@@ -1320,9 +1281,11 @@ impl Session {
         if self.closed {
             return;
         }
-        if let Src::Adaptive(a) = &mut self.source {
-            a.set_wall_clock(now, unix);
-            self.flush_adaptive();
+        if let Src::Whole(w) = &mut self.source {
+            w.set_wall_clock(now, unix);
+            if w.facts().segments {
+                self.flush_whole();
+            }
         }
     }
 
@@ -1330,8 +1293,8 @@ impl Session {
     /// host generated for this playback session, used when the MPD names
     /// none (ISO/IEC 23009-1:2026 Table K.8). Other sources ignore it.
     pub fn set_cmcd_session(&mut self, session_id: String) {
-        if let Src::Adaptive(a) = &mut self.source {
-            a.set_cmcd(Some(session_id), None);
+        if let Src::Whole(w) = &mut self.source {
+            w.set_cmcd(Some(session_id), None);
         }
     }
 
@@ -1339,8 +1302,8 @@ impl Session {
     /// state, ...) for the requests of a DASH source; see
     /// [`dash_runtime::client::DashClient::set_cmcd_values`].
     pub fn set_cmcd_values(&mut self, values: dash_runtime::cmcd::CmcdPayload) {
-        if let Src::Adaptive(a) = &mut self.source {
-            a.set_cmcd(None, Some(values));
+        if let Src::Whole(w) = &mut self.source {
+            w.set_cmcd(None, Some(values));
         }
     }
 
@@ -1360,19 +1323,12 @@ impl Session {
         }
         self.now = now;
         match &mut self.source {
-            Src::Rtsp(r) => {
-                r.reconnect(now);
-                self.flush_rtsp();
-                self.settle_buffer();
-            }
-            Src::Rtmp(r) => {
-                r.reconnect(now);
-                self.flush_rtmp();
-                self.settle_buffer();
-            }
-            Src::Adaptive(h) => {
-                h.reconnect(now, &mut self.auth);
-                self.flush_adaptive();
+            Src::Whole(w) => {
+                w.reconnect(now, &mut self.auth);
+                self.flush_whole();
+                if !self.source_facts().segments {
+                    self.settle_buffer();
+                }
             }
             Src::TsHttp(ts) | Src::Datagram { ts, .. } => {
                 ts.reconnect(now);
@@ -1393,18 +1349,19 @@ impl Session {
     /// unknown index.
     pub fn select_variant(&mut self, index: usize, now: Instant) -> Result<(), Error> {
         self.now = now;
-        let Src::Adaptive(h) = &mut self.source else {
+        if !self.source_facts().segments {
+            return Err(Error::NotHls);
+        }
+        let Src::Whole(w) = &mut self.source else {
             return Err(Error::NotHls);
         };
         if self.closed {
             return Ok(());
         }
-        let ended = h.is_ended();
-        h.select_variant(index, self.now, &mut self.auth)?;
-        if !ended && h.variant_switch_restarts_playout() {
+        if w.select_variant(index, self.now, &mut self.auth)? {
             self.playout.reset();
         }
-        self.flush_adaptive();
+        self.flush_whole();
         Ok(())
     }
 
@@ -1428,14 +1385,14 @@ impl Session {
         now: Instant,
     ) -> Result<(), Error> {
         self.now = now;
-        let Src::Adaptive(h) = &mut self.source else {
+        let Src::Whole(w) = &mut self.source else {
             return Err(Error::NotHls);
         };
         if self.closed {
             return Ok(());
         }
-        h.select_audio(index, self.now, &mut self.auth)?;
-        self.flush_adaptive();
+        w.select_audio(index, self.now, &mut self.auth)?;
+        self.flush_whole();
         Ok(())
     }
 
@@ -1473,7 +1430,7 @@ impl Session {
             return;
         }
         self.now = now;
-        if matches!(self.source, Src::Adaptive(_) | Src::Rtsp(_) | Src::Rtmp(_)) {
+        if matches!(self.source, Src::Whole(_)) {
             self.buffer.set_rendered(self.now, Some(tracks));
             self.jump.set_rendered(Some(tracks));
             self.playout.set_rendered(Some(tracks));
@@ -1645,31 +1602,15 @@ impl Session {
         self.push_srt_shutdown();
         let mut live: Vec<ConnId> = self.known_conns.keys().copied().collect();
         live.extend(self.refused_conns.iter().copied());
-        if let Src::Adaptive(h) = &self.source {
-            live.extend(h.conns());
+        if let Src::Whole(w) = &self.source {
+            live.extend(w.conns());
         }
         live.sort_unstable();
         order.extend(live.into_iter().filter(|c| seen.insert(*c)));
         self.actions
             .extend(order.into_iter().map(|conn| Action::Close { conn }));
-        match &mut self.source {
-            Src::Rtsp(r) => {
-                r.take_actions();
-                r.close();
-                let actions = r.take_actions();
-                self.actions.extend(actions);
-            }
-            Src::Rtmp(r) => {
-                let conn = r.conn();
-                r.take_actions();
-                r.close();
-                if let Some(conn) = conn
-                    && !seen.contains(&conn)
-                {
-                    self.actions.push_back(Action::Close { conn });
-                }
-            }
-            _ => {}
+        if let Src::Whole(w) = &mut self.source {
+            self.actions.extend(w.close());
         }
         self.known_conns.clear();
         self.refused_conns.clear();
@@ -1678,35 +1619,31 @@ impl Session {
         self.clear_read_ahead(now);
     }
 
-    fn flush_rtsp(&mut self) {
-        if let Src::Rtsp(r) = &mut self.source {
-            r.sync_wake(self.now);
-            self.actions.extend(r.take_actions());
-            let events = r.take_events();
+    fn flush_whole(&mut self) {
+        let Src::Whole(w) = &mut self.source else {
+            return;
+        };
+        let segments = w.facts().segments;
+        if segments {
+            self.read_ahead.set_in_flight(w.media_bytes_in_flight());
+        }
+        w.sync_wake(self.now);
+        self.actions.extend(w.take_actions());
+        if let Some(source) = w.playout_source() {
+            self.playout.set_source(source);
+        }
+        let events = w.take_events();
+        if segments {
+            self.screen_joined(events);
+            self.read_ahead.settle();
+        } else {
             for e in events {
                 self.screen_passthrough(e);
             }
             let evs = self.buffer.drain();
-            for e in evs {
-                self.events.push_back(e);
-            }
-            self.refresh_read_ahead(self.now);
+            self.events.extend(evs);
         }
-    }
-
-    fn flush_rtmp(&mut self) {
-        if let Src::Rtmp(r) = &mut self.source {
-            r.sync_wake(self.now);
-            self.actions.extend(r.take_actions());
-            let events = r.take_events();
-            for e in events {
-                self.screen_passthrough(e);
-            }
-            let evs = self.buffer.drain();
-            for e in evs {
-                self.events.push_back(e);
-            }
-        }
+        self.refresh_read_ahead(self.now);
     }
 
     fn screen_passthrough(&mut self, mut e: Event) {
@@ -1784,22 +1721,7 @@ impl Session {
         Some(join)
     }
 
-    fn flush_adaptive(&mut self) {
-        if let Src::Adaptive(h) = &self.source {
-            self.read_ahead.set_in_flight(h.media_bytes_in_flight());
-        }
-        self.drain_adaptive();
-        self.read_ahead.settle();
-        self.refresh_read_ahead(self.now);
-    }
-
-    fn drain_adaptive(&mut self) {
-        let Src::Adaptive(h) = &mut self.source else {
-            return;
-        };
-        self.actions.extend(h.take_actions());
-        self.playout.set_source(h.playout_source());
-        let events = h.take_events();
+    fn screen_joined(&mut self, events: alloc::collections::VecDeque<Event>) {
         for mut e in events {
             match &mut e {
                 Event::Tracks(specs) => self.hls_joins.on_tracks(specs),
@@ -1864,7 +1786,7 @@ impl Session {
             _ => {}
         }
         let announced = match &e {
-            Event::Tracks(specs) if !matches!(self.source, Src::Adaptive(_)) => Some(specs.clone()),
+            Event::Tracks(specs) if !self.source_facts().segments => Some(specs.clone()),
             _ => None,
         };
         self.events.push_back(e);
@@ -1991,7 +1913,7 @@ impl Session {
             match e {
                 Event::Finite { .. } => {
                     self.buffer.set_finite();
-                    self.playout.engage(Source::Vod);
+                    self.playout.engage(PlayoutSource::Vod);
                     self.emit(e);
                 }
                 Event::Status(Status::Establishing) => {
@@ -2318,7 +2240,7 @@ mod tests {
             Instant::ZERO,
         )
         .unwrap();
-        assert!(matches!(session.source, Src::Adaptive(_)));
+        assert!(matches!(session.source, Src::Whole(_)));
         session.set_rendered_tracks(&[TrackId::new(7)], Instant::from_micros(1));
         assert!(
             session.buffer.rendered_explicit(),
@@ -2338,7 +2260,7 @@ mod tests {
             Instant::ZERO,
         )
         .unwrap();
-        assert!(matches!(session.source, Src::Rtsp(_)));
+        assert!(matches!(session.source, Src::Whole(_)));
         session.set_rendered_tracks(&[TrackId::new(7)], Instant::from_micros(1));
         assert!(
             session.buffer.rendered_explicit(),

@@ -9,7 +9,8 @@ use http::{HeaderMap, StatusCode};
 use crate::ConnId;
 use crate::error::{Error, TransportError};
 use crate::events::{Action, Event};
-use crate::playout::Source;
+use crate::playout::Source as PlayoutSource;
+use crate::source::api::{Arrived, Facts, Source};
 use crate::source::dash::DashSource;
 use crate::source::hls_session::HlsSession;
 use crate::source::smooth::SmoothSource;
@@ -23,40 +24,15 @@ pub(crate) enum Adaptive {
     Smooth(Box<SmoothSource>),
 }
 
-impl Adaptive {
-    pub(crate) fn playout_source(&self) -> Source {
-        match self {
-            Self::Hls(s) => s.playout_source(),
-            Self::Dash(s) => s.playout_source(),
-            Self::Smooth(s) => s.playout_source(),
+impl Source for Adaptive {
+    fn facts(&self) -> Facts {
+        Facts {
+            segments: true,
+            paced: true,
         }
     }
 
-    pub(crate) fn take_actions(&mut self) -> VecDeque<Action> {
-        match self {
-            Self::Hls(s) => s.take_actions(),
-            Self::Dash(s) => s.take_actions(),
-            Self::Smooth(s) => s.take_actions(),
-        }
-    }
-
-    pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
-        match self {
-            Self::Hls(s) => s.take_events(),
-            Self::Dash(s) => s.take_events(),
-            Self::Smooth(s) => s.take_events(),
-        }
-    }
-
-    pub(crate) fn conns(&self) -> Vec<ConnId> {
-        match self {
-            Self::Hls(s) => s.conns(),
-            Self::Dash(s) => s.conns(),
-            Self::Smooth(s) => s.conns(),
-        }
-    }
-
-    pub(crate) fn poll(&mut self, now: Instant, auth: &mut AuthState) {
+    fn poll(&mut self, now: Instant, auth: &mut AuthState) {
         match self {
             Self::Hls(s) => s.poll(now, auth),
             Self::Dash(s) => s.poll(now, auth),
@@ -64,7 +40,39 @@ impl Adaptive {
         }
     }
 
-    pub(crate) fn on_response(
+    fn take_actions(&mut self) -> VecDeque<Action> {
+        match self {
+            Self::Hls(s) => s.take_actions(),
+            Self::Dash(s) => s.take_actions(),
+            Self::Smooth(s) => s.take_actions(),
+        }
+    }
+
+    fn take_events(&mut self) -> VecDeque<Event> {
+        match self {
+            Self::Hls(s) => s.take_events(),
+            Self::Dash(s) => s.take_events(),
+            Self::Smooth(s) => s.take_events(),
+        }
+    }
+
+    fn conns(&self) -> Vec<ConnId> {
+        match self {
+            Self::Hls(s) => s.conns(),
+            Self::Dash(s) => s.conns(),
+            Self::Smooth(s) => s.conns(),
+        }
+    }
+
+    fn set_read_paused(&mut self, paused: bool, _now: Instant) {
+        match self {
+            Self::Hls(s) => s.set_read_paused(paused),
+            Self::Dash(s) => s.set_read_paused(paused),
+            Self::Smooth(s) => s.set_read_paused(paused),
+        }
+    }
+
+    fn on_response(
         &mut self,
         conn: ConnId,
         status: StatusCode,
@@ -80,35 +88,43 @@ impl Adaptive {
         }
     }
 
-    pub(crate) fn on_data(
+    fn on_data(
         &mut self,
         conn: ConnId,
         bytes: &[u8],
         now: Instant,
         auth: &mut AuthState,
-    ) {
+    ) -> Arrived {
         match self {
             Self::Hls(s) => s.on_data(conn, bytes, now, auth),
             Self::Dash(s) => s.on_data(conn, bytes, now, auth),
             Self::Smooth(s) => s.on_data(conn, bytes, now, auth),
         }
+        Arrived {
+            payload: bytes.len(),
+            ..Arrived::default()
+        }
     }
 
-    pub(crate) fn on_closed(
+    fn on_closed(
         &mut self,
         conn: ConnId,
         error: Option<&TransportError>,
         now: Instant,
         auth: &mut AuthState,
-    ) {
+    ) -> bool {
         match self {
             Self::Hls(s) => s.on_closed(conn, error, now, auth),
             Self::Dash(s) => s.on_closed(conn, error, now, auth),
             Self::Smooth(s) => s.on_closed(conn, error, now, auth),
         }
+        false
     }
 
-    pub(crate) fn resume(&mut self, now: Instant, auth: &mut AuthState) {
+    fn on_credentials(&mut self, now: Instant, auth: &mut AuthState, was_waiting: bool) {
+        if !was_waiting {
+            return;
+        }
         match self {
             Self::Hls(s) => s.resume(now, auth),
             Self::Dash(s) => s.resume(now, auth),
@@ -116,7 +132,7 @@ impl Adaptive {
         }
     }
 
-    pub(crate) fn reconnect(&mut self, now: Instant, auth: &mut AuthState) {
+    fn reconnect(&mut self, now: Instant, auth: &mut AuthState) {
         match self {
             Self::Hls(s) => s.reconnect(now, auth),
             Self::Dash(s) => s.reconnect(now, auth),
@@ -124,20 +140,15 @@ impl Adaptive {
         }
     }
 
-    /// Hold or release new segment/fragment fetches for the read-ahead gate. A request already in
-    /// flight completes; the session's next poll of the source issues the held ones.
-    pub(crate) fn set_read_paused(&mut self, paused: bool) {
-        match self {
-            Self::Hls(s) => s.set_read_paused(paused),
-            Self::Dash(s) => s.set_read_paused(paused),
-            Self::Smooth(s) => s.set_read_paused(paused),
-        }
+    fn playout_source(&self) -> Option<PlayoutSource> {
+        Some(match self {
+            Self::Hls(s) => s.playout_source(),
+            Self::Dash(s) => s.playout_source(),
+            Self::Smooth(s) => s.playout_source(),
+        })
     }
 
-    /// Bytes held of media segments whose samples are still to come: the bodies arriving now, and
-    /// the finished ones that wait for them. Zero when no media request is in flight, so that
-    /// bytes which wait for a request the gate itself holds back never keep it closed.
-    pub(crate) fn media_bytes_in_flight(&self) -> u64 {
+    fn media_bytes_in_flight(&self) -> u64 {
         match self {
             Self::Hls(s) => s.media_bytes_in_flight(),
             Self::Dash(s) => s.media_bytes_in_flight(),
@@ -145,28 +156,22 @@ impl Adaptive {
         }
     }
 
-    pub(crate) fn is_ended(&self) -> bool {
-        match self {
-            Self::Hls(s) => s.is_ended(),
-            Self::Dash(s) => s.is_ended(),
-            Self::Smooth(s) => s.is_ended(),
-        }
-    }
-
-    pub(crate) fn select_variant(
+    fn select_variant(
         &mut self,
         index: usize,
         now: Instant,
         auth: &mut AuthState,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
+        let ended = self.is_ended();
         match self {
-            Self::Hls(s) => s.select_variant(index, now, auth),
-            Self::Dash(s) => s.select_variant(index, now, auth),
-            Self::Smooth(s) => s.select_variant(index, now, auth),
+            Self::Hls(s) => s.select_variant(index, now, auth)?,
+            Self::Dash(s) => s.select_variant(index, now, auth)?,
+            Self::Smooth(s) => s.select_variant(index, now, auth)?,
         }
+        Ok(!ended && matches!(self, Self::Hls(_)))
     }
 
-    pub(crate) fn select_audio(
+    fn select_audio(
         &mut self,
         choice: Option<usize>,
         now: Instant,
@@ -179,11 +184,7 @@ impl Adaptive {
         }
     }
 
-    pub(crate) fn variant_switch_restarts_playout(&self) -> bool {
-        matches!(self, Self::Hls(_))
-    }
-
-    pub(crate) fn set_cmcd(
+    fn set_cmcd(
         &mut self,
         session: Option<String>,
         values: Option<dash_runtime::cmcd::CmcdPayload>,
@@ -193,14 +194,24 @@ impl Adaptive {
         }
     }
 
-    pub(crate) fn set_wall_clock(&mut self, now: Instant, unix: jiff::Timestamp) {
+    fn set_wall_clock(&mut self, now: Instant, unix: jiff::Timestamp) {
         match self {
             Self::Dash(s) => s.set_wall_clock(now, unix),
             Self::Smooth(s) => s.set_wall_clock(
                 now,
                 u64::try_from(unix.as_microsecond()).unwrap_or(u64::MAX),
             ),
-            _ => {}
+            Self::Hls(_) => {}
+        }
+    }
+}
+
+impl Adaptive {
+    fn is_ended(&self) -> bool {
+        match self {
+            Self::Hls(s) => s.is_ended(),
+            Self::Dash(s) => s.is_ended(),
+            Self::Smooth(s) => s.is_ended(),
         }
     }
 }
