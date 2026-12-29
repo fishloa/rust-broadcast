@@ -44,17 +44,15 @@ mod socket_id_tests {
 
 #[cfg(test)]
 mod isn_tests {
-    use broadcast_core::error::InvalidField;
-
     use super::*;
     use crate::packet::{
         EncryptionField, HandshakeExtensionFlags, HandshakeExtensions, HandshakePacket,
         HandshakeType,
     };
 
-    fn handshake_bytes(initial_seq_number: u32) -> Vec<u8> {
-        let hp = HandshakePacket {
-            timestamp: crate::packet::SrtTimestamp::ZERO,
+    fn handshake(initial_seq_number: u32, timestamp_us: u32) -> HandshakePacket<'static> {
+        HandshakePacket {
+            timestamp: crate::packet::SrtTimestamp::from_wire(timestamp_us),
             dest_socket_id: crate::packet::SocketId::CONNECTION_REQUEST,
             version: 5,
             encryption_field: EncryptionField::NoEncryption,
@@ -67,58 +65,23 @@ mod isn_tests {
             syn_cookie: 0,
             peer_ip: [0; 4],
             extensions: HandshakeExtensions(Vec::new()),
-        };
-        crate::handshake_sm::build_bytes(hp).expect("build handshake bytes")
+        }
     }
 
     #[test]
     fn peer_handshake_extracts_nonzero_isn() {
-        let bytes = handshake_bytes(0xABCD_1234);
-        assert_eq!(
-            peer_handshake(&bytes).unwrap().initial_seq_number,
-            0xABCD_1234
-        );
+        let hp = handshake(0xABCD_1234, 0);
+        assert_eq!(PeerHandshake::of(&hp).initial_seq_number, 0xABCD_1234);
     }
 
     #[test]
-    fn peer_handshake_distinguishes_genuine_zero_from_parse_failure() {
-        // A genuine ISN of 0 is a valid, well-formed handshake and must
-        // succeed as Ok(0) — not be conflated with "couldn't parse".
-        let bytes = handshake_bytes(0);
-        assert_eq!(peer_handshake(&bytes).unwrap().initial_seq_number, 0);
-
-        // Bytes that don't parse as a Handshake control packet at all
-        // (too short to even carry the fixed SRT header) must error, never
-        // silently produce a plausible-looking 0.
-        let err = peer_handshake(&[0u8; 4]).unwrap_err();
-        assert!(matches!(
-            err,
-            Error::InvalidField(InvalidField {
-                field: "peer handshake",
-                ..
-            })
-        ));
+    fn peer_handshake_distinguishes_genuine_zero_isn() {
+        assert_eq!(PeerHandshake::of(&handshake(0, 0)).initial_seq_number, 0);
     }
 
     #[test]
-    fn peer_handshake_rejects_non_handshake_control_packet() {
-        // A well-formed control packet of the WRONG type (Keep-Alive, not
-        // Handshake) must also error rather than default to 0.
-        let ka = ControlPacket::KeepAlive(crate::packet::KeepAlivePacket {
-            timestamp: crate::packet::SrtTimestamp::ZERO,
-            dest_socket_id: crate::packet::SocketId::from_wire(7),
-            libsrt_pad: false,
-        });
-        let mut buf = alloc::vec![0u8; ka.serialized_len()];
-        ka.serialize_into(&mut buf).expect("serialize keepalive");
-        let err = peer_handshake(&buf).unwrap_err();
-        assert!(matches!(
-            err,
-            Error::InvalidField(InvalidField {
-                field: "peer handshake",
-                ..
-            })
-        ));
+    fn peer_handshake_carries_the_packet_timestamp() {
+        assert_eq!(PeerHandshake::of(&handshake(0, 777)).timestamp_us, 777);
     }
 }
 
