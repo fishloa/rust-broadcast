@@ -55,13 +55,13 @@ fn problems_in(files: &[(String, String)]) -> Vec<String> {
                     no + 1
                 ));
             }
-            if let Some(call) = HOME_ONLY.iter().find(|b| line.contains(*b)) {
-                if path != PROVIDER_HOME {
-                    hits.push(format!(
-                        "{path}:{}: `{call}` is taken only in {PROVIDER_HOME}",
-                        no + 1
-                    ));
-                }
+            if path != PROVIDER_HOME
+                && let Some(call) = HOME_ONLY.iter().find(|b| line.contains(*b))
+            {
+                hits.push(format!(
+                    "{path}:{}: `{call}` is taken only in {PROVIDER_HOME}",
+                    no + 1
+                ));
             }
         }
     }
