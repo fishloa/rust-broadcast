@@ -138,6 +138,7 @@ extern crate alloc;
 mod error;
 mod header;
 mod ids;
+pub mod ingest;
 pub mod keyframe_request;
 pub mod payload;
 pub mod reorder;
@@ -156,6 +157,7 @@ pub use ids::{ExtendedSeqNo, SeqNo, Ssrc};
 pub use keyframe_request::{
     KeyframeEvent, KeyframeRequest, KeyframeRequester, RequestPolicy, RequestReason,
 };
+pub use ingest::{Ingest, IngestDamage, IngestLimits, IngestRun, IngestStats, PushOut};
 pub use reorder::{ReorderBuffer, Skipped};
 pub use seq::{
     MAX_DROPOUT, MAX_MISORDER, MAX_WILD_JUMP_U16, MIN_SEQUENTIAL, RTP_SEQ_MOD,
