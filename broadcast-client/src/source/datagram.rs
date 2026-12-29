@@ -3,335 +3,156 @@
 //!
 //! Everything here is a pure function of the datagrams and the caller's `now`.
 
-use crate::ConnId;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::net::{IpAddr, SocketAddr};
-use core::time::Duration;
 
 use broadcast_core::Parse;
 use broadcast_core::stage::Instant;
 use rtp_packet::payload::mp2t::{self, SyncCheck};
-use rtp_packet::{
-    Discarded, ReorderBuffer, RtpPacket, SeqValidity, SeqVerdict, SourceSelector, Verdict,
-};
+use rtp_packet::{Ingest as RtpIngest, PushOut, RtpPacket};
 
 use url::{Host, Url};
 
 use crate::source::srt::{Notice, SrtCaller};
 use crate::srt::SrtCallerConfig;
 use crate::udp::{DatagramStats, UdpConfig};
-use crate::{Action, Error};
+use crate::{Action, ConnId, Error};
 use broadcast_net::net::{JoinMismatch, MulticastJoin, UdpOptions};
 
-struct Waiting {
-    arrived: Instant,
-    payload: Vec<u8>,
-}
-
-/// What [`Ingest`] keeps of a packet of a source on probation: its sequence number and payload.
-type Held = (u16, Vec<u8>);
-
+/// The MPEG-2 TS datagram check and the RTP MP2T payload check of the plain UDP and RTP
+/// sources, around the shared RTP reception of `rtp-packet`.
 pub(crate) struct Ingest {
-    rtp: bool,
-    window: usize,
-    window_bytes: usize,
-    wait: Duration,
-    source: SourceSelector<Held>,
-    buffer: ReorderBuffer<Waiting>,
-    held_bytes: usize,
-    validity: SeqValidity,
-    stats: DatagramStats,
-    discontinuity: bool,
-    /// What the reorder buffer held when the sequence space last restarted.
-    tail: Vec<Vec<u8>>,
-    damage: Vec<broadcast_core::damage::Damage>,
-}
-
-/// Sequence numbers are counted one per RTP packet (RFC 3550 §5.1), so the
-/// time base a reported run is measured in is one tick per packet.
-const RTP_TIMESCALE: broadcast_core::timescale::Timescale = broadcast_core::timescale!(1 << 16);
-
-#[derive(Default)]
-pub(crate) struct Released {
-    /// Payloads from before the discontinuity, if there is one.
-    pub tail: Vec<Vec<u8>>,
-    pub payloads: Vec<Vec<u8>>,
-    pub discontinuity: bool,
-    /// What the transport gave up on: a run of packets the reorder buffer
-    /// skipped, a datagram that is not TS, a packet the delivery engine
-    /// dropped — the one `Damage` report per run.
-    pub damage: Vec<broadcast_core::damage::Damage>,
+    is_rtp: bool,
+    rtp: RtpIngest,
+    datagrams: u64,
+    malformed: u64,
+    reset_damage: Vec<broadcast_core::damage::Damage>,
 }
 
 impl Ingest {
-    pub(crate) fn new(rtp: bool, config: &UdpConfig) -> Self {
+    pub(crate) fn new(rtp: bool, config: &UdpConfig, profile: broadcast_core::Profile) -> Self {
+        let limits = rtp_packet::IngestLimits::for_profile(profile)
+            .with_reorder_packets(config.reorder_packets)
+            .with_reorder_bytes(config.reorder_bytes)
+            .with_reorder_wait(config.reorder_wait)
+            .with_source(config.source);
         Self {
-            rtp,
-            window: config.reorder_packets,
-            window_bytes: config.reorder_bytes,
-            wait: config.reorder_wait,
-            source: SourceSelector::new(config.source),
-            buffer: ReorderBuffer::new(),
-            held_bytes: 0,
-            validity: SeqValidity::default(),
-            stats: DatagramStats::default(),
-            discontinuity: false,
-            tail: Vec::new(),
-            damage: Vec::new(),
+            is_rtp: rtp,
+            rtp: RtpIngest::new(limits),
+            datagrams: 0,
+            malformed: 0,
+            reset_damage: Vec::new(),
         }
     }
 
     pub(crate) fn stats(&self) -> DatagramStats {
-        self.stats
+        let shared = self.rtp.stats();
+        DatagramStats {
+            datagrams: self.datagrams,
+            malformed: self.malformed,
+            lost: shared.lost,
+            reordered: shared.reordered,
+            duplicates: shared.duplicates,
+            late: shared.late,
+            resyncs: shared.resyncs,
+            ..DatagramStats::default()
+        }
     }
 
     pub(crate) fn reset(&mut self) {
-        let held = self.source.reset();
-        self.report_discarded(held);
-        if self.buffer.held_len() != 0 {
-            self.damage.push(
-                broadcast_core::damage::Damage::new(
-                    broadcast_core::damage::DamageKind::MediaUnitDropped,
-                    broadcast_core::damage::Severity::Degraded,
-                    "RTP packets held for reordering when the socket was replaced",
-                )
-                .with_ordinal(u64::try_from(self.buffer.held_len()).unwrap_or(u64::MAX)),
-            );
+        let out = self.rtp.reset();
+        self.reset_damage = out.damage;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_reset_damage(&mut self) -> Vec<broadcast_core::damage::Damage> {
+        core::mem::take(&mut self.reset_damage)
+    }
+
+    pub(crate) fn push(&mut self, datagram: &[u8], now: Instant) -> PushOut {
+        self.datagrams = self.datagrams.saturating_add(1);
+        if !self.is_rtp {
+            let mut out = PushOut::default();
+            self.push_ts(datagram, &mut out);
+            return out;
         }
-        self.buffer.clear_held();
-        self.held_bytes = 0;
-        self.validity = SeqValidity::default();
-        self.discontinuity = false;
-    }
-
-    pub(crate) fn push(&mut self, datagram: &[u8], now: Instant) -> Released {
-        self.stats.datagrams = self.stats.datagrams.saturating_add(1);
-        let mut out = Vec::new();
-        if self.rtp {
-            self.push_rtp(datagram, now, &mut out);
-        } else if mp2t::is_aligned_ts(datagram, SyncCheck::Every) {
-            out.push(datagram.to_vec());
-        } else {
-            self.stats.malformed = self.stats.malformed.saturating_add(1);
-            // Coalesced by cause: one report however long the run of
-            // unaligned datagrams is.
-            if !self
-                .damage
-                .iter()
-                .any(|d| d.what() == "MPEG-2 TS datagram (not packet aligned)")
-            {
-                self.damage.push(
-                    broadcast_core::damage::Damage::new(
-                        broadcast_core::damage::DamageKind::MediaUnitDropped,
-                        broadcast_core::damage::Severity::Degraded,
-                        "MPEG-2 TS datagram (not packet aligned)",
-                    )
-                    .with_ordinal(self.stats.malformed),
-                );
-            }
-        }
-        self.finish(out)
-    }
-
-    pub(crate) fn poll(&mut self, now: Instant) -> Released {
-        let mut out = Vec::new();
-        while let Some((ext, oldest)) = self.buffer.first_held() {
-            let waited = now.saturating_duration_since(oldest.arrived);
-            if waited < self.wait {
-                break;
-            }
-            self.skip_to(ext);
-            self.drain(&mut out);
-        }
-        self.finish(out)
-    }
-
-    pub(crate) fn next_deadline(&self) -> Option<Instant> {
-        let oldest = self.buffer.held().map(|h| h.arrived).min()?;
-        oldest.checked_add(self.wait)
-    }
-
-    fn finish(&mut self, payloads: Vec<Vec<u8>>) -> Released {
-        Released {
-            tail: core::mem::take(&mut self.tail),
-            payloads,
-            discontinuity: core::mem::take(&mut self.discontinuity),
-            damage: core::mem::take(&mut self.damage),
-        }
-    }
-
-    fn push_rtp(&mut self, datagram: &[u8], now: Instant, out: &mut Vec<Vec<u8>>) {
         let Ok(packet) = RtpPacket::parse(datagram) else {
-            self.stats.malformed = self.stats.malformed.saturating_add(1);
-            return;
+            self.malformed = self.malformed.saturating_add(1);
+            return PushOut::default();
         };
         if packet.payload_type != mp2t::PAYLOAD_TYPE
             || !mp2t::is_aligned_ts(packet.payload, SyncCheck::Every)
         {
-            self.stats.malformed = self.stats.malformed.saturating_add(1);
-            return;
+            self.malformed = self.malformed.saturating_add(1);
+            return PushOut::default();
         }
-        let seq = packet.sequence_number.get();
-        let ssrc = packet.ssrc.get();
-        let admission = self
-            .source
-            .admit(ssrc, seq, || (seq, packet.payload.to_vec()));
-        self.report_discarded(admission.discarded);
-        match admission.verdict {
-            Verdict::First => {
-                self.buffer.set_expected(seq);
-                self.validity.new_source(seq);
-                self.sequenced(seq, packet.payload, now, out);
-            }
-            Verdict::Current => self.sequenced(seq, packet.payload, now, out),
-            Verdict::Switch(takeover) => {
-                self.resync();
-                self.stats.late = self
-                    .stats
-                    .late
-                    .saturating_add(1)
-                    .saturating_sub(u64::try_from(takeover.held.len()).unwrap_or(0));
-                for (n, (held_seq, payload)) in takeover.held.iter().enumerate() {
-                    if n == 0 {
-                        self.buffer.set_expected(*held_seq);
-                        self.validity.new_source(*held_seq);
-                    }
-                    self.sequenced(*held_seq, payload, now, out);
-                }
-            }
-            _ => self.stats.late = self.stats.late.saturating_add(1),
-        }
-    }
-
-    fn report_discarded(&mut self, discarded: Vec<Discarded>) {
-        for source in discarded {
-            self.damage.push(
-                broadcast_core::damage::Damage::new(
-                    broadcast_core::damage::DamageKind::MediaUnitDropped,
-                    broadcast_core::damage::Severity::Informational,
-                    "RTP packets of a source that is not followed",
-                )
-                .with_ordinal(u64::from(source.packets)),
-            );
-        }
-    }
-
-    fn sequenced(&mut self, seq: u16, payload: &[u8], now: Instant, out: &mut Vec<Vec<u8>>) {
-        match self.validity.update_seq(seq) {
-            SeqVerdict::WildJumpArmed => {
-                self.stats.late = self.stats.late.saturating_add(1);
-                return;
-            }
-            SeqVerdict::Valid { restarted: true } => {
-                self.resync();
-                self.buffer.set_expected(seq);
-                self.validity.new_source(seq);
-            }
-            _ => {}
-        }
-        let delta = self.buffer.distance(seq);
-        let window = i64::try_from(self.window).unwrap_or(i64::MAX);
-        if delta < 0 {
-            if -delta > window {
-                self.resync();
-                self.buffer.set_expected(seq);
-                self.deliver(payload, out);
-            } else {
-                self.stats.late = self.stats.late.saturating_add(1);
-            }
-            return;
-        }
-        if delta == 0 {
-            let filled_gap = self.buffer.held_len() != 0;
-            self.deliver(payload, out);
-            if filled_gap {
-                self.stats.reordered = self.stats.reordered.saturating_add(1);
-            }
-            self.drain(out);
-            return;
-        }
-        if delta > window {
-            let target = self.buffer.ext_ahead(delta);
-            self.give_up_all(out);
-            self.skip_to(target);
-            self.buffer.set_expected(seq);
-            self.deliver(payload, out);
-            return;
-        }
-        let ext = self.buffer.ext_ahead(delta);
-        if self.buffer.holds(delta) {
-            self.stats.duplicates = self.stats.duplicates.saturating_add(1);
-            return;
-        }
-        if self.held_bytes.saturating_add(payload.len()) > self.window_bytes {
-            self.give_up_all(out);
-            self.skip_to(ext);
-            self.buffer.set_expected(seq);
-            self.deliver(payload, out);
-            return;
-        }
-        self.held_bytes = self.held_bytes.saturating_add(payload.len());
-        self.buffer.hold(
-            delta,
-            Waiting {
-                arrived: now,
-                payload: payload.to_vec(),
-            },
+        let mut out = self.rtp.push(
+            packet.sequence_number.get(),
+            packet.ssrc.get(),
+            packet.payload,
+            now,
         );
+        self.released(&mut out);
+        out
     }
 
-    fn deliver(&mut self, payload: &[u8], out: &mut Vec<Vec<u8>>) {
-        out.push(payload.to_vec());
-        self.buffer.advance();
+    pub(crate) fn poll(&mut self, now: Instant) -> PushOut {
+        let mut out = self.rtp.poll(now);
+        self.released(&mut out);
+        out
     }
 
-    fn drain(&mut self, out: &mut Vec<Vec<u8>>) {
-        let held_bytes = &mut self.held_bytes;
-        self.buffer.drain(|held| {
-            *held_bytes = held_bytes.saturating_sub(held.payload.len());
-            out.push(held.payload);
-        });
+    pub(crate) fn next_deadline(&self) -> Option<Instant> {
+        self.rtp.next_deadline()
     }
 
-    fn skip_to(&mut self, ext: u64) {
-        let skipped = self.buffer.skip_to(ext);
-        let gap = skipped.lost();
-        self.stats.lost = self.stats.lost.saturating_add(gap);
-        if gap > 0 {
-            // One report per skipped run, with the first sequence number and
-            // how far the run reached.
-            self.damage.push(
+    #[cfg(test)]
+    fn expected(&self) -> u16 {
+        self.rtp.expected()
+    }
+
+    #[cfg(test)]
+    fn source(&self) -> Option<u32> {
+        self.rtp.source()
+    }
+
+    #[cfg(test)]
+    fn held_packets(&self) -> usize {
+        self.rtp.held_packets()
+    }
+
+    #[cfg(test)]
+    fn held_source_packets(&self) -> usize {
+        self.rtp.held_source_packets()
+    }
+
+    fn push_ts(&mut self, datagram: &[u8], out: &mut PushOut) {
+        if mp2t::is_aligned_ts(datagram, SyncCheck::Every) {
+            out.payloads.push(datagram.to_vec());
+            return;
+        }
+        self.malformed = self.malformed.saturating_add(1);
+        if !out
+            .damage
+            .iter()
+            .any(|d| d.what() == "MPEG-2 TS datagram (not packet aligned)")
+        {
+            out.damage.push(
                 broadcast_core::damage::Damage::new(
                     broadcast_core::damage::DamageKind::MediaUnitDropped,
                     broadcast_core::damage::Severity::Degraded,
-                    "RTP packet run (reorder buffer skipped)",
+                    "MPEG-2 TS datagram (not packet aligned)",
                 )
-                .with_ordinal(skipped.from_ext)
-                .with_media_time(broadcast_core::damage::MediaTimeRange::new(
-                    RTP_TIMESCALE,
-                    i64::try_from(skipped.from_ext).unwrap_or(i64::MAX),
-                    i64::try_from(skipped.to_ext).unwrap_or(i64::MAX),
-                )),
+                .with_ordinal(self.malformed),
             );
         }
     }
 
-    fn give_up_all(&mut self, out: &mut Vec<Vec<u8>>) {
-        while let Some((first, _)) = self.buffer.first_held() {
-            self.skip_to(first);
-            self.drain(out);
+    fn released(&mut self, out: &mut PushOut) {
+        if !self.reset_damage.is_empty() {
+            out.damage.splice(0..0, self.reset_damage.drain(..));
         }
-    }
-
-    fn resync(&mut self) {
-        let mut tail = Vec::new();
-        self.give_up_all(&mut tail);
-        self.tail.append(&mut tail);
-        self.buffer.restart(self.buffer.expected());
-        self.held_bytes = 0;
-        self.stats.resyncs = self.stats.resyncs.saturating_add(1);
-        self.discontinuity = true;
     }
 }
 
@@ -371,6 +192,7 @@ impl Datagram {
         rtp_limits: transmux::RtpStreamLimits,
         max_sdp_tracks: usize,
         max_sdp_bytes: usize,
+        profile: broadcast_core::Profile,
     ) -> Result<Self, Error> {
         let scheme = if rtp { "rtp" } else { "udp" };
         let ip = match url.host() {
@@ -420,7 +242,7 @@ impl Datagram {
                 &[port],
             )?)),
             Some(_) => return Err(Error::InvalidConfig(crate::error::ConfigField::UdpSdp)),
-            None => Kind::Udp(Box::new(Ingest::new(rtp, config))),
+            None => Kind::Udp(Box::new(Ingest::new(rtp, config, profile))),
         };
         Ok(Self {
             address: Address::Bind(SocketAddr::new(ip, port)),
@@ -486,7 +308,7 @@ impl Datagram {
         Ok(())
     }
 
-    pub(crate) fn on_datagram(&mut self, bytes: &[u8], now: Instant) -> Released {
+    pub(crate) fn on_datagram(&mut self, bytes: &[u8], now: Instant) -> PushOut {
         match &mut self.kind {
             Kind::Udp(i) => i.push(bytes, now),
             Kind::Sdp(s) => {
@@ -495,7 +317,7 @@ impl Datagram {
                     Address::Connect { port, .. } => *port,
                 };
                 s.push(port, bytes);
-                Released::default()
+                PushOut::default()
             }
             Kind::Srt(s) => {
                 s.on_datagram(bytes, now);
@@ -504,10 +326,10 @@ impl Datagram {
         }
     }
 
-    pub(crate) fn poll(&mut self, now: Instant) -> Released {
+    pub(crate) fn poll(&mut self, now: Instant) -> PushOut {
         match &mut self.kind {
             Kind::Udp(i) => i.poll(now),
-            Kind::Sdp(_) => Released::default(),
+            Kind::Sdp(_) => PushOut::default(),
             Kind::Srt(s) => {
                 s.poll(now);
                 self.collect()
@@ -515,19 +337,17 @@ impl Datagram {
         }
     }
 
-    fn collect(&mut self) -> Released {
+    fn collect(&mut self) -> PushOut {
         let Kind::Srt(s) = &mut self.kind else {
-            return Released::default();
+            return PushOut::default();
         };
         let out = s.take_out();
         self.sends.extend(out.sends);
         self.notices.extend(out.notices);
-        Released {
-            tail: Vec::new(),
-            payloads: out.payloads,
-            discontinuity: false,
-            damage: out.damage,
-        }
+        let mut released = PushOut::default();
+        released.payloads = out.payloads;
+        released.damage = out.damage;
+        released
     }
 
     pub(crate) fn take_effects(&mut self) -> Effects {
@@ -630,12 +450,12 @@ mod tests {
             reorder_packets: window,
             ..crate::test_support::udp_config()
         };
-        Ingest::new(true, &config)
+        Ingest::new(true, &config, broadcast_core::Profile::Headend)
     }
 
-    fn push_run(ingest: &mut Ingest, first: u16, count: u16, ssrc: u32) -> Released {
+    fn push_run(ingest: &mut Ingest, first: u16, count: u16, ssrc: u32) -> PushOut {
         let body = payload();
-        let mut last = Released::default();
+        let mut last = PushOut::default();
         for i in 0..count {
             last = ingest.push(&rtp(first.wrapping_add(i), ssrc, &body), at(0));
         }
@@ -662,7 +482,7 @@ mod tests {
     fn a_packet_exactly_the_window_behind_is_late_and_one_further_resyncs() {
         let mut ingest = ingest(8);
         push_run(&mut ingest, 100, 11, SSRC_A);
-        assert_eq!(ingest.buffer.expected(), 111);
+        assert_eq!(ingest.expected(), 111);
         let body = payload();
         let late = ingest.push(&rtp(103, SSRC_A, &body), at(0));
         assert!(late.payloads.is_empty());
@@ -683,7 +503,7 @@ mod tests {
             assert!(out.payloads.is_empty());
         }
         assert_eq!(
-            ingest.source.current(),
+            ingest.source(),
             Some(SSRC_A),
             "sequence numbers too far apart to be one run"
         );
@@ -700,7 +520,7 @@ mod tests {
             "everything held of it comes with it"
         );
         assert!(out.discontinuity);
-        assert_eq!(ingest.source.current(), Some(SSRC_B));
+        assert_eq!(ingest.source(), Some(SSRC_B));
         assert_eq!(ingest.stats().late, 0, "all six were delivered");
         assert_eq!(ingest.stats().resyncs, 1);
     }
@@ -725,7 +545,7 @@ mod tests {
         let mut ingest = ingest(8);
         let mut played = Played::default();
         let mut waiting = 0;
-        let take = |released: Released, played: &mut Played| {
+        let take = |released: PushOut, played: &mut Played| {
             for damage in &released.damage {
                 if damage.what() == "RTP packets of a source that is not followed" {
                     played.discarded += damage.location().ordinal().unwrap();
@@ -749,7 +569,9 @@ mod tests {
         }
         take(ingest.poll(at(u64::MAX / 2)), &mut played);
         ingest.reset();
-        take(ingest.finish(Vec::new()), &mut played);
+        let mut reset = PushOut::default();
+        reset.damage = ingest.take_reset_damage();
+        take(reset, &mut played);
         played.stats = ingest.stats();
         played
     }
@@ -941,13 +763,13 @@ mod tests {
         push_run(&mut ingest, 100, 11, SSRC_A);
         let body = payload();
         ingest.push(&rtp(112, SSRC_A, &body), at(0));
-        assert!(ingest.buffer.held_len() != 0);
+        ingest.push(&rtp(500, SSRC_B, &body), at(0));
+        assert!(ingest.held_packets() != 0);
+        assert!(ingest.held_source_packets() != 0);
         ingest.reset();
-        assert_eq!(ingest.source.current(), None);
-        assert_eq!(ingest.source.held_packets(), 0);
-        assert!(ingest.buffer.held_len() == 0);
-        assert_eq!(ingest.held_bytes, 0);
-        assert_eq!(ingest.validity, SeqValidity::default());
+        assert_eq!(ingest.source(), None);
+        assert!(ingest.held_packets() == 0);
+        assert_eq!(ingest.held_source_packets(), 0);
     }
 
     #[test]

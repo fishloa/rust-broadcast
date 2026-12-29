@@ -201,6 +201,7 @@ fn build_source(
                     config.rtp_limits()?,
                     config.max_sdp_tracks,
                     config.rtsp_limits.max_sdp_bytes,
+                    config.profile,
                 )?),
             };
             Src::Datagram {
@@ -1161,7 +1162,7 @@ impl Session {
         self.events.extend(drained);
     }
 
-    fn feed_released(&mut self, released: crate::source::datagram::Released, now: Instant) {
+    fn feed_released(&mut self, released: rtp_packet::PushOut, now: Instant) {
         for damage in released.damage {
             self.publish_damage(damage);
             if self.closed {

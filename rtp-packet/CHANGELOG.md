@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
+- `ingest` (`Ingest`, `IngestLimits`, `IngestStats`, `PushOut`): RTP reception over datagrams in one place for every RTP consumer of the workspace — which SSRC is followed (RFC 3550 §8.2, Appendix A.1, through `SourceSelector`), sequence validity through `SeqValidity`, the reorder buffer bounded by packets, bytes and the caller's `now` wait, restarts, takeover, loss counting and the reports of skipped runs and discarded sources. Packets are their payload bytes alone: the caller's filter accepts or refuses each datagram, passes its own clock and states every bound (#5338).
 - `payload::mp2t::Packetiser::advance`: advance the sequence number without building bytes, for a caller that commits a delivered packet after packetising ahead. The MP2T transmission-time clock stays in `transmux::rtp` (the shared RTP sender in `buffering-runtime` runs it).
 - `payload::h264::fmtp_compact` (the same `fmtp` parameters without the spaces after `;`, the WHEP answer's form), `payload::h264::profile_level_id` and `payload::h264::sprop_parameter_sets`: the one builder of an H.264 `a=fmtp` value and its two parts, shared by transmux's SDP and multimux's WHEP answer.
 
