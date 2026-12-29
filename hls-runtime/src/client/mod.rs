@@ -96,6 +96,7 @@
 //! ```
 
 mod action;
+#[cfg(feature = "std")]
 mod audio;
 mod engine;
 mod error;
@@ -105,6 +106,7 @@ mod url;
 mod window;
 
 pub use action::{Action, BlockingReload, KeyId, PlaylistRequest, ResourceId};
+#[cfg(feature = "std")]
 pub use audio::{AudioChoice, AudioMode, AudioRendition};
 pub use engine::{
     ClientBounds, FailedFetch, FailureVerdict, HlsClient, HlsClientConfig, SkipReason,

@@ -1,6 +1,8 @@
 //! The choice of the audio rendition of a master playlist: on its own while the mode is automatic,
 //! or the host's choice, remembered by name and language across a variant switch, until the variant
 //! changes again.
+//!
+//! Needs the `std` feature: matching languages uses the ISO 639 tables of `broadcast-common`.
 
 use alloc::string::String;
 use alloc::vec::Vec;
