@@ -111,8 +111,6 @@ impl Window {
 #[derive(Clone, Copy)]
 struct Undo {
     epoch: u32,
-    /// `None` for a step that no other track was there to be compared with.
-    other: Option<TrackId>,
     /// Where the track ended before a step that the source reported or that it took alone, in
     /// microseconds of the source's clock: the other track breaks there too, or it was a gap.
     reported_at_us: Option<i128>,
@@ -534,13 +532,11 @@ impl ProgramClock {
         if let Some(other) = other.filter(|_| step > 0) {
             track.undo = Some(Undo {
                 epoch: other.epoch,
-                other: Some(other.id),
                 reported_at_us,
             });
         } else if alone && step > 0 {
             track.undo = Some(Undo {
                 epoch: track.epoch,
-                other: None,
                 reported_at_us: Some(track.us(end)),
             });
         }
@@ -554,14 +550,13 @@ impl ProgramClock {
     /// A sample that goes on without a step: the track takes its place on its epoch.
     fn settle(&mut self, track: &mut Track, at: i64, other: Option<Other>) -> Option<Gap> {
         if let Some(undo) = track.undo {
-            let named = |o: &Other| undo.other.is_none_or(|id| o.id == id);
-            let stays = other.filter(|o| named(o) && o.epoch == undo.epoch);
+            let stays = other.filter(|o| o.epoch == undo.epoch);
             let reached = |o: &Other| match undo.reported_at_us {
                 Some(at_us) => went_on_past(o, at_us),
                 None => track.window.reached(track.plain_us(at) - o.end_us),
             };
             if stays.is_none() {
-                if other.is_some() || undo.other.is_some() {
+                if other.is_some() {
                     track.undo = None;
                 }
             } else if stays.is_some_and(|o| reached(&o)) {
