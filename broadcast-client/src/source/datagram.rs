@@ -44,7 +44,7 @@ pub(crate) struct Released {
 
 impl Ingest {
     pub(crate) fn new(rtp: bool, config: &UdpConfig) -> Self {
-        let limits = IngestLimits::new(
+        let limits = IngestLimits::with_reorder(
             config.reorder_packets,
             config.reorder_bytes,
             config.reorder_wait,

@@ -33,6 +33,14 @@ struct Waiting {
     payload: Vec<u8>,
 }
 
+/// Every profile: packets the reorder buffer holds, the reorder depth of the RTP
+/// depacketiser's own presets.
+const INGEST_REORDER_PACKETS: usize = 16;
+/// Every profile: bytes the reorder buffer holds, a 64 KiB datagram window.
+const INGEST_REORDER_BYTES: usize = 1 << 16;
+/// Every profile: longest a held packet waits, two packet intervals at 1000 packets per second.
+const INGEST_REORDER_WAIT: Duration = Duration::from_millis(2);
+
 /// A packet of another source held while that source is on probation.
 type Held = (u16, Vec<u8>);
 
@@ -57,7 +65,7 @@ pub struct IngestLimits {
 impl IngestLimits {
     /// The caller's bounds: reorder packets, reorder bytes, reorder wait and source rule.
     #[must_use]
-    pub const fn new(
+    pub const fn with_reorder(
         reorder_packets: usize,
         reorder_bytes: usize,
         reorder_wait: Duration,
@@ -68,6 +76,20 @@ impl IngestLimits {
             reorder_bytes,
             reorder_wait,
             source,
+        }
+    }
+
+    /// The [`broadcast_core::Profile`] preset: the source rule of
+    /// [`SourceLimits::for_profile`] and, for every profile, the reorder depth of the RTP
+    /// depacketiser's preset, a 64 KiB packet window and a reorder wait equal to two packet
+    /// intervals at 1000 packets per second; replace any field with its `with_*` setter.
+    #[must_use]
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            reorder_packets: INGEST_REORDER_PACKETS,
+            reorder_bytes: INGEST_REORDER_BYTES,
+            reorder_wait: INGEST_REORDER_WAIT,
+            source: SourceLimits::for_profile(profile),
         }
     }
 
@@ -117,6 +139,16 @@ pub enum IngestDamage {
 }
 
 impl IngestDamage {
+    /// Spec label of the run.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            IngestDamage::SourceNotFollowed => "source-not-followed",
+            IngestDamage::SkippedRun => "skipped-run",
+            IngestDamage::HeldOnReset => "held-on-reset",
+        }
+    }
+
     /// The report for a run of this kind, in the workspace damage vocabulary:
     /// `ordinal` is the packet count of a discarded source, the held count at
     /// a reset, or the first sequence number (extended count) of a skipped
@@ -152,6 +184,8 @@ impl IngestDamage {
         Self::report(run.kind, run.ordinal, run.span)
     }
 }
+
+broadcast_core::impl_spec_display!(IngestDamage);
 
 /// The counters of reception.
 #[non_exhaustive]
@@ -506,14 +540,14 @@ mod tests {
     }
 
     fn limits(window: usize) -> IngestLimits {
-        IngestLimits {
-            reorder_packets: window,
-            reorder_bytes: window * 188,
-            reorder_wait: Duration::from_millis(50),
-            source: SourceLimits::for_profile(broadcast_core::Profile::Headend)
+        IngestLimits::with_reorder(
+            window,
+            window * 188,
+            Duration::from_millis(50),
+            SourceLimits::for_profile(broadcast_core::Profile::Headend)
                 .with_probation(core::num::NonZeroU8::new(3).expect("non-zero"))
                 .with_silence(NonZeroU32::new(24).expect("non-zero")),
-        }
+        )
     }
 
     fn numbered(ssrc: u32, number: u16) -> Vec<u8> {

@@ -82,6 +82,21 @@ const UNSERVED_NOT_ITEMISED: &str =
     "SDP media sections this source does not feed, not reported one by one";
 const MODE_NOT_READ: &str = "SDP media section in an unsupported RTP mode";
 
+impl NotServed {
+    /// Spec label of the reason.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            NotServed::UnsupportedCodec => "unsupported-codec",
+            NotServed::UnsupportedMode => "unsupported-mode",
+            NotServed::PortNotReceived => "port-not-received",
+            NotServed::OverLimit => "over-limit",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(NotServed);
+
 impl SkippedSection {
     /// The damage report for this skipped section (track dropped, degraded).
     #[must_use]
