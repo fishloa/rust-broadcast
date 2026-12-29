@@ -33,6 +33,8 @@
 
 use alloc::vec::Vec;
 
+use broadcast_core::bits::BitBuf;
+
 use crate::error::{Error, Result};
 use crate::segments::map_table::MapTable;
 use crate::segments::object_data::{DataType, INTERLACE_LEN_LEN, PixelDepth, PixelRun};
@@ -40,31 +42,31 @@ use crate::segments::object_data::{DataType, INTERLACE_LEN_LEN, PixelDepth, Pixe
 /// The `end_of_object_line_code` (Table 21: `0xF0`).
 pub const END_OF_LINE_CODE: u8 = 0xF0;
 /// One byte is 8 bits (Table 20 stuffing to a byte boundary).
-const BYTE_BITS: usize = u8::BITS as usize;
+const BYTE_BITS: u32 = u8::BITS;
 /// Bit width of a 2-bit pixel code (Table 22).
-const CODE_2_BIT: usize = 2;
+const CODE_2_BIT: u32 = 2;
 /// Bit width of a 4-bit pixel code (Table 24).
-const CODE_4_BIT: usize = 4;
+const CODE_4_BIT: u32 = 4;
 /// Bit width of an 8-bit pixel code (Table 26).
-const CODE_8_BIT: usize = 8;
+const CODE_8_BIT: u32 = 8;
 /// Width of a switch bit (Tables 22, 24, 26).
-const SWITCH_BIT: usize = 1;
+const SWITCH_BIT: u32 = 1;
 /// `switch_3` width (Tables 23, 25): the two remaining bits of a 4-bit byte.
-const SWITCH_3_BITS: usize = CODE_4_BIT / CODE_2_BIT;
+const SWITCH_3_BITS: u32 = CODE_4_BIT / CODE_2_BIT;
 /// Width of `run_length_3-10` in the 2-bit short form (Table 22).
-const RUN_2BIT_SHORT_BITS: usize = CODE_4_BIT - SWITCH_BIT;
+const RUN_2BIT_SHORT_BITS: u32 = CODE_4_BIT - SWITCH_BIT;
 /// Width of `run_length_12-27` in the 2-bit medium form (Table 23): two
 /// 2-bit codes.
-const RUN_2BIT_MEDIUM_BITS: usize = CODE_4_BIT;
+const RUN_2BIT_MEDIUM_BITS: u32 = CODE_4_BIT;
 /// Width of `run_length_29-284` in the 2-bit long form (Table 23).
-const RUN_2BIT_LONG_BITS: usize = BYTE_BITS;
+const RUN_2BIT_LONG_BITS: u32 = BYTE_BITS;
 /// Width of `run_length_3-9` in the 4-bit zero run (Table 24).
-const RUN_4BIT_GAP_BITS: usize = CODE_4_BIT - SWITCH_BIT;
+const RUN_4BIT_GAP_BITS: u32 = CODE_4_BIT - SWITCH_BIT;
 /// Width of `run_length_25-280` in the 4-bit long form (Table 25).
-const RUN_4BIT_LONG_BITS: usize = BYTE_BITS;
+const RUN_4BIT_LONG_BITS: u32 = BYTE_BITS;
 /// Width of `run_length_1-127` and `run_length_3-127` (Table 26): the 7 bits
 /// left of the 8-bit zero code.
-const RUN_8BIT_BITS: usize = BYTE_BITS - SWITCH_BIT;
+const RUN_8BIT_BITS: u32 = BYTE_BITS - SWITCH_BIT;
 
 /// `switch_3` value 00: end of 2-bit string (Table 23) or one pixel in
 /// colour 0 (Table 25).
@@ -77,41 +79,41 @@ const SWITCH_3_MEDIUM: u32 = 0b10;
 const SWITCH_3_LONG: u32 = 0b11;
 
 /// Total bits of the 2-bit short form: code 2 + switch 1 + length 3 + code 2.
-const RUN_2BIT_SHORT_FORM_BITS: usize = CODE_2_BIT + SWITCH_BIT + RUN_2BIT_SHORT_BITS + CODE_2_BIT;
+const RUN_2BIT_SHORT_FORM_BITS: u32 = CODE_2_BIT + SWITCH_BIT + RUN_2BIT_SHORT_BITS + CODE_2_BIT;
 /// Total bits of the 2-bit medium form: code 2 + two switch bits + `switch_3`
 /// 2 + length 4 + code 2.
-const RUN_2BIT_MEDIUM_FORM_BITS: usize =
+const RUN_2BIT_MEDIUM_FORM_BITS: u32 =
     CODE_2_BIT + SWITCH_BIT + SWITCH_BIT + SWITCH_3_BITS + RUN_2BIT_MEDIUM_BITS + CODE_2_BIT;
 /// Total bits of the 2-bit long form: as medium but length 8.
-const RUN_2BIT_LONG_FORM_BITS: usize =
+const RUN_2BIT_LONG_FORM_BITS: u32 =
     CODE_2_BIT + SWITCH_BIT + SWITCH_BIT + SWITCH_3_BITS + RUN_2BIT_LONG_BITS + CODE_2_BIT;
 /// Total bits of the 2-bit zero-pair form: code 2 + two switch bits +
 /// `switch_3` 2.
-const RUN_2BIT_PAIR_FORM_BITS: usize = CODE_2_BIT + SWITCH_BIT + SWITCH_BIT + SWITCH_3_BITS;
+const RUN_2BIT_PAIR_FORM_BITS: u32 = CODE_2_BIT + SWITCH_BIT + SWITCH_BIT + SWITCH_3_BITS;
 /// Total bits of the 2-bit single-zero form: code 2 + two switch bits.
-const RUN_2BIT_LONE_FORM_BITS: usize = CODE_2_BIT + SWITCH_BIT + SWITCH_BIT;
+const RUN_2BIT_LONE_FORM_BITS: u32 = CODE_2_BIT + SWITCH_BIT + SWITCH_BIT;
 
 /// Total bits of the 4-bit single-zero and zero-pair forms: code 4 + switch
 /// 1 + switch 1 + `switch_3` 2.
-const RUN_4BIT_PAIR_FORM_BITS: usize = CODE_4_BIT + SWITCH_BIT + SWITCH_BIT + SWITCH_3_BITS;
+const RUN_4BIT_PAIR_FORM_BITS: u32 = CODE_4_BIT + SWITCH_BIT + SWITCH_BIT + SWITCH_3_BITS;
 /// Total bits of the 4-bit zero-run form: code 4 + switch 1 + length 3.
-const RUN_4BIT_GAP_FORM_BITS: usize = CODE_4_BIT + SWITCH_BIT + RUN_4BIT_GAP_BITS;
+const RUN_4BIT_GAP_FORM_BITS: u32 = CODE_4_BIT + SWITCH_BIT + RUN_4BIT_GAP_BITS;
 /// Total bits of the 4-bit narrow form: code 4 + switch 1 + switch 1 + length
 /// 2 + code 4.
-const RUN_4BIT_NARROW_FORM_BITS: usize =
+const RUN_4BIT_NARROW_FORM_BITS: u32 =
     CODE_4_BIT + SWITCH_BIT + SWITCH_BIT + CODE_2_BIT + CODE_4_BIT;
 /// Total bits of the 4-bit medium form: code 4 + two switch bits + `switch_3`
 /// 2 + length 4 + code 4.
-const RUN_4BIT_MEDIUM_FORM_BITS: usize =
+const RUN_4BIT_MEDIUM_FORM_BITS: u32 =
     CODE_4_BIT + SWITCH_BIT + SWITCH_BIT + SWITCH_3_BITS + CODE_4_BIT + CODE_4_BIT;
 /// Total bits of the 4-bit long form: as medium but length 8.
-const RUN_4BIT_LONG_FORM_BITS: usize =
+const RUN_4BIT_LONG_FORM_BITS: u32 =
     CODE_4_BIT + SWITCH_BIT + SWITCH_BIT + SWITCH_3_BITS + RUN_4BIT_LONG_BITS + CODE_4_BIT;
 
 /// Total bits of an 8-bit zero run: code 8 + switch 1 + length 7.
-const RUN_8BIT_FLAT_FORM_BITS: usize = CODE_8_BIT + SWITCH_BIT + RUN_8BIT_BITS;
+const RUN_8BIT_FLAT_FORM_BITS: u32 = CODE_8_BIT + SWITCH_BIT + RUN_8BIT_BITS;
 /// Total bits of an 8-bit coloured run: code 8 + switch 1 + length 7 + code 8.
-const RUN_8BIT_COLOURED_FORM_BITS: usize = CODE_8_BIT + SWITCH_BIT + RUN_8BIT_BITS + CODE_8_BIT;
+const RUN_8BIT_COLOURED_FORM_BITS: u32 = CODE_8_BIT + SWITCH_BIT + RUN_8BIT_BITS + CODE_8_BIT;
 
 /// Maximum length of the 2-bit short run (`run_length_3-10`, §7.2.5.2.1 Table 22).
 const RUN_2BIT_SHORT_MAX: u32 = 10;
@@ -126,9 +128,9 @@ const RUN_2BIT_LONG_MIN: u32 = 29;
 /// Maximum length of the 2-bit long run (§7.2.5.2.1 Table 23).
 const RUN_2BIT_LONG_MAX: u32 = 284;
 /// Length of the 2-bit two-pixel zero run (`switch_3` = 01, Table 23).
-const RUN_2BIT_PAIR_LENGTH: u32 = CODE_2_BIT as u32;
+const RUN_2BIT_PAIR_LENGTH: u32 = CODE_2_BIT;
 /// Length of the 4-bit two-pixel zero run (`switch_3` = 01, Table 25).
-const RUN_4BIT_PAIR_LENGTH: u32 = CODE_2_BIT as u32;
+const RUN_4BIT_PAIR_LENGTH: u32 = CODE_2_BIT;
 /// Shortest 4-bit zero run (`run_length_3-9`, Table 24): one more than the
 /// zero pair.
 const RUN_4BIT_GAP_MIN: u32 = RUN_4BIT_PAIR_LENGTH + 1;
@@ -136,7 +138,7 @@ const RUN_4BIT_GAP_MIN: u32 = RUN_4BIT_PAIR_LENGTH + 1;
 /// `length - 2` up to 7.
 const RUN_4BIT_GAP_MAX: u32 = RUN_4BIT_PAIR_LENGTH + RUN_4BIT_NARROW_MAX;
 /// Bias of the 4-bit narrow run: `run_length_4-7` holds `length - 4`.
-const RUN_4BIT_NARROW_BIAS: u32 = CODE_4_BIT as u32;
+const RUN_4BIT_NARROW_BIAS: u32 = CODE_4_BIT;
 /// Length of the shortest 4-bit narrow coloured run (`run_length_4-7`,
 /// Table 24).
 const RUN_4BIT_NARROW_MIN: u32 = RUN_4BIT_NARROW_BIAS;
@@ -161,183 +163,166 @@ const RUN_8BIT_COLOURED_MAX: u32 = RUN_8BIT_FLAT_MAX;
 /// a value of less than three").
 const RUN_8BIT_COLOURED_MIN: u32 = RUN_4BIT_GAP_MIN;
 
-/// Bit writer for code strings: appends `n` bits of `value`, most significant
-/// first. Unfilled low bits of the last byte stay zero, which is the
-/// 2/4-bit stuffing (`2_stuff_bits` / `4_stuff_bits`, Tables 20, 22, 24).
-struct BitOut {
-    bytes: Vec<u8>,
-    bit_len: usize,
-}
+/// `what` of a code-string field that overflows its width.
+const PIXEL_CODE_FIELD: &str = "pixel code string field";
 
-impl BitOut {
-    fn new() -> Self {
-        Self {
-            bytes: Vec::new(),
-            bit_len: 0,
-        }
-    }
-
-    fn push(&mut self, value: u32, n: usize) {
-        for i in (0..n).rev() {
-            let bit = ((value >> i) & 1) as u8;
-            if self.bit_len.is_multiple_of(BYTE_BITS) {
-                self.bytes.push(0);
-            }
-            if bit != 0 {
-                let byte = self.bit_len / BYTE_BITS;
-                self.bytes[byte] |= 1 << (BYTE_BITS - 1 - self.bit_len % BYTE_BITS);
-            }
-            self.bit_len += 1;
-        }
-    }
-
-    fn finish(self) -> Vec<u8> {
-        self.bytes
-    }
+/// Append the low `bits` bits of `value` to `out`, most significant first.
+/// Unfilled low bits of the last byte stay zero, which is the 2/4-bit stuffing
+/// (`2_stuff_bits` / `4_stuff_bits`, Tables 20, 22, 24).
+fn put(out: &mut BitBuf, value: u32, bits: u32) -> Result<()> {
+    out.write_field(u64::from(value), bits, PIXEL_CODE_FIELD)
 }
 
 /// Emit one 2-bit form for `length` pixels of `code` (Tables 22/23), or
 /// `false` when no form fits exactly.
-fn emit_2bit_form(out: &mut BitOut, code: u8, length: u32) -> bool {
+fn emit_2bit_form(out: &mut BitBuf, code: u8, length: u32) -> Result<bool> {
     if length == 0 {
-        return true;
+        return Ok(true);
     }
     if code != 0 && length == 1 {
-        out.push(u32::from(code), CODE_2_BIT);
-        return true;
+        put(out, u32::from(code), CODE_2_BIT)?;
+        return Ok(true);
     }
     if code == 0 && length == 1 {
-        out.push(0, CODE_2_BIT);
-        out.push(0, SWITCH_BIT);
-        out.push(1, SWITCH_BIT);
-        return true;
+        put(out, 0, CODE_2_BIT)?;
+        put(out, 0, SWITCH_BIT)?;
+        put(out, 1, SWITCH_BIT)?;
+        return Ok(true);
     }
     if code == 0 && length == RUN_2BIT_PAIR_LENGTH {
-        out.push(0, CODE_2_BIT);
-        out.push(0, SWITCH_BIT);
-        out.push(0, SWITCH_BIT);
-        out.push(SWITCH_3_PAIR, SWITCH_3_BITS);
-        return true;
+        put(out, 0, CODE_2_BIT)?;
+        put(out, 0, SWITCH_BIT)?;
+        put(out, 0, SWITCH_BIT)?;
+        put(out, SWITCH_3_PAIR, SWITCH_3_BITS)?;
+        return Ok(true);
     }
     if (RUN_2BIT_SHORT_MIN..=RUN_2BIT_SHORT_MAX).contains(&length) {
-        out.push(0, CODE_2_BIT);
-        out.push(1, SWITCH_BIT);
-        out.push(length - RUN_2BIT_SHORT_MIN, RUN_2BIT_SHORT_BITS);
-        out.push(u32::from(code), CODE_2_BIT);
-        return true;
+        put(out, 0, CODE_2_BIT)?;
+        put(out, 1, SWITCH_BIT)?;
+        put(out, length - RUN_2BIT_SHORT_MIN, RUN_2BIT_SHORT_BITS)?;
+        put(out, u32::from(code), CODE_2_BIT)?;
+        return Ok(true);
     }
     if (RUN_2BIT_MEDIUM_MIN..=RUN_2BIT_MEDIUM_MAX).contains(&length) {
-        out.push(0, CODE_2_BIT);
-        out.push(0, SWITCH_BIT);
-        out.push(0, SWITCH_BIT);
-        out.push(SWITCH_3_MEDIUM, SWITCH_3_BITS);
-        out.push(length - RUN_2BIT_MEDIUM_MIN, RUN_2BIT_MEDIUM_BITS);
-        out.push(u32::from(code), CODE_2_BIT);
-        return true;
+        put(out, 0, CODE_2_BIT)?;
+        put(out, 0, SWITCH_BIT)?;
+        put(out, 0, SWITCH_BIT)?;
+        put(out, SWITCH_3_MEDIUM, SWITCH_3_BITS)?;
+        put(out, length - RUN_2BIT_MEDIUM_MIN, RUN_2BIT_MEDIUM_BITS)?;
+        put(out, u32::from(code), CODE_2_BIT)?;
+        return Ok(true);
     }
     if (RUN_2BIT_LONG_MIN..=RUN_2BIT_LONG_MAX).contains(&length) {
-        out.push(0, CODE_2_BIT);
-        out.push(0, SWITCH_BIT);
-        out.push(0, SWITCH_BIT);
-        out.push(SWITCH_3_LONG, SWITCH_3_BITS);
-        out.push(length - RUN_2BIT_LONG_MIN, RUN_2BIT_LONG_BITS);
-        out.push(u32::from(code), CODE_2_BIT);
-        return true;
+        put(out, 0, CODE_2_BIT)?;
+        put(out, 0, SWITCH_BIT)?;
+        put(out, 0, SWITCH_BIT)?;
+        put(out, SWITCH_3_LONG, SWITCH_3_BITS)?;
+        put(out, length - RUN_2BIT_LONG_MIN, RUN_2BIT_LONG_BITS)?;
+        put(out, u32::from(code), CODE_2_BIT)?;
+        return Ok(true);
     }
-    false
+    Ok(false)
 }
 
 /// Emit one 4-bit form for `length` pixels of `code` (Tables 24/25), or
 /// `false` when no form fits exactly.
-fn emit_4bit_form(out: &mut BitOut, code: u8, length: u32) -> bool {
+fn emit_4bit_form(out: &mut BitBuf, code: u8, length: u32) -> Result<bool> {
     if length == 0 {
-        return true;
+        return Ok(true);
     }
     if code != 0 && length == 1 {
-        out.push(u32::from(code), CODE_4_BIT);
-        return true;
+        put(out, u32::from(code), CODE_4_BIT)?;
+        return Ok(true);
     }
     if code == 0 && length == 1 {
-        out.push(0, CODE_4_BIT);
-        out.push(1, SWITCH_BIT);
-        out.push(1, SWITCH_BIT);
-        out.push(SWITCH_3_END_OR_SINGLE, SWITCH_3_BITS);
-        return true;
+        put(out, 0, CODE_4_BIT)?;
+        put(out, 1, SWITCH_BIT)?;
+        put(out, 1, SWITCH_BIT)?;
+        put(out, SWITCH_3_END_OR_SINGLE, SWITCH_3_BITS)?;
+        return Ok(true);
     }
     if code == 0 && length == RUN_4BIT_PAIR_LENGTH {
-        out.push(0, CODE_4_BIT);
-        out.push(1, SWITCH_BIT);
-        out.push(1, SWITCH_BIT);
-        out.push(SWITCH_3_PAIR, SWITCH_3_BITS);
-        return true;
+        put(out, 0, CODE_4_BIT)?;
+        put(out, 1, SWITCH_BIT)?;
+        put(out, 1, SWITCH_BIT)?;
+        put(out, SWITCH_3_PAIR, SWITCH_3_BITS)?;
+        return Ok(true);
     }
     if code == 0 && (RUN_4BIT_GAP_MIN..=RUN_4BIT_GAP_MAX).contains(&length) {
-        out.push(0, CODE_4_BIT);
-        out.push(0, SWITCH_BIT);
-        out.push(length - RUN_4BIT_PAIR_LENGTH, RUN_4BIT_GAP_BITS);
-        return true;
+        put(out, 0, CODE_4_BIT)?;
+        put(out, 0, SWITCH_BIT)?;
+        put(out, length - RUN_4BIT_PAIR_LENGTH, RUN_4BIT_GAP_BITS)?;
+        return Ok(true);
     }
     if (RUN_4BIT_NARROW_MIN..=RUN_4BIT_NARROW_MAX).contains(&length) {
-        out.push(0, CODE_4_BIT);
-        out.push(1, SWITCH_BIT);
-        out.push(0, SWITCH_BIT);
-        out.push(length - RUN_4BIT_NARROW_MIN, RUN_4BIT_GAP_BITS - SWITCH_BIT);
-        out.push(u32::from(code), CODE_4_BIT);
-        return true;
+        put(out, 0, CODE_4_BIT)?;
+        put(out, 1, SWITCH_BIT)?;
+        put(out, 0, SWITCH_BIT)?;
+        put(
+            out,
+            length - RUN_4BIT_NARROW_MIN,
+            RUN_4BIT_GAP_BITS - SWITCH_BIT,
+        )?;
+        put(out, u32::from(code), CODE_4_BIT)?;
+        return Ok(true);
     }
     if (RUN_4BIT_MEDIUM_MIN..=RUN_4BIT_MEDIUM_MAX).contains(&length) {
-        out.push(0, CODE_4_BIT);
-        out.push(1, SWITCH_BIT);
-        out.push(1, SWITCH_BIT);
-        out.push(SWITCH_3_MEDIUM, SWITCH_3_BITS);
-        out.push(length - RUN_4BIT_MEDIUM_MIN, RUN_4BIT_GAP_BITS + SWITCH_BIT);
-        out.push(u32::from(code), CODE_4_BIT);
-        return true;
+        put(out, 0, CODE_4_BIT)?;
+        put(out, 1, SWITCH_BIT)?;
+        put(out, 1, SWITCH_BIT)?;
+        put(out, SWITCH_3_MEDIUM, SWITCH_3_BITS)?;
+        put(
+            out,
+            length - RUN_4BIT_MEDIUM_MIN,
+            RUN_4BIT_GAP_BITS + SWITCH_BIT,
+        )?;
+        put(out, u32::from(code), CODE_4_BIT)?;
+        return Ok(true);
     }
     if (RUN_4BIT_LONG_MIN..=RUN_4BIT_LONG_MAX).contains(&length) {
-        out.push(0, CODE_4_BIT);
-        out.push(1, SWITCH_BIT);
-        out.push(1, SWITCH_BIT);
-        out.push(SWITCH_3_LONG, SWITCH_3_BITS);
-        out.push(length - RUN_4BIT_LONG_MIN, RUN_4BIT_LONG_BITS);
-        out.push(u32::from(code), CODE_4_BIT);
-        return true;
+        put(out, 0, CODE_4_BIT)?;
+        put(out, 1, SWITCH_BIT)?;
+        put(out, 1, SWITCH_BIT)?;
+        put(out, SWITCH_3_LONG, SWITCH_3_BITS)?;
+        put(out, length - RUN_4BIT_LONG_MIN, RUN_4BIT_LONG_BITS)?;
+        put(out, u32::from(code), CODE_4_BIT)?;
+        return Ok(true);
     }
-    false
+    Ok(false)
 }
 
 /// Emit one 8-bit form for `length` pixels of `code` (Table 26), or `false`
 /// when no form fits exactly.
-fn emit_8bit_form(out: &mut BitOut, code: u8, length: u32) -> bool {
+fn emit_8bit_form(out: &mut BitBuf, code: u8, length: u32) -> Result<bool> {
     if length == 0 {
-        return true;
+        return Ok(true);
     }
     if code != 0 {
         if length == 1 {
-            out.push(u32::from(code), CODE_8_BIT);
-            return true;
+            put(out, u32::from(code), CODE_8_BIT)?;
+            return Ok(true);
         }
         if (RUN_8BIT_COLOURED_MIN..=RUN_8BIT_COLOURED_MAX).contains(&length) {
-            out.push(0, CODE_8_BIT);
-            out.push(1, SWITCH_BIT);
-            out.push(length, RUN_8BIT_BITS);
-            out.push(u32::from(code), CODE_8_BIT);
-            return true;
+            put(out, 0, CODE_8_BIT)?;
+            put(out, 1, SWITCH_BIT)?;
+            put(out, length, RUN_8BIT_BITS)?;
+            put(out, u32::from(code), CODE_8_BIT)?;
+            return Ok(true);
         }
-        return false;
+        return Ok(false);
     }
     if (1..=RUN_8BIT_FLAT_MAX).contains(&length) {
-        out.push(0, CODE_8_BIT);
-        out.push(0, SWITCH_BIT);
-        out.push(length, RUN_8BIT_BITS);
-        return true;
+        put(out, 0, CODE_8_BIT)?;
+        put(out, 0, SWITCH_BIT)?;
+        put(out, length, RUN_8BIT_BITS)?;
+        return Ok(true);
     }
-    false
+    Ok(false)
 }
 
 /// The total bit cost of one form for `length` pixels of `code`, or `None`
 /// when no form fits `length` (Tables 22-26).
-fn form_bits(depth: PixelDepth, code: u8, length: u32) -> Option<usize> {
+fn form_bits(depth: PixelDepth, code: u8, length: u32) -> Option<u32> {
     if length == 0 {
         return Some(0);
     }
@@ -408,7 +393,7 @@ fn form_bits(depth: PixelDepth, code: u8, length: u32) -> Option<usize> {
 }
 
 /// Emit one form for `length` pixels of `code` (Tables 22/24/26).
-fn emit_form(out: &mut BitOut, depth: PixelDepth, code: u8, length: u32) -> bool {
+fn emit_form(out: &mut BitBuf, depth: PixelDepth, code: u8, length: u32) -> Result<bool> {
     match depth {
         PixelDepth::Two => emit_2bit_form(out, code, length),
         PixelDepth::Four => emit_4bit_form(out, code, length),
@@ -419,13 +404,13 @@ fn emit_form(out: &mut BitOut, depth: PixelDepth, code: u8, length: u32) -> bool
 /// Encode one run (`code`, `length`) as the sequence of forms of minimum
 /// total bits: the split of `length` into form lengths whose summed bit cost
 /// is least.
-fn emit_run(out: &mut BitOut, depth: PixelDepth, code: u8, length: u32) {
+fn emit_run(out: &mut BitBuf, depth: PixelDepth, code: u8, length: u32) -> Result<()> {
     let n = length as usize;
     let mut costs = alloc::vec![None; n + 1];
     let mut picks = alloc::vec![0u32; n + 1];
-    costs[0] = Some(0usize);
+    costs[0] = Some(0u32);
     for total in 1..=n {
-        let mut best: Option<usize> = None;
+        let mut best: Option<u32> = None;
         let mut best_take = 0;
         for take in 1..=total as u32 {
             let Some(bits) = form_bits(depth, code, take) else {
@@ -450,9 +435,10 @@ fn emit_run(out: &mut BitOut, depth: PixelDepth, code: u8, length: u32) {
         total -= take as usize;
     }
     for take in parts.into_iter().rev() {
-        let emitted = emit_form(out, depth, code, take);
+        let emitted = emit_form(out, depth, code, take)?;
         debug_assert!(emitted && take > 0);
     }
+    Ok(())
 }
 
 /// Encode one line's runs as a pixel-code string (Tables 22/24/26) for
@@ -483,29 +469,29 @@ pub fn encode_code_string(depth: PixelDepth, runs: &[PixelRun]) -> Result<Vec<u8
             ));
         }
     }
-    let mut out = BitOut::new();
+    let mut out = BitBuf::new();
     for run in runs {
-        emit_run(&mut out, depth, run.pixel_code, run.run_length);
+        emit_run(&mut out, depth, run.pixel_code, run.run_length)?;
     }
     match depth {
         PixelDepth::Two => {
-            out.push(0, CODE_2_BIT);
-            out.push(0, SWITCH_BIT);
-            out.push(0, SWITCH_BIT);
-            out.push(SWITCH_3_END_OR_SINGLE, SWITCH_3_BITS);
+            put(&mut out, 0, CODE_2_BIT)?;
+            put(&mut out, 0, SWITCH_BIT)?;
+            put(&mut out, 0, SWITCH_BIT)?;
+            put(&mut out, SWITCH_3_END_OR_SINGLE, SWITCH_3_BITS)?;
         }
         PixelDepth::Four => {
-            out.push(0, CODE_4_BIT);
-            out.push(0, SWITCH_BIT);
-            out.push(0, RUN_4BIT_GAP_BITS);
+            put(&mut out, 0, CODE_4_BIT)?;
+            put(&mut out, 0, SWITCH_BIT)?;
+            put(&mut out, 0, RUN_4BIT_GAP_BITS)?;
         }
         PixelDepth::Eight => {
-            out.push(0, CODE_8_BIT);
-            out.push(0, SWITCH_BIT);
-            out.push(0, RUN_8BIT_BITS);
+            put(&mut out, 0, CODE_8_BIT)?;
+            put(&mut out, 0, SWITCH_BIT)?;
+            put(&mut out, 0, RUN_8BIT_BITS)?;
         }
     }
-    Ok(out.finish())
+    Ok(out.into_vec())
 }
 
 /// The `data_type` byte of a code string of `depth` (Table 21).

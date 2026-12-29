@@ -13,6 +13,7 @@
 //! The AC-4 bitstream itself is not parsed.
 
 use crate::bitreader::read_bits_checked as read_bits;
+use crate::crc::ac3_crc16 as crc16;
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
@@ -30,10 +31,6 @@ const WORD_LEN: usize = 2;
 const EXTENDED_FRAME_SIZE_LEN: usize = 3;
 /// Largest `frame_size` the 24-bit form carries.
 const MAX_FRAME_SIZE: usize = 0x00FF_FFFF;
-/// Generator polynomial `x^16 + x^15 + x^2 + 1` of the `crc_word` — G.4.2.
-const CRC_POLYNOMIAL: u16 = 0x8005;
-/// Top bit of the 16-bit CRC register.
-const CRC_TOP_BIT: u16 = 0x8000;
 
 /// One AC-4 sync frame located in a byte stream (Annex G.3.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,21 +67,6 @@ impl<'a> Ac4SyncFrame<'a> {
     pub fn total_len(&self) -> usize {
         self.total_len
     }
-}
-
-fn crc16(data: &[u8]) -> u16 {
-    let mut crc = 0u16;
-    for &byte in data {
-        crc ^= u16::from(byte) << u8::BITS;
-        for _ in 0..u8::BITS {
-            crc = if crc & CRC_TOP_BIT != 0 {
-                (crc << 1) ^ CRC_POLYNOMIAL
-            } else {
-                crc << 1
-            };
-        }
-    }
-    crc
 }
 
 /// The header of a sync frame: its sync word and `frame_size` (Annex G.3).
