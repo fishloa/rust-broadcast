@@ -167,6 +167,39 @@ const HARNESS_PART_SLOTS: usize = 8;
 /// `crate::source::rtmp::ACCEPT_QUEUE_CAPACITY`'s identical reasoning.
 const ACCEPT_QUEUE_CAPACITY: usize = 32;
 
+/// The SSRC this side stamps the Picture Loss Indications it sends its
+/// publisher with (RFC 3550 §8.1: one per stream; a single value for every
+/// session is enough since each publisher is its own receiver).
+const PLI_SENDER_SSRC: u32 = 0x5748_4950;
+
+/// One Picture Loss Indication naming `media_ssrc` as a compound packet
+/// (RFC 4585 §6.3.1).
+fn pli_compound(media_ssrc: rtp_packet::Ssrc) -> rtp_packet::rtcp::CompoundPacket {
+    let pli = rtp_packet::rtcp::PictureLossIndication::new(
+        rtp_packet::Ssrc::new(PLI_SENDER_SSRC),
+        media_ssrc,
+    );
+    rtp_packet::rtcp::CompoundPacket::new(vec![rtp_packet::rtcp::RtcpPacket::PayloadFeedback(
+        rtp_packet::rtcp::PayloadFeedback::PictureLossIndication(pli),
+    )])
+    .expect("a one-packet compound")
+}
+
+/// Queue a PLI for each of `ssrcs` on `media` and send what the transport
+/// then writes out.
+async fn send_keyframe_requests<S: DatagramIo>(
+    media: &mut MediaTransport,
+    socket: &S,
+    keyframes: &KeyframeRequests,
+) {
+    for media_ssrc in keyframes.take_due() {
+        if let Err(e) = media.queue_rtcp(&pli_compound(media_ssrc)) {
+            tracing::debug!(error = %e, "whip: could not queue a keyframe request");
+        }
+    }
+    flush_transmit(media, socket).await;
+}
+
 /// The handshake budget the test harnesses start a session under when they do
 /// not exercise it: a session offered at harness start is long established
 /// before it elapses.
@@ -186,6 +219,9 @@ struct AdmittedWhip {
     socket: Arc<UdpSocket>,
     media: MediaTransport,
     tracks: Vec<WhipTrack>,
+    /// Whether this publisher's offer negotiated the Picture Loss Indication
+    /// (RFC 4585 §4.2); when it did not, none is sent.
+    pli_negotiated: bool,
     /// How the session resource's `PATCH`/`DELETE` handlers reach this
     /// session's read loop.
     control: Arc<SessionControl>,
@@ -272,6 +308,12 @@ pub struct WhipRoute {
     timeouts: Timeouts,
     max_sessions: usize,
     signalling: SignallingLimits,
+    /// Shortest time between two keyframe requests to the publisher, and the
+    /// longest a stream may go without a keyframe before one is asked
+    /// (the route's target segment duration, which is what an output cut at
+    /// keyframes then becomes).
+    keyframe_request_min_spacing: Duration,
+    segment_target: Duration,
     infra: OnceCell<Arc<WhipInfra>>,
 }
 
@@ -298,6 +340,8 @@ impl WhipRoute {
             timeouts: crate::source::default_timeouts(),
             max_sessions: DEFAULT_WHIP_MAX_SESSIONS,
             signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
+            keyframe_request_min_spacing: crate::defaults::WHIP_KEYFRAME_REQUEST_MIN_SPACING,
+            segment_target: crate::config::default_target_duration(),
             infra: OnceCell::new(),
         }
     }
@@ -321,6 +365,8 @@ impl WhipRoute {
             timeouts: crate::source::default_timeouts(),
             max_sessions,
             signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
+            keyframe_request_min_spacing: crate::defaults::WHIP_KEYFRAME_REQUEST_MIN_SPACING,
+            segment_target: crate::config::default_target_duration(),
             infra: OnceCell::new(),
         }
     }
@@ -344,6 +390,23 @@ impl WhipRoute {
     #[must_use]
     pub fn with_max_sessions(mut self, max_sessions: usize) -> Self {
         self.max_sessions = max_sessions;
+        self
+    }
+
+    /// Overrides the route's target segment duration (by default
+    /// [`crate::defaults::DEFAULT_TARGET_DURATION`]): the longest the publisher
+    /// may go without a keyframe before a Picture Loss Indication asks for one.
+    #[must_use]
+    pub fn with_segment_target(mut self, segment_target: Duration) -> Self {
+        self.segment_target = segment_target;
+        self
+    }
+
+    /// Overrides the shortest time between two keyframe requests to the
+    /// publisher (by default [`crate::defaults::WHIP_KEYFRAME_REQUEST_MIN_SPACING`]).
+    #[must_use]
+    pub fn with_keyframe_request_min_spacing(mut self, minimum_spacing: Duration) -> Self {
+        self.keyframe_request_min_spacing = minimum_spacing;
         self
     }
 
@@ -675,6 +738,7 @@ async fn serve_read_load_inner(
     let mut route =
         WhipRoute::with_listener("cam", listener, max_sessions).with_signalling_limits(signalling);
     route.timeouts.read_idle = read;
+    route.segment_target = HARNESS_TARGET_DURATION;
     let route = Arc::new(route);
     let infra = route.ensure_infra().await.expect("ensure_infra");
     let token = infra.cancel.clone();
@@ -775,6 +839,10 @@ struct ParsedOffer {
     declined: Vec<webrtc_runtime::sdp::DeclinedMedia>,
     payload_type: u8,
     clock_rate: Timescale,
+    /// Whether the offer offers the Picture Loss Indication for this payload
+    /// type (`a=rtcp-fb:<pt> nack pli`, or the wildcard `*`; RFC 4585 §4.2).
+    /// Nothing may be sent when the offer did not.
+    pli_negotiated: bool,
     /// The chosen `m=video` media section, cloned so the answer reconstructs
     /// `m=`/`c=`/codec attributes from the typed offer rather than verbatim
     /// echoed text.
@@ -800,6 +868,7 @@ fn parse_whip_offer(offer: &str) -> Result<ParsedOffer> {
         candidates: parsed.candidates,
         setup: parsed.setup,
         declined: parsed.declined,
+        pli_negotiated: webrtc_runtime::sdp::offer_allows_pli(&parsed.media, parsed.payload_type),
         payload_type: parsed.payload_type,
         clock_rate,
         media: parsed.media,
@@ -1128,6 +1197,7 @@ async fn whip_post_inner(
             payload_type: parsed.payload_type,
             clock_rate: parsed.clock_rate,
         }],
+        pli_negotiated: parsed.pli_negotiated,
         control,
         resource,
     };
@@ -1185,6 +1255,7 @@ crate::webrtc_session::impl_signalling_machine!(
 struct WhipListener {
     accept_rx: Arc<Mutex<mpsc::Receiver<AdmittedWhip>>>,
     max_sessions: usize,
+    keyframe_policy: KeyframePolicy,
 }
 
 impl Listener for WhipListener {
@@ -1198,7 +1269,10 @@ impl Listener for WhipListener {
     fn poll_accept(&mut self) -> Result<Option<WhipIngestSession>> {
         let mut rx = self.accept_rx.lock();
         match rx.try_recv() {
-            Ok(admitted) => Ok(Some(WhipIngestSession::new(admitted))),
+            Ok(admitted) => Ok(Some(WhipIngestSession::new(
+                admitted,
+                self.keyframe_policy,
+            ))),
             Err(mpsc::error::TryRecvError::Empty) => Ok(None),
             Err(mpsc::error::TryRecvError::Disconnected) => Err(MultimuxError::Connect {
                 reason: "whip: accept-pump task ended (listen socket failure)".into(),
@@ -1238,9 +1312,73 @@ pub struct WhipIngestSession {
     tracker: ProgramTracker,
     /// How the session resource's handlers reach the read loop.
     control: Arc<SessionControl>,
+    /// When to ask the publisher for a keyframe and which media SSRCs
+    /// (RFC 4585 §6.3.1); filled by [`Stage::feed`], drained by the read loop.
+    keyframes: Arc<KeyframeRequests>,
+    /// The route's keyframe request numbers.
+    keyframe_policy: KeyframePolicy,
+    /// The `now` of the last [`Stage::feed`], for a loss reported after the
+    /// packet that caused it.
+    last_feed_now: stage::Instant,
+    /// The media SSRC last seen on each track's RTP packets.
+    track_media_ssrc: HashMap<TrackId, rtp_packet::Ssrc>,
+    /// Whether the publisher's offer negotiated the Picture Loss Indication
+    /// (RFC 4585 §4.2); when it did not, none is sent.
+    pli_negotiated: bool,
     /// Unregisters the session's resource when this session is dropped
     /// (reaped), whatever ended it.
     _resource: ResourceGuard<WhipSession>,
+}
+
+/// The keyframe request state of one WHIP session: the requester and the
+/// requests the read loop has yet to send as Picture Loss Indications.
+#[derive(Debug, Default)]
+struct KeyframeRequests {
+    requester: parking_lot::Mutex<Option<rtp_packet::KeyframeRequester>>,
+    due: parking_lot::Mutex<Vec<rtp_packet::Ssrc>>,
+}
+
+impl KeyframeRequests {
+    fn record(&self, event: rtp_packet::KeyframeEvent, now: stage::Instant, policy: &KeyframePolicy) {
+        let mut guard = self.requester.lock();
+        let requester = guard.get_or_insert_with(|| {
+            rtp_packet::KeyframeRequester::new(
+                rtp_packet::RequestPolicy::new(policy.minimum_spacing)
+                    .with_repeat_while_unanswered(true)
+                    .with_segment_target(Some(policy.segment_target)),
+            )
+        });
+        if let Some(request) = requester.on_event(event, now) {
+            self.due.lock().push(request.media_ssrc);
+        }
+    }
+
+    fn on_timer(&self, now: stage::Instant) {
+        if let Some(requester) = self.requester.lock().as_mut() {
+            for request in requester.on_timer(now) {
+                self.due.lock().push(request.media_ssrc);
+            }
+        }
+    }
+
+    fn next_deadline(&self) -> Option<stage::Instant> {
+        self.requester
+            .lock()
+            .as_ref()
+            .and_then(rtp_packet::KeyframeRequester::next_deadline)
+    }
+
+    fn take_due(&self) -> Vec<rtp_packet::Ssrc> {
+        std::mem::take(&mut *self.due.lock())
+    }
+}
+
+/// The numbers a WHIP session applies to its keyframe requests, from the
+/// route configuration.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct KeyframePolicy {
+    pub(crate) minimum_spacing: Duration,
+    pub(crate) segment_target: Duration,
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -1286,6 +1424,14 @@ impl WhipIngestSession {
             tracker: ProgramTracker::new(crate::source::held_limits())
                 .with_deferred_establishment(),
             control,
+            keyframes: Arc::new(KeyframeRequests::default()),
+            keyframe_policy: KeyframePolicy {
+                minimum_spacing: crate::defaults::WHIP_KEYFRAME_REQUEST_MIN_SPACING,
+                segment_target: crate::config::default_target_duration(),
+            },
+            last_feed_now: stage::Instant::ZERO,
+            track_media_ssrc: HashMap::new(),
+            pli_negotiated: true,
             _resource: crate::webrtc_session::register_session_for_test(
                 "probe",
                 WhipSession::new(crate::webrtc_session::resource_url("whip", "probe")),
@@ -1319,7 +1465,7 @@ fn uncaptured_avc_config() -> CodecConfig {
 }
 
 impl WhipIngestSession {
-    fn new(admitted: AdmittedWhip) -> Self {
+    fn new(admitted: AdmittedWhip, policy: KeyframePolicy) -> Self {
         let mut pt_to_track = HashMap::new();
         let mut clock_rate_by_track = HashMap::new();
         let mut captured = HashMap::new();
@@ -1355,6 +1501,11 @@ impl WhipIngestSession {
             tracker: ProgramTracker::new(crate::source::held_limits())
                 .with_deferred_establishment(),
             control: admitted.control,
+            keyframes: Arc::new(KeyframeRequests::default()),
+            keyframe_policy: policy,
+            last_feed_now: stage::Instant::ZERO,
+            track_media_ssrc: HashMap::new(),
+            pli_negotiated: admitted.pli_negotiated,
             _resource: admitted.resource,
         }
     }
@@ -1369,6 +1520,12 @@ impl WhipIngestSession {
     /// session's, entirely outside this sans-IO [`Stage`] impl.
     fn socket_handle(&self) -> Arc<UdpSocket> {
         Arc::clone(&self.socket)
+    }
+
+    /// The shared keyframe request state, for the read loop that sends the
+    /// requests as Picture Loss Indications.
+    fn keyframe_requests(&self) -> Arc<KeyframeRequests> {
+        Arc::clone(&self.keyframes)
     }
 
     /// Hands the owned [`MediaTransport`] to the read loop (SP6.3): the
@@ -1449,7 +1606,7 @@ impl WhipIngestSession {
 impl WhipIngestSession {
     fn report_losses(&mut self) {
         while let Some(event) = self.depacketiser.poll_loss_event() {
-            let what = match event {
+            let what = match &event {
                 transmux::RtpLossEvent::SequenceGap { .. } => "RTP packet run (lost)",
                 transmux::RtpLossEvent::DamagedAccessUnit { .. } => {
                     "access unit (lost after a sequence gap)"
@@ -1457,11 +1614,33 @@ impl WhipIngestSession {
                 transmux::RtpLossEvent::DroppedAccessUnit { .. } => "access unit (incomplete)",
                 _ => continue,
             };
+            self.note_loss(&event);
             self.tracker.damage(Damage::new(
                 DamageKind::MediaUnitDropped,
                 Severity::Degraded,
                 what,
             ));
+        }
+    }
+
+    fn note_loss(&mut self, event: &transmux::RtpLossEvent) {
+        let (track_id, ssrc) = match event {
+            transmux::RtpLossEvent::SequenceGap { track_id, ssrc, .. } => (*track_id, Some(*ssrc)),
+            transmux::RtpLossEvent::DamagedAccessUnit { track_id }
+            | transmux::RtpLossEvent::DroppedAccessUnit { track_id, .. } => (*track_id, None),
+            _ => return,
+        };
+        let media_ssrc = ssrc
+            .map(rtp_packet::Ssrc::new)
+            .or_else(|| self.track_media_ssrc.get(&track_id).copied());
+        if let Some(media_ssrc) = media_ssrc
+            && self.pli_negotiated
+        {
+            self.keyframes.record(
+                rtp_packet::KeyframeEvent::Loss { media_ssrc },
+                self.last_feed_now,
+                &self.keyframe_policy,
+            );
         }
     }
 
@@ -1486,20 +1665,46 @@ impl Stage for WhipIngestSession {
     /// [`run_whip`]'s
     /// read loop performs the ICE/DTLS/SRTP decrypt before ever calling
     /// this.
-    fn feed(&mut self, input: &[u8], _now: stage::Instant) -> Result<()> {
+    fn feed(&mut self, input: &[u8], now: stage::Instant) -> Result<()> {
         let Some(track_id) =
             payload_type_of(input).and_then(|pt| self.pt_to_track.get(&pt).copied())
         else {
             return Ok(());
         };
+        let media_ssrc = rtp_packet::RtpPacket::parse(input)
+            .ok()
+            .map(|pkt| rtp_packet::Ssrc::new(pkt.ssrc.get()));
+        if let Some(ssrc) = media_ssrc {
+            self.track_media_ssrc
+                .insert(TrackId::new(track_id.value()), ssrc);
+        }
+        self.last_feed_now = now;
         let samples = self
             .depacketiser
             .push(TrackId::new(track_id.value()), input)
             .map_err(MultimuxError::Transmux)?;
         for sample in samples {
+            let is_keyframe = sample.flags.is_sync;
             self.observe_sample(TrackId::new(track_id.value()), sample);
+            if let Some(media_ssrc) = media_ssrc
+                && self.pli_negotiated
+            {
+                self.keyframes.record(
+                    rtp_packet::KeyframeEvent::Picture {
+                        media_ssrc,
+                        is_keyframe,
+                    },
+                    now,
+                    &self.keyframe_policy,
+                );
+            }
         }
         self.report_losses();
+        Ok(())
+    }
+
+    fn on_deadline(&mut self, now: stage::Instant) -> Result<()> {
+        self.keyframes.on_timer(now);
         Ok(())
     }
 
@@ -1703,6 +1908,7 @@ fn read_one<S: DatagramIo>(
     idle_deadline: stage::Instant,
     mut last_fire: Option<stage::Instant>,
     control: Arc<SessionControl>,
+    keyframe_deadline: Option<stage::Instant>,
     shared: ReadShared,
 ) -> BoxedRead {
     Box::pin(async move {
@@ -1828,6 +2034,9 @@ fn read_one<S: DatagramIo>(
             // A `PATCH`/`DELETE` landed: re-arm (the top of the next call
             // applies it).
             () = control.notified() => ReadOutcome::Control,
+            // The keyframe requester's next due instant (a repeat or the
+            // segment target passing): a timer wake, never a session end.
+            () = sleep_until_opt(keyframe_deadline.map(|at| media.now_at(at))) => ReadOutcome::Timer,
         };
         ReadDone {
             media,
@@ -1902,6 +2111,8 @@ async fn run_session<S: DatagramIo>(
     socket: Arc<S>,
     mut media: MediaTransport,
     control: Arc<SessionControl>,
+    keyframes: Arc<KeyframeRequests>,
+    transport_at_admit: Duration,
     shared: ReadShared,
     establish_timeout: Duration,
     read_timeout: Duration,
@@ -1916,12 +2127,16 @@ async fn run_session<S: DatagramIo>(
             .checked_add(read_timeout)
             .unwrap_or(stage::Instant::ZERO);
         let idle_deadline = establish_by.map_or(idle_deadline, |by| by.min(idle_deadline));
+        let keyframe_deadline = keyframes
+            .next_deadline()
+            .map(|driver| driver.saturating_add(transport_at_admit));
         let done = read_one(
             Arc::clone(&socket),
             media,
             idle_deadline,
             last_fire,
             Arc::clone(&control),
+            keyframe_deadline,
             shared.clone(),
         )
         .await;
@@ -1930,9 +2145,16 @@ async fn run_session<S: DatagramIo>(
         if done.handshake_done {
             establish_by = None;
         }
+        if establish_by.is_none() {
+            let driver_now = clock_at(&media).saturating_sub(transport_at_admit);
+            keyframes.on_timer(driver_now);
+        }
         let outcome = done.outcome;
         match &outcome {
-            ReadOutcome::Timer | ReadOutcome::Control => continue,
+            ReadOutcome::Timer | ReadOutcome::Control => {
+                send_keyframe_requests(&mut media, socket.as_ref(), &keyframes).await;
+                continue;
+            }
             ReadOutcome::Events { wire, .. } if !wire.is_empty() => last_input = clock_instant(),
             ReadOutcome::Events { unserialisable, .. } if *unserialisable == 0 => continue,
             ReadOutcome::Events { .. } => {}
@@ -1942,6 +2164,7 @@ async fn run_session<S: DatagramIo>(
         if tx.send((id, outcome)).await.is_err() || terminal {
             return;
         }
+        send_keyframe_requests(&mut media, socket.as_ref(), &keyframes).await;
     }
 }
 
@@ -2005,6 +2228,10 @@ pub(crate) async fn run_whip_with_clock(
             WhipListener {
                 accept_rx: Arc::clone(&infra.accept_rx),
                 max_sessions: route.max_sessions,
+                keyframe_policy: KeyframePolicy {
+                    minimum_spacing: route.keyframe_request_min_spacing,
+                    segment_target: route.segment_target,
+                },
             },
             crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
         ),
@@ -2086,12 +2313,13 @@ pub(crate) async fn run_whip_with_clock(
             let session = driver.session();
             let (socket, control) = (session.socket_handle(), session.control_handle());
             let media = session.take_transport();
-            (socket, control, media)
+            let keyframes = session.keyframe_requests();
+            (socket, control, media, keyframes)
         }) {
             Ok(ids) => ids,
             Err(e) => return e,
         };
-        for (id, (socket, control, media)) in admitted_now {
+        for (id, (socket, control, media, keyframes)) in admitted_now {
             let Some(media) = media else {
                 tracing::error!(
                     "whip: media transport of a just-admitted session was already taken; skipping its read loop"
@@ -2111,7 +2339,9 @@ pub(crate) async fn run_whip_with_clock(
             }
             infra.admitted_total.fetch_add(1, Ordering::SeqCst);
             infra.admit_count_notify.notify_waiters();
-            admitted.register(id, clock());
+            let admitted_at = clock();
+            let transport_at_admit = media.stamp_of(admitted_at);
+            admitted.register(id, admitted_at);
             reader_handles.insert(
                 id,
                 readers.spawn(run_session(
@@ -2119,6 +2349,8 @@ pub(crate) async fn run_whip_with_clock(
                     socket,
                     media,
                     control,
+                    keyframes,
+                    transport_at_admit.saturating_duration_since(stage::Instant::ZERO),
                     ReadShared::of(&infra),
                     route.signalling.establish_timeout,
                     read_timeout,

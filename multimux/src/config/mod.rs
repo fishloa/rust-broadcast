@@ -3889,6 +3889,12 @@ const MAX_OBJECT_BYTES: u64 = 1024 * 1024 * 1024;
 /// Default target segment duration.
 const DEFAULT_TARGET_DURATION: Duration = Duration::from_secs(4);
 
+/// The default target segment duration, for a route that starts without a
+/// config (`WhipRoute::new`).
+pub(crate) const fn default_target_duration() -> Duration {
+    DEFAULT_TARGET_DURATION
+}
+
 /// Default part target duration.
 const DEFAULT_PART_TARGET: Duration = Duration::from_millis(500);
 

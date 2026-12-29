@@ -54,6 +54,10 @@ pub mod whep_sdp_golden;
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod whep_session_resource;
+#[path = "seam_tests/whip_keyframe_request.rs"]
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub mod whip_keyframe_request;
 #[path = "seam_tests/whip_http.rs"]
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]

@@ -1235,9 +1235,9 @@ async fn send_sample(
     viewer: &mut WhepSession,
     session: &SessionMedia<'_>,
     sample: &Sample,
-) {
+) -> bool {
     let Some(dts) = sample.timing.and_then(|t| t.dts()) else {
-        return;
+        return false;
     };
     let timestamp = WhepSession::timestamp_at(dts.max(0) as u64, session.spec.timescale);
 
@@ -1245,7 +1245,7 @@ async fn send_sample(
         Ok(p) => p,
         Err(e) => {
             tracing::warn!(error = %e, "whep: packetise_video failed; dropping sample");
-            return;
+            return false;
         }
     };
 
@@ -1276,6 +1276,7 @@ async fn send_sample(
             }
         }
     }
+    sample.flags.is_sync
 }
 
 /// Drives one admitted viewer's media session for its whole lifetime:
@@ -1341,6 +1342,11 @@ async fn run_whep_session_with_silence_timeout(
     let mut cursor = trunk.subscribe();
     let mut handshake_done = false;
     let mut viewer = WhepSession::new(ViewerIdentity::new(ssrc, pt), 0);
+    // A viewer that joins mid-stream must start on a keyframe: pictures before
+    // the first keyframe it receives are not sent to it. A viewer's PLI is
+    // swallowed: it never reaches the publisher, so no viewer can pull
+    // keyframes out of it (the ingest has its own keyframe requester).
+    let mut started = false;
     // RFC 7675 consent-freshness bound (issue r07-C11) — updated only when
     // `handle_datagram` returns `Ok` *and* [`is_liveness_event`] accepts at
     // least one of the produced events (a decrypted RTP/RTCP packet, or the
@@ -1487,8 +1493,18 @@ async fn run_whep_session_with_silence_timeout(
                     | SampleCursorItem::Sparse { track_id, sample }
                         if track_id == session.spec.track_id =>
                     {
-                        send_sample(&socket, &mut media, peer, &mut viewer, &session, &sample)
-                            .await;
+                        if !started && !sample.flags.is_sync {
+                            continue;
+                        }
+                        started |= send_sample(
+                            &socket, &mut media, peer, &mut viewer, &session, &sample,
+                        )
+                        .await;
+                    }
+                    SampleCursorItem::TracksLagged { .. } | SampleCursorItem::Lagged { .. } => {
+                        // A viewer that fell behind the live edge restarts on the
+                        // next keyframe, as a new viewer does.
+                        started = false;
                     }
                     _ => {}
                 }

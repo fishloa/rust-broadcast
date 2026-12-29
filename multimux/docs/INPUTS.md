@@ -453,6 +453,8 @@ that has not finished its DTLS handshake in `signalling_establish_timeout_secs` 
 whose DTLS certificate is on a curve that cannot be verified (P-224, as a GnuTLS-built ffmpeg
 offers) is refused and counted as `multimux_webrtc_dtls_refused_total`.
 
+The input asks the publisher for a keyframe (a Picture Loss Indication, RFC 4585 §6.3.1) when the stream needs one: video arriving without a keyframe yet, a lost picture, or no keyframe for the route's `target_duration_secs` (HLS and DASH segments cut at keyframes are then at most that long). Two requests are at least a second apart and repeat while unanswered. The answer carries the offer's `a=rtcp-fb` lines for the chosen payload type (and `*`), and a PLI is sent only when the offer offered `nack pli`; a publisher that sends keyframes often enough (inside `target_duration_secs`) gets none. A WHEP viewer of the route starts on the next keyframe after it connected, and a viewer's PLI is not passed to the publisher.
+
 ## `custom`
 
 An input built by a plug-in scheme registered with `SchemeRegistry` (library use only): see

@@ -47,12 +47,23 @@ const PROMPT: Duration = Duration::from_secs(10);
 const SRTP_FIRST_BYTE: u8 = 128;
 
 fn offer(ufrag: &str, pwd: &str, fingerprint: &str, candidate: &str) -> String {
+    offer_with_rtcp_fb(ufrag, pwd, fingerprint, candidate, "")
+}
+
+/// The offer with `rtcp_fb` lines placed beside the codec attributes.
+fn offer_with_rtcp_fb(
+    ufrag: &str,
+    pwd: &str,
+    fingerprint: &str,
+    candidate: &str,
+    rtcp_fb: &str,
+) -> String {
     format!(
         "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n\
          m=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\n\
          a=ice-ufrag:{ufrag}\r\na=ice-pwd:{pwd}\r\na=fingerprint:sha-256 {fingerprint}\r\n\
          a=setup:actpass\r\na=mid:0\r\na=rtcp-mux\r\na=rtpmap:96 H264/90000\r\n\
-         a=fmtp:96 packetization-mode=1;profile-level-id=42e01f\r\n{candidate}"
+         a=fmtp:96 packetization-mode=1;profile-level-id=42e01f\r\n{rtcp_fb}{candidate}"
     )
 }
 
@@ -146,6 +157,8 @@ pub(crate) struct Peer {
     remote_ufrag: String,
     remote_pwd: String,
     rtp: u64,
+    /// Every RTCP compound packet this peer decrypted (SRTCP from the route).
+    pub(crate) rtcp: Vec<rtp_packet::rtcp::CompoundPacket>,
 }
 
 impl Peer {
@@ -153,8 +166,27 @@ impl Peer {
         Self::connect_naming(addr, path, &[]).await
     }
 
+    /// A peer whose offer also carries `a=rtcp-fb` lines: `rtcp_fb` is written
+    /// into the `m=video` section (e.g. `a=rtcp-fb:96 nack pli\r\n`).
+    pub(crate) async fn connect_with_rtcp_fb(
+        addr: SocketAddr,
+        path: &str,
+        rtcp_fb: &str,
+    ) -> Peer {
+        Self::connect_naming_rtcp_fb(addr, path, &[], rtcp_fb).await
+    }
+
     /// The offer names `ssrcs` as its sender's (`a=ssrc`).
     async fn connect_naming(addr: SocketAddr, path: &str, ssrcs: &[u32]) -> Peer {
+        Self::connect_naming_rtcp_fb(addr, path, ssrcs, "").await
+    }
+
+    async fn connect_naming_rtcp_fb(
+        addr: SocketAddr,
+        path: &str,
+        ssrcs: &[u32],
+        rtcp_fb: &str,
+    ) -> Peer {
         let provider = default_provider().unwrap();
         let certificate =
             Certificate::generate_self_signed(vec!["localhost".into()], provider.crypto()).unwrap();
@@ -174,7 +206,7 @@ impl Peer {
             "POST",
             path,
             &[("Content-Type", "application/sdp")],
-            &offer(ufrag, pwd, &fingerprint, &lines),
+            &offer_with_rtcp_fb(ufrag, pwd, &fingerprint, &lines, rtcp_fb),
         )
         .await;
         assert_eq!(response.status, 201, "{}", response.body);
@@ -213,6 +245,7 @@ impl Peer {
             remote_ufrag,
             remote_pwd,
             rtp: 0,
+            rtcp: Vec::new(),
         };
         let budget = Instant::now() + Duration::from_secs(20);
         while !peer.step().await {
@@ -228,7 +261,7 @@ impl Peer {
     }
 
     /// One datagram or timer; true when the handshake completed in it.
-    async fn step(&mut self) -> bool {
+    pub(crate) async fn step(&mut self) -> bool {
         self.flush().await;
         let mut buf = [0u8; 2048];
         let now = self.media.stamp_of(Instant::now());
@@ -243,10 +276,68 @@ impl Peer {
             .iter()
             .filter(|e| matches!(e, MediaEvent::Rtp(_)))
             .count() as u64;
+        for event in &events {
+            if let MediaEvent::Rtcp(compound) = event {
+                self.rtcp.push(compound.clone());
+            }
+        }
         self.flush().await;
         events
             .iter()
             .any(|e| matches!(e, MediaEvent::DtlsHandshakeComplete))
+    }
+
+    /// One RTP packet with this peer's own sequence number, the payload type
+    /// and payload given, encrypted and sent to the route.
+    pub(crate) async fn send_packet(
+        &mut self,
+        sequence_number: u16,
+        timestamp: u32,
+        ssrc: u32,
+        payload: &[u8],
+    ) {
+        let packet = rtp_packet::RtpPacket {
+            marker: true,
+            payload_type: 96,
+            sequence_number: rtp_packet::SeqNo::new(sequence_number),
+            timestamp,
+            ssrc: rtp_packet::Ssrc::new(ssrc),
+            csrc: Vec::new(),
+            extension: None,
+            padding: None,
+            payload,
+        };
+        let sealed = self.media.encrypt_rtp(&packet).unwrap();
+        self.socket.send_to(&sealed, self.server).await.unwrap();
+    }
+
+    /// One RTP packet built from a packetiser's `header` and `payload` (the
+    /// header's own marker, payload type, sequence number and timestamp
+    /// kept), encrypted and sent to the route.
+    pub(crate) async fn send_rtp_header(&mut self, header: &[u8], payload: &[u8]) {
+        let mut wire = header.to_vec();
+        wire.extend_from_slice(payload);
+        if let Ok(parsed) =
+            <rtp_packet::RtpPacket<'_> as broadcast_core::Parse>::parse(&wire)
+            && let Ok(sealed) = self.media.encrypt_rtp(&parsed)
+        {
+            let _ = self.socket.send_to(&sealed, self.server).await;
+        }
+    }
+
+    /// Every Picture Loss Indication the route sent this peer, as its media
+    /// SSRC.
+    pub(crate) fn pli_media_ssrcs(&self) -> Vec<rtp_packet::Ssrc> {
+        self.rtcp
+            .iter()
+            .flat_map(|compound| compound.packets.iter())
+            .filter_map(|packet| match packet {
+                rtp_packet::rtcp::RtcpPacket::PayloadFeedback(
+                    rtp_packet::rtcp::PayloadFeedback::PictureLossIndication(pli),
+                ) => Some(pli.media_ssrc),
+                _ => None,
+            })
+            .collect()
     }
 
     async fn send_rtp(&mut self, ssrc: u32) {
@@ -1611,7 +1702,7 @@ async fn a_publisher_that_never_announces_is_held_until_its_session_ends() {
 /// The video track of the committed TS fixture: a real H.264 stream with its
 /// parameter sets in the first sample, so a publisher sending it announces a
 /// track as an honest encoder does.
-fn real_video() -> (TrackSpec, Vec<Sample>) {
+pub(crate) fn real_video() -> (TrackSpec, Vec<Sample>) {
     let ts = test_fixtures::read("ts/h264-aac.ts");
     let media = test_harness::collect::media_from_ts(&ts[..]).expect("demux h264-aac.ts");
     let video = media
