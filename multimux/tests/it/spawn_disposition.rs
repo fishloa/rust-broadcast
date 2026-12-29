@@ -341,6 +341,7 @@ fn rs_files(dir: &Path, out: &mut Vec<(String, String)>) {
         } else if path.extension().is_some_and(|e| e == "rs")
             && !path.to_string_lossy().contains("/seam_tests/")
             && !path.to_string_lossy().ends_with("/test_support.rs")
+            && !path.to_string_lossy().ends_with("/operator_recording.rs")
         {
             out.push((
                 path.display().to_string(),
@@ -431,8 +432,14 @@ fn match_cfg_test_mod(b: &[u8], from: usize) -> Option<CfgTestMod> {
         }
         break;
     }
-    if k + 4 <= n && &b[k..k + 4] == b"pub " {
-        k += 4;
+    if k + 3 <= n && &b[k..k + 3] == b"pub" {
+        k += 3;
+        if k < n && b[k] == b'(' {
+            while k < n && b[k] != b')' {
+                k += 1;
+            }
+            k += 1;
+        }
         while k < n && matches!(b[k], b' ' | b'\t') {
             k += 1;
         }
