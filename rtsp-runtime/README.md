@@ -9,10 +9,10 @@ The [crate-root guide](https://docs.rs/rtsp-runtime) has the quickstart, the `Ho
 
 ```toml
 [dependencies]
-rtsp-runtime = "0.16"                                       # sans-IO core
-rtsp-runtime = { version = "0.16", features = ["tokio"] }   # + real sockets
-rtsp-runtime = { version = "0.16", features = ["tls"] }     # + rtsps:// (TLS)
-rtsp-runtime = { version = "0.16", features = ["rtsp2"] }   # + RTSP 2.0
+rtsp-runtime = "0.16"                                                           # sans-IO core, RTSP 1.0 and 2.0
+rtsp-runtime = { version = "0.16", features = ["tokio"] }                       # + real sockets
+rtsp-runtime = { version = "0.16", features = ["tls"] }                         # + rtsps:// (TLS)
+rtsp-runtime = { version = "0.16", default-features = false }                   # RTSP 1.0 only, without `rtsp2`
 ```
 
 ## Engines on the engine contract
@@ -73,7 +73,7 @@ Rules used: RTP and RTCP in the interleaved payload are carried as bytes; decode
 | `serde` | no | `Serialize` on the public wire and event types. |
 | `tokio` | no | `AsyncRtspClient` / `AsyncRtspServer` (`tokio_util` `Framed` adapters; framing bounds from the caller's `RtspLimits`; `broadcast_net::timeouts::Timeouts`; keepalive at half the session timeout). |
 | `tls` | no | Implies `tokio`; adds `rtsps://` via `tokio-rustls`. |
-| `rtsp2` | no | The RTSP 2.0 client and server engines and header types of `rtsp_runtime::v2`; brings `jiff`. The types have no `serde` implementations, because deserializing would bypass their checks. |
+| `rtsp2` | yes | The RTSP 2.0 client and server engines and header types of `rtsp_runtime::v2`; brings `jiff`. `default = ["rtsp2"]`; `--no-default-features` builds RTSP 1.0 only, and a crate that takes `default-features = false` adds `features = ["rtsp2"]` itself. The types have no `serde` implementations, because deserializing would bypass their checks. |
 | `test-seams` | no | Implies `tokio`; exposes hidden `fuzz_support` framing seams. Not part of the supported API. |
 
 The core is `std` and uses no async runtime. The crate has `#![forbid(unsafe_code)]`.
@@ -146,7 +146,7 @@ client.handle_data_strict(&resp).unwrap();
 assert_eq!(client.state(), SessionState::Init);
 ```
 
-Runnable programs: `client_server_loopback`, `transport_and_framing`, `play_plan`, `client_auth` and, with `--features tokio`, `tcp_play`, or, with `--features rtsp2`, `v2_client`, `v2_server` (a TCP server that plays a tone), `v2_router` (the same on one port for RTSP 1.0 and 2.0 clients) and `v2_headers` (`cargo run -p rtsp-runtime --example <name>`).
+Runnable programs: `client_server_loopback`, `transport_and_framing`, `play_plan`, `client_auth` and, with `--features tokio`, `tcp_play`, or, with feature `rtsp2` (on by default), `v2_client`, `v2_server` (a TCP server that plays a tone), `v2_router` (the same on one port for RTSP 1.0 and 2.0 clients) and `v2_headers` (`cargo run -p rtsp-runtime --example <name>`).
 
 ## What is implemented
 
@@ -177,7 +177,7 @@ which no media section could be set up.
 
 ## RTSP 2.0
 
-The feature `rtsp2` adds `rtsp_runtime::v2`, with a client engine, a server engine and a typed value for each structured header of RFC 7826 that playback uses. Almost nothing in the field speaks 2.0: no IP camera is known to. `v2::Client` and `v2::Server` speak 2.0 only, `ClientSession` and `ServerSession` 1.0 only; choosing between them is the application's job: `v2::Probe` asks a server which it speaks (a typed `V2`, `V1` or `NoAnswer`, never a silent downgrade, and an attacker on the path can force the last two), and `v2::Router` reads the first line of an accepted connection and hands it, every byte included, to a `ServerSession` or the `v2::Server`, answering 505 in the right version for the other.
+The feature `rtsp2`, on by default, adds `rtsp_runtime::v2`, with a client engine, a server engine and a typed value for each structured header of RFC 7826 that playback uses. Almost nothing in the field speaks 2.0: no IP camera is known to. `v2::Client` and `v2::Server` speak 2.0 only, `ClientSession` and `ServerSession` 1.0 only; choosing between them is the application's job: `v2::Probe` asks a server which it speaks (a typed `V2`, `V1` or `NoAnswer`, never a silent downgrade, and an attacker on the path can force the last two), and `v2::Router` reads the first line of an accepted connection and hands it, every byte included, to a `ServerSession` or the `v2::Server`, answering 505 in the right version for the other.
 
 ### Client
 

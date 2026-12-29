@@ -5,6 +5,10 @@ All notable changes to `rtsp-runtime` are documented here. The format follows
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+
+- The `rtsp2` feature (RTSP 2.0, RFC 7826, module `v2`) is now a default feature: `default = ["rtsp2"]`. `--no-default-features` builds RTSP 1.0 only, and a crate that takes the dependency with `default-features = false` names `rtsp2` itself if it wants 2.0.
+
 ### Added
 
 - `v1::ClientEvent::Response` is one boxed `v1::Response` carrying what the engine read out of an answer (the `Location` of a 3xx, the `Content-Base` of a DESCRIBE, the `WWW-Authenticate` challenge of a 401, the negotiated `Transport` of a SETUP and the `RTP-Info` of a PLAY), so a host no longer re-reads them from the session. `v1::ClientEvent::AuthRetry` says the engine sent a request again with credentials after a 401. `ClientSession::rtp_info` reads the entries without taking them. The v1 keep-alive is armed from the last answer (`mark_activity`), as the v2 engine's is.

@@ -57,7 +57,7 @@ Deliberately not shared: `SessionState`, `TransportSpec`, `SessionHeader`, `Sess
 recommends 128 bits) and `PlayPlan`'s base-URI rule. `PlayPlan` appends a slash to a request-URL base as a 1.0 interop
 choice; 2.0 mandates plain RFC 3986 resolution (App. D.1.1). The rest of the plan is reused, with the base rule passed in.
 
-**Public API.** Everything new is under `rtsp_runtime::v2`, behind a cargo feature `rtsp2`, off by default. It adds one
+**Public API.** Everything new is under `rtsp_runtime::v2`, behind a cargo feature `rtsp2`, on by default (`--no-default-features` builds RTSP 1.0 only). It adds one
 dependency, `jiff`, for `Date` and UTC media times, so a 1.0-only user compiles nothing new. Outside `v2` nothing
 changes: the caps on sessions and streams are in `v2::Rtsp2Limits`, which holds an `RtspLimits`, because new
 `RtspLimits` fields would change the API of a build without `rtsp2`. A `Method::PlayNotify` variant would do so too, so
@@ -192,8 +192,9 @@ defines as "use 1.0".
 
 ### As built (PR 8)
 
-`broadcast-client` feature `rtsp2` (off by default; turns on `rtsp-runtime/rtsp2`) adds `Config::rtsp_version`, an
-`RtspVersionPolicy` (`Rtsp1Only` the default, `Rtsp2Preferred`, `Rtsp2Only`). The design of the client side is in
+`broadcast-client` always builds `rtsp-runtime/rtsp2` and adds `Config::rtsp_version`, an
+`RtspVersionPolicy` (`Rtsp1Only` from `Config::new`, `Rtsp2Preferred` with the profile's preset from
+`Config::for_profile`, `Rtsp2Only`). The design of the client side is in
 [`docs/broadcast-client/DESIGN.md`](../broadcast-client/DESIGN.md) (BC-4b).
 
 - **Downgrade.** `V1` continues on the same connection with a 1.0 `ClientSession` started at `next_cseq` and fed the
