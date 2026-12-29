@@ -147,6 +147,12 @@ pub struct SegmenterLimits {
     pub trunk: crate::trunk::TrunkLimits,
     /// Leader segment durations remembered to size gap placeholders.
     pub leader_duration_history: usize,
+    /// How long the track that times the segments may deliver nothing, while
+    /// another track is further ahead of it than this delivery has had it,
+    /// before LL-HLS parts are cut without it. Chosen at or above a client's
+    /// PART-HOLD-BACK, at least three part targets (RFC 8216bis section
+    /// 4.4.3.8; `private/specs-verified/hls/ietf/rfc8216bis-low-latency.md`).
+    pub anchor_wait: Duration,
 }
 
 /// The cut targets of a [`SegmenterConfig`], named so none can be transposed.
@@ -663,10 +669,26 @@ impl AnySegmenter {
 
     /// The track that the segments are cut by has media again at `resumes`
     /// on the clock of its samples, after time without any.
+    fn lead_without_anchor(&mut self, until: i64) -> transmux::Result<()> {
+        match self {
+            AnySegmenter::Fmp4(seg) => seg.lead_without_anchor(until),
+            AnySegmenter::Ts(_) => Ok(()),
+        }
+    }
+
     fn lead_until_anchor(&mut self, resumes: i64) -> transmux::Result<()> {
         match self {
             AnySegmenter::Fmp4(seg) => seg.lead_until_anchor(resumes),
             AnySegmenter::Ts(_) => Ok(()),
+        }
+    }
+
+    /// The time that parts cut without the track that times the segments
+    /// state beyond its media, in its ticks.
+    fn led_ticks(&self) -> u64 {
+        match self {
+            AnySegmenter::Fmp4(seg) => seg.led_ticks(),
+            AnySegmenter::Ts(_) => 0,
         }
     }
 
@@ -1050,6 +1072,11 @@ pub struct ProgramSegmenter {
     /// [`Self::anchor`] says, 90 kHz: the anchor was taken after a gap that has
     /// been left out since.
     anchor_moves: BTreeMap<u32, i64>,
+    /// Segments cut where the track that times them had no media, which may
+    /// end short of the target.
+    off_grid: BTreeSet<u32>,
+    /// When a sample of the track that times the segments last arrived.
+    anchor_seen: Option<stage::Instant>,
     /// Each segment's earliest presentation time among the leading track's
     /// samples, on the source's 90 kHz clock: the segment's start on the source
     /// clock that [`SegmentWriter::note_segment_start`] reports for it.
@@ -1750,6 +1777,8 @@ impl ProgramSegmenter {
             timeline: transmux::JumpDetector::new(config.timeline_jump),
             without_media: BTreeMap::new(),
             anchor_moves: BTreeMap::new(),
+            off_grid: BTreeSet::new(),
+            anchor_seen: None,
             segment_earliest_pts: BTreeMap::new(),
             clock: clock::ProgramClock::default(),
             rebase: Rebase::at(0),
@@ -1897,6 +1926,9 @@ impl ProgramSegmenter {
                     }
                     continue;
                 }
+                if self.timed_by().is_some_and(|t| t.track_id == track_id) {
+                    self.anchor_seen = Some(now);
+                }
                 let findings = self.observe_captions(
                     track_id,
                     &sample.data,
@@ -1941,12 +1973,46 @@ impl ProgramSegmenter {
             // own reference test, which only ever matches
             // `SampleCursorItem::Timed`.
         }
+        self.lead_while_the_anchor_is_silent();
         self.drain_damage(events);
         self.publish_part_target(events);
         let counts = self.publish_ready(now);
         self.parts_produced += counts.0;
         self.segments_produced += counts.1;
         counts
+    }
+
+    /// Parts are cut without the track that times the segments when it has
+    /// delivered nothing for [`SegmenterLimits::anchor_wait`] and another
+    /// track is ahead of it by a part target more than this delivery has had
+    /// it: a track that only comes later than the others, as its delivery
+    /// has it, is not taken for a silent one.
+    fn lead_while_the_anchor_is_silent(&mut self) {
+        let Some(seen) = self.anchor_seen.filter(|_| self.gap.is_none()) else {
+            return;
+        };
+        if self.now.saturating_duration_since(seen) < self.config.limits.anchor_wait {
+            return;
+        }
+        let Some(track_id) = self.timed_by().map(|t| t.track_id) else {
+            return;
+        };
+        let part_us = i128::try_from(self.config.part_target.as_micros()).unwrap_or(i128::MAX);
+        let Some(until) = self.clock.others_ahead_of(track_id, part_us) else {
+            return;
+        };
+        let until = match self.timescale_moves.get(&track_id) {
+            Some(&(from, to)) => rescale_i64(until, from, to, Rounding::Nearest),
+            None => until,
+        };
+        let before = self.seg.open_segment();
+        if let Err(e) = self.seg.lead_without_anchor(until) {
+            tracing::warn!(error = %e, %track_id, "segmenter refused parts without a track");
+        }
+        let open = self.seg.open_segment();
+        if open > before {
+            self.off_grid.extend(before..=open);
+        }
     }
 
     fn publish_part_target(&mut self, events: &mut Vec<SegmenterEvent>) {
@@ -2311,10 +2377,14 @@ impl ProgramSegmenter {
         if let Some(lead) = self.timed_by().filter(|t| t.track_id == track_id) {
             let scale = lead.timescale;
             let moved = rescale_i64(gap.past_anchor, scale, PTS_TIMESCALE, Rounding::Nearest);
+            let before = self.seg.open_segment();
             if let Some(resumes) = resumes.map(declared) {
                 self.seg.lead_until_anchor(resumes)?;
             }
             let open = self.seg.open_segment();
+            if open > before {
+                self.off_grid.extend(before..=open);
+            }
             *self.anchor_moves.entry(open).or_default() += moved;
         }
         self.pass_time(track_id, u64::try_from(ticks).unwrap_or(0))
@@ -2325,7 +2395,8 @@ impl ProgramSegmenter {
         if let Some(lead) = self.timed_by().filter(|t| t.track_id == track_id) {
             let moved = self.timescale_moves.get(&track_id);
             let scale = moved.map_or(lead.timescale, |(_, declared)| *declared);
-            let nanos = rescale_u64(ticks, scale, Timescale::NANOS, Rounding::Nearest);
+            let unstated = ticks.saturating_sub(self.seg.led_ticks());
+            let nanos = rescale_u64(unstated, scale, Timescale::NANOS, Rounding::Nearest);
             let open = self.seg.open_segment();
             let time = Duration::from_nanos(nanos);
             *self.without_media.entry(open).or_default() += time;
@@ -3042,6 +3113,11 @@ impl ProgramSegmenter {
             .saturating_add(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
         let discontinuous =
             segment.discontinuous | std::mem::take(&mut self.mark_next_discontinuous);
+        let short_by = if self.off_grid.remove(&segment.segment_seq.value()) {
+            self.config.target_duration.saturating_sub(duration)
+        } else {
+            Duration::ZERO
+        };
         let without_media = self
             .without_media
             .remove(&segment.segment_seq.value())
@@ -3053,7 +3129,8 @@ impl ProgramSegmenter {
             broadcast_core::stage::Instant::from_nanos(start_ns),
             discontinuous,
         )
-        .with_time_without_media(without_media);
+        .with_time_without_media(without_media)
+        .with_time_short(short_by);
         self.publish_without_blocking(PendingPublish::Segment(entry), self.now);
     }
 
@@ -3206,8 +3283,12 @@ fn test_limits() -> SegmenterLimits {
             .with_max_pcr_fill(test_harness::limits::ts_max_pcr_fill()),
         trunk: crate::trunk::TrunkConfig::for_test_limits(),
         leader_duration_history: TEST_LEADER_DURATION_HISTORY,
+        anchor_wait: TEST_ANCHOR_WAIT,
     }
 }
+
+#[cfg(test)]
+const TEST_ANCHOR_WAIT: Duration = Duration::from_millis(750);
 
 /// The third insertion site the pipeline property names: `media-plane`'s ingest
 /// path (`IngestSession` → `TrunkWriter` → `Trunk` → `ProgramSegmenter`).
@@ -3617,6 +3698,11 @@ const SEGMENTER_LEADER_DURATION_HISTORY_DEVICE: usize = 256;
 const SEGMENTER_LEADER_DURATION_HISTORY_SERVER: usize = 512;
 /// Headend: 1024 leader durations remembered.
 const SEGMENTER_LEADER_DURATION_HISTORY_HEADEND: usize = 1024;
+/// Every profile: three part targets of 250 ms, the least a client's
+/// PART-HOLD-BACK is (RFC 8216bis section 4.4.3.8;
+/// `private/specs-verified/hls/ietf/rfc8216bis-low-latency.md`). No run-time
+/// cost: a timing.
+const SEGMENTER_ANCHOR_WAIT: core::time::Duration = core::time::Duration::from_millis(750);
 
 impl SegmenterLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
@@ -3648,6 +3734,7 @@ impl SegmenterLimits {
                 SEGMENTER_LEADER_DURATION_HISTORY_SERVER,
                 SEGMENTER_LEADER_DURATION_HISTORY_HEADEND,
             ),
+            anchor_wait: SEGMENTER_ANCHOR_WAIT,
         }
     }
 
@@ -3734,6 +3821,13 @@ impl SegmenterLimits {
     #[must_use]
     pub const fn with_leader_duration_history(mut self, leader_duration_history: usize) -> Self {
         self.leader_duration_history = leader_duration_history;
+        self
+    }
+
+    /// Replace [`Self::anchor_wait`].
+    #[must_use]
+    pub const fn with_anchor_wait(mut self, anchor_wait: core::time::Duration) -> Self {
+        self.anchor_wait = anchor_wait;
         self
     }
 }

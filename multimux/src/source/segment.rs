@@ -47,6 +47,10 @@ impl RouteHandle {
         SegmenterConfig::new(
             media_plane::segmenter::program::SegmenterLimits::for_profile(
                 broadcast_core::Profile::Server,
+            )
+            .with_anchor_wait(
+                self.part_target()
+                    .saturating_mul(crate::defaults::LL_HLS_ANCHOR_WAIT_PART_TARGETS),
             ),
             SegmenterTargets {
                 target_duration: self.target_duration(),

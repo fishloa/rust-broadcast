@@ -738,8 +738,9 @@ fn a_jump_of_both_tracks_leaves_no_gap() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Audio beside video that is gone for longer than a segmenter may hold it: some of the audio is
-/// lost, and what comes after is in its place.
+/// Audio beside video that is gone for longer than a segmenter may hold it: what comes after is
+/// in its place. fMP4 serves the audio of that time in parts cut without the video; TS holds it
+/// for the video, within its bound, and loses some.
 #[test]
 fn a_video_that_is_gone_for_minutes_does_not_move_the_audio() {
     let media = source(260.0);
@@ -755,11 +756,11 @@ fn a_video_that_is_gone_for_minutes_does_not_move_the_audio() {
         });
         let apart = moved[1] - moved[0];
         assert!(apart.abs() < IN_SYNC_S, "{output:?}: {apart:+.3} s");
-        let held = gapped.tracks[AUDIO].samples.len();
-        assert!(
-            served.out[AUDIO].len() < held,
-            "{output:?}: the hold is bounded"
-        );
+        let fed = gapped.tracks[AUDIO].samples.len();
+        match output {
+            Output::Ts => assert!(served.out[AUDIO].len() < fed, "the hold is bounded"),
+            _ => assert_eq!(served.out[AUDIO].len(), fed, "{output:?}: audio served"),
+        }
     }
 }
 
@@ -822,7 +823,9 @@ fn events_stay_with_their_media_over_a_gap() {
                 media_from_mp4(&bytes, CollectMode::Seekable).expect("demux")
             };
             let held: Vec<f64> = samples.by_ref().take(times(&served, true).len()).collect();
-            let (first, last) = (held[0], held[held.len() - 1]);
+            let (Some(&first), Some(&last)) = (held.first(), held.last()) else {
+                continue;
+            };
             let told = again.start - 3.0..again.end + 6.0;
             if first < resumed + 1.0 || last > 74.0 || told.contains(&first) {
                 continue;

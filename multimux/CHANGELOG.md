@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+### Fixed
+- LL-HLS over a gap in the video: the parts go on with the sound (every part within PART-TARGET, the segments within TARGETDURATION), in the muxed playlist and in both playlists of a route with separate audio. A route waits three part targets for the video before it cuts parts without it. The MPD opens a Period after a segment that such a cut ended short, at the time its media has (#5267).
 ### Added
 - The WHIP input asks its publisher for a keyframe with a Picture Loss Indication (RFC 4585 §6.3.1) when the stream needs one: as soon as video arrives without a keyframe, when a lost picture breaks the prediction chain, and when no keyframe arrived for the route's `target_duration_secs` (HLS and DASH segments cut at keyframes are then that long at most). Two requests are at least one second apart (repeated while unanswered) and each video SSRC has its own; a publisher that sends keyframes often enough gets none, and one that restarts under another SSRC is asked for the new one. The request goes only when the publisher's offer negotiated `a=rtcp-fb` `nack pli` for the payload type (or `*`); the WHIP answer already echoes that line exactly when offered. A WHEP viewer starts on the next keyframe after it connected (it used to be sent pictures from the middle of a GOP), and a viewer's own PLI is not passed to the publisher.
 ### Changed

@@ -37,6 +37,7 @@ const GAP_AT_S: f64 = 20.0;
 const LENGTH_S: f64 = 60.0;
 const TARGET: Duration = Duration::from_secs(1);
 const PART_TARGET: Duration = Duration::from_millis(250);
+const ANCHOR_WAIT: Duration = Duration::from_millis(750);
 /// The longest a picture of the capture is shown after it is decoded.
 const REORDER_S: f64 = 0.4;
 /// By when the tracks are back in step after a gap, in seconds of media.
@@ -57,7 +58,7 @@ fn shown(sample: &Sample, spec: &TrackSpec) -> f64 {
 }
 
 /// The committed capture's pictures and sound on a regular grid, for as long
-/// as asked: 25 fps video (every picture a key frame) and 1024-sample audio
+/// as asked: 25 fps video (a key frame every second) and 1024-sample audio
 /// frames.
 fn source(length_s: f64) -> Collected {
     let capture = media_from_ts(&test_fixtures::read("ts/h264-aac-40s.ts")).expect("demux");
@@ -95,6 +96,9 @@ fn source(length_s: f64) -> Collected {
             )
             .expect("timing")
             .timing;
+            if is_video {
+                sample.flags.is_sync = n % usize::try_from(FPS).expect("fits") == 0;
+            }
             grid.push(sample);
         }
         track.samples = grid;
@@ -106,6 +110,12 @@ fn source(length_s: f64) -> Collected {
 /// seconds from [`GAP_AT_S`] on (nothing lost when zero), and whether it is
 /// lost.
 fn arrivals(media: &Collected, lost_video_s: f64) -> Vec<(f64, usize, Sample)> {
+    arrivals_without(media, lost_video_s, false)
+}
+
+/// The same when the video of those seconds is not lost but `late`: it all
+/// arrives when the stretch is over.
+fn arrivals_without(media: &Collected, lost_video_s: f64, late: bool) -> Vec<(f64, usize, Sample)> {
     let mut all = Vec::new();
     for (index, track) in media.tracks.iter().enumerate() {
         let mut at = 0.0_f64;
@@ -116,7 +126,10 @@ fn arrivals(media: &Collected, lost_video_s: f64) -> Vec<(f64, usize, Sample)> {
                 let from = 1.0 + GAP_AT_S;
                 let t = seconds(sample, &track.spec);
                 if t >= from && t < from + lost_video_s {
-                    continue;
+                    if !late {
+                        continue;
+                    }
+                    at = at.max(from + lost_video_s);
                 }
             }
             all.push((at, index, sample.clone()));
@@ -175,7 +188,7 @@ fn trunk() -> (Arc<Trunk>, TrunkWriter) {
 }
 
 fn config(output: Output) -> SegmenterConfig {
-    let limits = SegmenterLimits::for_profile(Profile::Server);
+    let limits = SegmenterLimits::for_profile(Profile::Server).with_anchor_wait(ANCHOR_WAIT);
     let targets = SegmenterTargets {
         target_duration: TARGET,
         part_target: PART_TARGET,
@@ -232,9 +245,9 @@ struct Served {
     /// Every part the trunk held, per segment, in the order they were cut.
     parts: Vec<(u32, Vec<SeenPart>)>,
     segments: Vec<SeenSegment>,
-    /// The delivery time (seconds) at which a part without video was first
-    /// published, if any.
-    first_audio_led_at: Option<f64>,
+    /// The delivery times (seconds) at which the parts that carry the audio
+    /// were published.
+    audio_parts_at: Vec<f64>,
     /// The delivery time (seconds) of the last video frame served before the
     /// lost stretch (the wall clock when the video stopped coming).
     video_stopped_at: Option<f64>,
@@ -244,6 +257,15 @@ struct Served {
 }
 
 fn serve(output: Output, media: &Collected, lost_video_s: f64) -> Served {
+    serve_arrivals(output, media, lost_video_s, arrivals(media, lost_video_s))
+}
+
+fn serve_arrivals(
+    output: Output,
+    media: &Collected,
+    lost_video_s: f64,
+    arrivals: Vec<(f64, usize, Sample)>,
+) -> Served {
     let (main, writer) = trunk();
     let (audio, _audio_writer) = trunk();
     writer.set_tracks(media.tracks.iter().map(|t| t.spec.clone()).collect());
@@ -259,11 +281,11 @@ fn serve(output: Output, media: &Collected, lost_video_s: f64) -> Served {
         .first_mut()
         .and_then(AudioFollower::take_init);
     let mut now = Instant::ZERO;
-    let mut first_audio_led_at = None;
+    let mut audio_parts_at = Vec::new();
     let mut video_stopped_at = None;
     let mut seen_part_keys: Vec<(u32, u32)> = Vec::new();
     let gap_from = 1.0 + GAP_AT_S;
-    for (at, index, sample) in arrivals(media, lost_video_s) {
+    for (at, index, sample) in arrivals {
         if index == VIDEO && lost_video_s > 0.0 {
             let t = seconds(&sample, &media.tracks[VIDEO].spec);
             if t < gap_from {
@@ -278,8 +300,12 @@ fn serve(output: Output, media: &Collected, lost_video_s: f64) -> Served {
         );
         let mut events = Vec::new();
         segmenter.pump(ProgramId::new(0), &main, &mut events, &siblings, now);
-        if let Some(open) = main.open_segment() {
-            for part in main.parts_in_segment(open) {
+        let carrier = match output {
+            Output::SplitAudio => &audio,
+            _ => &main,
+        };
+        if let Some(open) = carrier.open_segment() {
+            for part in carrier.parts_in_segment(open) {
                 let key = (
                     u32::try_from(part.segment_number.value()).unwrap_or(u32::MAX),
                     part.part_index.value(),
@@ -288,10 +314,7 @@ fn serve(output: Output, media: &Collected, lost_video_s: f64) -> Served {
                     continue;
                 }
                 seen_part_keys.push(key);
-                let (video, _) = payloads(&part.bytes, &init);
-                if first_audio_led_at.is_none() && video.is_empty() {
-                    first_audio_led_at = Some(at);
-                }
+                audio_parts_at.push(at);
             }
         }
     }
@@ -353,7 +376,7 @@ fn serve(output: Output, media: &Collected, lost_video_s: f64) -> Served {
     Served {
         parts,
         segments,
-        first_audio_led_at,
+        audio_parts_at,
         video_stopped_at,
         rendition,
     }
@@ -378,6 +401,54 @@ fn fed_payloads(media: &Collected, lost_video_s: f64) -> (Vec<Vec<u8>>, Vec<Vec<
     (video, audio)
 }
 
+/// A duration as `EXT-X-TARGETDURATION` counts it: to the nearest second.
+fn rounded_secs(duration: Duration) -> u64 {
+    (duration + Duration::from_millis(500)).as_secs()
+}
+
+/// No rounded segment duration is above the target duration, no part is
+/// longer than the part target, and the parts of a segment add up to it.
+fn assert_within_the_targets(served: &Served, output: Output, what: &str) {
+    for segment in &served.segments {
+        let rounded = rounded_secs(segment.duration);
+        assert!(
+            rounded <= TARGET.as_secs(),
+            "{output:?} {what}: segment {} states {:?} > TARGETDURATION {TARGET:?}",
+            segment.sequence,
+            segment.duration
+        );
+    }
+    for segment in audio_segments(served, output) {
+        assert!(
+            rounded_secs(segment.duration) <= TARGET.as_secs(),
+            "{output:?} {what}: audio rendition segment {} states {:?} > TARGETDURATION {TARGET:?}",
+            segment.sequence,
+            segment.duration
+        );
+    }
+    for (seq, parts) in &served.parts {
+        let sum: Duration = parts.iter().map(|p| p.duration).sum();
+        let segment = served
+            .segments
+            .iter()
+            .find(|s| s.sequence == *seq)
+            .expect("a closed segment");
+        for part in parts {
+            assert!(
+                part.duration <= PART_TARGET,
+                "{output:?} {what}: segment {seq} part {:?} > {PART_TARGET:?}",
+                part.duration
+            );
+        }
+        let slack = Duration::from_nanos(parts.len() as u64 + 2);
+        assert!(
+            sum.abs_diff(segment.duration) <= slack,
+            "{output:?} {what}: segment {seq} states {:?}, parts add up to {sum:?}",
+            segment.duration
+        );
+    }
+}
+
 #[test]
 fn video_gaps_keep_parts_within_the_part_target_and_the_segments_add_up() {
     let media = source(LENGTH_S);
@@ -388,72 +459,7 @@ fn video_gaps_keep_parts_within_the_part_target_and_the_segments_add_up() {
                 !served.segments.is_empty(),
                 "{output:?} gap {gap}: no segment"
             );
-            for segment in &served.segments {
-                let rounded = segment.duration.as_secs();
-                assert!(
-                    rounded <= TARGET.as_secs(),
-                    "{output:?} gap {gap}: segment {} states {:?} > TARGETDURATION {TARGET:?}",
-                    segment.sequence,
-                    segment.duration
-                );
-            }
-            for segment in audio_segments(&served, output) {
-                assert!(
-                    segment.duration.as_secs() <= TARGET.as_secs(),
-                    "{output:?} gap {gap}: audio rendition segment {} states {:?} > TARGETDURATION {TARGET:?}",
-                    segment.sequence,
-                    segment.duration
-                );
-            }
-            if std::env::var_os("GAP_DBG").is_some() {
-                for (seq, parts) in &served.parts {
-                    let seg = served.segments.iter().find(|s| s.sequence == *seq).unwrap();
-                    if (14..34).contains(seq) {
-                        eprintln!(
-                            "{output:?} gap {gap} seg {seq} {:?} v{} a{} parts {:?}",
-                            seg.duration,
-                            seg.video.len(),
-                            seg.audio.len(),
-                            parts
-                                .iter()
-                                .map(|p| (p.duration.as_millis(), p.video.len(), p.audio.len()))
-                                .collect::<Vec<_>>()
-                        );
-                    }
-                }
-                for seg in audio_segments(&served, output)
-                    .iter()
-                    .filter(|s| (14..34).contains(&s.sequence) && output == Output::SplitAudio)
-                {
-                    eprintln!(
-                        "  audio seg {} {:?} a{}",
-                        seg.sequence,
-                        seg.duration,
-                        seg.audio.len()
-                    );
-                }
-            }
-            for (seq, parts) in &served.parts {
-                let sum: Duration = parts.iter().map(|p| p.duration).sum();
-                let segment = served
-                    .segments
-                    .iter()
-                    .find(|s| s.sequence == *seq)
-                    .expect("a closed segment");
-                for part in parts {
-                    assert!(
-                        part.duration <= PART_TARGET,
-                        "{output:?} gap {gap}: segment {seq} part {:?} > {PART_TARGET:?}",
-                        part.duration
-                    );
-                }
-                let slack = Duration::from_nanos(parts.len() as u64 + 2);
-                assert!(
-                    sum.abs_diff(segment.duration) <= slack,
-                    "{output:?} gap {gap}: segment {seq} states {:?}, parts add up to {sum:?}",
-                    segment.duration
-                );
-            }
+            assert_within_the_targets(&served, output, &format!("gap {gap}"));
         }
     }
 }
@@ -543,28 +549,71 @@ fn the_parts_of_a_segment_hold_its_samples() {
     assert!(audio_led > 0, "no part was led by the audio");
 }
 
-/// The parts come out during the gap: the first part led by the audio is
-/// published within the anchor wait plus one part target of the last video
-/// sample the source delivered.
+/// The parts come out during the gap: while the video is missing, the parts
+/// that carry the audio are never further apart than the anchor wait plus one
+/// part target.
 #[test]
 fn parts_come_out_while_the_video_is_missing() {
     let media = source(LENGTH_S);
+    let bound = (ANCHOR_WAIT + PART_TARGET).as_secs_f64() + 0.05;
     for gap in [2.0_f64, 5.0, 10.0] {
         for output in OUTPUTS {
             let served = serve(output, &media, gap);
-            let led_at = served
-                .first_audio_led_at
-                .unwrap_or_else(|| panic!("{output:?} gap {gap}: no audio-led part"));
             let stopped = served
                 .video_stopped_at
                 .unwrap_or_else(|| panic!("{output:?} gap {gap}: no video before the gap"));
-            let wait = Duration::from_millis(750);
-            let bound = wait + PART_TARGET;
-            let elapsed = led_at - stopped;
-            assert!(
-                elapsed <= bound.as_secs_f64() + 0.05,
-                "{output:?} gap {gap}: first audio-led part {elapsed:.3} s after the video stopped (> {bound:?})"
-            );
+            let during = served
+                .audio_parts_at
+                .iter()
+                .filter(|at| (stopped..stopped + gap).contains(*at));
+            let mut last = stopped;
+            for at in during.chain([&(stopped + gap)]) {
+                assert!(
+                    at - last <= bound,
+                    "{output:?} gap {gap}: no part from {last:.3} s to {at:.3} s"
+                );
+                last = *at;
+            }
         }
+    }
+}
+
+/// Video that comes 3 s late and then all at once is not lost video: every
+/// sample is served once, the parts went on meanwhile, and the segments state
+/// no more time than the same media delivered in time.
+#[test]
+fn video_that_comes_late_in_a_burst_is_served_whole() {
+    const LATE_S: f64 = 3.0;
+    let media = source(LENGTH_S);
+    let (want_video, want_audio) = fed_payloads(&media, 0.0);
+    let bound = (ANCHOR_WAIT + PART_TARGET).as_secs_f64() + 0.05;
+    for output in OUTPUTS {
+        let in_time = serve(output, &media, 0.0);
+        let late = arrivals_without(&media, LATE_S, true);
+        let served = serve_arrivals(output, &media, LATE_S, late);
+        assert_within_the_targets(&served, output, "late video");
+        let video = served.segments.iter().flat_map(|s| s.video.iter().cloned());
+        assert!(video.eq(want_video.iter().cloned()), "{output:?}: video");
+        let audio = audio_segments(&served, output);
+        let audio = audio.iter().flat_map(|s| s.audio.iter().cloned());
+        assert!(audio.eq(want_audio.iter().cloned()), "{output:?}: audio");
+        let stopped = served.video_stopped_at.expect("video before it is late");
+        let mut last = stopped;
+        let during = served.audio_parts_at.iter();
+        let during = during.filter(|at| (stopped..stopped + LATE_S).contains(*at));
+        for at in during.chain([&(stopped + LATE_S)]) {
+            assert!(
+                at - last <= bound,
+                "{output:?}: no part from {last:.3} to {at:.3}"
+            );
+            last = *at;
+        }
+        let lasts = |served: &Served| served.segments.iter().map(|s| s.duration).sum::<Duration>();
+        assert!(
+            lasts(&served).abs_diff(lasts(&in_time)) < PART_TARGET,
+            "{output:?}: {:?} of segments for {:?} of media",
+            lasts(&served),
+            lasts(&in_time)
+        );
     }
 }

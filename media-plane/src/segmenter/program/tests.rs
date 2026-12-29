@@ -147,6 +147,8 @@ pub(crate) mod segmenter_tests {
             timeline: transmux::JumpDetector::new(Some(test_timeline_jump())),
             without_media: Default::default(),
             anchor_moves: Default::default(),
+            off_grid: Default::default(),
+            anchor_seen: None,
             segment_earliest_pts: Default::default(),
             clock: Default::default(),
             rebase: Rebase::at(0),
@@ -1654,9 +1656,8 @@ pub(crate) mod segmenter_tests {
             "a step of 1000 s in 20 s is found from the times"
         );
         let near = 9 * gop;
-        assert_eq!(
-            marks_after(&[(0, false), (near, false), (near + gop, false)], late),
-            [false, false, false],
+        assert!(
+            !marks_after(&[(0, false), (near, false), (near + gop, false)], late).contains(&true),
             "8 s in 20 s looks like lost media"
         );
         for start in [near, far, -far] {

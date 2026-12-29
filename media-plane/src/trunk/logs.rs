@@ -148,6 +148,10 @@ pub struct SegmentEntry {
     /// The part of [`Self::duration`] for which the source had no media: the
     /// segment is longer than its media by that much.
     pub without_media: Duration,
+    /// How far short of the segment target the segment ended because it was
+    /// cut where the track that times the segments had no media: its number
+    /// stands for more time than it lasts.
+    pub short_by: Duration,
 }
 
 impl SegmentEntry {
@@ -166,6 +170,7 @@ impl SegmentEntry {
             timeline_position,
             discontinuous,
             without_media: Duration::ZERO,
+            short_by: Duration::ZERO,
         }
     }
 
@@ -173,6 +178,13 @@ impl SegmentEntry {
     #[must_use]
     pub fn with_time_without_media(mut self, without_media: Duration) -> Self {
         self.without_media = without_media;
+        self
+    }
+
+    /// Set [`Self::short_by`].
+    #[must_use]
+    pub fn with_time_short(mut self, short_by: Duration) -> Self {
+        self.short_by = short_by;
         self
     }
 }

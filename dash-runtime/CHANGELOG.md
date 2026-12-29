@@ -3,6 +3,10 @@
 All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
+### Fixed
+
+- `server`: a segment that ended short of the nominal duration at a cut the numbers do not follow (`SegmentEntry::short_by`) opens a Period at the next segment, which starts that much earlier than its number says (`PeriodAnchor::short_ns`, `PeriodCursor::time_short`). Before, only a segment longer than its media moved a Period's start (#5267).
+
 ### Documentation
 
 - The reference pages moved from the README into one page per subject under `docs/` (`CLIENT.md`, `MUTATION-TABLES.md`, with `COVERAGE.md`), shown in the rustdoc through `pages`; the README is now a short guide with a compiling quick start (#5269).

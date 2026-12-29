@@ -4,6 +4,12 @@
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
+/// How many part targets a route's LL-HLS parts wait for the video when it
+/// delivers nothing and the audio is further ahead of it than before, until
+/// they are cut without it: three, the least a client's `PART-HOLD-BACK` is
+/// (RFC 8216bis section 4.4.3.8).
+pub(crate) const LL_HLS_ANCHOR_WAIT_PART_TARGETS: u32 = 3;
+
 /// The `Retry-After` value, in seconds, on a `503` for a playlist or program
 /// that is not ready yet: how long a client waits before asking again.
 pub(crate) const RETRY_AFTER_SECS: &str = "1";

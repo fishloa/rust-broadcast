@@ -1840,6 +1840,13 @@ impl LlHlsSegmenter {
             .saturating_sub(self.part_gap_ticks)
     }
 
+    /// The time that parts cut without the anchor
+    /// ([`Self::lead_without_anchor`]) state beyond its media so far, in its
+    /// ticks.
+    pub fn led_ticks(&self) -> u64 {
+        self.led_unpushed
+    }
+
     /// The anchor's span not yet in a part, in its own ticks.
     fn anchor_unparted(&self) -> u64 {
         let t = &self.tracks[self.anchor];
