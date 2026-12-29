@@ -53,7 +53,10 @@ fn run(url: &str, config: Config) -> (Duration, u32, Vec<(RtspVersion, &'static 
     (t, host.connects as u32, versions)
 }
 
-fn measure_reconnect(url: &str, config: Config) -> (Duration, u32) {
+fn measure_reconnect(
+    url: &str,
+    config: Config,
+) -> (Duration, u32, Vec<(RtspVersion, &'static str)>) {
     let start = Instant::now();
     let mut host = TcpHost::open(url, config);
     let mut first = false;
@@ -69,32 +72,39 @@ fn measure_reconnect(url: &str, config: Config) -> (Duration, u32) {
         }
     }
     if !first {
-        return (WAIT, host.connects as u32);
+        return (WAIT, host.connects as u32, Vec::new());
     }
     let connects_before = host.connects;
     let reconnect_start = Instant::now();
     host.session
         .reconnect(broadcast_core::stage::Instant::after_epoch(host.elapsed()));
-    let samples_before = host
-        .events
-        .iter()
-        .filter(|e| matches!(e, Event::Sample { .. }))
-        .count();
+    host.events.clear();
+    let mut got = None;
     while reconnect_start.elapsed() < WAIT {
         host.step();
-        let now_samples = host
-            .events
-            .iter()
-            .filter(|e| matches!(e, Event::Sample { .. }))
-            .count();
-        if now_samples > samples_before {
-            return (
-                reconnect_start.elapsed(),
-                (host.connects - connects_before) as u32,
-            );
+        if host.connects > connects_before
+            && host
+                .events
+                .iter()
+                .any(|e| matches!(e, Event::Sample { .. }))
+        {
+            got = Some(reconnect_start.elapsed());
+            break;
         }
     }
-    (WAIT, host.connects as u32)
+    let v = host
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            Event::RtspVersion(c) => Some((c.version, c.reason.name())),
+            _ => None,
+        })
+        .collect();
+    (
+        got.unwrap_or(WAIT),
+        (host.connects - connects_before) as u32,
+        v,
+    )
 }
 
 #[test]
@@ -114,14 +124,18 @@ fn measure_first_sample_time() {
                 info = Some((c, v));
             }
         }
+        let mut again_info = None;
         for _ in 0..RUNS {
             let cfg = policy_of(name);
-            let (t, _) = measure_reconnect(&url, cfg);
+            let (t, _, v) = measure_reconnect(&url, cfg);
             again.push(t);
+            if again_info.is_none() {
+                again_info = Some(v);
+            }
         }
         let mean = |v: &[Duration]| v.iter().map(|d| d.as_secs_f64()).sum::<f64>() / v.len() as f64;
         eprintln!(
-            "RESULT {name}: first mean {:.3}s {:?} connects {:?} info {:?}; again mean {:.3}s {:?}",
+            "RESULT {name}: first mean {:.3}s {:?} connects {:?} info {:?}; again mean {:.3}s {:?} againinfo {:?}",
             mean(&first),
             first
                 .iter()
@@ -134,6 +148,7 @@ fn measure_first_sample_time() {
                 .iter()
                 .map(|d| format!("{:.3}", d.as_secs_f64()))
                 .collect::<Vec<_>>(),
+            again_info,
         );
     }
 }
