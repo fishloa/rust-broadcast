@@ -716,7 +716,9 @@ static UDP_SEED: OnceLock<u32> = OnceLock::new();
 /// A UDP port that was free on loopback a moment ago, never handed out twice
 /// within this process and never inside the OS ephemeral range, so neither a
 /// sibling test calling this nor one binding port 0 can be given it before the
-/// caller's external process binds it.
+/// caller's external process binds it. Only every second port is handed out, so
+/// the port after it (the RTCP port of an RTP receiver, RFC 3550 §11) is not
+/// given to a sibling either.
 ///
 /// The first port is drawn at random per process, so copies of one test binary
 /// running at once do not walk the same sequence. Another process can still
@@ -727,14 +729,15 @@ static UDP_SEED: OnceLock<u32> = OnceLock::new();
 /// If no port of the range can be bound.
 #[must_use]
 pub fn free_udp_port() -> u16 {
-    let span = u32::from(UDP_RANGE_LEN);
+    let slots = u32::from(UDP_RANGE_LEN / 2);
     let seed = *UDP_SEED.get_or_init(|| {
-        u32::try_from(RandomState::new().build_hasher().finish() % u64::from(span))
-            .expect("below span")
+        u32::try_from(RandomState::new().build_hasher().finish() % u64::from(slots))
+            .expect("below slots")
     });
-    for _ in 0..span {
+    for _ in 0..slots {
         let step = UDP_NEXT.fetch_add(1, Ordering::Relaxed);
-        let port = UDP_RANGE_START + u16::try_from((seed + step) % span).expect("below span");
+        let slot = u16::try_from((seed + step) % slots).expect("below slots");
+        let port = UDP_RANGE_START + slot * 2;
         if UdpSocket::bind(("127.0.0.1", port)).is_ok() {
             return port;
         }
@@ -869,6 +872,20 @@ pub fn free_tcp_port() -> u16 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_single_port_is_handed_out_next_to_another() {
+        let ports: Vec<u16> = (0..50).map(|_| super::free_udp_port()).collect();
+        for (n, a) in ports.iter().enumerate() {
+            for b in &ports[n + 1..] {
+                assert!(
+                    a.abs_diff(*b) > 1,
+                    "{a} and {b} are neighbours: a tool binding {a} and {a}+1 (RTP and RTCP) \
+                     fails when a sibling holds the other"
+                );
+            }
+        }
+    }
+
     use super::{
         REQUIRE_EXTERNAL_TOOLS, WhipSupport, classify_whip, gate, lists_demuxer, tool_env_name,
     };

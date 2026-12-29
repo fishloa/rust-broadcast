@@ -743,5 +743,34 @@ async fn what_an_operator_reads_for_each_input_kind_and_cause() {
         std::fs::write(path, &recording).expect("write the recording");
         return;
     }
-    assert_eq!(recording, GOLDEN);
+    let differing = differing_cases(&recording, GOLDEN);
+    assert!(differing.is_empty(), "{}", differing.join("\n"));
+}
+
+fn cases_of(recording: &str) -> Vec<&str> {
+    let mut starts: Vec<usize> = recording
+        .match_indices("\n[")
+        .map(|(at, _)| at + 1)
+        .collect();
+    starts.insert(0, 0);
+    starts.push(recording.len());
+    starts.windows(2).map(|w| &recording[w[0]..w[1]]).collect()
+}
+
+fn differing_cases(recording: &str, golden: &str) -> Vec<String> {
+    let (got, want) = (cases_of(recording), cases_of(golden));
+    let mut out = Vec::new();
+    if got.len() != want.len() {
+        out.push(format!(
+            "{} cases recorded, {} in the golden",
+            got.len(),
+            want.len()
+        ));
+    }
+    for (got, want) in got.iter().zip(&want) {
+        if got != want {
+            out.push(format!("--- golden\n{want}+++ recorded\n{got}"));
+        }
+    }
+    out
 }
