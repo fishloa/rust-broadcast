@@ -22,6 +22,40 @@ broadcast_common::spec_enum! {
     }
 }
 
+broadcast_common::spec_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ByValue: u8 = from_u8 / to_u8 / name(self) {
+        7 => Seven "seven",
+        _ => Reserved,
+    }
+}
+
+broadcast_common::spec_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum Catch: u8 = from_u8 / to_u8 {
+        #[default]
+        0 => Zero "zero",
+        _ => Other "other values",
+    }
+}
+
+#[test]
+fn the_catch_all_row_names_its_variant_and_label() {
+    assert_eq!(Catch::from_u8(4), Catch::Other(4));
+    assert_eq!(Catch::Other(4).to_u8(), 4);
+    assert_eq!(Catch::Other(4).name(), "other values");
+    assert_eq!(Catch::Other(4).to_string(), "other values(0x04)");
+    assert_eq!(Catch::default(), Catch::Zero);
+}
+
+#[test]
+fn name_takes_self_when_the_header_says_so() {
+    let by_value: fn(ByValue) -> &'static str = ByValue::name;
+    let by_ref: fn(&Rate) -> &'static str = Rate::name;
+    assert_eq!(by_value(ByValue::from_u8(7)), "seven");
+    assert_eq!(by_ref(&Rate::Fps24), "24 Hz");
+}
+
 #[test]
 fn every_listed_code_round_trips_and_is_labelled() {
     assert_eq!(Rate::from_u8(0), Rate::Forbidden);

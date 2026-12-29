@@ -11,7 +11,9 @@
 /// the code and the label (a row may add its own `///` lines), `const fn`
 /// `from_*(repr) -> Self` and `to_*(self) -> repr` under the names and
 /// visibilities you give, `name()` (the label, `"reserved"` for `Reserved`)
-/// and `Display` through `broadcast_core::impl_spec_display!`. `from_* & MASK`
+/// and `Display` through `broadcast_core::impl_spec_display!`. `name()` takes
+/// `&self`; a table whose enum has always had `name(self)` ends its header with
+/// `/ name(self)`. `from_* & MASK`
 /// masks the input first (the reserved variant carries the masked value). A
 /// code listed twice fails the build.
 ///
@@ -50,10 +52,65 @@ macro_rules! spec_enum {
     (
         $(#[$meta:meta])*
         $vis:vis enum $name:ident: $repr:ident
-            = $fvis:vis $from:ident $(& $mask:literal)? / $tvis:vis $to:ident
+            = $fvis:vis $from:ident $(& $mask:tt)? / $tvis:vis $to:ident / name(self)
         {
             $( $(#[$vmeta:meta])* $code:literal => $variant:ident $label:literal, )+
-            _ => Reserved $(,)?
+            _ => $catch:ident $($clabel:literal)? $(,)?
+        }
+    ) => {
+        $crate::spec_enum! {
+            @table $(#[$meta])* $vis enum $name: $repr
+                = $fvis $from $(& $mask)? / $tvis $to
+            { $( $(#[$vmeta])* $code => $variant $label, )+ _ => $catch }
+        }
+
+        impl $name {
+            /// The label of the standard (`"reserved"` for an unassigned code).
+            #[must_use]
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $( Self::$variant => $label, )+
+                    Self::$catch(_) => $crate::spec_enum!(@label $($clabel)?),
+                }
+            }
+        }
+    };
+    (
+        $(#[$meta:meta])*
+        $vis:vis enum $name:ident: $repr:ident
+            = $fvis:vis $from:ident $(& $mask:tt)? / $tvis:vis $to:ident
+        {
+            $( $(#[$vmeta:meta])* $code:literal => $variant:ident $label:literal, )+
+            _ => $catch:ident $($clabel:literal)? $(,)?
+        }
+    ) => {
+        $crate::spec_enum! {
+            @table $(#[$meta])* $vis enum $name: $repr
+                = $fvis $from $(& $mask)? / $tvis $to
+            { $( $(#[$vmeta])* $code => $variant $label, )+ _ => $catch }
+        }
+
+        impl $name {
+            /// The label of the standard (`"reserved"` for an unassigned code).
+            #[must_use]
+            pub const fn name(&self) -> &'static str {
+                match self {
+                    $( Self::$variant => $label, )+
+                    Self::$catch(_) => $crate::spec_enum!(@label $($clabel)?),
+                }
+            }
+        }
+    };
+    (@label) => { "reserved" };
+    (@label $label:literal) => { $label };
+    (
+        @table
+        $(#[$meta:meta])*
+        $vis:vis enum $name:ident: $repr:ident
+            = $fvis:vis $from:ident $(& $mask:tt)? / $tvis:vis $to:ident
+        {
+            $( $(#[$vmeta:meta])* $code:literal => $variant:ident $label:literal, )+
+            _ => $catch:ident
         }
     ) => {
         $(#[$meta])*
@@ -64,7 +121,7 @@ macro_rules! spec_enum {
                 $variant,
             )+
             /// A code the table leaves unassigned; carries the value.
-            Reserved($repr),
+            $catch($repr),
         }
 
         impl $name {
@@ -73,7 +130,7 @@ macro_rules! spec_enum {
             $fvis const fn $from(code: $repr) -> Self {
                 match code $(& $mask)? {
                     $( $code => Self::$variant, )+
-                    other => Self::Reserved(other),
+                    other => Self::$catch(other),
                 }
             }
 
@@ -82,21 +139,12 @@ macro_rules! spec_enum {
             $tvis const fn $to(self) -> $repr {
                 match self {
                     $( Self::$variant => $code, )+
-                    Self::Reserved(code) => code,
-                }
-            }
-
-            /// The label of the standard (`"reserved"` for an unassigned code).
-            #[must_use]
-            pub const fn name(&self) -> &'static str {
-                match self {
-                    $( Self::$variant => $label, )+
-                    Self::Reserved(_) => "reserved",
+                    Self::$catch(code) => code,
                 }
             }
         }
 
-        $crate::__broadcast_core::impl_spec_display!($name, Reserved);
+        $crate::__broadcast_core::impl_spec_display!($name, $catch);
 
         const _: () = {
             let codes = [$( $code as u128 ),+];
