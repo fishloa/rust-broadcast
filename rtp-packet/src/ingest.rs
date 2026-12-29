@@ -530,6 +530,7 @@ impl Ingest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
     use core::num::NonZeroU32;
 
     const SSRC_A: u32 = 0xA1A1_A1A1;
