@@ -1263,11 +1263,14 @@ async fn a_video_gap_adds_no_validator_finding() {
         let t = s.timing.and_then(|t| t.dts()).unwrap_or(0) as f64 / video_ts;
         ti == 0 && t >= from && t < to
     };
+    let held = held_through(&sources, &lost);
     for renditions in [0, 1] {
-        let build = |keep: &dyn Fn(usize, &Sample) -> bool| match renditions {
-            0 => rig(&sources, Vec::new(), Vec::new(), keep),
-            _ => rig(&sources, decls(&["eng"]), index_selectors(1), keep),
+        let build_of = |sources: &[Source], keep: &dyn Fn(usize, &Sample) -> bool| match renditions
+        {
+            0 => rig(sources, Vec::new(), Vec::new(), keep),
+            _ => rig(sources, decls(&["eng"]), index_selectors(1), keep),
         };
+        let build = |keep: &dyn Fn(usize, &Sample) -> bool| build_of(&sources, keep);
         let kinds = |findings: Vec<(String, String)>| -> std::collections::BTreeSet<String> {
             findings.into_iter().map(|(_, message)| message).collect()
         };
@@ -1282,7 +1285,39 @@ async fn a_video_gap_adds_no_validator_finding() {
             new.is_empty(),
             "{renditions} audio renditions: findings that the gap adds: {new:?}"
         );
+        let held = build_of(&held, &|_, _| true);
+        let with = kinds(validator_must_findings(&held, reordered, renditions).await);
+        let new: Vec<_> = with.difference(&without).collect();
+        assert!(
+            new.is_empty(),
+            "{renditions} audio renditions: findings that a picture held through the gap adds: {new:?}"
+        );
     }
+}
+
+/// `sources` without the samples that are `lost`, as a demuxer hands them
+/// over that states a sample's duration as the distance to the next one: the
+/// last sample before a loss lasts through it.
+fn held_through(sources: &[Source], lost: &dyn Fn(usize, &Sample) -> bool) -> Vec<Source> {
+    let dts = |s: &Sample| s.timing.and_then(|t| t.dts()).expect("timed");
+    let kept = |(index, source): (usize, &Source)| {
+        let mut samples: Vec<Sample> = source.samples.clone();
+        samples.retain(|s| !lost(index, s));
+        for at in 1..samples.len() {
+            let distance = u32::try_from(dts(&samples[at]) - dts(&samples[at - 1])).ok();
+            let timing = samples[at - 1].timing.as_mut().expect("timed");
+            if let Some(distance) = distance.and_then(std::num::NonZeroU32::new)
+                && source.is_video()
+            {
+                *timing = timing.with_duration(distance);
+            }
+        }
+        Source {
+            spec: source.spec.clone(),
+            samples,
+        }
+    };
+    sources.iter().enumerate().map(kept).collect()
 }
 
 fn derived_decls(n: usize) -> Vec<AudioRenditionDecl> {
