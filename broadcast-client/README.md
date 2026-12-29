@@ -50,7 +50,7 @@ while let Some(action) = session.poll(now) {
 
 - One `Session` over every source kind (`Config::kind`; `SourceKind::Auto` chooses by URL): `Session::poll` yields an `Action` (an HTTP request, a TCP connect, a UDP bind, a send, a close, a wake-up), the `on_*` methods report what happened with the host's monotonic `Instant`, and `next_event` yields `Event`s: `Tracks`, `Sample`, `Status`, `Buffer`, `AuthRequired`, `Damage`, `Error`.
 - Shared decisions: Basic, Digest and Bearer auth (`broadcast-auth`), redirects (credentials follow only to the same authority), an origin-scoped cookie jar, custom headers, retry and backoff, `Retry-After` (including the HTTP-date forms), read-ahead backpressure, the playout gate, timeline jumps, and `Config::damage_policy` applied in one place to every source's `Damage` reports.
-- Per-source behaviour for TS-over-HTTP, UDP and RTP, SRT, RTSP (RTSP 2.0 behind `rtsp2`), HLS (variant and audio rendition choice, encrypted HLS), and DASH (static and live, with the DASH-only knobs in `Config::dash`).
+- Per-source behaviour for TS-over-HTTP, UDP and RTP, SRT, RTSP (RTSP 1.0, or RTSP 2.0 under the caller's `Config::rtsp_version`; RTSP 1.0 by default), HLS (variant and audio rendition choice, encrypted HLS), and DASH (static and live, with the DASH-only knobs in `Config::dash`).
 - `mp4_range::RangeReader`: a sans-IO HTTP byte-range driver for the `isobmff` reader; no HTTP client of its own, and no whole file requested.
 - Every limit and timing is the caller's: `Config` takes plain `*Limits`/`*Timings`/`*Bounds` literals (`SessionLimits`, `SessionTimings`, `TsHttpBounds`, `TsHttpTimings`, `UdpReorderLimits`, `SrtTimings`, `DashBounds`, `DashTimings`) and none has a `Default`; `Config::for_profile(profile, source)` builds every group from its `Profile` preset. Where a page quotes a number, it is the `Server` preset's value, not one the crate chooses.
 
@@ -60,7 +60,7 @@ while let Some(action) = session.poll(now) {
 - Choose a limit or a retry count.
 - Decrypt CENC/CBCS: encrypted DASH streams are refused (`UnsupportedEncryption`); encrypted HLS is `AES-128` only (`SAMPLE-AES` is `UnsupportedEncryption`).
 - Fetch subtitle renditions: a `SUBTITLES` rendition is listed in `Event::Variants` but never fetched.
-- Support UDP transport for RTSP, RTSP 2.0 without the `rtsp2` feature, or RTP payload types other than RFC 3551 payload type 33.
+- Support UDP transport for RTSP, or RTP payload types other than RFC 3551 payload type 33.
 
 ## Pages
 
@@ -79,7 +79,7 @@ The client defers each protocol to the crate that implements it. The [sources pa
 | IETF RFC 8216 and RFC 8216bis, HLS (`hls-runtime`) | TS and fMP4 segments, VOD and live, variant and audio rendition choice, AES-128 encrypted HLS | client | See [Encrypted HLS](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md#encrypted-hls); subtitle renditions |
 | ISO/IEC 23009-1, DASH (`dash-runtime`) | Static and dynamic MPDs | client | See the table under [DASH](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md#dash) |
 | MS-SSTR, Smooth Streaming (`smooth-runtime`) | Pull of live and VOD presentations | client | Protected content (refused) |
-| IETF RFC 2326 (`rtsp-runtime`) and RFC 3550 (`rtp-packet`) | RTSP pull, aligned across tracks by RTCP | client | RTSP 2.0 (RFC 7826) is a separate feature, `rtsp2` |
+| IETF RFC 2326 (`rtsp-runtime`) and RFC 3550 (`rtp-packet`) | RTSP pull, aligned across tracks by RTCP; RTSP 2.0 (RFC 7826) under `Config::rtsp_version` (`Rtsp1Only` by default) | client | See the sources page |
 | Adobe RTMP 1.0 (`rtmp-runtime`) | RTMP play | client | See `rtmp-runtime` |
 | IETF draft-sharabayko-srt (`srt-runtime`) | SRT caller with passphrase encryption | client | Listener and Rendezvous roles |
 | IETF RFC 3550, RFC 3551 payload type 33 (`rtp-packet`) | UDP and RTP sources with an RTP reorder buffer | client | Other RTP payload types |
@@ -89,7 +89,6 @@ The client defers each protocol to the crate that implements it. The [sources pa
 | Feature | Default | Enables | Needs `std` |
 |---|---|---|---|
 | `serde` | no | `Serialize` on `TsHttpConfig`, `TracksHold`, `ReadAhead` and `ConfigError`, forwarded to `broadcast-common`, `broadcast-core`, `broadcast-net`, `transmux` and `buffering-runtime`. `TsHttpConfig` is serialize-only | no |
-| `rtsp2` | no | RTSP 2.0 (RFC 7826) for RTSP sources under `Config::rtsp_version`, through `rtsp-runtime`'s `rtsp2` | yes |
 | `motion-imagery-metadata` | no | `transmux/motion-imagery-metadata`: a lazy typed MISB ST 0601 view of KLV samples | no |
 | `test-seams` | no | Hidden hooks for this crate's own test suites. Not public API | no |
 

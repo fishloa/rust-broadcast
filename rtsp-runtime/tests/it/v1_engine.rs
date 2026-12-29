@@ -97,9 +97,7 @@ fn the_engine_bytes_equal_the_present_sessions() {
     present_client.handle_data_strict(&server_out).unwrap();
     assert!(after_response.is_empty());
     let response = events.iter().find_map(|event| match event {
-        ClientEvent::Response {
-            request, status, ..
-        } => Some((*request, status.code())),
+        ClientEvent::Response(r) => Some((r.id, r.status.code())),
         _ => None,
     });
     assert_eq!(response, Some((id, 200)), "the answer names the request");
@@ -123,8 +121,8 @@ fn the_engine_bytes_equal_the_present_sessions() {
     assert_eq!(engine_client.state(), SessionState::Ready);
     assert!(matches!(
         events.last(),
-        Some(ClientEvent::Response { request, method, status, .. })
-            if *request == setup_id && *method == rtsp_runtime::Method::Setup && status.is_success()
+        Some(ClientEvent::Response(r))
+            if r.id == setup_id && r.method == rtsp_runtime::Method::Setup && r.status.is_success()
     ));
 
     // PLAY
@@ -145,7 +143,7 @@ fn the_engine_bytes_equal_the_present_sessions() {
     assert_eq!(engine_client.state(), SessionState::Playing);
     assert!(events.iter().any(|event| matches!(
         event,
-        ClientEvent::Response { request, status, .. } if *request == play_id && status.is_success()
+        ClientEvent::Response(r) if r.id == play_id && r.status.is_success()
     )));
 
     // Interleaved media: the server answers a stray frame and both clients see it.
@@ -186,7 +184,7 @@ fn a_client_engine_plays_a_stream_from_a_server_engine() {
     drain(&mut client, now, &mut out, &mut events_client);
     assert!(events_client.iter().any(|event| matches!(
         event,
-        ClientEvent::Response { request, status, .. } if *request == id && status.is_success()
+        ClientEvent::Response(r) if r.id == id && r.status.is_success()
     )));
     let transport = Transport::single(TransportSpec::rtp_avp_tcp_interleaved(0, 1));
     client.setup(URI, &transport, now).unwrap();
@@ -388,7 +386,10 @@ fn the_401_retry_keeps_the_request_id_and_queues_the_retried_bytes() {
         text.contains("Authorization: Digest "),
         "the retry is signed"
     );
-    assert!(events.is_empty(), "no Response for a 401 that is retried");
+    assert!(
+        matches!(events.as_slice(), [ClientEvent::AuthRetry { .. }]),
+        "the replay is told as AuthRetry, no Response for a 401 that is retried: {events:?}"
+    );
 
     let ok = "RTSP/1.0 200 OK\r\nCSeq: 2\r\nContent-Type: application/sdp\r\nContent-Length: 4\r\n\r\nv=0\n";
     client.on_data(ok.as_bytes(), now);
@@ -397,9 +398,7 @@ fn the_401_retry_keeps_the_request_id_and_queues_the_retried_bytes() {
     let answer = answers
         .iter()
         .find_map(|event| match event {
-            ClientEvent::Response {
-                request, status, ..
-            } => Some((*request, status.code())),
+            ClientEvent::Response(r) => Some((r.id, r.status.code())),
             _ => None,
         })
         .expect("the answer names the request");
@@ -660,7 +659,8 @@ fn a_request_over_the_bound_is_refused_and_leaves_the_session_as_it_was() {
     assert!(
         matches!(
             events.as_slice(),
-            [ClientEvent::Response { request, .. }] if *request == second
+            [ClientEvent::Response(r)]
+                if r.id == second
         ),
         "{events:?}"
     );
@@ -756,7 +756,7 @@ fn a_damage_the_policy_refuses_ends_the_connection_as_damage() {
 }
 
 #[test]
-fn a_damage_the_policy_refuses_at_the_end_of_input_ends_the_connection_as_damage() {
+fn a_partial_message_when_the_connection_ends_is_a_plain_close() {
     let now = at(0);
     let policy = broadcast_core::damage::DamagePolicy::default()
         .fail_on(broadcast_core::damage::Severity::Degraded);
@@ -766,18 +766,21 @@ fn a_damage_the_policy_refuses_at_the_end_of_input_ends_the_connection_as_damage
     client.options(URI, now).unwrap();
     let mut out = Vec::new();
     drain(&mut client, now, &mut out, &mut Vec::new());
-    // A partial message when the connection ends.
+    // A partial message when the connection ends: no damage report, the caller sees it through
+    // `has_buffered_input` (as the RTSP 1.0 session does), and no policy fails the connection.
     client.on_data(
         b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: 10\r\n\r\nabc",
         now,
     );
+    assert!(client.session().has_buffered_input());
     client.on_closed(now);
     let mut events = Vec::new();
     drain(&mut client, now, &mut out, &mut events);
     assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, ClientEvent::Disconnected(Disconnect::Damage(_)))),
+        matches!(
+            events.as_slice(),
+            [ClientEvent::Disconnected(Disconnect::Closed)]
+        ),
         "{events:?}"
     );
 }
@@ -926,4 +929,55 @@ fn a_blank_line_on_its_own_does_not_hang_the_server() {
     let mut events = Vec::new();
     drain(&mut server, now, &mut out, &mut events);
     assert!(String::from_utf8_lossy(&out).starts_with("RTSP/1.0 200 OK\r\n"));
+}
+
+/// Every answer tells its own details and no other's, also when several arrive in one read: the
+/// session keeps the last `Transport`, `RTP-Info`, `Content-Base` and challenge beyond them.
+#[test]
+fn an_answer_tells_only_what_it_carried() {
+    let now = at(0);
+    let mut client = client();
+    client.on_connected(now).unwrap();
+    let offer = rtsp_runtime::Transport::parse("RTP/AVP/TCP;unicast;interleaved=0-1").unwrap();
+    client.describe(URI, now).unwrap();
+    client.setup(&format!("{URI}/video"), &offer, now).unwrap();
+    client.setup(&format!("{URI}/audio"), &offer, now).unwrap();
+    client.on_data(
+        b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Base: rtsp://example.test/base/\r\nContent-Length: 0\r\n\r\n\
+          RTSP/1.0 200 OK\r\nCSeq: 2\r\nSession: 7\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n\
+          RTSP/1.0 200 OK\r\nCSeq: 3\r\nSession: 7\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\n\r\n",
+        now,
+    );
+    let mut events = Vec::new();
+    drain(&mut client, now, &mut Vec::new(), &mut events);
+    client.play(URI, now).unwrap();
+    client.on_data(
+        b"RTSP/1.0 200 OK\r\nCSeq: 4\r\nSession: 7\r\nRTP-Info: url=rtsp://example.test/stream/video;seq=1;rtptime=2\r\n\r\n",
+        now,
+    );
+    drain(&mut client, now, &mut Vec::new(), &mut events);
+    client.get_parameter(URI, b"", now).unwrap();
+    client.on_data(b"RTSP/1.0 200 OK\r\nCSeq: 5\r\nSession: 7\r\n\r\n", now);
+    drain(&mut client, now, &mut Vec::new(), &mut events);
+    let told: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            ClientEvent::Response(r) => Some((
+                r.content_base.as_deref(),
+                r.transport.as_ref().and_then(|t| t.specs[0].interleaved),
+                r.rtp_info.len(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (Some("rtsp://example.test/base/"), None, 0),
+            (None, Some((0, 1)), 0),
+            (None, Some((2, 3)), 0),
+            (None, None, 1),
+            (None, None, 0),
+        ]
+    );
 }

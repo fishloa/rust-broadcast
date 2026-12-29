@@ -416,26 +416,21 @@ where
                 return Err(self.no_answer_error());
             };
             match event {
-                crate::v1::ClientEvent::Response {
-                    request,
-                    cseq,
-                    method,
-                    status,
-                    body,
-                } if request == id => {
+                crate::v1::ClientEvent::Response(response) if response.id == id => {
                     return Ok(ClientEvent::Response {
-                        cseq,
-                        method,
-                        status,
-                        body,
+                        cseq: response.cseq,
+                        method: response.method,
+                        status: response.status,
+                        body: response.body,
                     });
                 }
-                crate::v1::ClientEvent::Response { .. }
+                crate::v1::ClientEvent::Response(_)
                 | crate::v1::ClientEvent::KeepAliveRefused { .. }
                 | crate::v1::ClientEvent::ServerRequest { .. }
                 | crate::v1::ClientEvent::Media { .. }
                 | crate::v1::ClientEvent::Damage(_)
-                | crate::v1::ClientEvent::Disconnected(_) => {}
+                | crate::v1::ClientEvent::Disconnected(_)
+                | crate::v1::ClientEvent::AuthRetry { .. } => {}
             }
         }
     }

@@ -3,13 +3,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use broadcast_core::damage::Damage;
 use broadcast_core::stage::Instant;
 use broadcast_net::connection::{Action, Connection};
 
 use super::{
     Bounds, ClientEvent, DEFAULT_SESSION_TIMEOUT, Disconnect, EngineError, Outbox, Phase,
-    RequestId, Timings, arm, fits,
+    RequestId, Response, Timings, arm, fits,
 };
 use crate::RequestBytes;
 use crate::client::{ClientEvent as SessionEvent, ClientSession};
@@ -375,24 +374,57 @@ impl Client {
                     return;
                 }
                 if let Some(id) = self.requests.remove(&cseq) {
-                    self.outbox.push_event(ClientEvent::Response {
-                        request: id,
-                        cseq,
-                        method,
-                        status,
-                        body,
-                    });
+                    let location = self.session.redirect_location().map(str::to_owned);
+                    // The session keeps these beyond their answer: each is told only with the
+                    // answer it belongs to.
+                    let ok = status.is_success();
+                    let content_base = (method == crate::Method::Describe && ok)
+                        .then(|| self.session.content_base().map(str::to_owned))
+                        .flatten();
+                    let challenge = (status == crate::StatusCode::Unauthorized)
+                        .then(|| self.session.last_challenge().map(str::to_owned))
+                        .flatten();
+                    let rtp_info = if method == crate::Method::Play && ok {
+                        self.session.rtp_info().to_vec()
+                    } else {
+                        Vec::new()
+                    };
+                    let transport = (method == crate::Method::Setup && ok)
+                        .then(|| self.session.negotiated_transport().cloned())
+                        .flatten();
+                    self.outbox
+                        .push_event(ClientEvent::Response(Box::new(Response {
+                            id,
+                            cseq,
+                            method,
+                            status,
+                            body,
+                            location,
+                            content_base,
+                            challenge,
+                            rtp_info,
+                            transport,
+                        })));
+                    // The keep-alive is armed from the last answer (a request is answered, the
+                    // server's session timeout restarts): RFC 2326 §12.37.
+                    self.session.mark_activity(now);
                     self.session_due = self.session_due_at(now);
                     self.arm_read(now);
                 }
             }
             SessionEvent::AuthRetry { cseq, request, .. } => {
+                let mut retried = None;
                 if let Some(source) = self.session.retried_from(cseq)
                     && let Some(id) = self.requests.remove(&source)
                 {
                     self.requests.insert(cseq, id);
+                    retried = Some(id);
                 }
                 self.outbox.push_send(request.into_bytes());
+                if let Some(id) = retried {
+                    self.outbox
+                        .push_event(ClientEvent::AuthRetry { request: id, cseq });
+                }
                 self.session_due = self.session_due_at(now);
                 self.arm_read(now);
             }
@@ -426,13 +458,21 @@ impl Connection for Client {
         if !self.outbox.phase().is_open() {
             return;
         }
-        let outcome = self.session.handle_data(data);
-        for event in outcome.events {
-            self.on_session_event(event, now);
-        }
-        if let Some(error) = outcome.error {
-            self.end_from_session_error(error);
-            return;
+        self.session.push_input(data);
+        let mut events = Vec::new();
+        loop {
+            let handled = self.session.next_inflow(&mut events);
+            for event in events.drain(..) {
+                self.on_session_event(event, now);
+            }
+            match handled {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(error) => {
+                    self.end_from_session_error(error);
+                    return;
+                }
+            }
         }
         if self.owes_read() && self.read_due.is_none() {
             self.arm_read(now);
@@ -446,23 +486,6 @@ impl Connection for Client {
         }
         if self.outbox.phase() == Phase::Idle {
             return;
-        }
-        if self.session.has_buffered_input() {
-            let damage = cut_off();
-            match self.session.damage_policy().admit(damage) {
-                Ok(damage) => self
-                    .outbox
-                    .push_event(ClientEvent::Damage(Box::new(damage))),
-                Err(error) => {
-                    let damage = error.into_damage();
-                    self.read_due = None;
-                    self.session_due = None;
-                    self.outbox.end_by_host(|| {
-                        ClientEvent::Disconnected(Disconnect::Damage(Box::new(damage)))
-                    });
-                    return;
-                }
-            }
         }
         self.read_due = None;
         self.session_due = None;
@@ -538,13 +561,4 @@ impl Client {
             other => self.end(Disconnect::Protocol(other)),
         }
     }
-}
-
-/// The damage for input that ended inside a message.
-fn cut_off() -> Damage {
-    Damage::new(
-        broadcast_core::damage::DamageKind::InputTruncated,
-        broadcast_core::damage::Severity::Degraded,
-        "RTSP message",
-    )
 }

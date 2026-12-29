@@ -192,19 +192,14 @@ async fn until_answer(
         code: 0,
         body: Vec::new(),
     };
-    let mut stop = |event: &ClientEvent| matches!(event, ClientEvent::Response { request, .. } if *request == id);
+    let mut stop = |event: &ClientEvent| matches!(event, ClientEvent::Response(r) if r.id == id);
     let _ = drive(client, io, clock, &mut stop, |event| {
-        if let ClientEvent::Response {
-            request,
-            status,
-            body,
-            ..
-        } = event
-            && request == id
+        if let ClientEvent::Response(r) = event
+            && r.id == id
         {
             answer = Answer {
-                code: status.code(),
-                body,
+                code: r.status.code(),
+                body: r.body.clone(),
             };
         }
     })

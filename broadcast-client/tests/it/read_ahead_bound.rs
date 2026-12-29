@@ -1,7 +1,7 @@
 //! The two rules of the byte limit on read-ahead (#5167), for every kind of source that uses the
 //! gate: what the player has not played stays under the limit plus the units in flight, and a
 //! reader whose player has nothing left is never left paused, whatever the last reported position.
-//! It takes both RTSP versions, so it is built with the feature `rtsp2`.
+//! It takes both RTSP versions.
 
 use std::collections::{BTreeMap, VecDeque};
 

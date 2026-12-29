@@ -23,8 +23,8 @@ const NOW: Instant = Instant::from_millis(0);
 fn drain_client(client: &mut Client) -> Vec<u8> {
     while let Some(event) = client.next_event() {
         println!("  client event: {}", event.name());
-        if let ClientEvent::Response { status, .. } = &event {
-            println!("    status {}", status.code());
+        if let ClientEvent::Response(response) = &event {
+            println!("    status {}", response.status.code());
         }
     }
     let mut out = Vec::new();

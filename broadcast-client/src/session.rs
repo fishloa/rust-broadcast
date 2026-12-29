@@ -237,7 +237,7 @@ fn build_source(
                 config.loss_event_bound()?,
                 config.rtsp_limits,
                 config.max_sdp_tracks,
-                #[cfg(feature = "rtsp2")]
+                config.profile,
                 config.rtsp_version,
             )?);
             let mut source = Src::Rtsp(rtsp);

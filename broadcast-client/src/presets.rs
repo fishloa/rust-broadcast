@@ -1966,7 +1966,6 @@ impl SourceTuning {
 
 impl Config {
     /// Replace [`Self::rtsp_version`].
-    #[cfg(feature = "rtsp2")]
     #[must_use]
     pub const fn with_rtsp_version(
         mut self,

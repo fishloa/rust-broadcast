@@ -33,7 +33,7 @@ isobmff           = { path = "../isobmff", version = "0.2.2", features = ["std"]
 dash-runtime       = { path = "../dash-runtime", version = "0.9.2" }
 broadcast-hls      = { path = "../broadcast-hls", version = "0.11.1" }
 smooth-runtime     = { path = "../smooth-runtime", version = "0.6.2" }
-rtsp-runtime       = { path = "../rtsp-runtime", version = "0.16.1", default-features = false }
+rtsp-runtime       = { path = "../rtsp-runtime", version = "0.16.1", default-features = false, features = ["rtsp2"] }
 rtp-packet         = { path = "../rtp-packet", version = "0.11.1", default-features = false, features = ["std"] }
 srt-runtime        = { path = "../srt-runtime", version = "0.14.1", default-features = false, features = ["std", "crypto", "link"] }
 rtmp-runtime       = { path = "../rtmp-runtime", version = "0.14.2", default-features = false, features = ["target"] }
@@ -73,9 +73,6 @@ serde = ["dep:serde", "broadcast-common/serde", "broadcast-net/serde", "broadcas
 # Typed MISB ST 0601 reads on KLV samples, through transmux.
 motion-imagery-metadata = ["transmux/motion-imagery-metadata"]
 
-# RTSP 2.0 (RFC 7826) through `rtsp-runtime`'s `v2`, under the caller's `RtspVersionPolicy`. Off: no
-# new API, dependency or byte on the wire.
-rtsp2 = ["rtsp-runtime/rtsp2"]
 
 test-seams = []
 
@@ -90,7 +87,6 @@ name = "damage_report"
 
 [[example]]
 name = "rtsp2_policy"
-required-features = ["rtsp2"]
 
 [lints]
 workspace = true

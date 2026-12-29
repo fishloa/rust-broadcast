@@ -25,7 +25,7 @@ const TRACK: &str = "rtsp://127.0.0.1/stream/trackID=0";
 
 fn kind(event: &ClientEvent) -> Option<&'static str> {
     match event {
-        ClientEvent::Response { .. } => Some("response"),
+        ClientEvent::Response(_) => Some("response"),
         ClientEvent::ServerRequest { .. } => Some("server request"),
         ClientEvent::Media { .. } => Some("media"),
         ClientEvent::Damage(_) => Some("damage"),
