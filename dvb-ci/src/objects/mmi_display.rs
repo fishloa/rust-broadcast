@@ -29,7 +29,7 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum DisplayControlCmd: u8 {
         /// enter the MMI mode indicated by the MMI_mode byte.
-        0b01 => SetMmiMode "set_mmi_mode",
+        0x01 => SetMmiMode "set_mmi_mode",
         /// request the display character-table list.
         0x02 => GetDisplayCharacterTableList "get_display_character_table_list",
         /// request the input character-table list.
@@ -49,7 +49,7 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum MmiMode: u8 {
         /// open a high-level MMI session.
-        0b01 => HighLevel "high_level",
+        0x01 => HighLevel "high_level",
         /// open a low-level overlay-graphics session.
         0x02 => LowLevelOverlayGraphics "low_level_overlay_graphics",
         /// open a low-level full-screen-graphics session.
@@ -136,7 +136,7 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum DisplayReplyId: u8 {
         /// acknowledge of the selected MMI mode.
-        0b01 => MmiModeAck "mmi_mode_ack",
+        0x01 => MmiModeAck "mmi_mode_ack",
         /// list of display character tables.
         0x02 => ListDisplayCharacterTables "list_display_character_tables",
         /// list of input character tables.
@@ -497,7 +497,7 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum KeypadControlCmd: u8 {
         /// intercept all keypresses.
-        0b01 => InterceptAllKeypresses "intercept_all_keypresses",
+        0x01 => InterceptAllKeypresses "intercept_all_keypresses",
         /// ignore all keypresses.
         0x02 => IgnoreAllKeypresses "ignore_all_keypresses",
         /// intercept the listed keypresses.
@@ -718,8 +718,8 @@ broadcast_common::spec_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     pub enum DisplayMessageId: u8 {
-        0b00 => DisplayOk "Display OK",
-        0b01 => DisplayError "Display Error",
+        0x00 => DisplayOk "Display OK",
+        0x01 => DisplayError "Display Error",
         0x02 => DisplayOutOfMemory "Display out of memory",
         0x03 => DvbSubtitlingSyntaxError "DVB Subtitling syntax error",
         0x04 => UndefinedRegionReferenced "Undefined region referenced",
@@ -1103,9 +1103,9 @@ broadcast_common::spec_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     pub enum DownloadReplyId: u8 {
-        0b00 => DownloadOk "Download OK",
+        0x00 => DownloadOk "Download OK",
         /// Not an object data segment (`object_id` should be `0xFFFF`).
-        0b01 => NotAnObjectDataSegment "Not an object data segment",
+        0x01 => NotAnObjectDataSegment "Not an object data segment",
         0x02 => MemoryExhausted "Memory exhausted",
         _ => Reserved,
     }

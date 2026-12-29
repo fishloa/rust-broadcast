@@ -18,7 +18,7 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum ApplicationType: u8 {
         /// Conditional Access.
-        0b01 => ConditionalAccess "Conditional_Access",
+        0x01 => ConditionalAccess "Conditional_Access",
         /// Electronic Programme Guide.
         0x02 => ElectronicProgrammeGuide "Electronic_Programme_Guide",
         _ => Reserved,

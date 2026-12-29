@@ -25,9 +25,9 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum CaPmtListManagement: u8 {
         /// neither first nor last of the list.
-        0b00 => More "more",
+        0x00 => More "more",
         /// first of a new list (replaces previous selections).
-        0b01 => First "first",
+        0x01 => First "first",
         /// last of the list.
         0x02 => Last "last",
         /// the list is a single CA PMT.
@@ -47,7 +47,7 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum CaPmtCmdId: u8 {
         /// application may start descrambling / MMI immediately.
-        0b01 => OkDescrambling "ok_descrambling",
+        0x01 => OkDescrambling "ok_descrambling",
         /// application may start MMI but not descrambling yet.
         0x02 => OkMmi "ok_mmi",
         /// host expects a `ca_pmt_reply`.

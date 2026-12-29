@@ -23,7 +23,7 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum CommsCommandId: u8 {
         /// establish communication on the comms resource.
-        0b01 => ConnectOnChannel "Connect_on_Channel",
+        0x01 => ConnectOnChannel "Connect_on_Channel",
         /// terminate the connection.
         0x02 => DisconnectOnChannel "Disconnect_on_Channel",
         /// set buffer size / timeout.
@@ -43,7 +43,7 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum ConnectionDescriptorType: u8 {
         /// an SI telephone_descriptor() follows.
-        0b01 => SiTelephoneDescriptor "SI_Telephone_Descriptor",
+        0x01 => SiTelephoneDescriptor "SI_Telephone_Descriptor",
         /// a cable-return-channel `channel_id` follows.
         0x02 => CableReturnChannelDescriptor "Cable_Return_Channel_Descriptor",
         _ => Reserved,
@@ -377,7 +377,7 @@ broadcast_common::spec_enum! {
     #[non_exhaustive]
     pub enum CommsReplyId: u8 {
         /// Connect acknowledgement.
-        0b01 => ConnectAck "Connect_Ack",
+        0x01 => ConnectAck "Connect_Ack",
         /// Disconnect acknowledgement.
         0x02 => DisconnectAck "Disconnect_Ack",
         /// Set Params acknowledgement.
