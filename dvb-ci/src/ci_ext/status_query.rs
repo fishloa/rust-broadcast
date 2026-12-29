@@ -60,59 +60,23 @@ const LENGTH_OUTPUTS_HIGH_MASK: usize = 0x0F;
 /// Mask of one byte of `length_outputs`.
 const LENGTH_OUTPUTS_LOW_MASK: usize = 0xFF;
 
-/// `StatusItem` (Table 36) — the host status item a query refers to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum StatusItem {
-    /// `1` — Selection Information (Audience Metering; Table 43).
-    SelectionInformation,
-    /// `2` — Port Profile (Audience Metering; Table 48).
-    PortProfile,
-    /// `3` — Viewed Service (Table 49).
-    ViewedService,
-    /// `4` — Activation Status (Table 50).
-    ActivationStatus,
-    /// `0` and `> 4` — reserved.
-    Reserved(u32),
-}
-
-impl StatusItem {
-    /// Decode a `StatusItem` value.
-    #[must_use]
-    pub fn from_u32(v: u32) -> Self {
-        match v {
-            1 => Self::SelectionInformation,
-            2 => Self::PortProfile,
-            3 => Self::ViewedService,
-            4 => Self::ActivationStatus,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire value.
-    #[must_use]
-    pub const fn to_u32(self) -> u32 {
-        match self {
-            Self::SelectionInformation => 1,
-            Self::PortProfile => 2,
-            Self::ViewedService => 3,
-            Self::ActivationStatus => 4,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::SelectionInformation => "Selection Information",
-            Self::PortProfile => "Port Profile",
-            Self::ViewedService => "Viewed Service",
-            Self::ActivationStatus => "Activation Status",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `StatusItem` (Table 36) — the host status item a query refers to.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum StatusItem: u32 = pub from_u32 / pub to_u32 {
+        /// Selection Information (Audience Metering; Table 43).
+        1 => SelectionInformation "Selection Information",
+        /// Port Profile (Audience Metering; Table 48).
+        2 => PortProfile "Port Profile",
+        /// Viewed Service (Table 49).
+        3 => ViewedService "Viewed Service",
+        /// Activation Status (Table 50).
+        4 => ActivationStatus "Activation Status",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(StatusItem, Reserved);
 
 // =================== APDU objects ===================
 

@@ -18,123 +18,45 @@ use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
 use mpeg_ts::pid::Pid;
 
-/// `ca_pmt_list_management` values (Table, p. 31).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum CaPmtListManagement {
-    /// `00` — neither first nor last of the list.
-    More,
-    /// `01` — first of a new list (replaces previous selections).
-    First,
-    /// `02` — last of the list.
-    Last,
-    /// `03` — the list is a single CA PMT.
-    Only,
-    /// `04` — a newly selected programme; previous selections retained.
-    Add,
-    /// `05` — a programme already in the list re-sent (version change).
-    Update,
-    /// Any other value (reserved).
-    Reserved(u8),
+broadcast_common::spec_enum! {
+    /// `ca_pmt_list_management` values (Table, p. 31).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum CaPmtListManagement: u8 = pub from_u8 / pub to_u8 {
+        /// neither first nor last of the list.
+        00 => More "more",
+        /// first of a new list (replaces previous selections).
+        01 => First "first",
+        /// last of the list.
+        02 => Last "last",
+        /// the list is a single CA PMT.
+        03 => Only "only",
+        /// a newly selected programme; previous selections retained.
+        04 => Add "add",
+        /// a programme already in the list re-sent (version change).
+        05 => Update "update",
+        _ => Reserved,
+    }
 }
 
-impl CaPmtListManagement {
-    /// Decode a `ca_pmt_list_management` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::More,
-            0x01 => Self::First,
-            0x02 => Self::Last,
-            0x03 => Self::Only,
-            0x04 => Self::Add,
-            0x05 => Self::Update,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::More => 0x00,
-            Self::First => 0x01,
-            Self::Last => 0x02,
-            Self::Only => 0x03,
-            Self::Add => 0x04,
-            Self::Update => 0x05,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::More => "more",
-            Self::First => "first",
-            Self::Last => "last",
-            Self::Only => "only",
-            Self::Add => "add",
-            Self::Update => "update",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `ca_pmt_cmd_id` values (Table, p. 31).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum CaPmtCmdId: u8 = pub from_u8 / pub to_u8 {
+        /// application may start descrambling / MMI immediately.
+        01 => OkDescrambling "ok_descrambling",
+        /// application may start MMI but not descrambling yet.
+        02 => OkMmi "ok_mmi",
+        /// host expects a `ca_pmt_reply`.
+        03 => Query "query",
+        /// host no longer needs this application to descramble.
+        04 => NotSelected "not_selected",
+        _ => Rfu "reserved",
     }
 }
-broadcast_core::impl_spec_display!(CaPmtListManagement, Reserved);
-
-/// `ca_pmt_cmd_id` values (Table, p. 31).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum CaPmtCmdId {
-    /// `01` — application may start descrambling / MMI immediately.
-    OkDescrambling,
-    /// `02` — application may start MMI but not descrambling yet.
-    OkMmi,
-    /// `03` — host expects a `ca_pmt_reply`.
-    Query,
-    /// `04` — host no longer needs this application to descramble.
-    NotSelected,
-    /// Any other value (RFU).
-    Rfu(u8),
-}
-
-impl CaPmtCmdId {
-    /// Decode a `ca_pmt_cmd_id` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::OkDescrambling,
-            0x02 => Self::OkMmi,
-            0x03 => Self::Query,
-            0x04 => Self::NotSelected,
-            other => Self::Rfu(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::OkDescrambling => 0x01,
-            Self::OkMmi => 0x02,
-            Self::Query => 0x03,
-            Self::NotSelected => 0x04,
-            Self::Rfu(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::OkDescrambling => "ok_descrambling",
-            Self::OkMmi => "ok_mmi",
-            Self::Query => "query",
-            Self::NotSelected => "not_selected",
-            Self::Rfu(_) => "reserved",
-        }
-    }
-}
-broadcast_core::impl_spec_display!(CaPmtCmdId, Rfu);
 
 /// One elementary-stream entry in a `ca_pmt`.
 #[derive(Debug, Clone, PartialEq, Eq)]

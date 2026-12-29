@@ -210,49 +210,19 @@ impl<'a> ApduDef<'a> for Enq<'a> {
     const NAME: &'static str = "ENQ";
 }
 
-/// `answ_id` values (Table 48, p. 48).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum AnswId {
-    /// `00` — the user wishes to abort the dialogue.
-    Cancel,
-    /// `01` — the object contains the user input.
-    Answer,
-    /// Any other value (reserved).
-    Reserved(u8),
-}
-
-impl AnswId {
-    /// Decode an `answ_id` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Cancel,
-            0x01 => Self::Answer,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Cancel => 0x00,
-            Self::Answer => 0x01,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Cancel => "cancel",
-            Self::Answer => "answer",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `answ_id` values (Table 48, p. 48).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum AnswId: u8 = pub from_u8 / pub to_u8 {
+        /// the user wishes to abort the dialogue.
+        00 => Cancel "cancel",
+        /// the object contains the user input.
+        01 => Answer "answer",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(AnswId, Reserved);
 
 /// `answ()` object (Table 48): the user input reply.
 ///

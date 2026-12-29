@@ -473,101 +473,37 @@ impl Serialize for SdStart<'_> {
 
 // --- sd_start_reply (Table 35) ---
 
-/// `transmission_status` values (Table 36).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum TransmissionStatus {
-    /// `0x00` — Ready to receive.
-    ReadyToReceive,
-    /// `0x01` — Error: CICAM busy.
-    CicamBusy,
-    /// `0x02` — Error: other reason.
-    OtherReason,
-    /// Reserved (`0x03`–`0xFF`).
-    Reserved(u8),
-}
-impl TransmissionStatus {
-    /// Decode a `transmission_status` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::ReadyToReceive,
-            0x01 => Self::CicamBusy,
-            0x02 => Self::OtherReason,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::ReadyToReceive => 0x00,
-            Self::CicamBusy => 0x01,
-            Self::OtherReason => 0x02,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::ReadyToReceive => "ready_to_receive",
-            Self::CicamBusy => "error_cicam_busy",
-            Self::OtherReason => "error_other_reason",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `transmission_status` values (Table 36).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum TransmissionStatus: u8 = pub from_u8 / pub to_u8 {
+        /// Ready to receive.
+        0x00 => ReadyToReceive "ready_to_receive",
+        /// Error: CICAM busy.
+        0x01 => CicamBusy "error_cicam_busy",
+        /// Error: other reason.
+        0x02 => OtherReason "error_other_reason",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(TransmissionStatus, Reserved);
 
-/// `drm_status` values (Table 37).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum DrmStatus {
-    /// `0x00` — Decryption possible.
-    DecryptionPossible,
-    /// `0x01` — Status currently undetermined.
-    Undetermined,
-    /// `0x02` — Error: no entitlement.
-    NoEntitlement,
-    /// Reserved (`0x03`–`0xFF`).
-    Reserved(u8),
-}
-impl DrmStatus {
-    /// Decode a `drm_status` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::DecryptionPossible,
-            0x01 => Self::Undetermined,
-            0x02 => Self::NoEntitlement,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::DecryptionPossible => 0x00,
-            Self::Undetermined => 0x01,
-            Self::NoEntitlement => 0x02,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::DecryptionPossible => "decryption_possible",
-            Self::Undetermined => "status_undetermined",
-            Self::NoEntitlement => "error_no_entitlement",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `drm_status` values (Table 37).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum DrmStatus: u8 = pub from_u8 / pub to_u8 {
+        /// Decryption possible.
+        0x00 => DecryptionPossible "decryption_possible",
+        /// Status currently undetermined.
+        0x01 => Undetermined "status_undetermined",
+        /// Error: no entitlement.
+        0x02 => NoEntitlement "error_no_entitlement",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(DrmStatus, Reserved);
 
 /// `sd_start_reply()` (Table 35): CICAM → Host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

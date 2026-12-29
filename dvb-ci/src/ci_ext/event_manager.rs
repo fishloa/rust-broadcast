@@ -63,54 +63,18 @@ impl EventType {
 }
 broadcast_core::impl_spec_display!(EventType, Reserved);
 
-/// `reply` — the event request reply code (Table 60).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum EventReply {
-    /// `0` — Event booked OK.
-    BookedOk,
-    /// `1` — Event type not supported.
-    TypeNotSupported,
-    /// `2` — Event resources consumed.
-    ResourcesConsumed,
-    /// `3`-`255` — reserved for future use.
-    Reserved(u8),
-}
-
-impl EventReply {
-    /// Decode the `reply` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::BookedOk,
-            1 => Self::TypeNotSupported,
-            2 => Self::ResourcesConsumed,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::BookedOk => 0,
-            Self::TypeNotSupported => 1,
-            Self::ResourcesConsumed => 2,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::BookedOk => "Event booked OK",
-            Self::TypeNotSupported => "Event type not supported",
-            Self::ResourcesConsumed => "Event resources consumed",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `reply` — the event request reply code (Table 60).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum EventReply: u8 = pub from_u8 / pub to_u8 {
+        0 => BookedOk "Event booked OK",
+        1 => TypeNotSupported "Event type not supported",
+        2 => ResourcesConsumed "Event resources consumed",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(EventReply, Reserved);
 
 /// `event_request()` (Table 56): module → host. The `event_desc` bytes define
 /// the event; their format depends on `event_type` (Table 58 — for a Timer,

@@ -35,65 +35,26 @@ pub mod tags {
     pub const CLOSE_SESSION_RESPONSE: u8 = 0x96;
 }
 
-/// `session_status` values — Tables 7 (open/create) and 12 (close), pp. 20-22.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum SessionStatus {
-    /// `00` — session opened / closed as required.
-    Ok,
-    /// `F0` — resource non-existent (open/create), or session_nb not allocated
-    /// (close).
-    ResourceNonExistent,
-    /// `F1` — resource exists but unavailable.
-    ResourceUnavailable,
-    /// `F2` — resource exists but version lower than requested.
-    ResourceVersionTooLow,
-    /// `F3` — resource busy.
-    ResourceBusy,
-    /// Any other value (reserved).
-    Reserved(u8),
-}
-
-impl SessionStatus {
-    /// Decode a `session_status` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Ok,
-            0xF0 => Self::ResourceNonExistent,
-            0xF1 => Self::ResourceUnavailable,
-            0xF2 => Self::ResourceVersionTooLow,
-            0xF3 => Self::ResourceBusy,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Ok => 0x00,
-            Self::ResourceNonExistent => 0xF0,
-            Self::ResourceUnavailable => 0xF1,
-            Self::ResourceVersionTooLow => 0xF2,
-            Self::ResourceBusy => 0xF3,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Ok => "ok",
-            Self::ResourceNonExistent => "resource_non_existent",
-            Self::ResourceUnavailable => "resource_unavailable",
-            Self::ResourceVersionTooLow => "resource_version_too_low",
-            Self::ResourceBusy => "resource_busy",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `session_status` values — Tables 7 (open/create) and 12 (close), pp. 20-22.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum SessionStatus: u8 = pub from_u8 / pub to_u8 {
+        /// session opened / closed as required.
+        00 => Ok "ok",
+        /// `F0` — resource non-existent (open/create), or session_nb not allocated
+        /// (close).
+        0xF0 => ResourceNonExistent "resource_non_existent",
+        /// `F1` — resource exists but unavailable.
+        0xF1 => ResourceUnavailable "resource_unavailable",
+        /// `F2` — resource exists but version lower than requested.
+        0xF2 => ResourceVersionTooLow "resource_version_too_low",
+        /// `F3` — resource busy.
+        0xF3 => ResourceBusy "resource_busy",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(SessionStatus, Reserved);
 
 // --- shared SPDU header helpers ---
 

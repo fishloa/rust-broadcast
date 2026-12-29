@@ -11,49 +11,19 @@ use crate::traits::ApduDef;
 use broadcast_core::len::need_in;
 use broadcast_core::{Parse, Serialize};
 
-/// `application_type` (Table, p. 28).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ApplicationType {
-    /// `01` — Conditional Access.
-    ConditionalAccess,
-    /// `02` — Electronic Programme Guide.
-    ElectronicProgrammeGuide,
-    /// Any other value (reserved).
-    Reserved(u8),
-}
-
-impl ApplicationType {
-    /// Decode an `application_type` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::ConditionalAccess,
-            0x02 => Self::ElectronicProgrammeGuide,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte for this `application_type`.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::ConditionalAccess => 0x01,
-            Self::ElectronicProgrammeGuide => 0x02,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::ConditionalAccess => "Conditional_Access",
-            Self::ElectronicProgrammeGuide => "Electronic_Programme_Guide",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `application_type` (Table, p. 28).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ApplicationType: u8 = pub from_u8 / pub to_u8 {
+        /// Conditional Access.
+        01 => ConditionalAccess "Conditional_Access",
+        /// Electronic Programme Guide.
+        02 => ElectronicProgrammeGuide "Electronic_Programme_Guide",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(ApplicationType, Reserved);
 
 /// `application_info_enq()` — header-only enquiry (Table 20).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

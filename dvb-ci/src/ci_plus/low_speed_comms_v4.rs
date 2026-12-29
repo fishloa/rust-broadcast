@@ -107,48 +107,17 @@ broadcast_core::impl_spec_display!(ConnectionState, Reserved);
 
 // --- IP_protocol_version (Table 86) ---
 
-/// `IP_protocol_version` values (Table 86), used in [`MulticastDescriptor`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum IpProtocolVersion {
-    /// `0x01` — IPv4.
-    Ipv4,
-    /// `0x02` — IPv6.
-    Ipv6,
-    /// Reserved (`0x00`, `0x03`–`0xFF`).
-    Reserved(u8),
-}
-impl IpProtocolVersion {
-    /// Decode an `IP_protocol_version` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::Ipv4,
-            0x02 => Self::Ipv6,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Ipv4 => 0x01,
-            Self::Ipv6 => 0x02,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Ipv4 => "ipv4",
-            Self::Ipv6 => "ipv6",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `IP_protocol_version` values (Table 86), used in [`MulticastDescriptor`].
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum IpProtocolVersion: u8 = pub from_u8 / pub to_u8 {
+        0x01 => Ipv4 "ipv4",
+        0x02 => Ipv6 "ipv6",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(IpProtocolVersion, Reserved);
 
 // ---------------------------------------------------------------------------
 // comms_info_req (Table 76)
@@ -586,54 +555,19 @@ pub const HYBRID_DESCRIPTOR_TAG: u8 = 0x05;
 /// `descriptor_tag` of the multicast_descriptor (Table 85).
 pub const MULTICAST_DESCRIPTOR_TAG: u8 = 0x06;
 
-/// `IP_connection_type` values (Table 84), selecting the hybrid_descriptor's
-/// inner connection descriptor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum IpConnectionType {
-    /// `0x03` — IP_descriptor.
-    IpDescriptor,
-    /// `0x04` — hostname_descriptor.
-    HostnameDescriptor,
-    /// `0x06` — multicast_descriptor.
-    MulticastDescriptor,
-    /// Reserved/unknown (`0x00`–`0x02`, `0x05`, `0x07`–`0xFF`).
-    Reserved(u8),
-}
-impl IpConnectionType {
-    /// Decode an `IP_connection_type` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x03 => Self::IpDescriptor,
-            0x04 => Self::HostnameDescriptor,
-            0x06 => Self::MulticastDescriptor,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::IpDescriptor => 0x03,
-            Self::HostnameDescriptor => 0x04,
-            Self::MulticastDescriptor => 0x06,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::IpDescriptor => "ip_descriptor",
-            Self::HostnameDescriptor => "hostname_descriptor",
-            Self::MulticastDescriptor => "multicast_descriptor",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `IP_connection_type` values (Table 84), selecting the hybrid_descriptor's
+    /// inner connection descriptor.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum IpConnectionType: u8 = pub from_u8 / pub to_u8 {
+        0x03 => IpDescriptor "ip_descriptor",
+        0x04 => HostnameDescriptor "hostname_descriptor",
+        0x06 => MulticastDescriptor "multicast_descriptor",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(IpConnectionType, Reserved);
 
 /// `hybrid_descriptor()` (Table 83). The inner `IP_descriptor()` /
 /// `hostname_descriptor()` / `multicast_descriptor()` body is carried verbatim as

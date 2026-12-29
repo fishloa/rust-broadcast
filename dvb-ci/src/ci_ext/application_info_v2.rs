@@ -25,68 +25,28 @@ pub mod tag {
     pub const ENTER_MENU: ApduTag = ApduTag::from_bytes(0x9F, 0x80, 0x22);
 }
 
-/// `application_type` — the v2 value set (TS 101 699 Table 11).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum ApplicationTypeV2 {
-    /// `01` — Conditional Access (inherited from EN 50221 §8.4).
-    ConditionalAccess,
-    /// `02` — Electronic Programme Guide (inherited from EN 50221 §8.4).
-    ElectronicProgrammeGuide,
-    /// `03` — Software upgrade.
-    SoftwareUpgrade,
-    /// `04` — Network interface.
-    NetworkInterface,
-    /// `05` — Accessibility aids.
-    AccessibilityAids,
-    /// `06` — Unclassified.
-    Unclassified,
-    /// Any other value (reserved). §5.1.2: a v2 host treats an unrecognized type
-    /// as Unclassified, but the wire value is retained for lossless round-trip.
-    Reserved(u8),
+broadcast_common::spec_enum! {
+    /// `application_type` — the v2 value set (TS 101 699 Table 11).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum ApplicationTypeV2: u8 = pub from_u8 / pub to_u8 {
+        /// Conditional Access (inherited from EN 50221 §8.4).
+        01 => ConditionalAccess "Conditional_Access",
+        /// Electronic Programme Guide (inherited from EN 50221 §8.4).
+        02 => ElectronicProgrammeGuide "Electronic_Programme_Guide",
+        /// Software upgrade.
+        03 => SoftwareUpgrade "Software_upgrade",
+        /// Network interface.
+        04 => NetworkInterface "Network_interface",
+        /// Accessibility aids.
+        05 => AccessibilityAids "Accessibility_aids",
+        06 => Unclassified "Unclassified",
+        _ => Reserved,
+    }
 }
 
 impl ApplicationTypeV2 {
-    /// Decode an `application_type` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::ConditionalAccess,
-            0x02 => Self::ElectronicProgrammeGuide,
-            0x03 => Self::SoftwareUpgrade,
-            0x04 => Self::NetworkInterface,
-            0x05 => Self::AccessibilityAids,
-            0x06 => Self::Unclassified,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::ConditionalAccess => 0x01,
-            Self::ElectronicProgrammeGuide => 0x02,
-            Self::SoftwareUpgrade => 0x03,
-            Self::NetworkInterface => 0x04,
-            Self::AccessibilityAids => 0x05,
-            Self::Unclassified => 0x06,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::ConditionalAccess => "Conditional_Access",
-            Self::ElectronicProgrammeGuide => "Electronic_Programme_Guide",
-            Self::SoftwareUpgrade => "Software_upgrade",
-            Self::NetworkInterface => "Network_interface",
-            Self::AccessibilityAids => "Accessibility_aids",
-            Self::Unclassified => "Unclassified",
-            Self::Reserved(_) => "reserved",
-        }
-    }
     /// The effective type a v2 host applies (§5.1.2): an unrecognized
     /// (`Reserved`) type is treated as [`Unclassified`](Self::Unclassified).
     #[must_use]
@@ -97,7 +57,6 @@ impl ApplicationTypeV2 {
         }
     }
 }
-broadcast_core::impl_spec_display!(ApplicationTypeV2, Reserved);
 
 /// `application_info_enq()` — header-only enquiry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

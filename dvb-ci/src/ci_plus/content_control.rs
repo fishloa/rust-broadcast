@@ -270,146 +270,55 @@ impl Serialize for CcPinEvent {
 
 // --- SAC protocol datatypes (§6.4.3.3, Tables 9-13) ---
 
-/// `datatype_id` of a SAC protocol datatype (§6.4.3.3, Tables 9-13 + the new
-/// multi-stream `LTS_id` = 50). The named values are those referenced by the
-/// TS 103 205 protocol tables; other values are [`DatatypeId::Other`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum DatatypeId {
-    /// `uri_message` (25).
-    UriMessage,
-    /// `program_number` (26).
-    ProgramNumber,
-    /// `uri_confirm` (27).
-    UriConfirm,
-    /// `cicam_license` (33) — opaque license blob.
-    CicamLicense,
-    /// `license_status` (34).
-    LicenseStatus,
-    /// `license_rcvd_status` (35).
-    LicenseRcvdStatus,
-    /// `operating_mode` (38).
-    OperatingMode,
-    /// `PINcode` data (39) — opaque.
-    PinCode,
-    /// `record_start_status` (40).
-    RecordStartStatus,
-    /// `mode_change_status` (41).
-    ModeChangeStatus,
-    /// `record_stop_status` (42).
-    RecordStopStatus,
-    /// `LTS_id` (50) — the new multi-stream datatype.
-    LtsId,
-    /// Any other `datatype_id`.
-    Other(u8),
+broadcast_common::spec_enum! {
+    /// `datatype_id` of a SAC protocol datatype (§6.4.3.3, Tables 9-13 + the new
+    /// multi-stream `LTS_id` = 50). The named values are those referenced by the
+    /// TS 103 205 protocol tables; other values are [`DatatypeId::Other`].
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum DatatypeId: u8 = pub from_u8 / pub to_u8 {
+        /// `uri_message` (25).
+        25 => UriMessage "uri_message",
+        /// `program_number` (26).
+        26 => ProgramNumber "program_number",
+        /// `uri_confirm` (27).
+        27 => UriConfirm "uri_confirm",
+        /// `cicam_license` (33) — opaque license blob.
+        33 => CicamLicense "cicam_license",
+        /// `license_status` (34).
+        34 => LicenseStatus "license_status",
+        /// `license_rcvd_status` (35).
+        35 => LicenseRcvdStatus "license_rcvd_status",
+        /// `operating_mode` (38).
+        38 => OperatingMode "operating_mode",
+        /// `PINcode` data (39) — opaque.
+        39 => PinCode "PINcode",
+        /// `record_start_status` (40).
+        40 => RecordStartStatus "record_start_status",
+        /// `mode_change_status` (41).
+        41 => ModeChangeStatus "mode_change_status",
+        /// `record_stop_status` (42).
+        42 => RecordStopStatus "record_stop_status",
+        /// `LTS_id` (50) — the new multi-stream datatype.
+        50 => LtsId "LTS_id",
+        _ => Other "reserved",
+    }
 }
 
-impl DatatypeId {
-    /// Decode a `datatype_id` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            25 => Self::UriMessage,
-            26 => Self::ProgramNumber,
-            27 => Self::UriConfirm,
-            33 => Self::CicamLicense,
-            34 => Self::LicenseStatus,
-            35 => Self::LicenseRcvdStatus,
-            38 => Self::OperatingMode,
-            39 => Self::PinCode,
-            40 => Self::RecordStartStatus,
-            41 => Self::ModeChangeStatus,
-            42 => Self::RecordStopStatus,
-            50 => Self::LtsId,
-            other => Self::Other(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::UriMessage => 25,
-            Self::ProgramNumber => 26,
-            Self::UriConfirm => 27,
-            Self::CicamLicense => 33,
-            Self::LicenseStatus => 34,
-            Self::LicenseRcvdStatus => 35,
-            Self::OperatingMode => 38,
-            Self::PinCode => 39,
-            Self::RecordStartStatus => 40,
-            Self::ModeChangeStatus => 41,
-            Self::RecordStopStatus => 42,
-            Self::LtsId => 50,
-            Self::Other(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::UriMessage => "uri_message",
-            Self::ProgramNumber => "program_number",
-            Self::UriConfirm => "uri_confirm",
-            Self::CicamLicense => "cicam_license",
-            Self::LicenseStatus => "license_status",
-            Self::LicenseRcvdStatus => "license_rcvd_status",
-            Self::OperatingMode => "operating_mode",
-            Self::PinCode => "PINcode",
-            Self::RecordStartStatus => "record_start_status",
-            Self::ModeChangeStatus => "mode_change_status",
-            Self::RecordStopStatus => "record_stop_status",
-            Self::LtsId => "LTS_id",
-            Self::Other(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `operating_mode` (datatype 38) values (§6.4.3.3.2 prose): the CICAM treats
+    /// the programme as unattended when this is `Timeshift` or `UnattendedRecording`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum OperatingMode: u8 = pub from_u8 / pub to_u8 {
+        0x01 => Timeshift "Timeshift",
+        /// Unattended Recording.
+        0x02 => UnattendedRecording "Unattended_Recording",
+        _ => Other "reserved",
     }
 }
-broadcast_core::impl_spec_display!(DatatypeId, Other);
-
-/// `operating_mode` (datatype 38) values (§6.4.3.3.2 prose): the CICAM treats
-/// the programme as unattended when this is `Timeshift` or `UnattendedRecording`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum OperatingMode {
-    /// `0x01` — Timeshift.
-    Timeshift,
-    /// `0x02` — Unattended Recording.
-    UnattendedRecording,
-    /// Any other value (reserved / attended modes are CI Plus V1.3 defined).
-    Other(u8),
-}
-
-impl OperatingMode {
-    /// Decode an `operating_mode` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x01 => Self::Timeshift,
-            0x02 => Self::UnattendedRecording,
-            other => Self::Other(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Timeshift => 0x01,
-            Self::UnattendedRecording => 0x02,
-            Self::Other(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Timeshift => "Timeshift",
-            Self::UnattendedRecording => "Unattended_Recording",
-            Self::Other(_) => "reserved",
-        }
-    }
-}
-broadcast_core::impl_spec_display!(OperatingMode, Other);
 
 /// A single SAC protocol datatype: `datatype_id` (8) + `datatype_length` (16,
 /// number of value bytes) + value. Value bytes are carried opaque so crypto /

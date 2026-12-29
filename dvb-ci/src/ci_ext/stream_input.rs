@@ -44,59 +44,23 @@ pub mod tag {
 /// Length of a `TuningInformationMessage` — always 11 bytes (`11 x 8`, §6.1.1).
 pub const TUNING_INFO_MESSAGE_LEN: usize = 11;
 
-/// `SystemIdentifier` — the delivery system a module connects to (Table 15).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum SystemIdentifier {
-    /// `0` — "Abstract" (tuning info is module-specific).
-    Abstract,
-    /// `1` — DVB-C (tuning info as the DVB SI cable delivery system descriptor).
-    DvbC,
-    /// `2` — DVB-S (tuning info as the DVB SI satellite delivery system descriptor).
-    DvbS,
-    /// `3` — DVB-T (tuning info as the DVB SI terrestrial delivery system descriptor).
-    DvbT,
-    /// `> 3` — reserved for future use.
-    Reserved(u8),
-}
-
-impl SystemIdentifier {
-    /// Decode a `SystemIdentifier` byte.
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0 => Self::Abstract,
-            1 => Self::DvbC,
-            2 => Self::DvbS,
-            3 => Self::DvbT,
-            other => Self::Reserved(other),
-        }
-    }
-    /// Wire byte.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Abstract => 0,
-            Self::DvbC => 1,
-            Self::DvbS => 2,
-            Self::DvbT => 3,
-            Self::Reserved(v) => v,
-        }
-    }
-    /// Spec token, or `"reserved"`.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Abstract => "Abstract",
-            Self::DvbC => "DVB-C",
-            Self::DvbS => "DVB-S",
-            Self::DvbT => "DVB-T",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_common::spec_enum! {
+    /// `SystemIdentifier` — the delivery system a module connects to (Table 15).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum SystemIdentifier: u8 = pub from_u8 / pub to_u8 {
+        /// "Abstract" (tuning info is module-specific).
+        0 => Abstract "Abstract",
+        /// DVB-C (tuning info as the DVB SI cable delivery system descriptor).
+        1 => DvbC "DVB-C",
+        /// DVB-S (tuning info as the DVB SI satellite delivery system descriptor).
+        2 => DvbS "DVB-S",
+        /// DVB-T (tuning info as the DVB SI terrestrial delivery system descriptor).
+        3 => DvbT "DVB-T",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(SystemIdentifier, Reserved);
 
 /// `DeliverySystemInfoReq()` (Table 13) — host → module: header-only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
