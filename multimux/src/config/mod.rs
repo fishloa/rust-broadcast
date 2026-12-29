@@ -3891,6 +3891,7 @@ const DEFAULT_TARGET_DURATION: Duration = Duration::from_secs(4);
 
 /// The default target segment duration, for a route that starts without a
 /// config (`WhipRoute::new`).
+#[cfg(feature = "whip")]
 pub(crate) const fn default_target_duration() -> Duration {
     DEFAULT_TARGET_DURATION
 }

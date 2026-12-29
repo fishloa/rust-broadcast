@@ -1345,7 +1345,7 @@ impl KeyframeRequests {
         let mut guard = self.requester.lock();
         let requester = guard.get_or_insert_with(|| {
             rtp_packet::KeyframeRequester::new(
-                rtp_packet::RequestPolicy::new(policy.minimum_spacing)
+                rtp_packet::RequestPolicy::with_minimum_spacing(policy.minimum_spacing)
                     .with_repeat_while_unanswered(true)
                     .with_segment_target(Some(policy.segment_target)),
             )

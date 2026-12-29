@@ -54,9 +54,9 @@ pub struct RequestPolicy {
 
 impl RequestPolicy {
     /// A policy with the given minimum spacing, no repeat and no segment
-    /// target.
+    /// target; the caller sets the rest with the `with_*` methods.
     #[must_use]
-    pub const fn new(minimum_spacing: Duration) -> Self {
+    pub const fn with_minimum_spacing(minimum_spacing: Duration) -> Self {
         Self {
             minimum_spacing,
             repeat_while_unanswered: false,
@@ -93,6 +93,20 @@ pub enum RequestReason {
     Unanswered,
 }
 
+impl RequestReason {
+    /// Spec token.
+    pub fn name(&self) -> &'static str {
+        match self {
+            RequestReason::NoKeyframeYet => "no-keyframe-yet",
+            RequestReason::Loss => "loss",
+            RequestReason::Interval => "interval",
+            RequestReason::Unanswered => "unanswered",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(RequestReason);
+
 /// One request the caller is to send: a Picture Loss Indication naming
 /// `media_ssrc` (RFC 4585 §6.3.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +140,19 @@ pub enum KeyframeEvent {
         media_ssrc: Ssrc,
     },
 }
+
+impl KeyframeEvent {
+    /// Spec token.
+    pub fn name(&self) -> &'static str {
+        match self {
+            KeyframeEvent::Picture { .. } => "picture",
+            KeyframeEvent::Loss { .. } => "loss",
+            KeyframeEvent::TrackKnown { .. } => "track-known",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(KeyframeEvent);
 
 #[derive(Debug, Clone)]
 struct Track {
@@ -363,7 +390,7 @@ mod tests {
     }
 
     fn policy() -> RequestPolicy {
-        RequestPolicy::new(SEC)
+        RequestPolicy::with_minimum_spacing(SEC)
             .with_repeat_while_unanswered(true)
             .with_segment_target(Some(2 * SEC))
     }
@@ -475,8 +502,9 @@ mod tests {
 
     #[test]
     fn no_repeat_when_the_policy_does_not_repeat() {
-        let mut r =
-            KeyframeRequester::new(RequestPolicy::new(SEC).with_segment_target(Some(2 * SEC)));
+        let mut r = KeyframeRequester::new(
+            RequestPolicy::with_minimum_spacing(SEC).with_segment_target(Some(2 * SEC)),
+        );
         let (event, now) = picture(false, 0);
         let request = r.on_event(event, now).unwrap();
         assert_eq!(request.reason, RequestReason::NoKeyframeYet);
@@ -489,8 +517,9 @@ mod tests {
 
     #[test]
     fn no_keyframe_for_the_segment_target_asks_even_after_a_keyed_stretch() {
-        let mut r =
-            KeyframeRequester::new(RequestPolicy::new(SEC).with_segment_target(Some(2 * SEC)));
+        let mut r = KeyframeRequester::new(
+            RequestPolicy::with_minimum_spacing(SEC).with_segment_target(Some(2 * SEC)),
+        );
         let (event, now) = picture(true, 100);
         r.on_event(event, now);
         for ms in (200..=1800).step_by(200) {
