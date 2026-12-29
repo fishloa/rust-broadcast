@@ -35,8 +35,6 @@ const LENGTH_S: f64 = 80.0;
 const SETTLED_S: f64 = 8.0;
 /// The longest a picture of the capture is shown after it is decoded.
 const REORDER_S: f64 = 0.4;
-/// The tracks are left as they are when they are no further apart.
-const NOT_WORTH_IT_S: f64 = 0.4;
 /// A track that lost no whole sample may be this far from the other: less than one video frame.
 const IN_SYNC_S: f64 = 0.045;
 
@@ -581,9 +579,8 @@ const GAPS: [[f64; 2]; 11] = [
     [3.0, 30.0],
 ];
 
-/// How far the audio is from the video at the start of the output, against the source. A segmenter
-/// puts the first samples of its tracks together, and what audio comes before the first key frame
-/// is dropped.
+/// How far the audio is from the video at the start of the output, against the source. What audio
+/// comes before the first key frame is dropped.
 fn apart_at_start(media: &Collected, served: &Served) -> f64 {
     let first = [VIDEO, AUDIO].map(|index| {
         let (track, out) = (&media.tracks[index], &served.out[index]);
@@ -592,10 +589,6 @@ fn apart_at_start(media: &Collected, served: &Served) -> f64 {
     });
     first[AUDIO] - first[VIDEO]
 }
-
-/// Audio that came 2 s early starts 2 s ahead of its place, and half a second without video puts it
-/// nearer to it: nothing is left out then, for that would only bring the 2 s back.
-const NEARER_ITS_PLACE: (&str, [f64; 2]) = ("audio-2s-early", [0.5, 0.0]);
 
 /// Every delivery where a container leaves a gap to the segmenter, and one of the others.
 fn assert_in_sync(output: Output) {
@@ -606,17 +599,13 @@ fn assert_in_sync(output: Output) {
         let received = ingest.receive(&gapped);
         let served = serve(output, &received, delivery);
         let source = zeroed(&received, &gapped);
-        let (before, mut after) = drift(&source, &served, resumed);
-        if ingest == Ingest::Boxes && (name, lost) == NEARER_ITS_PLACE {
-            let start = apart_at_start(&source, &served);
-            assert!(
-                start < -1.5,
-                "{output:?}: starts {start:+.3} s from its place"
-            );
-            after += start;
-            if after.abs() < NOT_WORTH_IT_S {
-                return;
-            }
+        let (before, after) = drift(&source, &served, resumed);
+        let start = apart_at_start(&source, &served);
+        // The RTP streams of this rig each count from a zero of their own.
+        if ingest != Ingest::Rtp && start.abs() > IN_SYNC_S {
+            wrong.push(format!(
+                "{ingest:?} {name}, lost {lost:?} s: starts {start:+.3}"
+            ));
         }
         if before.abs() > IN_SYNC_S || after.abs() > IN_SYNC_S {
             wrong.push(format!(
@@ -660,35 +649,26 @@ fn audio_stays_with_the_video_in_ts_cut_at_idr_only() {
     assert_in_sync(Output::TsIdrOnly);
 }
 
-/// A programme with its audio in a rendition of its own is served as it was before the gap rule
-/// (issue #5298): how far the audio is from the video after the gap, and the longest segment, as
-/// measured then. The same gaps in one segment for both tracks are left out.
+/// A programme with its audio in a rendition of its own stays in step over a gap as one with all
+/// tracks in one segment does (issue #5298).
 #[test]
-fn a_gap_beside_a_rendition_of_its_own_is_served_as_before() {
+fn a_gap_beside_a_rendition_of_its_own_is_left_out() {
     let media = source(55.0);
-    for (lost, before_the_rule_s, longest_s) in [
-        ([0.5, 0.0], 1.720, 3.2),
-        ([3.0, 0.0], 4.680, 3.2),
-        ([10.0, 0.0], 10.600, 3.2),
-        ([0.0, 0.5], -0.488, 3.0),
-        ([0.0, 3.0], -2.995, 3.0),
-        ([10.0, 3.0], 7.605, 3.2),
+    for lost in [
+        [0.5, 0.0],
+        [3.0, 0.0],
+        [10.0, 0.0],
+        [0.0, 0.5],
+        [0.0, 3.0],
+        [0.0, 10.0],
+        [10.0, 3.0],
     ] {
         let (gapped, resumed) = with_gaps(&media, lost);
-        let after = |output| {
+        for output in [Output::SplitAudio, Output::Fmp4] {
             let served = serve(output, &gapped, LIVE);
-            let longest = served.segments.iter().map(|s| s.0).max();
-            let longest = longest.expect("segments").as_secs_f64();
-            (drift(&gapped, &served, resumed).1, longest)
-        };
-        let (split, longest) = after(Output::SplitAudio);
-        assert!(
-            (split - before_the_rule_s).abs() < 0.001,
-            "{lost:?}: {split:+.4}"
-        );
-        assert!((longest - longest_s).abs() < 0.05, "{lost:?}: {longest}");
-        let (muxed, _) = after(Output::Fmp4);
-        assert!(muxed.abs() < IN_SYNC_S, "{lost:?}: {muxed:+.4}");
+            let after = drift(&gapped, &served, resumed).1;
+            assert!(after.abs() < IN_SYNC_S, "{output:?} {lost:?}: {after:+.4}");
+        }
     }
 }
 
@@ -862,4 +842,296 @@ fn events_stay_with_their_media_over_a_gap() {
         }
         assert!(seen > 10, "{lost:?} {live}: {seen}");
     }
+}
+
+/// A jump of the whole programme with media that the audio alone lost at it (issue #5298): the
+/// audio leaves out what it lost, in a rendition of its own too, whichever track is delivered late.
+#[test]
+fn a_jump_with_a_gap_in_the_audio_alone_leaves_the_gap_out() {
+    let media = source(55.0);
+    let mut wrong = Vec::new();
+    for output in OUTPUTS {
+        for (jump_s, lost_s) in [(30.0, 6.0), (-3.0, 8.0), (8.0, 3.0), (-3600.0, 12.0)] {
+            for audio_late_s in [0.0, 1.5, -1.5] {
+                let (gapped, _) = with_gaps(&media, [0.0, lost_s]);
+                let (jumped, arrivals) = jumped(&gapped, 0.0, jump_s, audio_late_s);
+                let served = serve_arrivals(output, &jumped, arrivals, true);
+                let left = after_jump(&jumped, &served, jump_s);
+                if left.iter().any(|l| l.abs() > IN_SYNC_S) {
+                    wrong.push(format!(
+                        "{output:?} jump {jump_s} lost {lost_s} audio late {audio_late_s}: {left:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What is fed to a programme whose tracks change: the tracks from here on, or a sample of one.
+enum Fed {
+    Tracks(Vec<TrackSpec>),
+    Sample(f64, TrackId, Sample),
+}
+
+/// How much later than the picture the sound ends in what was served since the last change of the
+/// tracks, less what it does in the source. Both tracks end with their last samples, which no
+/// segmenter drops.
+fn apart_at_the_end(output: Output, tracks: &[TrackSpec], fed: Vec<Fed>, ends: [f64; 2]) -> f64 {
+    let (main, writer) = trunk();
+    let (audio, _audio_writer) = trunk();
+    writer.set_tracks(tracks.to_vec());
+    let siblings = AudioTrunk(Arc::clone(&audio));
+    let mut cursor = main.subscribe_segments();
+    let mut audio_cursor = audio.subscribe_segments();
+    let (segmenter, _) =
+        ProgramSegmenter::try_new_with_siblings(&main, config(output), &siblings, Instant::ZERO);
+    let mut segmenter = segmenter.expect("a segmenter");
+    let mut init = (segmenter.init_segment().unwrap_or_default(), 0);
+    let mut audio_init = (Vec::new(), 0);
+    let mut audio_segments = Vec::new();
+    for fed in fed {
+        let mut events = Vec::new();
+        let mut now = Instant::ZERO;
+        match fed {
+            Fed::Tracks(tracks) => writer.set_tracks(tracks),
+            Fed::Sample(at, id, sample) => {
+                now = Instant::from_micros((at.max(0.0) * 1e6) as u64);
+                writer.publish(id, RetentionClass::Timed, sample);
+            }
+        }
+        segmenter.pump(ProgramId::new(0), &main, &mut events, &siblings, now);
+        audio_segments.extend(segments_of(&audio, &mut audio_cursor));
+        if let Some(taken) = segmenter
+            .followers
+            .first_mut()
+            .and_then(AudioFollower::take_init)
+        {
+            audio_init = (taken, audio_segments.len());
+        }
+        for event in events {
+            if let SegmenterEvent::InitFrom {
+                init: taken,
+                first_segment,
+            } = event
+            {
+                init = (taken, first_segment.value());
+            }
+        }
+    }
+    segmenter.flush(Instant::ZERO);
+    audio_segments.extend(segments_of(&audio, &mut audio_cursor));
+    let mut bytes = Vec::new();
+    while let Some(SegmentCursorItem::Segment(entry)) = cursor.poll() {
+        if output == Output::Ts || entry.sequence_number.value() >= init.1 {
+            bytes.extend_from_slice(&entry.bytes);
+        }
+    }
+    let last = |media: &Collected, video: bool| {
+        let of_kind = media
+            .tracks
+            .iter()
+            .filter(|t| t.spec.config.is_video() == video);
+        let ends = of_kind.filter_map(|t| t.samples.last().map(|s| shown(s, &t.spec)));
+        ends.fold(f64::NEG_INFINITY, f64::max)
+    };
+    let served = match output {
+        Output::Ts | Output::TsIdrOnly => {
+            let media = media_from_ts(&bytes).expect("the TS segments demux");
+            [last(&media, true), last(&media, false)]
+        }
+        Output::Fmp4 => {
+            let whole = [init.0, bytes].concat();
+            let media = media_from_mp4(&whole, CollectMode::Seekable).expect("demux");
+            [last(&media, true), last(&media, false)]
+        }
+        Output::SplitAudio => {
+            let whole = [init.0, bytes].concat();
+            let video = media_from_mp4(&whole, CollectMode::Seekable).expect("demux");
+            let sound = audio_segments[audio_init.1..].iter();
+            let sound: Vec<u8> = sound.flat_map(|(b, ..)| b.to_vec()).collect();
+            let whole = [audio_init.0, sound].concat();
+            let sound = media_from_mp4(&whole, CollectMode::Seekable).expect("demux");
+            [last(&video, true), last(&sound, false)]
+        }
+    };
+    (served[AUDIO] - served[VIDEO]) - (ends[AUDIO] - ends[VIDEO])
+}
+
+/// The arrivals as they are fed, with one track taking a new id from the source's time `from_s`
+/// on, announced before its first sample.
+fn with_new_id(
+    media: &Collected,
+    arrivals: Vec<(f64, usize, Sample)>,
+    changed: usize,
+    from_s: f64,
+    id: u32,
+) -> (Vec<Fed>, [f64; 2]) {
+    let mut specs: Vec<TrackSpec> = media.tracks.iter().map(|t| t.spec.clone()).collect();
+    let ends = [VIDEO, AUDIO].map(|index| {
+        let track = &media.tracks[index];
+        shown(track.samples.last().expect("a sample"), &track.spec)
+    });
+    let mut fed = Vec::new();
+    let mut announced = false;
+    for (at, index, sample) in arrivals {
+        let renamed = index == changed && seconds(&sample, &media.tracks[index].spec) >= from_s;
+        if renamed && !announced {
+            announced = true;
+            specs[changed].track_id = TrackId::new(id);
+            fed.push(Fed::Tracks(specs.clone()));
+        }
+        let old = media.tracks[index].spec.track_id;
+        let id = if renamed {
+            specs[changed].track_id
+        } else {
+            old
+        };
+        fed.push(Fed::Sample(at, id, sample));
+    }
+    (fed, ends)
+}
+
+/// A track that takes a new id while the source jumps or the other track is away (issue #5310):
+/// what is served after it has sound and picture as far apart as a programme without any of it.
+#[test]
+fn tracks_stay_in_step_when_one_takes_a_new_id_at_a_jump_or_in_a_gap() {
+    let media = source(55.0);
+    let specs: Vec<TrackSpec> = media.tracks.iter().map(|t| t.spec.clone()).collect();
+    let mut wrong = Vec::new();
+    for output in [Output::Fmp4, Output::SplitAudio, Output::Ts] {
+        let (plain, ends) = with_new_id(&media, in_order(&media, 0.0), AUDIO, f64::INFINITY, 0);
+        let plain = apart_at_the_end(output, &specs, plain, ends);
+        for audio_late_s in [0.0, 1.5, 2.5] {
+            let (gapped, _) = with_gaps(&media, [8.0, 0.0]);
+            let arrivals = in_order(&gapped, audio_late_s);
+            let (fed, ends) = with_new_id(&gapped, arrivals, AUDIO, 1.0 + GAP_AT_S + 4.0, 8);
+            let apart = apart_at_the_end(output, &specs, fed, ends) - plain;
+            if apart.abs() > IN_SYNC_S {
+                wrong.push(format!(
+                    "{output:?} video away, new audio id, audio late {audio_late_s}: {apart:+.3}"
+                ));
+            }
+            for changed in [VIDEO, AUDIO] {
+                let (jumped, arrivals) = jumped(&media, 0.0, 12.0, audio_late_s);
+                let from_s = 1.0 + GAP_AT_S + 12.0;
+                let (fed, ends) = with_new_id(&jumped, arrivals, changed, from_s, 9);
+                let apart = apart_at_the_end(output, &specs, fed, ends) - plain;
+                if apart.abs() > IN_SYNC_S {
+                    wrong.push(format!(
+                        "{output:?} jump, new id of track {changed}, audio late {audio_late_s}: {apart:+.3}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The picture and the first sound of a capture, as the tests here take them.
+fn picture_and_sound(name: &str) -> Collected {
+    let capture = media_from_ts(&test_fixtures::read(name)).expect("demux");
+    let mut tracks: Vec<CollectedTrack> = capture.tracks.clone();
+    tracks.sort_by_key(|t| !t.spec.config.is_video());
+    tracks.truncate(2);
+    for (index, track) in tracks.iter_mut().enumerate() {
+        track.spec.track_id = TrackId::new(u32::try_from(index).expect("fits") + 1);
+    }
+    Collected::new(tracks, capture.movie_timescale)
+}
+
+/// A programme that is joined while it runs (issue #5339): the sound arrives later or earlier than
+/// the picture of its time, as a multiplex sends it, and the first key frame comes in the middle of
+/// it. Every track is served as far from the other as the source has it, and so is sound that
+/// starts seconds after the picture.
+#[test]
+fn tracks_start_as_far_apart_as_the_source_has_them() {
+    const GENERATED: [(f64, f64); 7] = [
+        (0.3, 0.0),
+        (0.88, 0.0),
+        (2.5, 0.0),
+        (-0.3, 0.0),
+        (-2.5, 0.0),
+        (0.0, 3.0),
+        (0.88, 3.0),
+    ];
+    // The capture's sound is 0.88 s behind its picture in the multiplex.
+    let sources = [
+        ("generated", source(20.0), 3.3, &GENERATED[..]),
+        (
+            "france2",
+            picture_and_sound("ts/france2.ts"),
+            0.0,
+            &GENERATED[1..2],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, media, joined_after_s, cases) in &sources {
+        for output in OUTPUTS {
+            for &(audio_late_s, audio_from_s) in *cases {
+                for live in [true, false] {
+                    let all = in_order(media, audio_late_s);
+                    let first = all.first().expect("samples").0;
+                    let audio_from = |index: usize, sample: &Sample| {
+                        let spec = &media.tracks[index].spec;
+                        index == VIDEO || seconds(sample, spec) >= first + audio_from_s
+                    };
+                    let arrivals: Vec<(f64, usize, Sample)> = all
+                        .into_iter()
+                        .filter(|(at, index, s)| {
+                            *at >= first + joined_after_s && audio_from(*index, s)
+                        })
+                        .collect();
+                    let mut fed = media.clone();
+                    for (index, track) in fed.tracks.iter_mut().enumerate() {
+                        let of_track = arrivals.iter().filter(|a| a.1 == index);
+                        track.samples = of_track.map(|a| a.2.clone()).collect();
+                    }
+                    let served = serve_arrivals(output, &fed, arrivals, live);
+                    if served.out.iter().any(Vec::is_empty) {
+                        wrong.push(format!(
+                            "{name} {output:?} audio {audio_late_s} s late, from {audio_from_s} s, live {live}: a track is not served"
+                        ));
+                        continue;
+                    }
+                    let first = [VIDEO, AUDIO].map(|index| {
+                        let track = &fed.tracks[index];
+                        let skipped = track.samples.len() - served.out[index].len();
+                        seconds(&track.samples[skipped], &track.spec)
+                    });
+                    let sound = &fed.tracks[AUDIO];
+                    let left_out = sound.samples.iter().filter(|s| {
+                        let at = seconds(s, &sound.spec);
+                        at >= first[VIDEO] && at < first[AUDIO] - IN_SYNC_S
+                    });
+                    let left_out = left_out.count();
+                    if left_out > 0 {
+                        wrong.push(format!(
+                            "{name} {output:?} audio {audio_late_s} s late, from {audio_from_s} s, live {live}: {left_out} samples after the first picture are not served"
+                        ));
+                    }
+                    // A transport stream carries the sound that the multiplex has behind the
+                    // first picture before it, and its first segment is as long in both.
+                    let came_first = first[VIDEO] - audio_late_s + 0.1;
+                    let carried = !matches!(output, Output::Fmp4 | Output::SplitAudio)
+                        && audio_late_s > 0.0
+                        && (sound.samples.first())
+                            .is_some_and(|s| seconds(s, &sound.spec) < came_first);
+                    if carried && first[AUDIO] > came_first {
+                        wrong.push(format!(
+                            "{name} {output:?} audio {audio_late_s} s late, live {live}: the sound starts {:+.3} s from the picture",
+                            first[AUDIO] - first[VIDEO]
+                        ));
+                    }
+                    let start = apart_at_start(&fed, &served);
+                    if start.abs() > IN_SYNC_S {
+                        wrong.push(format!(
+                            "{name} {output:?} audio {audio_late_s} s late, from {audio_from_s} s, live {live}: {start:+.3}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
