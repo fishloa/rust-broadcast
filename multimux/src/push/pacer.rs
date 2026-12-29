@@ -253,7 +253,7 @@ impl TsPacer {
     }
 
     /// The connection's monotonic clock reading.
-    fn now(&self) -> stage::Instant {
+    pub(crate) fn now(&self) -> stage::Instant {
         let elapsed = self.epoch.elapsed();
         stage::Instant::from_nanos(u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX))
     }

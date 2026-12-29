@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `rtp::Mp2tTransmissionClock` and `rtp::Mp2tRtpRow` are types of `rtp_packet::payload::mp2t` now (re-exported here; the same API); `rtp::sdp_media` builds the H.264 `a=fmtp` `profile-level-id` and `sprop-parameter-sets` with `rtp_packet::payload::h264`'s helpers.
+
 ### Fixed
 
 - CENC: a VVC track under `cbcs`, `cenc` and `cens` leaves the slice header and the non-VCL NAL units clear, as GPAC 26.07 writes them (was the NAL header only); the subsample map equals GPAC's on `mp4/frag/vvc.frag.mp4` (#5283).

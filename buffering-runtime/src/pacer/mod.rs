@@ -19,6 +19,7 @@ use broadcast_core::stage::Instant;
 
 pub mod clock;
 mod rtp;
+pub mod ts_rtp;
 
 pub use clock::{
     BEHIND_THRESHOLD, ClockError, DRIFT_REBASE_INTERVAL, DRIFT_REBASE_TOLERANCE,
@@ -30,6 +31,7 @@ pub use rtp::{
     INITIAL_INTERVAL, LATE_THRESHOLD, MAX_BURST_PACKETS, MAX_HOLD, RtpPacingEvent, RtpSendError,
     RtpSendPacer, RtpSpreadConfig, SPREAD_FRACTION,
 };
+pub use ts_rtp::{NotTsAligned, TsRtpPacket, TsRtpSender, TsRtpSenderConfig};
 
 /// Sans-IO sender pacer driven by one TS packet at a time on the PCR clock.
 #[derive(Clone, Debug, PartialEq, Eq)]

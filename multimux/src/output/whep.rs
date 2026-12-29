@@ -1163,10 +1163,7 @@ struct InboundQueue {
 }
 
 impl webrtc_runtime::session_driver::DatagramIo for InboundQueue {
-    async fn recv_from(
-        &self,
-        buf: &mut [u8],
-    ) -> std::io::Result<(usize, std::net::SocketAddr)> {
+    async fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, std::net::SocketAddr)> {
         if let Some(Inbound { peer, bytes }) = self.rx.lock().await.recv().await {
             let n = bytes.len().min(buf.len());
             buf[..n].copy_from_slice(&bytes[..n]);

@@ -586,7 +586,9 @@ version = "0.7.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "bytes",
  "mpeg-ts",
+ "rtp-packet",
  "serde",
  "serde_json",
  "test-fixtures",
@@ -3445,6 +3447,7 @@ version = "0.11.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "bytes",
  "mpeg-ts",
  "serde",
  "test-alloc",
