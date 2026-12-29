@@ -50,6 +50,7 @@ mod hls_keys;
 mod hls_live_silent;
 mod hls_playlist_give_up;
 mod hls_renditions;
+mod hls_sessions;
 mod hold_early_release;
 mod hold_transparency;
 mod input_log;
@@ -90,6 +91,8 @@ mod rtmp_mediamtx;
 mod rtmp_ping_stall;
 mod rtmp_pull;
 mod rtp_sdp;
+#[cfg(feature = "test-seams")]
+mod rtp_sessions;
 mod rtsp;
 mod rtsp2_faults;
 mod rtsp2_gstreamer;

@@ -290,7 +290,11 @@ pub fn rtpmap_clock_rate(rtpmap: &str) -> Option<u32> {
 }
 
 #[cfg(feature = "std")]
+mod sections;
+#[cfg(feature = "std")]
 mod track;
+#[cfg(feature = "std")]
+pub use sections::{MediaSections, NotServed, ServedSection, SkippedSection, media_sections};
 #[cfg(feature = "std")]
 pub use track::{
     SdpTrack, UnsupportedRtpMode, attribute_of_payload, first_encoding_name, is_played_encoding,
