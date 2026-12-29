@@ -823,7 +823,10 @@ impl LlHlsSegmenter {
 
         if idx == self.anchor {
             self.held = 0;
-            self.end_led_segment()?;
+            let mut peek = self.anchor_clock;
+            if peek.tick(&sample) > self.led_unpushed {
+                self.end_led_segment()?;
+            }
         }
 
         // Segment boundary: anchor keyframe past target → finalize the segment.
