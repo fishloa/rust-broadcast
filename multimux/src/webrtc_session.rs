@@ -204,39 +204,13 @@ pub(crate) fn new_resource_id() -> String {
     crate::secure_random::token(RESOURCE_ID_LEN)
 }
 
-/// The channel from the HTTP resource handlers (`PATCH`/`DELETE`) to the one
-/// task that owns the session's `MediaTransport`: that task takes the
-/// transport by value (SP6.3), so a handler never touches it — it leaves a
-/// message here and wakes the task.
-///
-/// `terminated` is sticky (a `DELETE` is never lost, even if it lands before
-/// the media task has started reading); queued candidates are drained by
-/// [`Self::take`].
-#[derive(Debug, Default)]
-pub(crate) struct SessionControl {
-    wake: tokio::sync::Notify,
-    inner: parking_lot::Mutex<ControlInner>,
-}
-
-#[derive(Debug, Default)]
-struct ControlInner {
-    terminated: bool,
-    ops: Vec<IceOp>,
-}
-
-/// One ICE change a `PATCH` asks the media task to make on its transport.
-/// Kept in arrival order: a restart's own candidates and any trickle sent
-/// after it must apply after the new credentials, never before.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum IceOp {
-    /// Add a remote candidate (Trickle ICE).
-    Candidate(String),
-    /// Restart ICE under new credentials (RFC 9725 section 4.3.2).
-    Restart(IceRestart),
-}
+/// How a resource handler reaches the session task's transport control: the
+/// shared driver's bounded queue, with one ICE restart and its candidates
+/// counting as one item.
+pub(crate) use webrtc_runtime::session_driver::{ControlSender, IceOp, Restart};
 
 /// The four credentials of an ICE restart.
-#[derive(PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IceRestart {
     pub local_ufrag: String,
     pub local_pwd: String,
@@ -244,78 +218,29 @@ pub(crate) struct IceRestart {
     pub remote_pwd: String,
 }
 
-/// Manual `Debug`: the ICE passwords never render (issue #1142).
-impl std::fmt::Debug for IceRestart {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("IceRestart")
-            .field("local_ufrag", &self.local_ufrag)
-            .field("local_pwd", &"<redacted>")
-            .field("remote_ufrag", &self.remote_ufrag)
-            .field("remote_pwd", &"<redacted>")
-            .finish()
+impl IceRestart {
+    /// The driver's restart value carrying this credential set.
+    pub(crate) fn into_restart(self, etag: String) -> Restart {
+        Restart {
+            plan: webrtc_runtime::ice_fragment::RestartPlan {
+                restart: webrtc_runtime::ice_fragment::IceRestart {
+                    local_ufrag: self.local_ufrag,
+                    local_pwd: self.local_pwd,
+                    remote_ufrag: self.remote_ufrag,
+                    remote_pwd: self.remote_pwd,
+                },
+                candidates: Vec::new(),
+                answer: String::new(),
+            },
+            etag,
+        }
     }
 }
 
-/// What a media task finds when it drains its [`SessionControl`].
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct ControlTake {
-    /// A `DELETE` ended the session resource.
-    pub terminated: bool,
-    /// ICE changes a `PATCH` queued, in arrival order.
-    pub ops: Vec<IceOp>,
-}
-
-impl SessionControl {
-    pub(crate) fn new() -> std::sync::Arc<Self> {
-        std::sync::Arc::new(Self::default())
-    }
-
-    /// Ends the session: sticky, and wakes the media task.
-    pub(crate) fn terminate(&self) {
-        self.inner.lock().terminated = true;
-        self.wake.notify_one();
-    }
-
-    /// Queues trickled remote candidates. `false` (nothing queued) when they
-    /// would push the pending queue past [`MAX_PENDING_CANDIDATES`].
-    pub(crate) fn push_candidates(&self, candidates: Vec<String>) -> bool {
-        self.push_ops(candidates.into_iter().map(IceOp::Candidate).collect())
-    }
-
-    /// Queues an ICE restart followed by the candidates the same `PATCH`
-    /// carried. `false` (nothing queued) when the queue would overflow.
-    pub(crate) fn push_restart(&self, restart: IceRestart, candidates: Vec<String>) -> bool {
-        let mut ops = vec![IceOp::Restart(restart)];
-        ops.extend(candidates.into_iter().map(IceOp::Candidate));
-        self.push_ops(ops)
-    }
-
-    fn push_ops(&self, ops: Vec<IceOp>) -> bool {
-        {
-            let mut inner = self.inner.lock();
-            if inner.ops.len() + ops.len() > MAX_PENDING_CANDIDATES {
-                return false;
-            }
-            inner.ops.extend(ops);
-        }
-        self.wake.notify_one();
-        true
-    }
-
-    /// Drains the queued ICE changes and reports the sticky terminated flag.
-    pub(crate) fn take(&self) -> ControlTake {
-        let mut inner = self.inner.lock();
-        ControlTake {
-            terminated: inner.terminated,
-            ops: std::mem::take(&mut inner.ops),
-        }
-    }
-
-    /// Resolves on the next [`Self::terminate`] / [`Self::push_candidates`]
-    /// (a notification that arrived with no waiter is kept, so none is lost).
-    pub(crate) fn notified(&self) -> tokio::sync::futures::Notified<'_> {
-        self.wake.notified()
-    }
+/// A pair of control ends for one session, the handlers' sender and the
+/// driver's receiver, bounded to [`MAX_PENDING_CANDIDATES`].
+pub(crate) fn session_control() -> (ControlSender, webrtc_runtime::session_driver::Control) {
+    webrtc_runtime::session_driver::control_channel(MAX_PENDING_CANDIDATES)
 }
 
 /// One live WHIP/WHEP session resource (`M` is the protocol's sans-IO state
@@ -327,7 +252,7 @@ pub(crate) struct Resource<M> {
     /// restart.
     pub machine: parking_lot::Mutex<M>,
     /// How a handler reaches the media task.
-    pub control: std::sync::Arc<SessionControl>,
+    pub control: ControlSender,
     /// The peer's current ICE `ufrag` (the offer's, then each restart's): a
     /// trickle fragment naming another one belongs to a different ICE
     /// generation.
@@ -459,50 +384,17 @@ pub(crate) fn restart_fragment_for_test(
 /// task's pending queue is full.
 pub(crate) fn commit_restart<M>(resource: &Resource<M>, plan: PlannedRestart) -> bool {
     let new_ufrag = plan.plan.restart.remote_ufrag.clone();
-    let restart = IceRestart {
-        local_ufrag: plan.plan.restart.local_ufrag.clone(),
-        local_pwd: plan.plan.restart.local_pwd().to_string(),
-        remote_ufrag: plan.plan.restart.remote_ufrag.clone(),
-        remote_pwd: plan.plan.restart.remote_pwd().to_string(),
+    let restart = Restart {
+        plan: plan.plan,
+        etag: plan.etag,
     };
-    if !resource.control.push_restart(restart, plan.plan.candidates) {
+    if !resource.control.restart(restart, Vec::new()) {
         return false;
     }
     *resource.remote_ufrag.lock() = new_ufrag;
     true
 }
 
-/// What [`apply_ice_ops`] did. `Debug` names the new ufrags but never a
-/// password.
-#[derive(Default, PartialEq, Eq)]
-pub(crate) struct AppliedOps {
-    pub candidates: u64,
-    pub restarts: u64,
-    /// The new local `(ice-ufrag, ice-pwd)` of every restart that was applied.
-    pub restart_credentials: Vec<(String, String)>,
-}
-
-impl std::fmt::Debug for AppliedOps {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AppliedOps")
-            .field("candidates", &self.candidates)
-            .field("restarts", &self.restarts)
-            .field(
-                "restart_ufrags",
-                &self
-                    .restart_credentials
-                    .iter()
-                    .map(|(ufrag, _)| ufrag)
-                    .collect::<Vec<_>>(),
-            )
-            .finish()
-    }
-}
-
-/// Applies the queued ICE changes to the transport the calling task owns, in
-/// order. A change the transport refuses (an unparsable or over-cap candidate,
-/// bad restart credentials) is logged and skipped, like the offer's own
-/// candidates.
 /// The top-level domain of the placeholder origin a resource URL is built on (RFC 6761 section 6.4:
 /// it never resolves, so a `Location` carrying it would be unusable).
 const PLACEHOLDER_TLD: &str = "invalid";
@@ -515,36 +407,6 @@ pub(crate) fn resource_url(kind: &str, resource_id: &str) -> url::Url {
     url::Url::parse(&text).unwrap_or_else(|_| {
         url::Url::parse("https://invalid.invalid/").unwrap_or_else(|_| unreachable!())
     })
-}
-
-pub(crate) fn apply_ice_ops(
-    media: &mut webrtc_runtime::media::MediaTransport,
-    ops: Vec<IceOp>,
-    now: broadcast_core::stage::Instant,
-) -> AppliedOps {
-    let mut done = AppliedOps::default();
-    for op in ops {
-        match op {
-            IceOp::Candidate(c) => match media.add_remote_candidate(&c) {
-                Ok(()) => done.candidates += 1,
-                Err(e) => tracing::debug!(error = %e, "webrtc: trickled candidate rejected"),
-            },
-            IceOp::Restart(r) => match media.restart_ice(
-                &r.local_ufrag,
-                &r.local_pwd,
-                &r.remote_ufrag,
-                &r.remote_pwd,
-                now,
-            ) {
-                Ok(()) => {
-                    done.restarts += 1;
-                    done.restart_credentials.push((r.local_ufrag, r.local_pwd));
-                }
-                Err(e) => tracing::warn!(error = %e, "webrtc: ICE restart refused"),
-            },
-        }
-    }
-    done
 }
 
 /// The HTTP status for a state-machine error raised by a `PATCH`.
@@ -606,18 +468,18 @@ pub(crate) fn register_session<M>(
     machine: M,
     remote_ufrag: String,
     local_candidates: Vec<String>,
-) -> (std::sync::Arc<SessionControl>, ResourceGuard<M>) {
-    let control = SessionControl::new();
+) -> (ControlSender, webrtc_runtime::session_driver::Control, ResourceGuard<M>) {
+    let (control, receiver) = session_control();
     let guard = resources.insert(
         resource_id,
         Resource {
             machine: parking_lot::Mutex::new(machine),
-            control: std::sync::Arc::clone(&control),
+            control: control.clone(),
             remote_ufrag: parking_lot::Mutex::new(remote_ufrag),
             local_candidates,
         },
     );
-    (control, guard)
+    (control, receiver, guard)
 }
 
 /// [`register_session`] against a fresh private table, so a test can build a
@@ -971,21 +833,27 @@ mod tests {
     /// against what is already queued.
     #[test]
     fn pending_candidates_accept_exactly_the_cap() {
-        let control = SessionControl::new();
-        assert!(control.push_candidates(vec![String::new(); MAX_PENDING_CANDIDATES]));
+        let (control, receiver) = session_control();
+        assert!(control.candidates(vec![String::new(); MAX_PENDING_CANDIDATES]));
         assert!(
-            !control.push_candidates(vec![String::new(); 1]),
+            !control.candidates(vec![String::new(); 1]),
             "one over the cap is refused"
         );
-        assert_eq!(control.take().ops.len(), MAX_PENDING_CANDIDATES);
+        assert_eq!(
+            webrtc_runtime::session_driver::take_commands(&receiver).len(),
+            MAX_PENDING_CANDIDATES
+        );
 
-        let control = SessionControl::new();
-        assert!(control.push_candidates(vec![String::new(); MAX_PENDING_CANDIDATES - 2]));
+        let (control, receiver) = session_control();
+        assert!(control.candidates(vec![String::new(); MAX_PENDING_CANDIDATES - 2]));
         assert!(
-            !control.push_candidates(vec![String::new(); 3]),
+            !control.candidates(vec![String::new(); 3]),
             "the second batch is counted with the queued one"
         );
-        assert_eq!(control.take().ops.len(), MAX_PENDING_CANDIDATES - 2);
+        assert_eq!(
+            webrtc_runtime::session_driver::take_commands(&receiver).len(),
+            MAX_PENDING_CANDIDATES - 2
+        );
     }
 
     fn restart_plan(fragment: &[u8], current_ufrag: &str) -> PlannedRestart {
@@ -998,23 +866,27 @@ mod tests {
     #[test]
     fn commit_restart_is_all_or_nothing() {
         let fragment = b"a=ice-ufrag:newufrag\r\na=ice-pwd:newpwd0123456789abcdefghijk\r\n";
+        let (control, receiver) = session_control();
         let resource = Resource::<()> {
             machine: parking_lot::Mutex::new(()),
-            control: SessionControl::new(),
+            control,
             remote_ufrag: parking_lot::Mutex::new("oldufrag".to_string()),
             local_candidates: Vec::new(),
         };
         let plan = restart_plan(fragment, "oldufrag");
         assert!(commit_restart(&resource, plan));
         assert_eq!(*resource.remote_ufrag.lock(), "newufrag");
-        assert_eq!(resource.control.take().ops.len(), 1);
+        assert_eq!(
+            webrtc_runtime::session_driver::take_commands(&receiver).len(),
+            1
+        );
 
         let next = b"a=ice-ufrag:thirdufrag\r\na=ice-pwd:thirdpwd0123456789abcdefghi\r\n";
         let plan = restart_plan(next, "newufrag");
         assert!(
             resource
                 .control
-                .push_candidates(vec![String::new(); MAX_PENDING_CANDIDATES])
+                .candidates(vec![String::new(); MAX_PENDING_CANDIDATES])
         );
         assert!(
             !commit_restart(&resource, plan),
@@ -1025,7 +897,10 @@ mod tests {
             "newufrag",
             "the recorded generation is unchanged"
         );
-        assert_eq!(resource.control.take().ops.len(), MAX_PENDING_CANDIDATES);
+        assert_eq!(
+            webrtc_runtime::session_driver::take_commands(&receiver).len(),
+            MAX_PENDING_CANDIDATES
+        );
     }
 
     #[test]
@@ -1135,62 +1010,24 @@ mod tests {
         );
     }
 
-    /// Applied ICE changes are counted only when the transport accepts them.
-    #[tokio::test]
-    async fn apply_ice_ops_counts_only_applied_changes() {
-        let start = std_now();
-        let mut media = test_transport(start);
-        let now = media.stamp_of(start);
-        let good = "1 1 udp 2130706431 127.0.0.1 5000 typ host".to_string();
-        let done = apply_ice_ops(
-            &mut media,
-            vec![
-                IceOp::Candidate(good),
-                IceOp::Candidate("not a candidate".to_string()),
-            ],
-            now,
-        );
-        assert_eq!(done.candidates, 1);
-        assert_eq!(done.restarts, 0);
-        assert!(done.restart_credentials.is_empty());
-
-        let restart = IceRestart {
-            local_ufrag: "localu".to_string(),
-            local_pwd: "localpwd0123456789abcdefg".to_string(),
-            remote_ufrag: "remoteu".to_string(),
-            remote_pwd: "remotepwd0123456789abcde".to_string(),
-        };
-        let done = apply_ice_ops(&mut media, vec![IceOp::Restart(restart)], now);
-        assert_eq!(done.candidates, 0);
-        assert_eq!(done.restarts, 1);
-        assert_eq!(
-            done.restart_credentials,
-            [(
-                "localu".to_string(),
-                "localpwd0123456789abcdefg".to_string()
-            )]
-        );
-    }
-
     #[test]
     fn control_termination_is_sticky_and_candidates_drain_once() {
-        let c = SessionControl::new();
-        assert!(c.push_candidates(vec!["a".into(), "b".into()]));
-        c.terminate();
-        let first = c.take();
-        assert!(first.terminated);
-        assert_eq!(
-            first.ops,
-            [IceOp::Candidate("a".into()), IceOp::Candidate("b".into())]
-        );
-        let second = c.take();
-        assert!(second.terminated, "DELETE is never forgotten");
-        assert!(second.ops.is_empty(), "ops drain exactly once");
+        let (c, receiver) = session_control();
+        assert!(c.candidates(vec!["a".into(), "b".into()]));
+        assert!(c.terminate());
+        let first = webrtc_runtime::session_driver::take_commands(&receiver);
+        assert!(webrtc_runtime::session_driver::terminated(&receiver));
+        assert_eq!(first.len(), 1, "a DELETE supersedes queued candidates");
+        assert!(matches!(
+            first[0],
+            webrtc_runtime::session_driver::ControlCommand::Terminate
+        ));
+        let second = webrtc_runtime::session_driver::take_commands(&receiver);
+        assert!(second.is_empty(), "commands drain exactly once");
+        assert!(webrtc_runtime::session_driver::terminated(&receiver));
         let over = vec![String::new(); MAX_PENDING_CANDIDATES + 1];
-        assert!(
-            !SessionControl::new().push_candidates(over),
-            "bounded queue"
-        );
+        let (c2, _r2) = session_control();
+        assert!(!c2.candidates(over), "bounded queue");
     }
 
     #[test]
@@ -1200,7 +1037,7 @@ mod tests {
             "id".into(),
             Resource {
                 machine: parking_lot::Mutex::new(0),
-                control: SessionControl::new(),
+                control: session_control().0,
                 remote_ufrag: parking_lot::Mutex::new("u".into()),
                 local_candidates: Vec::new(),
             },
