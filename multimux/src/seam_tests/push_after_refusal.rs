@@ -53,10 +53,7 @@ struct Receiver {
 }
 
 fn reserve() -> SocketAddr {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("bind")
-        .local_addr()
-        .expect("addr")
+    ([127, 0, 0, 1], test_fixtures::process::free_udp_port()).into()
 }
 
 impl Receiver {
