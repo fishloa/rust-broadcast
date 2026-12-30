@@ -1883,6 +1883,13 @@ fn log_writer_event(route: &str, event: dvr_runtime::WriterEvent) {
         WriterEvent::Terminated => {
             tracing::info!(route, policy = "terminate", "DVR recording terminated");
         }
+        WriterEvent::WithoutMedia { seq } => {
+            tracing::debug!(
+                route,
+                seq = seq.value(),
+                "DVR did not record a segment without media; the next opens a period"
+            );
+        }
         WriterEvent::SkippedBeforeInit { seq } => {
             tracing::debug!(
                 route,

@@ -700,10 +700,10 @@ impl AnySegmenter {
     }
 
     /// The track that the segments are cut by has media again at `resumes`
-    /// on the clock of its samples, after `gap` ticks without any.
-    fn lead_until_anchor(&mut self, resumes: i64, gap: u64) -> transmux::Result<()> {
+    /// on the clock of its samples.
+    fn lead_until_anchor(&mut self, resumes: i64) -> transmux::Result<()> {
         match self {
-            AnySegmenter::Fmp4(seg) => seg.lead_until_anchor(resumes, gap),
+            AnySegmenter::Fmp4(seg) => seg.lead_until_anchor(resumes),
             AnySegmenter::Ts(_) => Ok(()),
         }
     }
@@ -938,16 +938,14 @@ impl AnySegmenter {
 fn build_fmp4_segmenter(
     config: &SegmenterConfig,
     muxable: Vec<TrackSpec>,
-    next_seq: u32,
-    current_seg: u32,
+    resume: transmux::ll_hls::Resume,
 ) -> transmux::Result<LlHlsSegmenter> {
     LlHlsSegmenter::with_part_target_at(
         muxable,
         transmux::VIDEO_CLOCK_TIMESCALE,
         config.target_duration,
         config.part_target,
-        next_seq,
-        current_seg,
+        resume,
         config.limits.pending,
     )
 }
@@ -1684,7 +1682,8 @@ impl ProgramSegmenter {
                 if muxable.is_empty() {
                     return (None, Vec::new());
                 }
-                match build_fmp4_segmenter(&config, muxable, next_seq.value(), next_seq.value()) {
+                let first = transmux::ll_hls::Resume::numbered(next_seq.value(), next_seq.value());
+                match build_fmp4_segmenter(&config, muxable, first) {
                     Ok(seg) => AnySegmenter::Fmp4(Box::new(seg)),
                     Err(e) => {
                         tracing::warn!(error = %e, "driver-backed fMP4 segmenter build failed");
@@ -2531,8 +2530,7 @@ impl ProgramSegmenter {
             let scale = lead.timescale;
             let moved = rescale_i64(gap.past_anchor, scale, PTS_TIMESCALE, Rounding::Nearest);
             if let Some(resumes) = resumes.map(declared) {
-                self.seg
-                    .lead_until_anchor(resumes, u64::try_from(ticks).unwrap_or(0))?;
+                self.seg.lead_until_anchor(resumes)?;
             }
             *self
                 .anchor_moves
@@ -2926,9 +2924,9 @@ impl ProgramSegmenter {
                         .into_iter()
                         .map(Into::into)
                         .collect();
-                    let (next_seq, mut current_seg) = old_seg.next_sequence_numbers();
+                    let mut resume = old_seg.resume();
                     if let Some(gap) = self.gap {
-                        current_seg = current_seg.max(gap.resume_segment.value());
+                        resume = resume.from_segment(gap.resume_segment.value());
                     }
                     let part_cuts = old_seg.take_ready_part_cuts();
                     self.note_leader_segments(&segments);
@@ -2946,7 +2944,7 @@ impl ProgramSegmenter {
                         SegmentSeq::new(last_queued.unwrap_or(0)).saturating_next();
                     first_segment = Some(new_init_first_segment);
 
-                    match build_fmp4_segmenter(&self.config, muxable, next_seq, current_seg) {
+                    match build_fmp4_segmenter(&self.config, muxable, resume) {
                         Ok(seg) => {
                             if let Ok(init) = seg.init_segment() {
                                 events.push(SegmenterEvent::InitFrom {
@@ -2961,7 +2959,9 @@ impl ProgramSegmenter {
                             self.rearm_start_gate(true);
                             tracing::info!(
                                 "fMP4 segmenter rebuilt with updated track set for \
-                                 mid-stream addition (resuming seq={next_seq} seg={current_seg})"
+                                 mid-stream addition (resuming seq={} seg={})",
+                                resume.next_seq(),
+                                resume.current_segment()
                             );
                         }
                         Err(e) => {

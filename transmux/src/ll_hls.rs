@@ -485,6 +485,10 @@ pub struct LlHlsSegmenter {
     stated_beside: Duration,
     /// The open segment holds nothing but parts cut without the anchor.
     led_segment: bool,
+    /// Up to where the segmenter before this one stated time, on the clock
+    /// of the anchor's samples: taken up by the anchor's first sample, which
+    /// may be late for that time.
+    stated_until: Option<(i64, Timescale)>,
     /// The open segment did not start at a key frame of the anchor: it ends at
     /// the first one.
     off_key: bool,
@@ -549,6 +553,45 @@ pub struct LlHlsSegmenter {
     /// A discontinuity closed the open segment; the next one it emits is
     /// marked [`SegmentInfo::discontinuous`].
     pending_discontinuity: bool,
+}
+
+/// What a segmenter hands to the one that follows it after a change of the
+/// track set: the numbers to go on with, and up to where it stated time.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct Resume {
+    next_seq: u32,
+    current_segment: u32,
+    stated_until: Option<(i64, Timescale)>,
+}
+
+impl Resume {
+    /// Go on with the next `mfhd.sequence_number` and the number of the
+    /// segment to build, with no time stated before.
+    pub fn numbered(next_seq: u32, current_segment: u32) -> Self {
+        Self {
+            next_seq,
+            current_segment,
+            stated_until: None,
+        }
+    }
+
+    /// The same from segment `number` at the earliest.
+    #[must_use]
+    pub fn from_segment(mut self, number: u32) -> Self {
+        self.current_segment = self.current_segment.max(number);
+        self
+    }
+
+    /// The number of the segment to build.
+    pub fn current_segment(&self) -> u32 {
+        self.current_segment
+    }
+
+    /// The next `mfhd.sequence_number`.
+    pub fn next_seq(&self) -> u32 {
+        self.next_seq
+    }
 }
 
 impl LlHlsSegmenter {
@@ -653,6 +696,7 @@ impl LlHlsSegmenter {
             segment_from: 0,
             stated_beside: Duration::ZERO,
             led_segment: false,
+            stated_until: None,
             off_key: false,
             anchor_end_dts: None,
             next_seq: 1,
@@ -712,20 +756,33 @@ impl LlHlsSegmenter {
         (self.next_seq, self.current_segment)
     }
 
-    /// Build a segmenter whose sequence numbering starts from `next_seq`
-    /// (`mfhd.sequence_number`) and `current_segment` (1-based segment
-    /// number), resuming where a previous segmenter left off — the seeding
-    /// side of [`Self::next_sequence_numbers`] (issue #781).
+    /// Where the segmenter that follows this one goes on
+    /// ([`Self::with_part_target_at`]): call after [`Self::flush`].
+    #[doc(hidden)]
+    pub fn resume(&self) -> Resume {
+        let scale = self.tracks[self.anchor].spec.timescale;
+        let led = ticks_to_i64(self.led_ticks());
+        Resume {
+            next_seq: self.next_seq,
+            current_segment: self.current_segment,
+            stated_until: self
+                .anchor_end_dts
+                .map(|end| (end.saturating_add(led), scale)),
+        }
+    }
+
+    /// Build a segmenter that goes on where a previous one left off
+    /// ([`Self::resume`], issue #781).
     ///
-    /// The usual constructor, [`Self::with_part_target`], starts both at 1.
+    /// The usual constructor, [`Self::with_part_target`], starts both numbers
+    /// at 1.
     #[doc(hidden)]
     pub fn with_part_target_at(
         tracks: Vec<TrackSpec>,
         movie_timescale: impl Into<Timescale>,
         target_duration: Duration,
         part_target: Duration,
-        next_seq: u32,
-        current_segment: u32,
+        resume: Resume,
         pending_limits: PendingLimits,
     ) -> Result<Self> {
         let mut seg = Self::with_part_target(
@@ -735,8 +792,9 @@ impl LlHlsSegmenter {
             part_target,
             pending_limits,
         )?;
-        seg.next_seq = next_seq;
-        seg.current_segment = current_segment;
+        seg.next_seq = resume.next_seq;
+        seg.current_segment = resume.current_segment;
+        seg.stated_until = resume.stated_until;
         // Restart the part counter at 0 (the new segment being built is
         // fresh), but the segment *number* resumes from where the old
         // segmenter's `current_segment` was (it was already incremented
@@ -801,6 +859,17 @@ impl LlHlsSegmenter {
             return self.try_emit_inc_parts();
         }
 
+        if idx == self.anchor
+            && let Some(dts) = sample.timing.and_then(|t| t.dts())
+            && let Some((until, scale)) = self.stated_until.take()
+        {
+            let anchor_scale = self.tracks[self.anchor].spec.timescale;
+            let until = rescale_i64(until, scale, anchor_scale, Rounding::Floor);
+            let stated = u64::try_from(until.saturating_sub(dts)).unwrap_or(0);
+            self.stated_end = self.stated_end.saturating_add(stated);
+            self.segment_from = self.stated_end;
+            self.led_segment = stated > 0;
+        }
         if idx == self.anchor {
             self.held = 0;
             let mut peek = self.anchor_clock;
@@ -2024,18 +2093,13 @@ impl LlHlsSegmenter {
     /// samples in its ticks, after `gap` ticks without any: the parts cut
     /// without it ([`Self::lead_without_anchor`]) reach up to there, the last
     /// one shorter than the part target, and their segment ends, with it
-    /// where it would be a segment of its own. An anchor
-    /// that starts with the gap, later than the other tracks, is led from
-    /// where they start. Call before [`Self::leave_gap`] for the anchor.
+    /// where it would be a segment of its own. Nothing is cut before the
+    /// anchor's first sample: a gap it starts with counts in its first
+    /// segment. Call before [`Self::leave_gap`] for the anchor.
     ///
     /// # Errors
     /// A part or segment build failure.
-    pub fn lead_until_anchor(&mut self, resumes: i64, gap: u64) -> Result<()> {
-        let started_without_it =
-            !self.tracks[self.anchor].started && self.tracks.iter().any(|t| t.started);
-        if self.anchor_end_dts.is_none() && started_without_it {
-            self.anchor_end_dts = Some(resumes.saturating_sub(ticks_to_i64(gap)));
-        }
+    pub fn lead_until_anchor(&mut self, resumes: i64) -> Result<()> {
         self.lead_towards(resumes)?;
         let Some(end_dts) = self.anchor_end_dts.filter(|_| !self.external_cuts) else {
             return Ok(());
@@ -3447,7 +3511,7 @@ mod discontinuity_tests {
     fn a_gap_before_any_media_states_no_time_without_media() {
         let mut seg = two_track_segmenter();
         let (video, sound) = (TrackId::new(1), TrackId::new(2));
-        seg.lead_until_anchor(600, 600).expect("lead");
+        seg.lead_until_anchor(600).expect("lead");
         seg.leave_gap(video, 600).expect("gap");
         for dts in (600..2600).step_by(100) {
             seg.push(video, lasting(dts, 100, dts % 1000 == 600))
@@ -3472,7 +3536,7 @@ mod discontinuity_tests {
             seg.push(sound, lasting(dts, 200, true)).expect("push");
         }
         seg.push(video, lasting(4600, 200, false)).expect("push");
-        seg.lead_until_anchor(7000, 2200).expect("lead");
+        seg.lead_until_anchor(7000).expect("lead");
         seg.leave_gap(video, 2200).expect("gap");
         for dts in (7000..9000).step_by(200) {
             seg.push(video, lasting(dts, 200, dts % 1000 == 0))
@@ -3499,7 +3563,7 @@ mod discontinuity_tests {
         for dts in (4000..7000).step_by(100) {
             seg.push(sound, lasting(dts, 100, true)).expect("push");
         }
-        seg.lead_until_anchor(7000, held).expect("lead");
+        seg.lead_until_anchor(7000).expect("lead");
         seg.leave_gap(video, held).expect("gap");
         for dts in (7000..9000).step_by(100) {
             seg.push(video, lasting(dts, 100, dts % 1000 == 0))

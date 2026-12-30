@@ -204,8 +204,7 @@ impl AudioFollower {
             transmux::VIDEO_CLOCK_TIMESCALE,
             target_duration,
             part_target,
-            next_seq,
-            next_seq,
+            transmux::ll_hls::Resume::numbered(next_seq, next_seq),
             limits.pending,
         ) {
             Ok(seg) => seg,

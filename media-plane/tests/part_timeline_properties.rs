@@ -606,3 +606,74 @@ fn a_playlist_states_what_it_serves_whatever_the_source_does() {
         .collect();
     assert!(broken.is_empty(), "in {runs} runs\n{}", report.join("\n"));
 }
+
+/// A change of the track set rebuilds the segmenter and starts another
+/// timeline. Pictures that are late at that moment come after it: they are
+/// not served twice, and the time the old timeline stated for them is not
+/// stated again on the new one.
+#[test]
+fn late_pictures_after_a_track_change_state_no_time_twice() {
+    const LENGTH_MS: i64 = 16_000;
+    const LATE_FROM_MS: i64 = 8000;
+    const LATE_UNTIL_MS: i64 = 10_000;
+    const CHANGE_AT_MS: i64 = 9000;
+    let arrivals = delay_video(&source(LENGTH_MS, 25, 0), LATE_FROM_MS, LATE_UNTIL_MS);
+    let (main, writer) = trunk();
+    writer.set_tracks(specs());
+    let mut cursor = main.subscribe_segments();
+    let (segmenter, _) = ProgramSegmenter::try_new(&main, config(false), Instant::ZERO);
+    let mut segmenter = segmenter.expect("a segmenter");
+    let mut changed = false;
+    let mut now = Instant::ZERO;
+    for (id, arrival) in arrivals.iter().enumerate() {
+        if arrival.at_ms >= CHANGE_AT_MS && !changed {
+            let mut more = specs();
+            let mut second = more[1].clone();
+            second.track_id = TrackId::new(3);
+            more.push(second);
+            writer.set_tracks(more);
+            changed = true;
+        }
+        let id = (id as u32).to_be_bytes();
+        let nal = if arrival.sync { 0x65 } else { 0x41 };
+        let data = vec![0, 0, 0, 5, nal, id[0], id[1], id[2], id[3]];
+        now = Instant::from_micros(arrival.at_ms as u64 * 1000);
+        let dts = Some(arrival.dts);
+        let sample =
+            Sample::new(data, dts, dts, Some(arrival.duration), arrival.sync).expect("a sample");
+        let track = if arrival.video { VIDEO } else { SOUND };
+        writer.publish(track, RetentionClass::Timed, sample);
+        segmenter.pump(ProgramId::new(0), &main, &mut Vec::new(), &(), now);
+    }
+    segmenter.flush(now);
+    let mut stated = Duration::ZERO;
+    let mut served = Vec::new();
+    while let Some(item) = cursor.poll() {
+        let SegmentCursorItem::Segment(entry) = item else {
+            panic!("the test's cursor fell behind");
+        };
+        stated += entry.duration;
+        served.extend_from_slice(&entry.bytes);
+    }
+    let times_served = |id: usize, arrival: &Arrival| {
+        let id = (id as u32).to_be_bytes();
+        let nal = if arrival.sync { 0x65 } else { 0x41 };
+        let sample = [0, 0, 0, 5, nal, id[0], id[1], id[2], id[3]];
+        served
+            .windows(sample.len())
+            .filter(|w| *w == sample)
+            .count()
+    };
+    let pictures = arrivals.iter().enumerate().filter(|(_, a)| a.video);
+    let twice: Vec<usize> = pictures
+        .filter(|(id, a)| times_served(*id, a) > 1)
+        .map(|(id, _)| id)
+        .collect();
+    assert!(twice.is_empty(), "pictures served twice: {twice:?}");
+    let length = Duration::from_millis(LENGTH_MS as u64);
+    let picture = Duration::from_millis(PICTURE_MS as u64);
+    assert!(
+        stated <= length + picture,
+        "{stated:?} stated for {length:?} of media"
+    );
+}

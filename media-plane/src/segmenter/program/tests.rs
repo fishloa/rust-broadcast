@@ -431,8 +431,12 @@ pub(crate) mod segmenter_tests {
     #[test]
     fn build_fmp4_segmenter_uses_the_caller_sequence_numbers() {
         let config = fmp4_config();
-        let seg = build_fmp4_segmenter(&config, vec![track_spec(TrackId::new(1))], 9, 8)
-            .expect("fMP4 builder succeeds with one video track");
+        let seg = build_fmp4_segmenter(
+            &config,
+            vec![track_spec(TrackId::new(1))],
+            transmux::ll_hls::Resume::numbered(9, 8),
+        )
+        .expect("fMP4 builder succeeds with one video track");
         assert_eq!(seg.next_sequence_numbers(), (9, 8));
     }
 

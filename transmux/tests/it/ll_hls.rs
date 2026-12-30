@@ -1349,8 +1349,7 @@ fn next_sequence_numbers_resume_strict_monotonic_numbering() {
         timescale(90_000),
         Duration::from_millis(600),
         Duration::from_millis(200),
-        next_seq,
-        current_segment,
+        transmux::ll_hls::Resume::numbered(next_seq, current_segment),
         test_harness::pending_limits(),
     )
     .expect("resumed segmenter");
