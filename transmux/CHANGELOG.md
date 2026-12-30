@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `validate_media_segment` and `validate_cmaf_track` accept a `traf` whose `tfhd` states `duration-is-empty` and a duration, with no `trun` (#5375).
 - LL-HLS: a part of a reordering stream lasts 85% to 100% of the part target, as Apple's players require (they refuse a playlist whose non-final, non-independent, non-gap part is shorter, or any part over the target). The part is cut at the last reorder-closed boundary that leaves it 85% of the target; when none does, it is cut inside the reorder group after the last sample that fits. It states the sum of its samples' durations, so the parts still add up to `EXTINF`. The part target is no longer raised to fit the first reorder groups (a group longer than the target is cut inside), and `PART_TARGET_UNFIT` now reports only a sample that outlasts the target, or samples that cannot add up to 85% of it (#5355).
 - The RTP packetiser leaves out a NAL unit without its header (an empty AVC NAL, an HEVC NAL under two octets; RFC 6184 §5.6, RFC 7798 §4.4.1) and goes on with the access unit, the marker bit on the last packet sent; it used to send an empty or truncated single NAL unit packet. The error for an MTU too small to fragment names `FU` instead of `FU-A`.
 
