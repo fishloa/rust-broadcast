@@ -300,8 +300,8 @@ impl Ingest {
     /// The earliest instant a held packet's wait is up.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
-        let oldest = self.buffer.held().map(|h| h.arrived).min()?;
-        oldest.checked_add(self.limits.reorder_wait)
+        let (_, first) = self.buffer.first_held()?;
+        first.arrived.checked_add(self.limits.reorder_wait)
     }
 
     /// The SSRC being followed.
@@ -514,6 +514,24 @@ mod tests {
         body[4..8].copy_from_slice(&ssrc.to_be_bytes());
         body[8..10].copy_from_slice(&number.to_be_bytes());
         body
+    }
+
+    #[test]
+    fn the_deadline_names_the_packet_poll_releases_not_the_oldest_arrival() {
+        let mut ingest = Ingest::new(limits(8));
+        ingest.push(100, SSRC_A, &numbered(SSRC_A, 100), at(0));
+        ingest.push(103, SSRC_A, &numbered(SSRC_A, 103), at(0));
+        ingest.push(102, SSRC_A, &numbered(SSRC_A, 102), at(30_000));
+        let due = ingest.next_deadline().expect("two packets are held");
+        assert_eq!(
+            due,
+            at(80_000),
+            "the packet that goes first waits from its arrival"
+        );
+        assert!(
+            ingest.poll(due).payloads.len() == 2,
+            "poll releases at the deadline"
+        );
     }
 
     #[test]
