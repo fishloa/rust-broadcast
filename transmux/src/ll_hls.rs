@@ -286,27 +286,13 @@ struct TrackState {
     pending: PendingBuf,
     /// Index into `pending` of the first sample not yet emitted in a *part*.
     part_start: usize,
-    /// `base_media_decode_time` (`tfdt`) of the next *part* for this track =
-    /// decode time of `pending[part_start]`.
-    part_base_decode: u64,
-    /// `base_media_decode_time` of the whole current *segment* for this track =
-    /// decode time of `pending[0]`.
-    seg_base_decode: u64,
-    /// Advances `part_base_decode` past each sample as it is drained into a
-    /// part, under the same duration-then-dts-delta rule as the anchor
-    /// accumulator (see [`MediaClock`]).
-    ///
-    /// Deliberately a *different* clock instance from `seg_clock`: the two
-    /// accumulators cover the same samples at different granularities (parts
-    /// walk `pending` in sub-ranges, the segment walks it once at the
-    /// boundary), and a [`MediaClock`]'s dts-delta fallback is only correct
-    /// if it sees each sample exactly once. A plain `duration` sum would pin
-    /// both at 0 forever on a `duration: Some(0)` stream, collapsing every
-    /// part's and segment's `tfdt` onto the same decode time.
-    part_clock: MediaClock,
-    /// Advances `seg_base_decode` past the whole segment at the boundary —
-    /// see `part_clock` for why this is a second, independent clock.
-    seg_clock: MediaClock,
+    /// Walks the track's samples as parts take them: its position is the
+    /// decode time of `pending[part_start]`, the `tfdt` of the next part,
+    /// and a copy of it scans the samples ahead.
+    drained: MediaClock,
+    /// `drained` as it stood at `pending[0]`: its position is the `tfdt` of
+    /// the segment, and a copy of it scans the segment from its start.
+    segment_start: MediaClock,
     /// Whether the shared-origin offset has been applied to this track's
     /// first emitted follower segment.
     origin_applied: bool,
@@ -331,9 +317,31 @@ impl TrackState {
     /// when that sample opens a new timeline.
     fn tick(&self, clock: &mut MediaClock, index: usize) -> u64 {
         if self.restarts.binary_search(&index).is_ok() {
-            *clock = MediaClock::new();
+            *clock = clock_at(clock.position());
         }
         clock.tick(&self.pending[index])
+    }
+
+    fn part_base_decode(&self) -> u64 {
+        self.drained.position()
+    }
+
+    fn seg_base_decode(&self) -> u64 {
+        self.segment_start.position()
+    }
+
+    /// Take `pending[part_start..end]` into a part.
+    fn drain_to(&mut self, end: usize) {
+        let mut clock = self.drained;
+        let _ = self.span(&mut clock, self.part_start..end);
+        self.drained = clock;
+        self.part_start = end;
+    }
+
+    /// Start the track's decode clock at `base`.
+    fn start_at(&mut self, base: u64) {
+        self.drained = clock_at(base);
+        self.segment_start = self.drained;
     }
 
     /// The span of `pending[range]` on `clock`.
@@ -371,10 +379,10 @@ impl TrackState {
                 Some(before) => {
                     self.pending.lengthen(before, ticks);
                 }
-                None => self.seg_base_decode = self.seg_base_decode.saturating_add(ticks),
+                None => self.segment_start.advance(ticks),
             }
             if index <= start {
-                self.part_base_decode = self.part_base_decode.saturating_add(ticks);
+                self.drained.advance(ticks);
             }
         }
     }
@@ -666,10 +674,8 @@ impl LlHlsSegmenter {
                 spec,
                 pending: PendingBuf::new(),
                 part_start: 0,
-                part_base_decode: 0,
-                seg_base_decode: 0,
-                part_clock: MediaClock::new(),
-                seg_clock: MediaClock::new(),
+                drained: MediaClock::new(),
+                segment_start: MediaClock::new(),
                 restarts: Vec::new(),
                 gaps: Vec::new(),
                 origin_applied: false,
@@ -1032,11 +1038,10 @@ impl LlHlsSegmenter {
                 self.flush()?;
             }
             let t = &mut self.tracks[idx];
-            t.seg_base_decode = t.seg_base_decode.saturating_add(ticks);
-            t.part_base_decode = t.seg_base_decode;
+            t.segment_start.advance(ticks);
+            t.drained = t.segment_start;
         } else if published {
-            let t = &mut self.tracks[idx];
-            t.part_base_decode = t.part_base_decode.saturating_add(ticks);
+            self.tracks[idx].drained.advance(ticks);
         }
         if idx == self.anchor {
             self.end_led_segment()?;
@@ -1064,11 +1069,11 @@ impl LlHlsSegmenter {
         let place = |dts: i64| dts.saturating_sub(origin).saturating_add(start);
         let placed = t.origin_applied && !t.gap_pending;
         let base = if placed {
-            ticks_to_i64(t.seg_base_decode)
+            ticks_to_i64(t.seg_base_decode())
         } else {
             place(t.pending.first().map_or(dts, follower_dts))
         };
-        let clock = &mut MediaClock::resumed_at(t.seg_clock.last_dts());
+        let clock = &mut { t.segment_start };
         let gaps = t.gaps.iter().filter(|&&(index, _)| placed || index > 0);
         let gaps: u64 = gaps.map(|&(_, ticks)| ticks).sum();
         let held = t.span(clock, 0..t.pending.len()).saturating_add(gaps);
@@ -1124,7 +1129,7 @@ impl LlHlsSegmenter {
             || self
                 .tracks
                 .iter()
-                .any(|t| t.part_start > 0 || t.seg_base_decode > 0);
+                .any(|t| t.part_start > 0 || t.seg_base_decode() > 0);
         if !self.external_cuts && cut_on_own {
             return Err(Error::InvalidInput(
                 "follow: segmenter already cut on its own; call follow before the first cut",
@@ -1184,7 +1189,7 @@ impl LlHlsSegmenter {
                 || self
                     .tracks
                     .iter()
-                    .any(|t| t.part_start > 0 || t.seg_base_decode > 0);
+                    .any(|t| t.part_start > 0 || t.seg_base_decode() > 0);
             if !self.external_cuts && cut_on_own {
                 return Err(Error::InvalidInput(
                     "follow_part: segmenter already cut on its own; call follow_part before the first cut",
@@ -1313,7 +1318,7 @@ impl LlHlsSegmenter {
             .filter(|&(t, &e)| e > t.part_start)
             .map(|(t, &e)| FragmentTrackData {
                 track_id: t.spec.track_id,
-                base_media_decode_time: t.part_base_decode,
+                base_media_decode_time: t.part_base_decode(),
                 samples: &t.pending[t.part_start..e],
             })
             .collect();
@@ -1336,11 +1341,7 @@ impl LlHlsSegmenter {
         );
 
         for (t, &e) in self.tracks.iter_mut().zip(&take_ends) {
-            let mut clock = t.part_clock;
-            let ticks = t.span(&mut clock, t.part_start..e);
-            t.part_clock = clock;
-            t.part_base_decode += ticks;
-            t.part_start = e;
+            t.drain_to(e);
         }
         let part_index = broadcast_hls::PartIndex::new(self.inc_part_count);
         self.inc_part_count += 1;
@@ -1369,7 +1370,7 @@ impl LlHlsSegmenter {
         let scale = lead.spec.timescale;
         let target = self.part_target_in(scale);
         let rest = {
-            let clock = &mut MediaClock::resumed_at(lead.part_clock.last_dts());
+            let clock = &mut { lead.drained };
             lead.span(clock, lead.part_start..lead.pending.len())
         };
         if rest <= target {
@@ -1519,7 +1520,7 @@ impl LlHlsSegmenter {
 
         let mut cumulative: Vec<Vec<u64>> = Vec::with_capacity(self.tracks.len());
         for (t, b) in self.tracks.iter().zip(&bounds) {
-            let mut clock = MediaClock::resumed_at(t.seg_clock.last_dts());
+            let mut clock = t.segment_start;
             let mut cum = Vec::with_capacity(b[nparts] + 1);
             cum.push(0u64);
             for index in 0..b[nparts] {
@@ -1539,7 +1540,7 @@ impl LlHlsSegmenter {
                 .filter(|(ti, _)| bounds[*ti][k + 1] > bounds[*ti][k])
                 .map(|(ti, t)| FragmentTrackData {
                     track_id: t.spec.track_id,
-                    base_media_decode_time: t.seg_base_decode + cumulative[ti][bounds[ti][k]],
+                    base_media_decode_time: t.seg_base_decode() + cumulative[ti][bounds[ti][k]],
                     samples: &t.pending[bounds[ti][k]..bounds[ti][k + 1]],
                 })
                 .collect();
@@ -1601,8 +1602,7 @@ impl LlHlsSegmenter {
             let ticks = offset / i128::from(origin_ts.get())
                 + i128::from(self.start_time_ns) * i128::from(t.spec.timescale.get())
                     / i128::from(NANOS_PER_SEC);
-            t.seg_base_decode = u64::try_from(ticks).unwrap_or(0);
-            t.part_base_decode = t.seg_base_decode;
+            t.start_at(u64::try_from(ticks).unwrap_or(0));
         }
     }
 
@@ -1639,7 +1639,7 @@ impl LlHlsSegmenter {
                 .filter(|&(_, &b)| b > 0)
                 .map(|(t, &b)| FragmentTrackData {
                     track_id: t.spec.track_id,
-                    base_media_decode_time: t.seg_base_decode,
+                    base_media_decode_time: t.seg_base_decode(),
                     samples: &t.pending[..b],
                 })
                 .collect();
@@ -1659,15 +1659,13 @@ impl LlHlsSegmenter {
             if split == 0 {
                 continue;
             }
-            let mut clock = MediaClock::resumed_at(t.seg_clock.last_dts());
-            let ticks = t.span(&mut clock, 0..split);
+            let mut clock = t.segment_start;
+            let _ = t.span(&mut clock, 0..split);
             t.pending.drain(..split);
             t.forget_restarts_before(split);
-            t.seg_base_decode += ticks;
-            t.part_base_decode = t.seg_base_decode;
             t.part_start = 0;
-            t.seg_clock = clock;
-            t.part_clock = clock;
+            t.segment_start = clock;
+            t.drained = clock;
         }
         Ok(())
     }
@@ -1711,8 +1709,7 @@ impl LlHlsSegmenter {
         if track.started {
             return Err(Error::TrackAlreadyStarted { track: track_id });
         }
-        track.seg_base_decode = base;
-        track.part_base_decode = base;
+        track.start_at(base);
         if index == self.anchor {
             self.stated_end = base;
             self.segment_from = base;
@@ -1736,10 +1733,9 @@ impl LlHlsSegmenter {
                 .as_nanos()
                 .saturating_mul(u128::from(t.spec.timescale.get()))
                 / u128::from(NANOS_PER_SEC);
-            t.seg_base_decode = u64::try_from(ticks).unwrap_or(u64::MAX);
-            t.part_base_decode = t.seg_base_decode;
+            t.start_at(u64::try_from(ticks).unwrap_or(u64::MAX));
         }
-        self.stated_end = self.tracks[self.anchor].part_base_decode;
+        self.stated_end = self.tracks[self.anchor].part_base_decode();
         self.segment_from = self.stated_end;
     }
 
@@ -1821,7 +1817,7 @@ impl LlHlsSegmenter {
             t.pending
                 .first()
                 .and_then(|s| s.timing.and_then(|t| t.dts()))
-                .unwrap_or_else(|| ticks_to_i64(t.seg_base_decode))
+                .unwrap_or_else(|| ticks_to_i64(t.seg_base_decode()))
         };
         // Any samples buffered since the last part become the segment's final
         // part (also carries trailing non-anchor samples). A part that would
@@ -1852,7 +1848,7 @@ impl LlHlsSegmenter {
                     .filter(|t| !t.pending.is_empty())
                     .map(|t| FragmentTrackData {
                         track_id: t.spec.track_id,
-                        base_media_decode_time: t.seg_base_decode,
+                        base_media_decode_time: t.seg_base_decode(),
                         samples: &t.pending,
                     })
                     .collect();
@@ -1868,7 +1864,7 @@ impl LlHlsSegmenter {
             if i == self.anchor {
                 anchor_span
             } else {
-                let mut clock = MediaClock::resumed_at(t.seg_clock.last_dts());
+                let mut clock = t.segment_start;
                 t.span(&mut clock, 0..t.pending.len())
             }
         });
@@ -1897,19 +1893,17 @@ impl LlHlsSegmenter {
         }
 
         for t in &mut self.tracks {
-            let mut clock = t.seg_clock;
-            let dur = t.span(&mut clock, 0..t.pending.len());
-            t.seg_clock = clock;
-            t.seg_base_decode += dur;
-            t.part_base_decode = t.seg_base_decode;
-            t.part_clock = t.seg_clock;
+            let mut clock = t.segment_start;
+            let _ = t.span(&mut clock, 0..t.pending.len());
+            t.segment_start = clock;
+            t.drained = clock;
             let len = t.pending.len();
             t.pending.clear();
             t.forget_restarts_before(len);
             t.part_start = 0;
         }
         if without_parts {
-            let end = self.tracks[self.anchor].part_base_decode;
+            let end = self.tracks[self.anchor].part_base_decode();
             self.stated_end = self.stated_end.max(end);
         }
         self.segment_from = self.stated_end;
@@ -1926,7 +1920,7 @@ impl LlHlsSegmenter {
     /// The most of the anchor's media the next part takes, in its ticks: up
     /// to a part target beyond where the parts state time.
     fn part_budget(&self) -> u64 {
-        let base = self.tracks[self.anchor].part_base_decode;
+        let base = self.tracks[self.anchor].part_base_decode();
         self.stated_end
             .saturating_add(self.part_target_ticks)
             .saturating_sub(base)
@@ -1941,13 +1935,13 @@ impl LlHlsSegmenter {
 
     /// The same beyond its media in parts.
     fn led(&self) -> u64 {
-        let base = self.tracks[self.anchor].part_base_decode;
+        let base = self.tracks[self.anchor].part_base_decode();
         self.stated_end.saturating_sub(base)
     }
 
     /// Where the anchor's pushed media ends on its decode timeline.
     fn pushed_end(&self) -> u64 {
-        let base = self.tracks[self.anchor].part_base_decode;
+        let base = self.tracks[self.anchor].part_base_decode();
         base.saturating_add(self.anchor_part_dur)
     }
 
@@ -1979,7 +1973,7 @@ impl LlHlsSegmenter {
     /// The anchor's span not yet in a part, in its own ticks.
     fn anchor_unparted(&self) -> u64 {
         let t = &self.tracks[self.anchor];
-        let mut clock = MediaClock::resumed_at(t.part_clock.last_dts());
+        let mut clock = t.drained;
         t.span(&mut clock, t.part_start..t.pending.len())
     }
 
@@ -2021,7 +2015,7 @@ impl LlHlsSegmenter {
         loop {
             let t = &self.tracks[self.anchor];
             let unparted = self.anchor_unparted();
-            let pushed_end = t.part_base_decode.saturating_add(unparted);
+            let pushed_end = t.part_base_decode().saturating_add(unparted);
             let stated_end = self.stated_end;
             let reach = until
                 .saturating_sub(end_dts)
@@ -2106,7 +2100,7 @@ impl LlHlsSegmenter {
         };
         let t = &self.tracks[self.anchor];
         let scale = t.spec.timescale;
-        let pushed_end = t.part_base_decode.saturating_add(self.anchor_unparted());
+        let pushed_end = t.part_base_decode().saturating_add(self.anchor_unparted());
         let stated_end = self.stated_end;
         let reach = resumes
             .saturating_sub(end_dts)
@@ -2164,7 +2158,7 @@ impl LlHlsSegmenter {
                     t.spec.timescale,
                     Rounding::Floor,
                 );
-                match end.checked_sub(t.part_base_decode) {
+                match end.checked_sub(t.part_base_decode()) {
                     Some(span) if span > 0 => take_span_within(t, span),
                     _ => t.part_start,
                 }
@@ -2219,10 +2213,7 @@ impl LlHlsSegmenter {
         }
         for t in &mut self.tracks {
             let taken = t.part_start;
-            let mut clock = t.seg_clock;
-            let _ = t.span(&mut clock, 0..taken);
-            t.seg_clock = clock;
-            t.seg_base_decode = t.part_base_decode;
+            t.segment_start = t.drained;
             t.pending.drain(..taken);
             t.forget_restarts_before(taken);
             t.part_start = 0;
@@ -2280,7 +2271,7 @@ impl LlHlsSegmenter {
     /// fits (a break in the timeline, the end of the stream).
     fn lead_last_part(&mut self) -> Result<()> {
         let unparted = |t: &TrackState| {
-            let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
+            let clock = &mut { t.drained };
             t.span(clock, t.part_start..t.pending.len())
         };
         let anchor = self.anchor;
@@ -2393,7 +2384,7 @@ impl LlHlsSegmenter {
         if end >= t.pending.len() {
             return true;
         }
-        let mut clock = MediaClock::resumed_at(t.part_clock.last_dts());
+        let mut clock = t.drained;
         let _ = t.span(&mut clock, t.part_start..end);
         t.span(&mut clock, end..t.pending.len()) == 0
     }
@@ -2448,7 +2439,7 @@ impl LlHlsSegmenter {
         let mut closed_in_band: Option<(usize, Option<i64>)> = None;
         let mut last_fit: Option<usize> = None;
         let mut above: Option<(usize, Option<i64>)> = None;
-        let mut clock = MediaClock::resumed_at(t.part_clock.last_dts());
+        let mut clock = t.drained;
         let mut elapsed = 0u64;
         for (i, s) in window.iter().enumerate() {
             max_before = match (present(s), max_before) {
@@ -2572,9 +2563,9 @@ impl LlHlsSegmenter {
     fn ends_beside(&self, leader: usize, leader_end: usize) -> Vec<usize> {
         let lead_track = &self.tracks[leader];
         let leader_scale = u128::from(lead_track.spec.timescale.get());
-        let leader_base = lead_track.part_base_decode;
+        let leader_base = lead_track.part_base_decode();
         let part_span = {
-            let clock = &mut MediaClock::resumed_at(lead_track.part_clock.last_dts());
+            let clock = &mut { lead_track.drained };
             lead_track.span(clock, lead_track.part_start..leader_end)
         };
         self.tracks
@@ -2586,7 +2577,7 @@ impl LlHlsSegmenter {
                 }
                 let track_scale = u128::from(t.spec.timescale.get());
                 let window = |ticks: u64| u128::from(ticks) * track_scale / leader_scale;
-                let lead = u128::from(t.part_base_decode).saturating_sub(window(leader_base));
+                let lead = u128::from(t.part_base_decode()).saturating_sub(window(leader_base));
                 let target = window(part_span).saturating_sub(lead);
                 if target == 0 {
                     return t.part_start;
@@ -2607,7 +2598,7 @@ impl LlHlsSegmenter {
     /// The leader's own decode times place the parts, also for a follower.
     fn emit_anchorless_parts(&mut self) -> Result<()> {
         let unparted = |t: &TrackState| {
-            let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
+            let clock = &mut { t.drained };
             t.span(clock, t.part_start..t.pending.len())
         };
         let (leader, _) = self.stating_span(|_, t| unparted(t));
@@ -2616,7 +2607,7 @@ impl LlHlsSegmenter {
         while unparted(&self.tracks[leader]) > target_ticks {
             let t = &self.tracks[leader];
             let span_to = |end: usize| {
-                let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
+                let clock = &mut { t.drained };
                 t.span(clock, t.part_start..end)
             };
             let leader_end = take_span(t, target_ticks);
@@ -2625,7 +2616,7 @@ impl LlHlsSegmenter {
                 .pending
                 .get(t.part_start)
                 .and_then(|s| s.timing.and_then(|t| t.dts()))
-                .unwrap_or_else(|| ticks_to_i64(t.part_base_decode));
+                .unwrap_or_else(|| ticks_to_i64(t.part_base_decode()));
             let independent = t.pending[t.part_start..leader_end]
                 .iter()
                 .any(|s| s.flags.is_sync);
@@ -2658,7 +2649,7 @@ impl LlHlsSegmenter {
             t.pending
                 .get(t.part_start)
                 .and_then(|s| s.timing.and_then(|t| t.dts()))
-                .unwrap_or_else(|| ticks_to_i64(t.part_base_decode))
+                .unwrap_or_else(|| ticks_to_i64(t.part_base_decode()))
         };
 
         // The decode span this part may cover, in the *anchor's* timescale: the
@@ -2698,12 +2689,12 @@ impl LlHlsSegmenter {
         // See `part_target_secs` above for why `.max(1)` guards this division.
         let anchor_media_ticks: u64 = {
             let t = &self.tracks[anchor];
-            let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
+            let clock = &mut { t.drained };
             t.span(clock, t.part_start..take_ends[anchor])
         };
         // Time that parts cut without the anchor already stated is not stated
         // again by the anchor's media for it.
-        let base = self.tracks[anchor].part_base_decode;
+        let base = self.tracks[anchor].part_base_decode();
         let stated_before = self.stated_end;
         let paid = anchor_media_ticks.min(self.led());
         let media_end = base.saturating_add(anchor_media_ticks).max(stated_before);
@@ -2729,12 +2720,12 @@ impl LlHlsSegmenter {
             (anchor, anchor_span_ticks)
         } else if let Some(leader) = anchorless_leader {
             let t = &self.tracks[leader];
-            let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
+            let clock = &mut { t.drained };
             (leader, t.span(clock, t.part_start..take_ends[leader]))
         } else {
             self.stating_span(|i, t| {
                 let end = take_ends[i];
-                let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
+                let clock = &mut { t.drained };
                 t.span(clock, t.part_start..end)
             })
         };
@@ -2784,7 +2775,7 @@ impl LlHlsSegmenter {
                 .pending
                 .get(t.part_start)
                 .and_then(|s| s.timing.and_then(|t| t.dts()))
-                .unwrap_or_else(|| ticks_to_i64(t.part_base_decode));
+                .unwrap_or_else(|| ticks_to_i64(t.part_base_decode()));
             let cut_start = (first, t.spec.timescale);
             self.stated_beside = self.stated_beside.saturating_add(part_duration);
             return self.publish_part(&take_ends, part_duration, independent, finding, cut_start);
@@ -2860,7 +2851,7 @@ impl LlHlsSegmenter {
                 .filter(|&(t, &end)| end > t.part_start)
                 .map(|(t, &end)| FragmentTrackData {
                     track_id: t.spec.track_id,
-                    base_media_decode_time: t.part_base_decode,
+                    base_media_decode_time: t.part_base_decode(),
                     samples: &t.pending[t.part_start..end],
                 })
                 .collect();
@@ -2882,15 +2873,8 @@ impl LlHlsSegmenter {
             self.record_part_bytes(&part_bytes);
         }
 
-        // Advance per-track part cursors and part-base decode times. The
-        // `[part_start..end)` ranges are contiguous and in decode order across
-        // calls, so `part_clock` sees each sample exactly once.
         for (t, &end) in self.tracks.iter_mut().zip(take_ends) {
-            let mut clock = t.part_clock;
-            let dur = t.span(&mut clock, t.part_start..end);
-            t.part_clock = clock;
-            t.part_base_decode += dur;
-            t.part_start = end;
+            t.drain_to(end);
         }
 
         let part_index = broadcast_hls::PartIndex::new(self.next_part_index);
@@ -2905,7 +2889,7 @@ impl LlHlsSegmenter {
         // (audit fix wave 2, item 3).
         self.anchor_part_dur = {
             let t = &self.tracks[anchor];
-            let mut clock = MediaClock::resumed_at(t.part_clock.last_dts());
+            let mut clock = t.drained;
             t.span(&mut clock, t.part_start..t.pending.len())
         };
 
@@ -3053,7 +3037,7 @@ impl Stage for LlHlsSegmenter {
 /// The end of the samples of `t` not yet in a part that last no longer than
 /// `ticks` together: none when the first one is longer.
 fn take_span_within(t: &TrackState, ticks: u64) -> usize {
-    let mut clock = MediaClock::resumed_at(t.part_clock.last_dts());
+    let mut clock = t.drained;
     let mut span: u64 = 0;
     let mut end = t.part_start;
     for index in t.part_start..t.pending.len() {
@@ -3070,7 +3054,7 @@ fn take_span(t: &TrackState, target_ticks: u64) -> usize {
     if t.part_start >= t.pending.len() {
         return t.part_start;
     }
-    let mut clock = MediaClock::resumed_at(t.part_clock.last_dts());
+    let mut clock = t.drained;
     let mut span: u64 = 0;
     let mut end = t.part_start;
     for index in t.part_start..t.pending.len() {
@@ -3198,12 +3182,19 @@ fn ticks_duration(ticks: u64, timescale: Timescale) -> Duration {
 
 /// Duration of `track.pending[from..to]` in the track's media timescale,
 /// converted to whole nanoseconds of wall-clock time.
+/// A clock at `position` that measures its first sample from no earlier one.
+fn clock_at(position: u64) -> MediaClock {
+    let mut clock = MediaClock::new();
+    clock.advance(position);
+    clock
+}
+
 fn span_duration(track: &TrackState, from: usize, to: usize) -> Duration {
     let mut clock = MediaClock::resumed_at(
         from.checked_sub(1)
             .and_then(|i| track.pending.get(i))
             .and_then(|s| s.timing.and_then(|t| t.dts()))
-            .or(track.seg_clock.last_dts()),
+            .or(track.segment_start.last_dts()),
     );
     let ticks = track.span(&mut clock, from..to);
     ticks_duration(ticks, track.spec.timescale)
