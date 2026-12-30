@@ -6,15 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-### Changed
-
-- The parts a program segmenter serves last 85% to 100% of the part target for a stream with reordered pictures, cut inside a reorder group where no closed boundary gives that (transmux, #5355).
 
 ### Added
 
 - `file_stream::StreamContainer::reads_by_range`: whether the container's bytes are reached by absolute range (MP4 and Matroska); the one owner of that predicate, used by the file reader in `multimux`.
-### Added
-
 - `Trunk::segment`: one closed segment by its sequence number, as the bounded segment log holds it — its bytes and its `timeline_position` — or `None` once it has rolled off the log (#5314).
 - `ProgramSegmenter` reports each segment's start on the source's 90 kHz clock as its earliest presentation time, the lowest PTS among the leading track's samples (previously the anchor's PTS plus the decode time elapsed, which for reordered pictures is not a picture's presentation time); with B-frames the served event time and the segment attribution were a composition offset off (#5314).
 - `SessionEvent::Discontinuity` and `ProgramTracker::discontinuity`: a session says that a programme's timeline breaks before its next sample; `TrunkWriter::mark_discontinuity` states it in the `Trunk`, where every cursor reports it as `SampleCursorItem::Discontinuity` (#5239).
@@ -23,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The parts a program segmenter serves last 85% to 100% of the part target for a stream with reordered pictures, cut inside a reorder group where no closed boundary gives that (transmux, #5355).
 - Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ### Fixed
@@ -43,7 +39,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ProgramSegmenter` brings audio and video back together when one of them had a gap (#5260). It put the first sample after the gap where the last one before it ended, so everything after came early against the other tracks, for good: by 10 s after 10 s without video. It now reads the source's own decode times. When a track and another one have gone on beside each other for 2 s after a step, neither with a new one, and they are more than 0.4 s apart by then, the time the track lost is left out in it: in fMP4 and in TS, for the video at its next key frame. Time is left out only when that brings the tracks nearer to where the source has them. An event, and a WebVTT cue on screen, stay with the media of their time. Until then the media stays where it was put before this change, and so does what is never certain: a wrong time stamp, jitter, a step that the whole source takes, a track whose times are wrong from one sample on. The segment in which time is left out lasts that much longer; once its last sample is published the next fragment starts later. A stream without a gap comes out byte for byte as before. A track never leaves out more than its own last steps, and a change of the audio or video tracks starts the account anew. A programme with its audio in a rendition of its own is served as before (#5298).
 - `SegmentEntry::without_media` (`with_time_without_media`): the part of a segment's duration for which the track that times it had no media (#5260).
 - The time of samples that a segmenter refuses because a track holds all it may is kept (#5260). It was lost, so a video that was gone for minutes left the audio early.
-
 - `ProgramSegmenter` marks the next segment discontinuous when a cursor reports `SampleCursorItem::Discontinuity` (#5239). It ignored the item, so a jump that took as long as it was far looked like lost media. The report and a jump found from the sample times are one mark.
 - Two timeline jumps read by one `pump` are two marks; the second was dropped (#5239).
 - A separate audio or subtitle rendition carries the discontinuity on the segment with the same number as the video's (#5239); it had none.
