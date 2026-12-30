@@ -61,15 +61,31 @@ impl Timeouts {
     }
 }
 
-pub(crate) struct Req<P, X> {
-    pub(crate) purpose: P,
-    pub(crate) original_url: alloc::string::String,
+/// Where a request has got to through redirects and challenges: [`route_head`] moves it on.
+pub(crate) struct Lineage {
     pub(crate) url: Url,
-    pub(crate) method: http::Method,
-    pub(crate) byte_range: Option<broadcast_core::range::ByteRange>,
     pub(crate) redirects: u32,
     pub(crate) authed: bool,
     pub(crate) stale_replayed: bool,
+}
+
+impl Lineage {
+    pub(crate) fn new(url: Url) -> Self {
+        Self {
+            url,
+            redirects: 0,
+            authed: false,
+            stale_replayed: false,
+        }
+    }
+}
+
+pub(crate) struct Req<P, X> {
+    pub(crate) purpose: P,
+    pub(crate) original_url: alloc::string::String,
+    pub(crate) lineage: Lineage,
+    pub(crate) method: http::Method,
+    pub(crate) byte_range: Option<broadcast_core::range::ByteRange>,
     pub(crate) lease: Option<ConnLease>,
     pub(crate) started: Instant,
     pub(crate) last_activity: Instant,
@@ -115,12 +131,9 @@ impl<P: PurposeKind, X> Req<P, X> {
         Self {
             purpose,
             original_url: url.to_string(),
-            url,
+            lineage: Lineage::new(url),
             method: http::Method::GET,
             byte_range,
-            redirects: 0,
-            authed: false,
-            stale_replayed: false,
             lease: None,
             started: Instant::ZERO,
             last_activity: Instant::ZERO,
@@ -189,7 +202,7 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
         actions.push_back(Action::HttpRequest {
             conn,
             method,
-            url: req.url.clone(),
+            url: req.lineage.url.clone(),
             headers: crate::headers::to_header_map(&headers),
             byte_range: req.byte_range.filter(|_| resume.is_none()),
             identity: None,
@@ -303,48 +316,11 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
 pub(crate) const STATUS_UNAUTHORIZED: StatusCode = StatusCode::UNAUTHORIZED;
 pub(crate) const STATUS_PROXY_AUTH_REQUIRED: StatusCode = StatusCode::PROXY_AUTHENTICATION_REQUIRED;
 
-/// A request [`route_head`] can follow through a redirect or an authentication challenge.
-pub(crate) trait Routed {
-    fn url(&self) -> &Url;
-    fn follow(&mut self, target: Url);
-    fn redirects(&self) -> u32;
-    fn authed(&self) -> bool;
-    fn stale_replayed(&self) -> bool;
-    fn mark_stale_replayed(&mut self);
-}
-
-impl<P, X> Routed for Req<P, X> {
-    fn url(&self) -> &Url {
-        &self.url
-    }
-
-    fn follow(&mut self, target: Url) {
-        self.redirects = self.redirects.saturating_add(1);
-        self.url = target;
-    }
-
-    fn redirects(&self) -> u32 {
-        self.redirects
-    }
-
-    fn authed(&self) -> bool {
-        self.authed
-    }
-
-    fn stale_replayed(&self) -> bool {
-        self.stale_replayed
-    }
-
-    fn mark_stale_replayed(&mut self) {
-        self.stale_replayed = true;
-    }
-}
-
-pub(crate) enum HeadRoute<R> {
-    Send(R),
-    RedirectsExhausted(R),
-    Parked(R),
-    Other(R),
+pub(crate) enum HeadRoute {
+    Send,
+    RedirectsExhausted,
+    Parked,
+    Other,
 }
 
 pub(crate) struct Outbox<'a> {
@@ -359,13 +335,13 @@ pub(crate) struct ResponseHead<'a> {
     pub(crate) headers: &'a HeaderMap,
 }
 
-pub(crate) fn route_head<R: Routed>(
-    mut req: R,
+pub(crate) fn route_head(
+    lineage: &mut Lineage,
     head: ResponseHead<'_>,
     max_redirects: u32,
     auth: &mut AuthState,
     out: Outbox<'_>,
-) -> HeadRoute<R> {
+) -> HeadRoute {
     let ResponseHead {
         conn,
         status,
@@ -374,32 +350,38 @@ pub(crate) fn route_head<R: Routed>(
     let Outbox { actions, events } = out;
     if redirect::REDIRECT_STATUSES.contains(&status.as_u16()) {
         actions.push_back(Action::Close { conn });
-        return match redirect::resolve(req.url(), headers, req.redirects(), max_redirects) {
+        return match redirect::resolve(&lineage.url, headers, lineage.redirects, max_redirects) {
             Some(target) => {
-                req.follow(target);
-                HeadRoute::Send(req)
+                lineage.redirects = lineage.redirects.saturating_add(1);
+                lineage.url = target;
+                HeadRoute::Send
             }
-            None => HeadRoute::RedirectsExhausted(req),
+            None => HeadRoute::RedirectsExhausted,
         };
     }
     if (status == STATUS_UNAUTHORIZED || status == STATUS_PROXY_AUTH_REQUIRED)
-        && req.url().origin() == auth.origin().origin()
+        && lineage.url.origin() == auth.origin().origin()
     {
         actions.push_back(Action::Close { conn });
-        return match auth.handle_unauthorized(status, headers, req.authed(), req.stale_replayed()) {
-            AuthDecision::Replay => HeadRoute::Send(req),
+        return match auth.handle_unauthorized(
+            status,
+            headers,
+            lineage.authed,
+            lineage.stale_replayed,
+        ) {
+            AuthDecision::Replay => HeadRoute::Send,
             AuthDecision::ReplayStale => {
-                req.mark_stale_replayed();
-                HeadRoute::Send(req)
+                lineage.stale_replayed = true;
+                HeadRoute::Send
             }
             AuthDecision::Wait(wait) => {
                 events.extend(wait.into_iter().map(Event::from));
-                HeadRoute::Parked(req)
+                HeadRoute::Parked
             }
-            _ => HeadRoute::Other(req),
+            _ => HeadRoute::Other,
         };
     }
-    HeadRoute::Other(req)
+    HeadRoute::Other
 }
 
 pub(crate) fn record_refusal(

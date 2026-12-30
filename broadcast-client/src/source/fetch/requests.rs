@@ -224,7 +224,8 @@ impl<P: PurposeKind<Facts = X> + PartialEq, X> Requests<P, X> {
         now: Instant,
     ) {
         self.flush_refused();
-        req.authed = broadcast_auth::carries_credentials(&crate::headers::to_header_map(&headers));
+        req.lineage.authed =
+            broadcast_auth::carries_credentials(&crate::headers::to_header_map(&headers));
         self.flight
             .start(req, headers, method, now, &mut self.actions);
     }
@@ -241,10 +242,10 @@ impl<P: PurposeKind<Facts = X> + PartialEq, X> Requests<P, X> {
         wall: Option<&MonoUtc>,
         auth: &mut AuthState,
     ) -> Reply<P, X> {
-        let Some(req) = self.flight.reqs.remove(&conn) else {
+        let Some(mut req) = self.flight.reqs.remove(&conn) else {
             return Reply::Waiting;
         };
-        auth.receive_cookies(&req.url, headers, now);
+        auth.receive_cookies(&req.lineage.url, headers, now);
         let head = ResponseHead {
             conn,
             status,
@@ -255,24 +256,24 @@ impl<P: PurposeKind<Facts = X> + PartialEq, X> Requests<P, X> {
             events: &mut self.events,
         };
         match crate::source::fetch::inflight::route_head(
-            req,
+            &mut req.lineage,
             head,
             self.max_redirects,
             auth,
             outbox,
         ) {
-            HeadRoute::Send(req) => Reply::Resend(req),
-            HeadRoute::RedirectsExhausted(req) => Reply::Outcome(Outcome::Failed {
+            HeadRoute::Send => Reply::Resend(req),
+            HeadRoute::RedirectsExhausted => Reply::Outcome(Outcome::Failed {
                 req,
                 failure: Failure::Transport,
                 retry_after: None,
             }),
-            HeadRoute::Parked(req) => {
+            HeadRoute::Parked => {
                 self.parked.push(req);
                 self.waiting = true;
                 Reply::Waiting
             }
-            HeadRoute::Other(req) => self.on_head(req, head, now, wall),
+            HeadRoute::Other => self.on_head(req, head, now, wall),
         }
     }
 

@@ -365,7 +365,7 @@ impl DashSource {
         match req.purpose {
             Purpose::Mpd => self.deliver_mpd(&req, now),
             Purpose::Imported(id) => {
-                let final_url = req.url.as_str();
+                let final_url = req.lineage.url.as_str();
                 if self
                     .client
                     .on_imported_mpd_with(id, req.body.as_slice(), Some(final_url), now)
@@ -415,7 +415,8 @@ impl DashSource {
     }
 
     fn deliver_mpd(&mut self, req: &Req, now: Instant) {
-        let final_url = (req.url.as_str() != req.original_url).then(|| req.url.to_string());
+        let final_url =
+            (req.lineage.url.as_str() != req.original_url).then(|| req.lineage.url.to_string());
         let meta = Self::meta(req, final_url.as_deref());
         match self.client.on_mpd_with(req.body.as_slice(), &meta, now) {
             Ok(()) => {
@@ -801,7 +802,7 @@ impl DashSource {
     }
 
     fn send(&mut self, req: Req, auth: &mut AuthState, now: Instant) {
-        let mut headers = auth.request_headers(&req.url, now);
+        let mut headers = auth.request_headers(&req.lineage.url, now);
         if !self.utc_credentials && matches!(req.purpose, Purpose::Utc(_)) {
             headers.retain(|(name, _)| !is_credential_header(name));
         }

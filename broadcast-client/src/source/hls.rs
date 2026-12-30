@@ -309,7 +309,7 @@ impl HlsSource {
 
     fn deliver(&mut self, req: Req, now: Instant) {
         let id = req.purpose;
-        let base = (id == FetchId::Playlist).then(|| req.url.clone());
+        let base = (id == FetchId::Playlist).then(|| req.lineage.url.clone());
         self.session.on_body(id, base, req.body.into_bytes(), now);
         self.drain_session(now);
     }
@@ -442,7 +442,7 @@ impl HlsSource {
     }
 
     fn send(&mut self, req: Req, auth: &mut AuthState, now: Instant) {
-        let headers = auth.request_headers(&req.url, now);
+        let headers = auth.request_headers(&req.lineage.url, now);
         self.requests.send(req, headers, http::Method::GET, now);
     }
 

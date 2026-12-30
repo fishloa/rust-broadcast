@@ -4,7 +4,6 @@ use alloc::collections::{BTreeSet, VecDeque};
 use core::time::Duration;
 
 use http::{HeaderMap, StatusCode};
-use url::Url;
 
 use buffering_runtime::Hint;
 
@@ -17,7 +16,7 @@ use crate::playout::Source as Playout;
 use crate::source::api::{Cx, Said, Source};
 use crate::source::fetch::conn::{ConnAlloc, ConnLease};
 use crate::source::fetch::inflight::{
-    HeadRoute, Outbox, ResponseHead, Routed, STATUS_PROXY_AUTH_REQUIRED, STATUS_UNAUTHORIZED,
+    HeadRoute, Lineage, Outbox, ResponseHead, STATUS_PROXY_AUTH_REQUIRED, STATUS_UNAUTHORIZED,
     route_head,
 };
 use crate::source::ts_http::TsHttpSource;
@@ -100,39 +99,10 @@ impl TsFeed {
     }
 }
 
-struct Request {
-    url: Url,
-    redirects: u32,
-    authed: bool,
-    stale_replayed: bool,
-}
-
-impl Routed for Request {
-    fn url(&self) -> &Url {
-        &self.url
-    }
-    fn follow(&mut self, target: Url) {
-        self.redirects = self.redirects.saturating_add(1);
-        self.url = target;
-    }
-    fn redirects(&self) -> u32 {
-        self.redirects
-    }
-    fn authed(&self) -> bool {
-        self.authed
-    }
-    fn stale_replayed(&self) -> bool {
-        self.stale_replayed
-    }
-    fn mark_stale_replayed(&mut self) {
-        self.stale_replayed = true;
-    }
-}
-
 pub(crate) struct TsHttpPull {
     pub(crate) feed: TsFeed,
     conns: ConnAlloc,
-    request: Option<(ConnLease, Request)>,
+    request: Option<(ConnLease, Lineage)>,
     /// A refused answer whose body is being read for its reason.
     refused: Option<ConnLease>,
     waits_for_credentials: bool,
@@ -157,7 +127,7 @@ impl TsHttpPull {
         self.said.push_back(Said::Do(action));
     }
 
-    fn send(&mut self, mut request: Request, cx: &mut Cx<'_>) {
+    fn send(&mut self, mut request: Lineage, cx: &mut Cx<'_>) {
         let headers = crate::headers::to_header_map(&cx.auth.request_headers(&request.url, cx.now));
         request.authed = broadcast_auth::carries_credentials(&headers);
         let lease = self.conns.lease();
@@ -184,12 +154,7 @@ impl TsHttpPull {
                 if let Some(lease) = self.refused.take() {
                     self.act(Action::Close { conn: lease.id() });
                 }
-                let request = Request {
-                    url: self.feed.ts.url().clone(),
-                    redirects: 0,
-                    authed: false,
-                    stale_replayed: false,
-                };
+                let request = Lineage::new(self.feed.ts.url().clone());
                 self.send(request, cx);
             }
             TsAction::Abort => {
@@ -210,13 +175,14 @@ impl Source for TsHttpPull {
         headers: &HeaderMap,
         cx: &mut Cx<'_>,
     ) {
-        let Some((lease, request)) = self.request.take_if(|(lease, _)| lease.id() == conn) else {
+        let Some((lease, mut request)) = self.request.take_if(|(lease, _)| lease.id() == conn)
+        else {
             return;
         };
         cx.auth.receive_cookies(&request.url, headers, cx.now);
         let (mut actions, mut events) = (VecDeque::new(), VecDeque::new());
         let route = route_head(
-            request,
+            &mut request,
             ResponseHead {
                 conn,
                 status,
@@ -232,17 +198,17 @@ impl Source for TsHttpPull {
         self.said.extend(actions.into_iter().map(Said::Do));
         self.said.extend(events.into_iter().map(Said::Event));
         match route {
-            HeadRoute::Send(request) => self.send(request, cx),
-            HeadRoute::RedirectsExhausted(_) => self.failed(cx),
-            HeadRoute::Parked(_) => {
+            HeadRoute::Send => self.send(request, cx),
+            HeadRoute::RedirectsExhausted => self.failed(cx),
+            HeadRoute::Parked => {
                 self.waits_for_credentials = true;
                 self.feed.wake = WakeSlot::default();
             }
-            HeadRoute::Other(request) if status.is_success() => {
+            HeadRoute::Other if status.is_success() => {
                 self.request = Some((lease, request));
                 self.feed.ts.on_response(status, headers, cx.now);
             }
-            HeadRoute::Other(_)
+            HeadRoute::Other
                 if matches!(
                     status,
                     StatusCode::FORBIDDEN | STATUS_UNAUTHORIZED | STATUS_PROXY_AUTH_REQUIRED
@@ -255,7 +221,7 @@ impl Source for TsHttpPull {
                 self.act(Action::Close { conn });
                 self.failed(cx);
             }
-            HeadRoute::Other(_) => {
+            HeadRoute::Other => {
                 self.feed.ts.on_response(status, headers, cx.now);
                 if self.feed.ts.refused_wants_body() {
                     self.refused = Some(lease);

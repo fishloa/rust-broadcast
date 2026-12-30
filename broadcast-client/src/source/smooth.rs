@@ -246,7 +246,7 @@ impl SmoothSource {
         };
         let mut req = SmoothReq::new(kind, url, None, limit, id);
         self.requests.park_into(&mut req);
-        let headers = auth.request_headers(&req.url, now);
+        let headers = auth.request_headers(&req.lineage.url, now);
         self.requests.send(req, headers, http::Method::GET, now);
     }
 
@@ -315,7 +315,7 @@ impl SmoothSource {
                 let id = req.extra;
                 match req.purpose {
                     ReqKind::Manifest => {
-                        self.client.set_manifest_url(req.url.clone());
+                        self.client.set_manifest_url(req.lineage.url.clone());
                         self.client.on_manifest(id, req.body.as_slice(), now);
                     }
                     ReqKind::Fragment => self.client.on_fragment(id, req.body.as_slice(), now),
@@ -346,7 +346,7 @@ impl SmoothSource {
     }
 
     fn send(&mut self, req: SmoothReq, auth: &mut AuthState, now: Instant) {
-        let headers = auth.request_headers(&req.url, now);
+        let headers = auth.request_headers(&req.lineage.url, now);
         self.requests.send(req, headers, http::Method::GET, now);
     }
 }
