@@ -379,8 +379,10 @@ impl ProcessProfile {
         if !self.armed.load(Ordering::Relaxed) {
             return;
         }
-        self.live.fetch_add(size, Ordering::SeqCst);
-        let live = self.live.load(Ordering::SeqCst);
+        let live = self
+            .live
+            .fetch_add(size, Ordering::SeqCst)
+            .saturating_add(size);
         self.peak.fetch_max(live, Ordering::SeqCst);
         self.allocs.fetch_add(1, Ordering::SeqCst);
         self.bytes.fetch_add(size, Ordering::SeqCst);
