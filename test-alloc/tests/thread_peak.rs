@@ -18,16 +18,20 @@ fn peak_during_reports_this_threads_high_water_above_entry() {
 fn another_threads_allocations_stay_out_of_the_window() {
     let (go, wait) = mpsc::channel::<()>();
     let (done, finished) = mpsc::channel::<()>();
+    let (release, released) = mpsc::channel::<()>();
     let noisy = thread::spawn(move || {
         wait.recv().expect("start");
         let held = vec![1u8; 16 * HELD];
         done.send(()).expect("done");
+        released.recv().expect("release");
         drop(held);
     });
     let (peak, ()) = test_alloc::ThreadPeak::peak_during(|| {
         go.send(()).expect("go");
         finished.recv().expect("finished");
+        std::hint::black_box(vec![0u8; 64]);
     });
+    release.send(()).expect("release");
     noisy.join().expect("noisy thread");
     assert!(peak < 1 << 16, "a sibling thread's bytes counted: {peak}");
 }
