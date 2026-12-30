@@ -1017,7 +1017,7 @@ impl LlHlsSegmenter {
         }
         let last = self.tracks[idx].pending.len().checked_sub(1);
         let ticks = if idx == self.anchor {
-            ticks.max(std::mem::take(&mut self.held).min(self.frame_beyond_a_tick()))
+            ticks.max(core::mem::take(&mut self.held).min(self.frame_beyond_a_tick()))
         } else {
             ticks
         };
