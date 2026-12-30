@@ -138,8 +138,8 @@ pub struct CmafMuxStage {
     /// newly opened fragment starts it at.
     track_clock: Vec<MediaClock>,
     anchor: Option<TrackId>,
-    anchor_clock: MediaClock,
-    anchor_duration: u64,
+    /// The anchor track's clock position where the open fragment began.
+    anchor_mark: u64,
     anchor_start: Option<u64>,
     anchor_independent: bool,
     pending_discontinuity: bool,
@@ -189,8 +189,7 @@ impl CmafMuxStage {
             track_started: Vec::new(),
             track_clock: Vec::new(),
             anchor: None,
-            anchor_clock: MediaClock::new(),
-            anchor_duration: 0,
+            anchor_mark: 0,
             anchor_start: None,
             anchor_independent: true,
             pending_discontinuity: false,
@@ -230,6 +229,17 @@ impl CmafMuxStage {
             .unwrap_or(false)
             .then(|| self.track_clock.get(index).map(MediaClock::position))
             .flatten()
+    }
+
+    fn anchor_position(&self) -> u64 {
+        self.anchor
+            .and_then(|anchor| self.tracks.iter().position(|t| t.track_id == anchor))
+            .and_then(|index| self.track_clock.get(index))
+            .map_or(0, MediaClock::position)
+    }
+
+    fn anchor_duration(&self) -> u64 {
+        self.anchor_position().saturating_sub(self.anchor_mark)
     }
 
     fn announce(&mut self, spec: TrackSpec) -> Result<()> {
@@ -296,7 +306,7 @@ impl CmafMuxStage {
                     cut_track == track
                         && sample.flags.is_sync
                         && self.buffered
-                        && self.anchor_duration >= target_ticks
+                        && self.anchor_duration() >= target_ticks
                 }
                 _ => false,
             };
@@ -313,14 +323,14 @@ impl CmafMuxStage {
                     .set_base_decode_time(broadcast_core::ids::TrackId::new(track.value()), dts)?;
             }
             self.track_clock[index].advance(dts);
+            if is_anchor {
+                self.anchor_mark = self.track_clock[index].position();
+            }
             self.track_started[index] = true;
         }
-        if is_anchor {
-            if self.anchor_start.is_none() {
-                self.anchor_start = Some(dts);
-                self.anchor_independent = sample.flags.is_sync;
-            }
-            self.anchor_duration += self.anchor_clock.tick(&sample);
+        if is_anchor && self.anchor_start.is_none() {
+            self.anchor_start = Some(dts);
+            self.anchor_independent = sample.flags.is_sync;
         }
         let meta = isobmff::writer::SampleMeta {
             duration: sample.timing.and_then(|t| t.duration()).unwrap_or(0),
@@ -445,7 +455,7 @@ impl CmafMuxStage {
                 track: anchor,
                 sequence: self.next_segment_sequence,
                 start: self.anchor_start.unwrap_or(0),
-                duration: self.anchor_duration,
+                duration: self.anchor_duration(),
                 timescale: self
                     .tracks
                     .iter()
@@ -457,8 +467,7 @@ impl CmafMuxStage {
             },
         };
         self.next_segment_sequence += 1;
-        self.anchor_clock = MediaClock::new();
-        self.anchor_duration = 0;
+        self.anchor_mark = self.anchor_position();
         self.anchor_start = None;
         self.anchor_independent = true;
         self.pending_discontinuity = false;
