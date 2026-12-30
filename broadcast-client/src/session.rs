@@ -13,11 +13,12 @@ use crate::ConnId;
 use crate::error::{Error, TransportError};
 use crate::events::{Action, Config, ErrorKind, Event, SourceKind, Status};
 use crate::headers;
-use crate::playout::{Playout, Source};
+use crate::playout::{Playout, Source as PlayoutSource};
 use crate::queue::EventQueue;
 use crate::read_ahead::{Pull, ReadAheadTracker};
 use crate::redirect;
 use crate::source::adaptive::Adaptive;
+use crate::source::api::{Cx, Said, Source};
 use crate::source::dash::DashSource;
 use crate::source::datagram::Datagram;
 use crate::source::fetch::conn::ConnAlloc;
@@ -101,6 +102,16 @@ enum Src {
     Rtsp(Box<RtspSource>),
     /// RTMP play.
     Rtmp(Box<RtmpSource>),
+}
+
+impl Src {
+    fn source(&mut self) -> Option<&mut dyn Source> {
+        match self {
+            Self::Rtsp(source) => Some(&mut **source),
+            Self::Rtmp(source) => Some(&mut **source),
+            _ => None,
+        }
+    }
 }
 
 /// The kind of source a URL and a [`SourceKind`] name.
@@ -364,7 +375,7 @@ impl Session {
         let jitter_seed = now.as_micros();
         let source = build_source(kind, &url, &config, now, jitter_seed, &auth)?;
         if kind.is_adaptive() {
-            playout.engage(Source::Live {
+            playout.engage(PlayoutSource::Live {
                 target_duration_secs: None,
             });
             buffer.set_finite();
@@ -412,14 +423,7 @@ impl Session {
         if !self.closed {
             self.now = now;
             match &mut self.source {
-                Src::Rtsp(r) => {
-                    r.poll(now, &self.auth);
-                    self.flush_rtsp();
-                }
-                Src::Rtmp(r) => {
-                    r.poll(now);
-                    self.flush_rtmp();
-                }
+                Src::Rtsp(_) | Src::Rtmp(_) => self.feed(now, |source, cx| source.on_deadline(cx)),
                 Src::Adaptive(h) => {
                     h.poll(now, &mut self.auth);
                     let held = self.read_ahead.is_paused();
@@ -741,23 +745,8 @@ impl Session {
             return;
         }
         match &mut self.source {
-            Src::Rtsp(r) => {
-                self.now = now;
-                self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
-                let lost = r.on_data(conn, bytes, now, &mut self.auth);
-                let media = r.take_media_bytes();
-                self.read_ahead.on_bytes(media);
-                self.flush_rtsp();
-                self.buffer_chunk(now, bytes.len());
-                if lost {
-                    self.hint(Hint::SourceError, now);
-                }
-            }
-            Src::Rtmp(r) => {
-                self.now = now;
-                r.on_data(conn, bytes, now);
-                self.flush_rtmp();
-                self.buffer_chunk(now, bytes.len());
+            Src::Rtsp(_) | Src::Rtmp(_) => {
+                self.feed(now, |source, cx| source.on_data(conn, bytes, cx))
             }
             Src::Adaptive(h) => {
                 self.now = now;
@@ -808,17 +797,6 @@ impl Session {
         }
     }
 
-    fn buffer_chunk(&mut self, now: Instant, len: usize) {
-        if len == 0 {
-            return;
-        }
-        self.buffer.on_chunk(now, len, &[]);
-        let evs = self.buffer.drain();
-        for e in evs {
-            self.events.push_back(e);
-        }
-    }
-
     /// Closed callback.
     pub fn on_closed(&mut self, conn: ConnId, error: Option<TransportError>, now: Instant) {
         if self.closed {
@@ -826,29 +804,9 @@ impl Session {
         }
         self.release_sniffed(conn, now);
         self.open.remove(&conn);
-        let hint = if error.is_some() {
-            Hint::SourceError
-        } else {
-            Hint::SourceEnded
-        };
         match &mut self.source {
-            Src::Rtsp(r) => {
-                self.now = now;
-                let ended = r.on_closed(conn, now);
-                self.flush_rtsp();
-                self.settle_buffer();
-                if ended {
-                    self.hint(hint, now);
-                }
-            }
-            Src::Rtmp(r) => {
-                self.now = now;
-                let ended = r.on_closed(conn, error.as_ref(), now);
-                self.flush_rtmp();
-                self.settle_buffer();
-                if ended {
-                    self.hint(hint, now);
-                }
+            Src::Rtsp(_) | Src::Rtmp(_) => {
+                self.feed(now, |source, cx| source.on_closed(conn, error.as_ref(), cx));
             }
             Src::Adaptive(h) => {
                 self.now = now;
@@ -874,7 +832,14 @@ impl Session {
                     self.clear_read_ahead(now);
                 }
                 self.now = now;
-                self.buffer.hint(now, hint);
+                self.buffer.hint(
+                    now,
+                    if error.is_some() {
+                        Hint::SourceError
+                    } else {
+                        Hint::SourceEnded
+                    },
+                );
                 if let Src::TsHttp(ts) | Src::Datagram { ts, .. } = &mut self.source {
                     ts.on_closed(error.as_ref(), now);
                 }
@@ -892,13 +857,8 @@ impl Session {
             return;
         }
         match &mut self.source {
-            Src::Rtsp(r) => {
-                r.on_connected(conn, self.now);
-                self.flush_rtsp();
-            }
-            Src::Rtmp(r) => {
-                r.on_connected(conn, self.now);
-                self.flush_rtmp();
+            Src::Rtsp(_) | Src::Rtmp(_) => {
+                self.feed(self.now, |source, cx| source.on_connected(conn, cx));
             }
             Src::Datagram { .. } => {
                 if self.known_conns.contains_key(&conn) {
@@ -1272,9 +1232,8 @@ impl Session {
         if self.config.preemptive_basic {
             self.auth.preauthorize_basic();
         }
-        if let Src::Rtsp(r) = &mut self.source {
-            r.on_credentials(now, &self.auth);
-            self.flush_rtsp();
+        if let Src::Rtsp(_) = &mut self.source {
+            self.feed(now, |source, cx| source.on_credentials(cx));
             return Ok(());
         }
         // Every source resumes from the instant this call is given, not from the last one the
@@ -1357,16 +1316,7 @@ impl Session {
         }
         self.now = now;
         match &mut self.source {
-            Src::Rtsp(r) => {
-                r.reconnect(now);
-                self.flush_rtsp();
-                self.settle_buffer();
-            }
-            Src::Rtmp(r) => {
-                r.reconnect(now);
-                self.flush_rtmp();
-                self.settle_buffer();
-            }
+            Src::Rtsp(_) | Src::Rtmp(_) => self.feed(now, |source, cx| source.reconnect(cx)),
             Src::Adaptive(h) => {
                 h.reconnect(now, &mut self.auth);
                 self.flush_adaptive();
@@ -1632,18 +1582,10 @@ impl Session {
         self.actions
             .retain(|action| matches!(action, Action::Close { .. }));
         self.push_srt_shutdown();
-        match &mut self.source {
-            Src::Rtsp(r) => {
-                r.take_actions();
-                r.close();
-                let farewell = r.take_actions();
-                self.act_all(farewell);
+        if let Some(source) = self.source.source() {
+            for action in source.farewell(now) {
+                self.act(action);
             }
-            Src::Rtmp(r) => {
-                r.take_actions();
-                r.close();
-            }
-            _ => {}
         }
         let open = core::mem::take(&mut self.open);
         self.actions
@@ -1676,35 +1618,62 @@ impl Session {
         }
     }
 
-    fn flush_rtsp(&mut self) {
-        if let Src::Rtsp(r) = &mut self.source {
-            r.sync_wake(self.now);
-            let actions = r.take_actions();
-            let events = r.take_events();
-            self.act_all(actions);
-            for e in events {
-                self.screen_passthrough(e);
-            }
-            let evs = self.buffer.drain();
-            for e in evs {
-                self.events.push_back(e);
-            }
-            self.refresh_read_ahead(self.now);
+    /// Give the source one input and hear all it says to it.
+    fn feed(&mut self, now: Instant, input: impl FnOnce(&mut dyn Source, &mut Cx<'_>)) {
+        if self.closed {
+            return;
         }
+        self.now = now;
+        let cx = &mut Cx {
+            now,
+            auth: &mut self.auth,
+        };
+        let Some(source) = self.source.source() else {
+            return;
+        };
+        input(source, cx);
+        self.listen();
     }
 
-    fn flush_rtmp(&mut self) {
-        if let Src::Rtmp(r) = &mut self.source {
-            r.sync_wake(self.now);
-            let actions = r.take_actions();
-            let events = r.take_events();
-            self.act_all(actions);
-            for e in events {
-                self.screen_passthrough(e);
+    /// Hear the source out. It does its next step only when asked again, so what it said before
+    /// is settled first, and nothing follows the report that ended the session.
+    fn listen(&mut self) {
+        while !self.closed {
+            let cx = &mut Cx {
+                now: self.now,
+                auth: &mut self.auth,
+            };
+            let Some(said) = self.source.source().and_then(|source| source.next(cx)) else {
+                break;
+            };
+            self.on_said(said);
+        }
+        self.settle_buffer();
+        self.read_ahead.settle();
+        self.refresh_read_ahead(self.now);
+    }
+
+    fn on_said(&mut self, said: Said) {
+        match said {
+            Said::Do(action) => self.act(action),
+            Said::Event(event) => self.hear(event),
+            Said::Connected => {
+                self.buffer.new_connection();
+                self.playout.disengage();
+                self.clear_read_ahead(self.now);
+                self.hear(Event::Status(Status::Establishing));
             }
-            let evs = self.buffer.drain();
-            for e in evs {
-                self.events.push_back(e);
+            Said::Bytes { payload, media } => {
+                self.payload_bytes = self.payload_bytes.saturating_add(payload as u64);
+                self.read_ahead.on_bytes(media);
+            }
+            Said::Chunk { len, pcrs } => {
+                self.buffer.on_chunk(self.now, len, &pcrs);
+                self.settle_buffer();
+            }
+            Said::Hint(hint) => {
+                self.settle_buffer();
+                self.buffer.hint(self.now, hint);
             }
         }
     }
@@ -1982,7 +1951,7 @@ impl Session {
             match e {
                 Event::Finite { .. } => {
                     self.buffer.set_finite();
-                    self.playout.engage(Source::Vod);
+                    self.playout.engage(PlayoutSource::Vod);
                     self.emit(e);
                 }
                 Event::Status(Status::Establishing) => {

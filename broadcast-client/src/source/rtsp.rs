@@ -250,6 +250,8 @@ pub(crate) struct RtspSource {
     /// Output queues of the source.
     actions: VecDeque<Action>,
     events: VecDeque<Event>,
+    read: Option<Said>,
+    after: VecDeque<Said>,
     /// What servers answered about the RTSP version, and the caller's policy: outlives a
     /// connection.
     known: KnownServers,
@@ -335,6 +337,8 @@ impl RtspSource {
             rtcp_frames: 0,
             actions: VecDeque::new(),
             events: VecDeque::new(),
+            read: None,
+            after: VecDeque::new(),
             known: KnownServers::new(
                 usize::try_from(max_redirects)
                     .unwrap_or_default()
@@ -350,6 +354,7 @@ impl RtspSource {
         core::mem::take(&mut self.actions)
     }
 
+    #[cfg(test)]
     pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
         core::mem::take(&mut self.events)
     }
@@ -1877,6 +1882,74 @@ impl RtspSource {
             attempt: self.retry.attempts(),
         }));
         self.standby = Standby::Backoff(now.checked_add(wait));
+    }
+}
+
+use crate::error::TransportError;
+use crate::source::api::{Cx, Said, Source};
+use buffering_runtime::Hint;
+
+impl Source for RtspSource {
+    fn on_connected(&mut self, conn: ConnId, cx: &mut Cx<'_>) {
+        RtspSource::on_connected(self, conn, cx.now);
+    }
+
+    fn on_data(&mut self, conn: ConnId, bytes: &[u8], cx: &mut Cx<'_>) {
+        let lost = RtspSource::on_data(self, conn, bytes, cx.now, cx.auth);
+        self.read = Some(Said::Bytes {
+            payload: bytes.len(),
+            media: self.take_media_bytes(),
+        });
+        let len = bytes.len();
+        self.after.extend((len > 0).then(|| Said::Chunk {
+            len,
+            pcrs: Vec::new(),
+        }));
+        self.after
+            .extend(lost.then_some(Said::Hint(Hint::SourceError)));
+    }
+
+    fn on_closed(&mut self, conn: ConnId, error: Option<&TransportError>, cx: &mut Cx<'_>) {
+        if RtspSource::on_closed(self, conn, cx.now) {
+            self.after.push_back(Said::Hint(if error.is_some() {
+                Hint::SourceError
+            } else {
+                Hint::SourceEnded
+            }));
+        }
+    }
+
+    fn on_deadline(&mut self, cx: &mut Cx<'_>) {
+        self.poll(cx.now, cx.auth);
+    }
+
+    fn on_credentials(&mut self, cx: &mut Cx<'_>) {
+        RtspSource::on_credentials(self, cx.now, cx.auth);
+    }
+
+    fn reconnect(&mut self, cx: &mut Cx<'_>) {
+        RtspSource::reconnect(self, cx.now);
+    }
+
+    fn farewell(&mut self, _now: Instant) -> Vec<Action> {
+        self.actions.clear();
+        self.close();
+        self.take_actions().into()
+    }
+
+    fn next(&mut self, cx: &mut Cx<'_>) -> Option<Said> {
+        if let Some(read) = self.read.take() {
+            return Some(read);
+        }
+        if let Some(event) = self.events.pop_front() {
+            return Some(match event {
+                Event::Status(Status::Establishing) => Said::Connected,
+                event => Said::Event(event),
+            });
+        }
+        self.sync_wake(cx.now);
+        let action = self.actions.pop_front().map(Said::Do);
+        action.or_else(|| self.after.pop_front())
     }
 }
 

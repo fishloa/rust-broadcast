@@ -105,11 +105,11 @@ pub(crate) struct RtmpSource {
     stalled: bool,
     failure_announced: bool,
     ended: bool,
-    closed: bool,
     wake: WakeSlot,
     now: Instant,
     actions: VecDeque<Action>,
     events: VecDeque<Event>,
+    after: VecDeque<Said>,
     /// What each report from the RTMP session means (the one policy every
     /// source is configured from).
     max_refused_reason_bytes: usize,
@@ -147,27 +147,29 @@ impl RtmpSource {
             stalled: false,
             failure_announced: false,
             ended: false,
-            closed: false,
             wake: WakeSlot::default(),
             now,
             actions: VecDeque::new(),
             events: VecDeque::new(),
+            after: VecDeque::new(),
             max_refused_reason_bytes: cfg.max_refused_reason_bytes,
         };
         source.pump_policy(now);
         Ok(source)
     }
 
+    #[cfg(test)]
     pub(crate) fn take_actions(&mut self) -> VecDeque<Action> {
         core::mem::take(&mut self.actions)
     }
 
+    #[cfg(test)]
     pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
         core::mem::take(&mut self.events)
     }
 
     pub(crate) fn poll(&mut self, now: Instant) {
-        if self.closed || self.ended {
+        if self.ended {
             return;
         }
         self.now = now;
@@ -193,7 +195,7 @@ impl RtmpSource {
     }
 
     pub(crate) fn on_connected(&mut self, conn: ConnId, now: Instant) {
-        if self.closed || self.ended || self.conn != Some(conn) || self.client.is_some() {
+        if self.ended || self.conn != Some(conn) || self.client.is_some() {
             return;
         }
         self.now = now;
@@ -291,7 +293,7 @@ impl RtmpSource {
     }
 
     pub(crate) fn on_data(&mut self, conn: ConnId, bytes: &[u8], now: Instant) {
-        if self.closed || self.ended || self.conn != Some(conn) {
+        if self.ended || self.conn != Some(conn) {
             return;
         }
         self.now = now;
@@ -324,7 +326,7 @@ impl RtmpSource {
         error: Option<&TransportError>,
         now: Instant,
     ) -> bool {
-        if self.closed || self.ended || self.conn != Some(conn) {
+        if self.ended || self.conn != Some(conn) {
             return false;
         }
         self.now = now;
@@ -341,9 +343,6 @@ impl RtmpSource {
     }
 
     pub(crate) fn reconnect(&mut self, now: Instant) {
-        if self.closed {
-            return;
-        }
         self.now = now;
         self.ended = false;
         self.flush_demux(now);
@@ -351,16 +350,8 @@ impl RtmpSource {
         self.pump_policy(now);
     }
 
-    pub(crate) fn close(&mut self) {
-        if self.closed {
-            return;
-        }
-        self.closed = true;
-        self.drop_connection();
-    }
-
     pub(crate) fn sync_wake(&mut self, now: Instant) {
-        if self.closed || self.ended {
+        if self.ended {
             return;
         }
         let Some(deadline) = self.policy.next_deadline() else {
@@ -618,6 +609,54 @@ impl RtmpSource {
     }
 }
 
+use crate::source::api::{Cx, Said, Source};
+use buffering_runtime::Hint;
+
+impl Source for RtmpSource {
+    fn on_connected(&mut self, conn: ConnId, cx: &mut Cx<'_>) {
+        RtmpSource::on_connected(self, conn, cx.now);
+    }
+
+    fn on_data(&mut self, conn: ConnId, bytes: &[u8], cx: &mut Cx<'_>) {
+        RtmpSource::on_data(self, conn, bytes, cx.now);
+        let len = bytes.len();
+        self.after.extend((len > 0).then(|| Said::Chunk {
+            len,
+            pcrs: Vec::new(),
+        }));
+    }
+
+    fn on_closed(&mut self, conn: ConnId, error: Option<&TransportError>, cx: &mut Cx<'_>) {
+        if RtmpSource::on_closed(self, conn, error, cx.now) {
+            self.after.push_back(Said::Hint(if error.is_some() {
+                Hint::SourceError
+            } else {
+                Hint::SourceEnded
+            }));
+        }
+    }
+
+    fn on_deadline(&mut self, cx: &mut Cx<'_>) {
+        self.poll(cx.now);
+    }
+
+    fn reconnect(&mut self, cx: &mut Cx<'_>) {
+        RtmpSource::reconnect(self, cx.now);
+    }
+
+    fn next(&mut self, cx: &mut Cx<'_>) -> Option<Said> {
+        if let Some(event) = self.events.pop_front() {
+            return Some(match event {
+                Event::Status(Status::Establishing) => Said::Connected,
+                event => Said::Event(event),
+            });
+        }
+        self.sync_wake(cx.now);
+        let action = self.actions.pop_front().map(Said::Do);
+        action.or_else(|| self.after.pop_front())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -840,16 +879,6 @@ mod tests {
             wakes(&mut source).is_empty(),
             "an outstanding wake before the deadline is not re-armed"
         );
-    }
-
-    #[test]
-    fn sync_wake_emits_nothing_after_the_source_closed() {
-        let mut source = rtmp_source();
-        source.take_actions();
-        source.closed = true;
-        source.wake = WakeSlot::default();
-        source.sync_wake(at(0));
-        assert!(wakes(&mut source).is_empty(), "a closed source never wakes");
     }
 
     #[test]
