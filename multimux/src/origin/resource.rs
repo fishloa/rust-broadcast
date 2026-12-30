@@ -340,8 +340,9 @@ fn served_resource(
 ) -> Response {
     let seq = segment_sequence(ll_hls, file, container);
     let mut with_events = seq;
+    let mut specs = Vec::new();
     if let (Some(track), Some(seq)) = (asked, seq) {
-        let specs = serving.track_specs_at(seq);
+        specs = serving.track_specs_at(seq);
         let Some(spec) = specs.iter().find(|spec| spec.track_id == track) else {
             return StatusCode::NOT_FOUND.into_response();
         };
@@ -350,7 +351,7 @@ fn served_resource(
     let body = present_segment(trunk, &serving.spliced, with_events, body);
     let body = match (body, asked) {
         (HlsBody::Resource(bytes), Some(track)) => {
-            match serving.track_segments.select(track, file, &bytes) {
+            match serving.track_segments.select(track, file, &bytes, &specs) {
                 Some(bytes) => HlsBody::Resource(bytes),
                 None => return StatusCode::NOT_FOUND.into_response(),
             }
@@ -572,7 +573,7 @@ async fn fetch_part(
             body: hls_runtime::server::HlsBody::Resource(bytes),
             ..
         } => match asked {
-            Some(track) => serving.track_segments.select(track, &name, &bytes),
+            Some(track) => serving.track_segments.select(track, &name, &bytes, &[]),
             None => Some(bytes),
         },
         _ => None,

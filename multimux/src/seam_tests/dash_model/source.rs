@@ -80,13 +80,22 @@ pub struct Source {
     pub shown: Vec<f64>,
 }
 
+/// What the source delivers nothing of for a while.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Silent {
+    Nothing,
+    /// Each sound track may start late, end early or fall silent.
+    Sound,
+    Picture,
+    Everything,
+}
+
 /// What a scenario asks of its source.
 pub struct Shape {
     /// `(timescale, frame duration)` of the picture, one of which is taken.
     pub pictures: &'static [(u32, u32)],
     pub reordered: bool,
-    /// Sound may start late, end early or fall silent for a while.
-    pub silences: bool,
+    pub silent: Silent,
     pub seconds: f64,
 }
 
@@ -111,18 +120,25 @@ impl Source {
         let (scale, frame) = random.one_of(shape.pictures);
         let mut picture = crate::seam_tests::support::track_spec();
         picture.timescale = timescale(scale);
+        // The first segment has closed by then: key frames are at most 12 s apart.
+        let lost = random.between(13.0, shape.seconds / 2.0);
+        let lost = lost..lost + random.between(1.0, 30.0);
         let mut tracks = vec![Track {
             spec: picture,
             video: true,
             frame,
             shift: 0,
             frames: 0,
-            silent: 0.0..0.0,
+            silent: match shape.silent {
+                Silent::Picture | Silent::Everything => lost.clone(),
+                Silent::Nothing | Silent::Sound => 0.0..0.0,
+            },
         }];
         for id in 0..random.next() % 3 {
             let from = random.between(1.0, shape.seconds);
             let silent = match random.next() % 4 {
-                _ if !shape.silences => 0.0..0.0,
+                _ if shape.silent == Silent::Everything => lost.clone(),
+                _ if shape.silent != Silent::Sound => 0.0..0.0,
                 0 => 0.0..from / 2.0,
                 1 => from..f64::MAX,
                 2 => from..from + random.between(3.0, 30.0),
@@ -204,6 +220,9 @@ impl Source {
         let heard = !track.silent.contains(&now);
         track.frames += 1;
         if !heard {
+            if track.video {
+                self.begin_group();
+            }
             return None;
         }
         let mut data = if track.video {

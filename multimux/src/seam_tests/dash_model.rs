@@ -22,7 +22,7 @@ use transmux::pipeline::{Sample, TrackSpec};
 use crate::route::{RouteConfig, RouteHandle};
 use crate::source::{DriverProgress, advance_route, release_route};
 use client::{Entry, Offer, View};
-use source::{Random, Shape, Source, number_of};
+use source::{Random, Shape, Silent, Source, number_of};
 
 mod client;
 mod source;
@@ -35,6 +35,7 @@ const FRAME_S: f64 = 0.1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Rule {
     Served,
+    SaysEmpty,
     Complete,
     NotYet,
     InTime,
@@ -60,6 +61,9 @@ impl Rule {
         match self {
             Self::Served => {
                 "a closed segment the MPD lists is served and holds samples of the track"
+            }
+            Self::SaysEmpty => {
+                "a listed segment without samples of the track says so in a fragment"
             }
             Self::Complete => "each segment of the window is listed by every track it holds",
             Self::NotYet => "nothing is offered before there is something of it",
@@ -108,7 +112,7 @@ const STEADY: Scenario = Scenario {
     shape: Shape {
         pictures: PICTURES,
         reordered: false,
-        silences: false,
+        silent: Silent::Nothing,
         seconds: 60.0,
     },
     first_request: 0.0,
@@ -197,7 +201,6 @@ impl IngestSession for Script {
 struct Connection {
     driver: IngestDriver<Script>,
     progress: DriverProgress,
-    fed: u64,
     /// Where its media lies on the presentation, seconds, less the source's own clock: by the rule
     /// that a segment lost counts as one target.
     shift: f64,
@@ -221,16 +224,16 @@ impl Connection {
         Connection {
             driver: IngestDriver::new(Script(std::cell::RefCell::new(events.into())), config),
             progress: DriverProgress::new(),
-            fed: 0,
             shift: start - now,
             start,
             closed: 0,
         }
     }
 
-    async fn advance(&mut self, route: &RouteHandle) {
-        self.fed += 1;
-        self.driver.feed(&[], Instant::from_nanos(self.fed));
+    /// The samples of the script arrive at `now`, seconds.
+    async fn advance(&mut self, route: &RouteHandle, now: f64) {
+        let arrived = Duration::from_secs_f64(now).as_nanos() as u64;
+        self.driver.feed(&[], Instant::from_nanos(arrived));
         advance_route(&mut self.driver, route, &mut self.progress).await;
     }
 
@@ -292,6 +295,8 @@ struct Run {
     connections: Vec<(usize, f64)>,
     /// The public numbers of the closed segments, oldest first.
     closed: Vec<u64>,
+    /// Those that hold no media: time for which the source had nothing, listed by no MPD.
+    without_media: BTreeSet<u64>,
     /// The segments still to close until the one the source's last jump opened has: which Period
     /// that one is in is not known before.
     unsettled: u64,
@@ -341,6 +346,7 @@ impl Run {
             route,
             connections: vec![(0, 0.0)],
             closed: Vec::new(),
+            without_media: BTreeSet::new(),
             unsettled: 0,
             inits: HashMap::new(),
             held: HashMap::new(),
@@ -360,7 +366,7 @@ impl Run {
         let mut request = scenario.first_request;
         let mut jump = again(&mut self.random, scenario.jumps, 0.0);
         let mut reconnect = again(&mut self.random, scenario.reconnects, 0.0);
-        self.advance().await;
+        self.advance(0.0).await;
         loop {
             let now = self.source.now();
             if now >= scenario.shape.seconds {
@@ -389,7 +395,7 @@ impl Run {
                     .borrow_mut()
                     .push_back(sample);
             }
-            self.advance().await;
+            self.advance(now).await;
             if now >= request {
                 request = now + self.random.between(0.05, scenario.every);
                 for low_latency in [false, true] {
@@ -399,14 +405,23 @@ impl Run {
         }
     }
 
-    async fn advance(&mut self) {
-        self.connection.advance(&self.route).await;
+    async fn advance(&mut self, now: f64) {
+        self.connection.advance(&self.route, now).await;
         let last = self.connection.trunk().last_closed_segment();
         let last = last.map_or(0, |segment| u64::from(segment.value()));
         if last > self.connection.closed {
             let epoch = self.route.epoch(PROGRAM).expect("a program");
             let new = self.connection.closed + 1..=last;
-            self.closed.extend(new.map(|own| epoch.seq_offset + own));
+            for own in new {
+                let public = epoch.seq_offset + own;
+                self.closed.push(public);
+                let seq = media_plane::ids::SegmentSeq::new(u32::try_from(own).expect("fits"));
+                let entry = self.connection.trunk().segment(seq);
+                // One that has left the log already has left the window too.
+                if entry.is_none_or(|entry| entry.bytes.is_empty()) {
+                    self.without_media.insert(public);
+                }
+            }
             self.unsettled = self.unsettled.saturating_sub(last - self.connection.closed);
             self.connection.closed = last;
         }
@@ -491,9 +506,17 @@ impl Run {
         } else {
             "manifest.mpd"
         };
+        let window: Vec<u64> = self
+            .closed
+            .iter()
+            .rev()
+            .take(self.window)
+            .filter(|number| !self.without_media.contains(number))
+            .copied()
+            .collect();
         let Some(xml) = self.get(name).await else {
             assert!(
-                self.closed.is_empty(),
+                window.is_empty(),
                 "{name} at {now:.3} s: no MPD with segments closed"
             );
             return;
@@ -507,13 +530,6 @@ impl Run {
             });
         };
         let clock = now + self.connection.shift;
-        let window: Vec<u64> = self
-            .closed
-            .iter()
-            .rev()
-            .take(self.window)
-            .copied()
-            .collect();
         self.judge_periods(&view, low_latency, &window, &mut note);
         for offer in &view.offers {
             for entry in &offer.entries {
@@ -629,6 +645,16 @@ impl Run {
                 .first()
                 .is_some_and(|part| part.part_index.value() == 0)
         })
+    }
+
+    /// The segment under way opens a Period of its own, which is listed once the segment closes.
+    fn opens_a_period(&self) -> bool {
+        let trunk = self.connection.trunk();
+        let newest = trunk
+            .last_closed_segment()
+            .and_then(|seq| trunk.segment(seq));
+        self.unsettled > 0
+            || newest.is_some_and(|entry| entry.bytes.is_empty() || entry.break_after.is_some())
     }
 
     /// An entry that is no closed segment is the one under way, and only `ll_dash` has it.
@@ -750,6 +776,10 @@ impl Run {
                                 format!("{url} is the track's last and holds nothing of it"),
                             );
                         }
+                        let body = self.get(&url).await.unwrap_or_default();
+                        if !body.windows(4).any(|kind| kind == b"moof") {
+                            note(Rule::SaysEmpty, format!("{url}: {} bytes", body.len()));
+                        }
                         continue;
                     }
                     (None, Some(_)) => {
@@ -813,7 +843,7 @@ impl Run {
         let open = self.closed.last().map(|last| last + 1);
         let low_latency = view.offers.iter().any(|offer| offer.ahead > 0.0);
         if low_latency
-            && self.unsettled == 0
+            && !self.opens_a_period()
             && self.whole_open_segment()
             && self.connection.closed > 0
             && !view
@@ -853,12 +883,48 @@ async fn sound_that_comes_late_ends_early_or_falls_silent() {
     let scenario = Scenario {
         name: "silences",
         shape: Shape {
-            silences: true,
+            silent: Silent::Sound,
             ..STEADY.shape
         },
         ..STEADY
     };
     holds(scenario, not_old).await;
+}
+
+/// The segment in which the picture comes back is dated by it, and its sound may start earlier: by
+/// so much the oldest segment may reach out of `timeShiftBufferDepth`.
+#[tokio::test]
+async fn a_picture_that_is_lost_while_the_sound_goes_on() {
+    let scenario = Scenario {
+        name: "lost pictures",
+        shape: Shape {
+            silent: Silent::Picture,
+            ..STEADY.shape
+        },
+        ..STEADY
+    };
+    holds(scenario, |rule| not_old(rule) && rule != Rule::Depth).await;
+}
+
+/// After it a Period starts where its media does: later than the end of the one before by the time
+/// for which nothing came. Around the hole a sound frame may be on the wrong side of it, and the
+/// sound after it a step of the programme's clock (0.1 s) from its place; that is how the segments
+/// are cut, and the MPD states them as they are.
+#[tokio::test]
+async fn an_outage_of_every_track() {
+    let scenario = Scenario {
+        name: "outages",
+        shape: Shape {
+            silent: Silent::Everything,
+            ..STEADY.shape
+        },
+        ..STEADY
+    };
+    let of_the_cut = [Rule::Together, Rule::InTime];
+    holds(scenario, |rule| {
+        not_old(rule) && !of_the_cut.contains(&rule)
+    })
+    .await;
 }
 
 #[tokio::test]

@@ -25,6 +25,7 @@ use crate::limits::Limits;
 use crate::movie_fragment::{
     MoofChild, MovieFragmentBox, TFHD_DEFAULT_BASE_IS_MOOF, TrackFragmentBox, TrafChild,
 };
+use crate::writer::{self, EmptyTrack, FragmentOptions, fragmented_segment_parts};
 
 /// The initialization segment of `track` alone: `init` without the `trak`,
 /// `trex` and `trep` of every other track.
@@ -63,24 +64,36 @@ pub fn init_for_track(init: &[u8], track: TrackId, limits: &Limits) -> Result<Ve
 /// The media segment (or part of one) of `track` alone.
 ///
 /// Every `moof` keeps the fragments of `track` and is followed by one `mdat`
-/// with their samples; a `moof` with none is left out with its data, so a
-/// segment in which the track has no sample holds no fragment. A `sidx` or
-/// `ssix` goes, because it states sizes of the multiplexed segment; every
+/// with their samples; a `moof` with none is left out with its data. A `sidx`
+/// or `ssix` goes, because it states sizes of the multiplexed segment; every
 /// other box (`styp`, `emsg`, `prft`) stays in its place.
+///
+/// A segment whose fragments have no sample of the track holds no fragment, or
+/// with `empty` the one that states the track empty for that time, in the place
+/// of the first `moof`.
 ///
 /// # Errors
 /// Any error of parsing the fragments or of locating their samples.
-pub fn segment_for_track(segment: &[u8], track: TrackId, limits: &Limits) -> Result<Vec<u8>> {
+pub fn segment_for_track(
+    segment: &[u8],
+    track: TrackId,
+    limits: &Limits,
+    empty: Option<EmptyTrack>,
+) -> Result<Vec<u8>> {
     let mdats = mdat_ranges(segment);
     let mut out = Vec::new();
+    let mut held = false;
+    let mut left_out = None;
     for piece in pieces(segment, limits)? {
         match piece {
             Piece::Other(bytes) => out.extend_from_slice(bytes),
             Piece::Fragment { moof, offset } => {
                 let Some(fragment) = TrackFragment::select(segment, &mdats, &moof, offset, track)?
                 else {
+                    left_out.get_or_insert((out.len(), moof.mfhd.sequence_number));
                     continue;
                 };
+                held = true;
                 fragment.moof.serialize_append(&mut out)?;
                 let header =
                     BoxHeader::for_payload(BoxType::from_bytes(*b"mdat"), None, fragment.data_len);
@@ -90,6 +103,17 @@ pub fn segment_for_track(segment: &[u8], track: TrackId, limits: &Limits) -> Res
                 }
             }
         }
+    }
+    if let (false, Some(empty), Some((at, sequence_number))) = (held, empty, left_out) {
+        let options = FragmentOptions {
+            sequence_number,
+            styp: None,
+            events: &[],
+            layout: None,
+            position: 0,
+        };
+        let fragment = fragmented_segment_parts(&[writer::TrackFragment::Empty(empty)], &options)?;
+        out.splice(at..at, fragment.bytes);
     }
     Ok(out)
 }
