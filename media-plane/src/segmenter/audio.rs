@@ -27,10 +27,12 @@ use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage;
 use broadcast_core::timescale::{Timescale, cmp_ticks};
+use broadcast_hls::PartIndex;
 use transmux::audio_profile::AudioTrackSelector;
 use transmux::ll_hls::{LlHlsSegmenter, PartCutReady, PartInfo, SegmentInfo};
 
 use crate::segmenter::subtitle::LeaderPart;
+use crate::segmenter::timeline::SegmentTimeline;
 use transmux::pipeline::{Sample, TrackSpec};
 
 use crate::ids::SegmentSeq;
@@ -147,9 +149,8 @@ pub struct AudioFollower {
     cuts: VecDeque<LeaderPart>,
     newest_dts: Option<i64>,
     next_seq: u32,
-    next_timeline_ns: u64,
+    playlist: SegmentTimeline,
     first_discontinuous: bool,
-    breaks: BTreeMap<u32, Duration>,
     /// What the programme's clock took from the times of the sample that
     /// came last.
     shift: Option<i64>,
@@ -242,9 +243,8 @@ impl AudioFollower {
             cuts: VecDeque::new(),
             newest_dts: None,
             next_seq,
-            next_timeline_ns: 0,
+            playlist: SegmentTimeline::default(),
             first_discontinuous: false,
-            breaks: BTreeMap::new(),
             shift: None,
             resumes: None,
             target_duration,
@@ -339,7 +339,7 @@ impl AudioFollower {
     /// the programme's epoch); the next part is marked discontinuous.
     pub fn set_start_time(&mut self, start: Duration) {
         self.seg.set_start_time(start);
-        self.next_timeline_ns = u64::try_from(start.as_nanos()).unwrap_or(u64::MAX);
+        self.playlist.start_at(start);
         self.first_discontinuous = true;
     }
 
@@ -367,7 +367,7 @@ impl AudioFollower {
     /// `hole` is the time since the segment before it for which the source
     /// had nothing: the rendition's timeline is that much later from there.
     pub(crate) fn mark_discontinuous(&mut self, seq: u32, hole: Duration) {
-        self.breaks.insert(seq, hole);
+        self.playlist.break_before(seq, hole);
     }
 
     /// The programme's clock takes `shift` from the times of the sample that
@@ -440,7 +440,7 @@ impl AudioFollower {
     /// segment is never closed before the audio it will contain has arrived.
     fn release_cuts(&mut self, force: bool) {
         while let Some(part) = self.cuts.front().cloned() {
-            let before_its_hole = self.opens_after_break(&part.cut) && self.resumes.is_none();
+            let before_its_hole = self.break_at_cut(&part.cut).is_some() && self.resumes.is_none();
             let ready = force
                 || self.origin.is_none()
                 || (self.caught_up(&part.cut) && !before_its_hole)
@@ -453,9 +453,15 @@ impl AudioFollower {
         }
     }
 
-    fn opens_after_break(&self, cut: &PartCutReady) -> bool {
-        let seq = u32::try_from(cut.msn.value()).ok();
-        cut.part_index.value() == 0 && seq.is_some_and(|seq| self.breaks.contains_key(&seq))
+    /// The hole of the break behind which `part` of the segment `seq` is the
+    /// first.
+    fn break_at(&self, seq: u32, part: PartIndex) -> Option<Duration> {
+        let hole = self.playlist.hole_before(seq);
+        hole.filter(|_| part.value() == 0)
+    }
+
+    fn break_at_cut(&self, cut: &PartCutReady) -> Option<Duration> {
+        self.break_at(u32::try_from(cut.msn.value()).ok()?, cut.part_index)
     }
 
     /// The first leader boundary fixes the shared origin and puts the
@@ -472,9 +478,7 @@ impl AudioFollower {
             });
             self.seg.set_timeline_origin(zero, timescale);
         }
-        let hole = u32::try_from(cut.msn.value()).ok();
-        let hole = hole.filter(|_| cut.part_index.value() == 0);
-        let hole = hole.and_then(|seq| self.breaks.get(&seq).copied());
+        let hole = self.break_at_cut(cut);
         let resumes = hole.and_then(|_| self.resumes.take());
         let (start, timescale) =
             resumes.map_or((cut.start_dts, cut.timescale), |at| (at, self.timescale));
@@ -552,31 +556,26 @@ impl AudioFollower {
     }
 
     fn queue_part(&mut self, part: PartInfo) {
-        let discontinuous =
-            part.part_index.value() == 0 && self.breaks.contains_key(&part.segment_seq);
+        let after_break = self.break_at(part.segment_seq, part.part_index);
         self.pending.push_back(PendingPublish::Part(
-            part_entry(part).with_discontinuous(discontinuous),
+            part_entry(part).with_discontinuous(after_break.is_some()),
         ));
     }
 
     fn queue_segment(&mut self, bytes: Vec<u8>, seq: u32, duration: Duration) {
-        let broke = self.breaks.remove(&seq);
-        let nanos = |time: Duration| u64::try_from(time.as_nanos()).unwrap_or(u64::MAX);
-        let start_ns = self
-            .next_timeline_ns
-            .saturating_add(nanos(broke.unwrap_or_default()));
-        self.next_timeline_ns = start_ns.saturating_add(nanos(duration));
-        let discontinuous = broke.is_some() | std::mem::take(&mut self.first_discontinuous);
-        let break_after = self.breaks.get(&seq.saturating_add(1)).copied();
+        let at = self.playlist.close(seq, duration);
+        let discontinuous =
+            at.after_break.is_some() | std::mem::take(&mut self.first_discontinuous);
         let entry = SegmentEntry::new(
             bytes,
             SegmentSeq::new(seq),
             duration,
-            stage::Instant::from_nanos(start_ns),
+            at.starts,
             discontinuous,
         );
-        self.pending
-            .push_back(PendingPublish::Segment(entry.with_break_after(break_after)));
+        self.pending.push_back(PendingPublish::Segment(
+            entry.with_break_after(at.break_after),
+        ));
     }
 
     fn drain(&mut self) {

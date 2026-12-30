@@ -57,6 +57,7 @@ use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::ids::SegmentSeq;
 use crate::publish_queue::{PendingPublish, PublishQueueLimits, drain_publish_queue};
 use crate::segmenter::audio::LeaderDurations;
+use crate::segmenter::timeline::SegmentTimeline;
 use crate::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk};
 use broadcast_hls::PartIndex;
 use broadcast_hls::{MediaSequence, PartIndex as HlsPartIndex};
@@ -508,9 +509,8 @@ pub struct SubtitleFollower {
     now: stage::Instant,
     pending: VecDeque<PendingPublish>,
     pending_since: Option<stage::Instant>,
-    next_timeline_ns: u64,
+    playlist: SegmentTimeline,
     first_discontinuous: bool,
-    breaks: BTreeMap<u32, Duration>,
     publish: PublishQueueLimits,
     damage: Vec<Damage>,
 }
@@ -537,9 +537,8 @@ impl SubtitleFollower {
             now,
             pending: VecDeque::new(),
             pending_since: None,
-            next_timeline_ns: 0,
+            playlist: SegmentTimeline::default(),
             first_discontinuous: false,
-            breaks: BTreeMap::new(),
             publish,
             damage: Vec::new(),
         })
@@ -560,7 +559,7 @@ impl SubtitleFollower {
     /// Anchors the WebVTT rendition at `start` (elapsed time since the
     /// programme epoch) and marks the next part discontinuous.
     pub fn set_start_time(&mut self, start: Duration) {
-        self.next_timeline_ns = u64::try_from(start.as_nanos()).unwrap_or(u64::MAX);
+        self.playlist.start_at(start);
         self.first_discontinuous = true;
         self.core.mpegts_at_origin = u64::try_from(
             i128::try_from(start.as_nanos()).unwrap_or(i128::MAX) * PTS_HZ_TICKS
@@ -576,7 +575,7 @@ impl SubtitleFollower {
     /// `hole` is the time since the segment before it for which the source
     /// had nothing: the rendition's timeline is that much later from there.
     pub(crate) fn mark_discontinuous(&mut self, seq: u32, hole: Duration) {
-        self.breaks.insert(seq, hole);
+        self.playlist.break_before(seq, hole);
     }
 
     /// The leader's segment `seq` lasts `time` longer than its media.
@@ -623,7 +622,7 @@ impl SubtitleFollower {
                 Ready::Part(part) => {
                     let seq = u32::try_from(part.msn.value()).unwrap_or(u32::MAX);
                     let discontinuous =
-                        part.part_index.value() == 0 && self.breaks.contains_key(&seq);
+                        part.part_index.value() == 0 && self.playlist.hole_before(seq).is_some();
                     self.pending.push_back(PendingPublish::Part(
                         PartEntry::new(
                             part.body.into_bytes(),
@@ -637,22 +636,15 @@ impl SubtitleFollower {
                 }
                 Ready::Segment(segment) => {
                     let seq = u32::try_from(segment.msn.value()).unwrap_or(u32::MAX);
-                    let broke = self.breaks.remove(&seq);
+                    let at = self.playlist.close(seq, segment.duration);
                     let discontinuous =
-                        broke.is_some() | std::mem::take(&mut self.first_discontinuous);
-                    let hole = broke.unwrap_or_default();
-                    let start_ns = self
-                        .next_timeline_ns
-                        .saturating_add(u64::try_from(hole.as_nanos()).unwrap_or(u64::MAX));
-                    self.next_timeline_ns = start_ns.saturating_add(
-                        u64::try_from(segment.duration.as_nanos()).unwrap_or(u64::MAX),
-                    );
+                        at.after_break.is_some() | std::mem::take(&mut self.first_discontinuous);
                     self.pending
                         .push_back(PendingPublish::Segment(SegmentEntry::new(
                             segment.body.into_bytes(),
                             SegmentSeq::new(seq),
                             segment.duration,
-                            stage::Instant::from_nanos(start_ns),
+                            at.starts,
                             discontinuous,
                         )));
                 }

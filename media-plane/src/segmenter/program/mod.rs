@@ -105,6 +105,7 @@ use crate::segmenter::audio::AudioFollower;
 
 use crate::segmenter::audio::{LeaderDurations, leader_tracks};
 use crate::segmenter::subtitle::{LeaderPart, SubtitleFollower};
+use crate::segmenter::timeline::SegmentTimeline;
 use broadcast_hls::InstreamId;
 
 /// The caller's bounds of one [`ProgramSegmenter`]; the library holds none of
@@ -1003,11 +1004,7 @@ pub struct ProgramSegmenter {
     /// encoding is signalled with it).
     pub(crate) mark_next_discontinuous: bool,
     pub(crate) gap: Option<GapState>,
-    /// Cumulative nanoseconds of segment duration published so far by this
-    /// segmenter — mirrors `crate::route::RouteHandle`'s own
-    /// `next_timeline_ns`, kept per-program here since each program's
-    /// timeline is independent.
-    pub(crate) next_timeline_ns: u64,
+    playlist: SegmentTimeline,
     /// Last-seen [`Trunk::track_generation`] — compared each pump to detect
     /// a mid-stream track-set change (issue #781). When the trunk's
     /// generation advances past this, [`Self::apply_track_change`] admits
@@ -1021,8 +1018,6 @@ pub struct ProgramSegmenter {
     /// The source said that its timeline breaks: the next sample of the leading
     /// track opens the new one, whatever its time.
     reported_break: bool,
-    /// The segments that breaks opened, each until its first part is queued.
-    opened_by_break: BTreeSet<u32>,
     /// Set when a track change re-armed [`Self::start_gate_open`] mid-stream:
     /// the gate then holds back only video, so audio that is not part of the
     /// change keeps flowing.
@@ -1082,10 +1077,6 @@ pub struct ProgramSegmenter {
     /// had none for longer than a part target: when that ended and how long
     /// it was.
     heard: BTreeMap<TrackId, (stage::Instant, Option<(stage::Instant, Duration)>)>,
-    /// The breaks whose segments are not queued yet: the number of the
-    /// segment each opens, and the time for which the source had nothing
-    /// before it ([`Self::hole_before_break`]).
-    breaks: BTreeMap<u32, Duration>,
     /// Each segment's earliest presentation time among the leading track's
     /// samples, on the source's 90 kHz clock: the segment's start on the source
     /// clock that [`SegmentWriter::note_segment_start`] reports for it.
@@ -1598,7 +1589,7 @@ impl ProgramSegmenter {
         if self.rebase.placed.is_empty() {
             self.rebase.start_ns = start_ns;
         }
-        self.next_timeline_ns = start_ns;
+        self.playlist.start_at(start);
         self.mark_next_discontinuous = true;
         for follower in &mut self.followers {
             follower.set_start_time(start);
@@ -1764,11 +1755,10 @@ impl ProgramSegmenter {
             seg,
             mark_next_discontinuous: false,
             gap: None,
-            next_timeline_ns: 0,
+            playlist: SegmentTimeline::default(),
             track_generation,
             published_tracks,
             reported_break: false,
-            opened_by_break: BTreeSet::new(),
             gate_video_only: false,
             pending: VecDeque::new(),
             now,
@@ -1803,7 +1793,6 @@ impl ProgramSegmenter {
             held_over: None,
             usual_lag_us: None,
             heard: BTreeMap::new(),
-            breaks: BTreeMap::new(),
             segment_earliest_pts: BTreeMap::new(),
             clock: clock::ProgramClock::default(),
             rebase: Rebase::at(0),
@@ -2611,7 +2600,7 @@ impl ProgramSegmenter {
                 self.clock.anchored(track_id);
                 let fresh = MediaAnchor {
                     source_90k: rescale_to_90k(pts, timescale),
-                    timeline_ns: self.next_timeline_ns,
+                    timeline_ns: self.playlist.end_ns(),
                 };
                 if self.anchor.is_none() {
                     // No anchor at all yet: this IS the first
@@ -2694,13 +2683,12 @@ impl ProgramSegmenter {
             tracing::warn!(error = %e, "segmenter refused the timeline discontinuity");
         }
         let opened = self.seg.open_segment();
-        *self.breaks.entry(opened).or_default() += hole;
+        self.playlist.break_before(opened, hole);
         if let Some(zero_us) = &mut self.rebase.zero_us {
             *zero_us -= i128::try_from(hole.as_micros()).unwrap_or(i128::MAX);
         }
         if let Some(seg) = self.seg.ll_hls() {
             seg.start_later(hole);
-            self.opened_by_break.insert(opened);
             self.mark_renditions(opened, hole);
         }
         // The manifest discontinuity the players see is the same event in the
@@ -3004,8 +2992,9 @@ impl ProgramSegmenter {
                                 seg.fall_back_to_any_rap();
                             }
                             if last_queued.is_some() {
-                                seg.set_start_time(Duration::from_nanos(self.next_timeline_ns));
-                                self.rebase = Rebase::at(self.next_timeline_ns);
+                                let start_ns = self.playlist.end_ns();
+                                seg.set_start_time(Duration::from_nanos(start_ns));
+                                self.rebase = Rebase::at(start_ns);
                                 self.mark_next_discontinuous = true;
                             }
                             self.seg = AnySegmenter::Ts(Box::new(seg));
@@ -3069,21 +3058,12 @@ impl ProgramSegmenter {
         self.flush(self.now);
         let seq = SegmentSeq::new(self.last_queued_segment(trunk).unwrap_or(0)).saturating_next();
         let duration = self.config.target_duration;
-        let start_ns = self.next_timeline_ns;
-        self.next_timeline_ns = self
-            .next_timeline_ns
-            .saturating_add(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
+        let starts = self.playlist.close(seq.value(), duration).starts;
         if !self.followers.is_empty() || !self.subtitle_followers.is_empty() {
             self.remember_leader_duration(seq.value(), duration);
         }
         self.publish_without_blocking(
-            PendingPublish::Segment(SegmentEntry::new(
-                Vec::new(),
-                seq,
-                duration,
-                broadcast_core::stage::Instant::from_nanos(start_ns),
-                false,
-            )),
+            PendingPublish::Segment(SegmentEntry::new(Vec::new(), seq, duration, starts, false)),
             self.now,
         );
         self.gap = Some(GapState {
@@ -3218,7 +3198,8 @@ impl ProgramSegmenter {
 
     /// Queue one part, converting it to the `Trunk`'s [`PartEntry`] shape.
     fn queue_part(&mut self, part: PartInfo) {
-        let discontinuous = self.opened_by_break.remove(&part.segment_seq);
+        let after_break = self.playlist.hole_before(part.segment_seq);
+        let discontinuous = part.part_index.value() == 0 && after_break.is_some();
         self.publish_without_blocking(
             PendingPublish::Part(part_entry(part).with_discontinuous(discontinuous)),
             self.now,
@@ -3226,22 +3207,17 @@ impl ProgramSegmenter {
     }
 
     /// Queue one closed segment, converting it to the `Trunk`'s
-    /// [`SegmentEntry`] shape and advancing [`Self::next_timeline_ns`] by
-    /// its duration.
+    /// [`SegmentEntry`] shape and advancing [`Self::playlist`] by its
+    /// duration.
     pub(crate) fn queue_segment(&mut self, segment: ReadySegment) {
         let duration = segment.duration;
         let number = segment.segment_seq.value();
-        let later = self.breaks.split_off(&number.saturating_add(1));
-        let before: Duration = std::mem::replace(&mut self.breaks, later)
-            .into_values()
-            .sum();
-        let hole_ns = u64::try_from(before.as_nanos()).unwrap_or(u64::MAX);
-        self.next_timeline_ns = self.next_timeline_ns.saturating_add(hole_ns);
-        if let Some(anchor) = &mut self.anchor {
+        let at = self.playlist.close(number, duration);
+        let start_ns = at.starts.as_nanos();
+        if let Some((anchor, hole)) = self.anchor.as_mut().zip(at.after_break) {
+            let hole_ns = u64::try_from(hole.as_nanos()).unwrap_or(u64::MAX);
             anchor.timeline_ns = anchor.timeline_ns.saturating_add(hole_ns);
         }
-        let break_after = self.breaks.get(&number.saturating_add(1)).copied();
-        let start_ns = self.next_timeline_ns;
         // Tell the trunk where this segment starts on the media (90 kHz)
         // clock, so `Trunk::events_in_segment` can attribute inband SCTE-35
         // events to it (issue #1083, W9 — no production caller of
@@ -3257,7 +3233,7 @@ impl ProgramSegmenter {
             .remove(&segment.segment_seq.value())
             .or_else(|| {
                 self.anchor
-                    .map(|anchor| anchor_segment_start(anchor, self.next_timeline_ns))
+                    .map(|anchor| anchor_segment_start(anchor, start_ns))
             });
         if let Some(start_90k) = start_90k {
             self.segment_writer.note_segment_start(
@@ -3270,9 +3246,7 @@ impl ProgramSegmenter {
         // segment's end, so the next segment's start maps exactly onto the
         // post-jump source clock.
         if let Some(mut pending) = self.pending_anchor.take() {
-            pending.timeline_ns = self
-                .next_timeline_ns
-                .saturating_add(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
+            pending.timeline_ns = self.playlist.end_ns();
             self.anchor = Some(pending);
         }
         if let Some(moved) = self.anchor_moves.remove(&segment.segment_seq.value())
@@ -3282,9 +3256,6 @@ impl ProgramSegmenter {
                 .source_90k
                 .saturating_add_signed(moved.saturating_neg());
         }
-        self.next_timeline_ns = self
-            .next_timeline_ns
-            .saturating_add(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
         self.usual_lag_us = self.usual_lag_us.or_else(|| self.lag_us());
         let discontinuous =
             segment.discontinuous | std::mem::take(&mut self.mark_next_discontinuous);
@@ -3296,11 +3267,11 @@ impl ProgramSegmenter {
             segment.bytes,
             segment.segment_seq,
             duration,
-            broadcast_core::stage::Instant::from_nanos(start_ns),
+            at.starts,
             discontinuous,
         )
         .with_time_without_media(without_media)
-        .with_break_after(break_after);
+        .with_break_after(at.break_after);
         self.publish_without_blocking(PendingPublish::Segment(entry), self.now);
     }
 

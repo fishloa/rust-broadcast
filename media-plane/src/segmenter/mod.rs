@@ -4,6 +4,7 @@
 pub mod audio;
 pub mod program;
 pub mod subtitle;
+mod timeline;
 
 pub use program::{
     ProgramSegmenter, SegmenterConfig, SegmenterEvent, SiblingTrunks, TsHlsIdrFallback,
