@@ -906,11 +906,6 @@ fn time_is_taken_out_only_where_no_track_has_media() {
             (false, 2000, true),
             (true, 2000, false),
         ] {
-            // A sound playlist of its own is not where it is put after a hole of every track
-            // in a source whose pictures come one behind (#5267).
-            if in_ts && split && sound_from.is_some() {
-                continue;
-            }
             let whole = source(LENGTH_MS, 25, 0);
             let mut arrivals = lose(&whole, true, pictures_from, back);
             if let Some(from) = sound_from {
@@ -949,15 +944,44 @@ fn time_is_taken_out_only_where_no_track_has_media() {
                 }
                 for after in breaks {
                     let last = playlist.segments.iter().rfind(|s| s.number < after.number);
-                    let in_last = last.iter().flat_map(|s| &s.parts).flat_map(|p| &p.tracks);
-                    let pictures: Vec<&InPart> = in_last.filter(|t| t.video).collect();
-                    if let [first, .., end] = &pictures[..] {
+                    for video in [true, false] {
+                        let in_last = last.iter().flat_map(|s| &s.parts).flat_map(|p| &p.tracks);
+                        let of_track: Vec<&InPart> = in_last.filter(|t| t.video == video).collect();
+                        let [first, .., end] = &of_track[..] else {
+                            continue;
+                        };
                         let media = end.ends - first.starts;
-                        let count: usize = pictures.iter().map(|t| t.samples.len()).sum();
-                        let frame = PICTURE_MS as f64 / 1000.0;
+                        let count: usize = of_track.iter().map(|t| t.samples.len()).sum();
+                        let frame = match video {
+                            true => PICTURE_MS as f64 / 1000.0,
+                            false => AUDIO_FRAME as f64 / AUDIO_SCALE as f64,
+                        };
                         if (media - count as f64 * frame).abs() > frame / 2.0 {
                             broken.push(format!(
-                                "{case}: {count} pictures before the break last {media:.3} s"
+                                "{case}: {count} samples before the break last {media:.3} s, video {video}"
+                            ));
+                        }
+                    }
+                    // In one playlist with pictures that come one behind, the sound that
+                    // returns before the first of them may still be before the break (#5267).
+                    let either = if in_ts && !split { PICTURE_MS } else { 0 };
+                    for segment in &playlist.segments {
+                        let at_ms = |(video, sample): &(bool, u32)| {
+                            let scale = if *video { VIDEO_SCALE } else { AUDIO_SCALE };
+                            (arrivals[*sample as usize].dts - scale) * 1000 / scale
+                        };
+                        let tracks = segment.parts.iter().flat_map(|p| &p.tracks);
+                        let samples = tracks.flat_map(|t| t.samples.iter().map(|s| (t.video, *s)));
+                        let samples =
+                            samples.filter(|s| s.0 || !(back..back + either).contains(&at_ms(s)));
+                        let behind = |s: &(bool, u32)| at_ms(s) >= back;
+                        let misplaced = samples
+                            .filter(|s| behind(s) != (segment.number >= after.number))
+                            .count();
+                        if misplaced > 0 {
+                            broken.push(format!(
+                                "{case}: {misplaced} samples of segment {} on the other side of the break",
+                                segment.number
                             ));
                         }
                     }

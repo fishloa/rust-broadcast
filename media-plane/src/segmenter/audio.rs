@@ -26,7 +26,7 @@ use std::time::Duration;
 use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage;
-use broadcast_core::timescale::{Rounding, Timescale, cmp_ticks, rescale_u64};
+use broadcast_core::timescale::{Timescale, cmp_ticks};
 use transmux::audio_profile::AudioTrackSelector;
 use transmux::ll_hls::{LlHlsSegmenter, PartCutReady, PartInfo, SegmentInfo};
 
@@ -150,6 +150,12 @@ pub struct AudioFollower {
     next_timeline_ns: u64,
     first_discontinuous: bool,
     breaks: BTreeMap<u32, Duration>,
+    /// What the programme's clock took from the times of the sample that
+    /// came last.
+    shift: Option<i64>,
+    /// The first sample after the clock took another time out of the track
+    /// decodes here: where a break of the leader is in this track.
+    resumes: Option<i64>,
     target_duration: Duration,
     part_target: Duration,
     /// The leader's own part target, once it has handed one over: a follower
@@ -239,6 +245,8 @@ impl AudioFollower {
             next_timeline_ns: 0,
             first_discontinuous: false,
             breaks: BTreeMap::new(),
+            shift: None,
+            resumes: None,
             target_duration,
             part_target,
             leader_part_target: None,
@@ -360,10 +368,15 @@ impl AudioFollower {
     /// had nothing: the rendition's timeline is that much later from there.
     pub(crate) fn mark_discontinuous(&mut self, seq: u32, hole: Duration) {
         self.breaks.insert(seq, hole);
-        let nanos = u64::try_from(hole.as_nanos()).unwrap_or(u64::MAX);
-        let ticks = rescale_u64(nanos, Timescale::NANOS, self.timescale, Rounding::Nearest);
-        if let Err(e) = self.leave_gap(ticks) {
-            tracing::warn!(error = %e, "rendition refused the time before a break");
+    }
+
+    /// The programme's clock takes `shift` from the times of the sample that
+    /// is pushed next. Where that changes, the track goes on after a hole:
+    /// what comes from there on is behind a break that the leader states for
+    /// the hole, whichever of the two returns first.
+    pub(crate) fn placed_by(&mut self, shift: i64, sample: &Sample) {
+        if self.shift.replace(shift).is_some_and(|was| was != shift) {
+            self.resumes = sample.timing.and_then(|t| t.dts());
         }
     }
 
@@ -427,9 +440,10 @@ impl AudioFollower {
     /// segment is never closed before the audio it will contain has arrived.
     fn release_cuts(&mut self, force: bool) {
         while let Some(part) = self.cuts.front().cloned() {
+            let before_its_hole = self.opens_after_break(&part.cut) && self.resumes.is_none();
             let ready = force
                 || self.origin.is_none()
-                || self.caught_up(&part.cut)
+                || (self.caught_up(&part.cut) && !before_its_hole)
                 || self.cuts.len() > self.limits.max_queued_cuts;
             if !ready {
                 return;
@@ -437,6 +451,11 @@ impl AudioFollower {
             self.cuts.pop_front();
             self.follow(&part);
         }
+    }
+
+    fn opens_after_break(&self, cut: &PartCutReady) -> bool {
+        let seq = u32::try_from(cut.msn.value()).ok();
+        cut.part_index.value() == 0 && seq.is_some_and(|seq| self.breaks.contains_key(&seq))
     }
 
     /// The first leader boundary fixes the shared origin and puts the
@@ -453,15 +472,21 @@ impl AudioFollower {
             });
             self.seg.set_timeline_origin(zero, timescale);
         }
-        if let Err(e) = self.seg.follow_part_stating(
-            cut.msn,
-            cut.part_index,
-            cut.start_dts,
-            cut.timescale,
-            part.duration,
-        ) {
+        let hole = u32::try_from(cut.msn.value()).ok();
+        let hole = hole.filter(|_| cut.part_index.value() == 0);
+        let hole = hole.and_then(|seq| self.breaks.get(&seq).copied());
+        let resumes = hole.and_then(|_| self.resumes.take());
+        let (start, timescale) =
+            resumes.map_or((cut.start_dts, cut.timescale), |at| (at, self.timescale));
+        if let Err(e) =
+            self.seg
+                .follow_part_stating(cut.msn, cut.part_index, start, timescale, part.duration)
+        {
             self.report(DamageKind::TimelineRepaired, "audio follower leader cut");
             tracing::warn!(error = %e, "audio follower follow_part failed");
+        }
+        if let Some(hole) = hole {
+            self.seg.start_later(hole);
         }
         if first {
             for sample in std::mem::take(&mut self.held) {

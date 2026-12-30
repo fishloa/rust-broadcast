@@ -2638,6 +2638,7 @@ impl ProgramSegmenter {
         {
             let sample = on_programme_time(sample);
             let sample = in_declared_timescale(&self.timescale_moves, track_id, sample);
+            follower.placed_by(shift, &sample);
             follower.push(sample, &self.leader_durations);
             return;
         }
