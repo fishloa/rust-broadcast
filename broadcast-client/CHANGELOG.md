@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Event::ConnectionLost { cause: LossCause }`, before the `Status::Reconnecting` of every lost connection of the RTSP, RTMP, TS-over-HTTP, UDP, RTP and SRT sources (#5338). `LossCause` (`#[non_exhaustive]`, with `name()` and `Display`) says what the source knew where it ended the connection: `Transport` (the host reported an error), `NoMedia` (ended or timed out before any media), `Stalled`, `Truncated` (a finite transfer ended short), `Refused` (a status) or `Ended`. `Status::Reconnecting` is unchanged. The retries of a single HLS, DASH or Smooth request are not a lost connection and report nothing. The recorded sessions change only by the new event lines.
 ### Breaking
 
+- `Config::max_unauthenticated_replays` and `Config::with_max_unauthenticated_replays` are removed (#5334). A challenge the credentials cannot answer is never replayed, so nothing needs a limit: the request waits for `Session::set_credentials`.
 - `Event` no longer implements `PartialEq`: the hand-written implementation compared most fields by printing them and had to be kept in step with every new variant and field. Compare with `matches!` on the variants you expect, or compare the `Debug` text where two events are only checked to be alike. `Status`, `ErrorKind`, `BufferEvent` and the other payload types of an event keep their equality.
 - `TsHttpConfig::damage_policy` and `TsHttpConfig::with_damage_policy` are removed (#5170). In 0.10.3 that field was the policy of the reports of the TS demuxer in the TS-over-HTTP, UDP, RTP and SRT sources, of RTSP junk and of RTMP, while `Config::damage_policy` governed the other sources; `Config::damage_policy` now governs every report of every source. Replace `config.ts_http = config.ts_http.with_damage_policy(p)` with `config = config.with_damage_policy(p)`, and `config.ts_http.damage_policy = p` with `config.damage_policy = p`. A policy left on `TsHttpConfig` no longer exists to be read, so a caller that set only that one and not `Config::damage_policy` gets the default policy on those sources.
 
@@ -45,6 +46,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The UDP/RTP pulls wake for the packet the reorder buffer releases next, not for the oldest arrival (`rtp-packet` `Ingest::next_deadline`, #5387).
+- HLS, DASH and Smooth resend their parked requests at every `Session::set_credentials`, and a new password starts the retry count afresh, also when the request that waited belonged to an audio playlist a selection replaced meanwhile (#5334).
+- A session sends no `Action::Close` for a connection the host never opened (#5334).
+- A DASH session sends nothing after a damage report its policy refused ended the session (#5334).
+- A new RTSP connection is not paused because of the samples of the connection before it (#5334).
+- A 401 or 407 that the credentials cannot answer with an `Authorization` header (`broadcast-auth`: `AuthState::handle_unauthorized`) is reported, as `Event::AuthRequired` or `Event::AuthRejected`, and the request waits for `Session::set_credentials`; it was replayed without credentials (#5334).
+- An HLS, DASH or Smooth session answers `Session::default_rendered_tracks` with the lowest announced video and audio track, as every other source does; it answered `(None, None)` (#5334).
+- A host `Session::hint` on an HLS, DASH or Smooth session no longer starts a buffer controller that nothing feeds, and records no buffer input (#5334).
+- A sample that reveals a timeline jump counts toward the read-ahead of the new timeline, which starts at that sample, as it does for TS over HTTP; the RTSP and RTMP sources counted it before the jump and began the new timeline at the sample after it (#5334).
+- `Session::payload_bytes` counts the bytes an RTMP connection delivers; it stayed 0 (#5334).
+- A UDP, RTP or SRT session announces its `Action::WakeAt` after the `Action::Send` it was armed with (SRT keep-alives), at the same instant; it came before it (#5334).
+- An RTSP source no longer queues a second `Action::Close` for a connection the host itself reported closed with `Session::on_closed` (#5334); `Session::close` already promises exactly one.
 - An RTSP 1.0 server that answers a DESCRIBE with a short body (`Content-Length` longer than the body) and closes its connection is a failed attempt that reconnects with backoff, as it was before the source moved onto the v1 engine, not a connection with a damage report that left the source waiting for media. `tests/it/engine_sessions.rs` records it, along with a 401 (credentials right, wrong, absent), a 404, a 302, the answers to SETUP and PLAY and the RTMP error status, each followed by a close in the same read and one call later (the recording comes from the source before the move, commit `d42a6c048`; #5315).
 - An RTSP 1.0 camera that sends a request, such as an `OPTIONS` or `GET_PARAMETER` that asks whether its client is still there, gets an answer (#5286).
 - HLS: playback no longer starves when an origin renames its segments faster than they arrive (#5254, in `hls-runtime`).

@@ -178,6 +178,12 @@ impl TsHttpSource {
         }
     }
 
+    /// Let the held tracks go if their hold has ended by `now`.
+    pub(crate) fn settle(&mut self, now: Instant) {
+        self.now = now;
+        self.drain_ts_events();
+    }
+
     /// Advance timers.
     pub fn on_deadline(&mut self, now: Instant) {
         self.now = now;

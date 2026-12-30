@@ -132,8 +132,6 @@ pub const DEFAULT_KEEP_LANE_CEILING: usize = 1024;
 /// The `config` `config` carries.
 pub const DEFAULT_WAKE_TICK: Duration = Duration::from_secs(1);
 /// The `config` `config` carries.
-pub const DEFAULT_MAX_UNAUTHENTICATED_REPLAYS: u32 = 2;
-/// The `config` `config` carries.
 pub const DEFAULT_MAX_PASSES_PER_INSTANT: u32 = 8;
 /// The most media sections of one SDP `config` plays.
 pub const DEFAULT_MAX_SDP_TRACKS: usize = 16;
@@ -411,7 +409,6 @@ pub fn config() -> Config {
             .with_healthy_connection(DEFAULT_HEALTHY_CONNECTION)
             .with_max_key_failures(DEFAULT_MAX_KEY_FAILURES)
             .with_max_segment_failures(DEFAULT_MAX_SEGMENT_FAILURES)
-            .with_max_unauthenticated_replays(DEFAULT_MAX_UNAUTHENTICATED_REPLAYS)
             .with_max_passes_per_instant(DEFAULT_MAX_PASSES_PER_INSTANT),
         broadcast_client::bounds::EngineBounds::for_profile(broadcast_core::Profile::Headend)
             .with_auth_limits(DEFAULT_AUTH_LIMITS)

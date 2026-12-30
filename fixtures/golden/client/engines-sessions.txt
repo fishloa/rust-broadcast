@@ -301,7 +301,6 @@
 @0 send ConnId(1) OPTIONS rtsp://cam.test/live/probe-hangup RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 WakeAt(Instant(2000000000))
 @0 event Status(Establishing)
-@0 Close { conn: ConnId(1) }
 @0 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
 @0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 0 })
@@ -405,7 +404,6 @@
 @0 send ConnId(1) OPTIONS rtsp://cam.test/live/hangup2 RTSP/2.0\r\nCSeq: 0\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 WakeAt(Instant(2000000000))
 @0 event Status(Establishing)
-@0 Close { conn: ConnId(1) }
 @0 error kind=rtsp_version_unavailable fatal=false detail="RtspVersionUnavailable { reason: NoAnswer(Closed) }"
 @0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 1 })
