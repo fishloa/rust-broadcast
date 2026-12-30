@@ -1611,11 +1611,8 @@ mod rtsp_version_tests {
 
     async fn reset_probe_verdict(media: bool) -> String {
         let address = resetting_server(media).await;
-        let (_handle, _cancel, task) = open(
-            &format!("rtsp://{address}/live"),
-            RtspInputVersion::Auto,
-        )
-        .await;
+        let (_handle, _cancel, task) =
+            open(&format!("rtsp://{address}/live"), RtspInputVersion::Auto).await;
         tokio::time::timeout(Duration::from_secs(10), task)
             .await
             .expect("the attempt ends")

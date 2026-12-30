@@ -213,6 +213,8 @@ pub struct Host2 {
     pub events: Vec<Event>,
     pub connects: usize,
     pub open_connection: bool,
+    /// How long a connect takes, in microseconds.
+    pub connect_takes: u64,
 }
 
 pub fn ts(us: u64) -> Instant {
@@ -236,6 +238,7 @@ impl Host2 {
             events: Vec::new(),
             connects: 0,
             open_connection: false,
+            connect_takes: 0,
         }
     }
 
@@ -255,6 +258,7 @@ impl Host2 {
                     self.conn = Some(conn);
                     self.connects += 1;
                     self.open_connection = false;
+                    self.now += self.connect_takes;
                     self.session.on_connected(conn, ts(self.now));
                     self.open_connection = true;
                 }

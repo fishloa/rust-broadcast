@@ -69,7 +69,8 @@ fn user_information_in_an_rtsp_redirect_stays_out_of_every_request() {
     host.server.describe_status = None;
     host.server.describe_location = None;
     let conn = host.conn.expect("the redirect opens a connection");
-    host.session.on_connected(conn, broadcast_core::stage::Instant::from_micros(host.now));
+    host.session
+        .on_connected(conn, broadcast_core::stage::Instant::from_micros(host.now));
     host.drain();
     assert!(
         host.server
