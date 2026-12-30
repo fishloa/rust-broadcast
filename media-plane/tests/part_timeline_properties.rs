@@ -62,7 +62,8 @@ fn source(length_ms: i64, gop: i64, sound_lag_ms: i64) -> Vec<Arrival> {
         duration: (PICTURE_MS * VIDEO_SCALE / 1000) as u32,
         sync: n % gop == 0,
     });
-    let frames = (0..length_ms * AUDIO_SCALE / 1000 / AUDIO_FRAME).map(|n| Arrival {
+    let starts_within = |n: &i64| n * AUDIO_FRAME * 1000 / AUDIO_SCALE < length_ms;
+    let frames = (0..).take_while(starts_within).map(|n| Arrival {
         at_ms: n * AUDIO_FRAME * 1000 / AUDIO_SCALE + sound_lag_ms,
         video: false,
         dts: AUDIO_SCALE + n * AUDIO_FRAME,
@@ -440,17 +441,21 @@ fn spans(playlist: &Playlist) -> f64 {
     (ends - starts).max(0.0)
 }
 
-/// The playlist states `least` seconds at least and no more than it spans.
-fn check_time(playlist: &Playlist, least: f64, found: &mut Vec<(&'static str, String)>) {
+/// The playlist states a time within `media`, in seconds.
+fn check_time(
+    playlist: &Playlist,
+    media: core::ops::RangeInclusive<f64>,
+    found: &mut Vec<(&'static str, String)>,
+) {
     let frame = AUDIO_FRAME as f64 / AUDIO_SCALE as f64 + 0.001;
     let stated: f64 = playlist
         .segments
         .iter()
         .map(|s| s.duration.as_secs_f64())
         .sum();
-    let spans = spans(playlist);
-    if stated < least - frame || stated > spans + frame {
-        let detail = format!("{stated:.3} s stated, {least:.3} to {spans:.3} s of media");
+    let (least, most) = (*media.start(), *media.end());
+    if stated < least - frame || stated > most + frame {
+        let detail = format!("{stated:.3} s stated, {least:.3} to {most:.3} s of media");
         found.push((ON_TIME, detail));
     }
 }
@@ -490,6 +495,18 @@ enum Fault {
     EndsWhileLate,
     /// The video is late and the source ends soon after it has come.
     EndsAfterLate,
+}
+
+impl Fault {
+    /// Pictures that come when the source ends, for time the parts already
+    /// stated, cannot go in a part without time: the segmenter gives that
+    /// part one picture's time and reports the repair.
+    fn stated_twice(self) -> Duration {
+        match self {
+            Fault::EndsWhileLate => Duration::from_millis(PICTURE_MS as u64),
+            _ => Duration::ZERO,
+        }
+    }
 }
 
 fn faulty(fault: Fault, gop: i64, sound_lag_ms: i64, at_ms: i64, length_ms: i64) -> Vec<Arrival> {
@@ -551,11 +568,17 @@ fn a_playlist_states_what_it_serves_whatever_the_source_does() {
                 let mut found = Vec::new();
                 let waiting = waiting_for_a_key_frame(&served.main, &arrivals);
                 check(&served.main, &waiting, &mut found);
-                check_time(&served.main, spans(&served.main), &mut found);
+                let spans_main = spans(&served.main);
+                let stated_twice = fault.stated_twice().as_secs_f64();
+                check_time(
+                    &served.main,
+                    spans_main..=spans_main + stated_twice,
+                    &mut found,
+                );
                 if let Some(rendition) = &served.rendition {
                     check(rendition, &waiting, &mut found);
                     let holds = tracks(rendition).map(|t| t.ends - t.starts).sum();
-                    check_time(rendition, holds, &mut found);
+                    check_time(rendition, holds..=spans(rendition), &mut found);
                 }
                 check_samples(&served, arrivals.len(), &mut found);
                 runs += 1;

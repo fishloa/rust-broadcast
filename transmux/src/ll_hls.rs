@@ -1762,7 +1762,7 @@ impl LlHlsSegmenter {
         if self.led_segment && self.next_part_index > 0 {
             self.lead_last_part()?;
         }
-        if self.segment_span() == 0 && self.next_part_index == 0 {
+        if self.segment_span() == 0 && self.next_part_index == 0 && self.led() == 0 {
             self.emit_anchorless_parts()?;
         }
         if self.tracks.iter().any(|t| t.part_start < t.pending.len()) {
@@ -2677,8 +2677,10 @@ impl LlHlsSegmenter {
         // 3.2). Holding a part until an anchor sample with time follows it
         // (`part_deferred`, `part_drains_anchor`) keeps that to hostile input;
         // there the part is given one anchor frame of time, the segment
-        // states it too, and the repair is reported (#4985).
-        if stated_ticks == 0 && (!final_part || self.segment_part_bytes.is_empty()) {
+        // states it too, and the repair is reported (#4985). So is a segment
+        // that holds nothing but the anchor's media for time already stated.
+        let unlisted = self.segment_part_bytes.is_empty() && paid == 0;
+        if stated_ticks == 0 && (!final_part || unlisted) {
             return Ok(());
         }
         let stated = &self.tracks[stating];
