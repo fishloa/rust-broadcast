@@ -328,11 +328,9 @@ impl CmafMuxStage {
             }
             self.track_started[index] = true;
         }
-        if is_anchor {
-            if self.anchor_start.is_none() {
-                self.anchor_start = Some(dts);
-                self.anchor_independent = sample.flags.is_sync;
-            }
+        if is_anchor && self.anchor_start.is_none() {
+            self.anchor_start = Some(dts);
+            self.anchor_independent = sample.flags.is_sync;
         }
         let meta = isobmff::writer::SampleMeta {
             duration: sample.timing.and_then(|t| t.duration()).unwrap_or(0),

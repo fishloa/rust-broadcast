@@ -976,13 +976,11 @@ impl StreamingTsHlsSegmenter {
             ));
         }
 
-        if idx == self.anchor {
-            if self.origin_secs.is_none() {
-                self.origin_secs = Some(timeline_origin_secs(
-                    sample.timing.and_then(|t| t.dts()),
-                    self.tracks[self.anchor].spec.timescale,
-                ));
-            }
+        if idx == self.anchor && self.origin_secs.is_none() {
+            self.origin_secs = Some(timeline_origin_secs(
+                sample.timing.and_then(|t| t.dts()),
+                self.tracks[self.anchor].spec.timescale,
+            ));
         }
         self.note_source(idx, &sample);
         self.tracks[idx].push(sample);
