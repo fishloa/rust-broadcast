@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Fixed
+- A TS-over-UDP, RTP or SRT input whose connection ended while the session asked for a new one at once (no media within `ingest_connect_timeout_secs` although datagrams arrived, or a stall) failed with `udp bind ...: Address already in use`, because the host still held the old socket in its reader task when it bound the new one; the route lost that attempt and its first picture each time (#5384). A closed connection now releases its socket before the next action runs.
 - An `rtsp` input with `rtsp_version: "auto"` plays against a server that does not answer the RTSP 2.0 probe (mediamtx closes the connection): the one more connection costs no failed attempt, and the handshake time starts with it (#5383). `broadcast-client` no longer reports the probe's connection as `Event::ConnectionLost`.
 - The first TLS connection to a server outside the configured roots, by an HTTP pull or push or an `rtsps://` input, no longer blocks the runtime's other tasks while the operating system checks the certificate (one admin request waited 5.6 s behind it on macOS) (#5370).
 ### Changed

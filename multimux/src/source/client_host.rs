@@ -30,7 +30,7 @@ use media_plane::ingress::{IngestDriver, IngestSession, SessionEvent};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::mpsc;
-use tokio::task::AbortHandle;
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use transmux::TrackSpec;
 
@@ -528,7 +528,7 @@ pub(crate) struct SessionStep {
     next_anchor_us: u64,
     tx: mpsc::Sender<Message>,
     rx: mpsc::Receiver<Message>,
-    requests: BTreeMap<ConnId, AbortHandle>,
+    requests: BTreeMap<ConnId, JoinHandle<()>>,
     #[cfg(all(test, feature = "whip", feature = "whep"))]
     sent: BTreeMap<ConnId, (String, u64)>,
     sockets: BTreeMap<ConnId, std::sync::Arc<UdpSocket>>,
@@ -757,7 +757,7 @@ impl SessionStep {
                 self.sent.insert(conn, (url.to_string(), self.told_at));
                 let tx = self.tx.clone();
                 let task = tokio::spawn(fetch(request, conn, tx));
-                self.requests.insert(conn, task.abort_handle());
+                self.requests.insert(conn, task);
             }
             Action::UdpBind {
                 conn,
@@ -807,7 +807,7 @@ impl SessionStep {
             {
                 Ok((reader, writer)) => {
                     let task = tokio::spawn(read_stream(reader, conn, self.tx.clone()));
-                    self.requests.insert(conn, task.abort_handle());
+                    self.requests.insert(conn, task);
                     self.writers.insert(conn, writer);
                     self.session.on_connected(conn);
                 }
@@ -830,6 +830,7 @@ impl SessionStep {
                 self.sockets.remove(&conn);
                 if let Some(task) = self.requests.remove(&conn) {
                     task.abort();
+                    let _ = task.await;
                 }
             }
             Action::WakeAt(at) => {
@@ -861,7 +862,7 @@ impl SessionStep {
             conn,
             self.tx.clone(),
         ));
-        self.requests.insert(conn, task.abort_handle());
+        self.requests.insert(conn, task);
         self.sockets.insert(conn, socket);
     }
 
@@ -2205,12 +2206,16 @@ mod tests {
     #[tokio::test]
     async fn dropping_the_step_aborts_outstanding_tasks() {
         let mut step = open_step(false);
-        let task = tokio::spawn(std::future::pending::<()>());
-        step.requests.insert(ConnId::new(9), task.abort_handle());
+        let (held, released) = tokio::sync::oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        });
+        step.requests.insert(ConnId::new(9), task);
         drop(step);
-        let joined = tokio::time::timeout(Duration::from_secs(5), task).await;
+        let joined = tokio::time::timeout(Duration::from_secs(5), released).await;
         assert!(
-            matches!(joined, Ok(Err(e)) if e.is_cancelled()),
+            matches!(joined, Ok(Err(_))),
             "dropping the host must abort the connection tasks it owns"
         );
     }
@@ -2232,6 +2237,29 @@ mod tests {
             connect_reason(&verdict).is_some_and(|r| r.contains("boom")),
             "the recorded transport error is the reconnect's reason"
         );
+    }
+
+    #[tokio::test]
+    async fn a_closed_datagram_connection_has_let_its_port_go_when_the_next_bind_comes() {
+        let mut step = open_step(false);
+        let bind = |conn, addr| Action::UdpBind {
+            conn,
+            addr,
+            options: broadcast_net::net::UdpOptions::new(),
+        };
+        let any = "127.0.0.1:0".parse().expect("address");
+        step.perform(bind(ConnId::new(1), any))
+            .await
+            .expect("first bind");
+        let addr = step.sockets[&ConnId::new(1)].local_addr().expect("addr");
+        step.perform(Action::Close {
+            conn: ConnId::new(1),
+        })
+        .await
+        .expect("close");
+        step.perform(bind(ConnId::new(2), addr))
+            .await
+            .expect("the port is free as soon as the close is performed");
     }
 
     #[cfg(all(test, feature = "whip", feature = "whep"))]
