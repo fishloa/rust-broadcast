@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `LlHlsSegmenter`, for a caller that knows the other tracks go on while the video does not: `lead_without_anchor`, `lead_until_anchor`, `led_ticks`, `push_held` and `held_ticks` (a picture that lasts longer than a part: the parts count one tick, the bytes keep its duration), `leave_out_late` (pictures that come after their time was stated without them, in segments of video alone) and `start_later` (the timeline goes on later after a discontinuity) (#5267, #5310).
+- `LlHlsSegmenter::take_ready_stated_cuts`, `follow_part_stating` and `end_of_media`: a follower states part for part what its leader states (#5310).
 - `MediaClock` holds the track's position: `position()` reads the ticks elapsed since it began (the sum of the increments `tick` returns), and `advance(ticks)` moves it over a gap or a lengthened last sample. `tick`, `new`, `resumed_at` and `last_dts` keep their meaning.
 
 ### Changed
@@ -22,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- LL-HLS: a video gap no longer gives one part and one segment as long as the gap. `LlHlsSegmenter::lead_without_anchor` and `lead_until_anchor` cut parts of the part target for the time without video, with what the other tracks have for it, in segments of the target duration; time for which no track has media becomes segments without bytes and without parts. Video that comes late goes in the next part and adds no duration. A loss shorter than a segment makes no extra segment (#5267, #5310).
+- LL-HLS: no part that another part follows is shorter than 85% or longer than 100% of the part target where one picture lasts longer than the others, which AVPlayer refuses (40 ms pictures and one of 120 ms gave 0.40 s or 0.52 s at 0.5 s). Where the pictures leave no cut within those limits, the part states a time within them and the next part the rest (#5377, #5267).
+- LL-HLS, a segmenter that follows another's parts: with `follow_part_stating` its parts have the leader's numbers and durations. A part of the leader for which it has no sample is a part without bytes, and the part in which its media ends states that media alone. The time of a loss was in the segment and in no part (#5310).
+- LL-HLS: a segment that a discontinuity opens ends at its first key frame; it ran on to the first one past the target (1.96 s at a target of 1 s) (#5267).
+- LL-HLS: a segmenter built after a change of the tracks starts where the one before it ended; its first part stated the time since the old track's last picture again. `flush` closes a segment that holds only parts without video (#5368).
+- `StreamingFlvDemux`: an AAC frame lasts the length that its `AudioSpecificConfig` states, also before a step of the timestamps: the last frame before an outage of 8 s was 8 s long.
 - `CmafMuxStage` states each fragment's duration from the anchor track's one clock, so on a stream without durations the first sample of a fragment adds its `dts` delta, as every other sample does; the stated durations used to fall short by one frame per fragment, and the cut came one frame late.
 - `StreamingTsHlsSegmenter` counts a gap left on a track (`leave_gap`, or a track joining late) once on a track whose samples carry no durations: the gap used to be added to the track's decode time and again by the next sample's `dts` delta, so later segments started too late (and the lengthened last sample's duration replaced its own `dts` delta).
 - `StreamingTsHlsSegmenter`: a track that takes over as the anchor measures its progress from the last `dts` it was given, also when its last buffered sample carries none; it used to measure from the last buffered sample's `dts` only.

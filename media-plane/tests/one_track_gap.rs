@@ -822,7 +822,9 @@ fn events_stay_with_their_media_over_a_gap() {
                 media_from_mp4(&bytes, CollectMode::Seekable).expect("demux")
             };
             let held: Vec<f64> = samples.by_ref().take(times(&served, true).len()).collect();
-            let (first, last) = (held[0], held[held.len() - 1]);
+            let (Some(&first), Some(&last)) = (held.first(), held.last()) else {
+                continue;
+            };
             let told = again.start - 3.0..again.end + 6.0;
             if first < resumed + 1.0 || last > 74.0 || told.contains(&first) {
                 continue;

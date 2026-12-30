@@ -494,7 +494,7 @@ impl LlSegmenter {
             t.segment_samples = t
                 .segment_samples
                 .saturating_add(u32::try_from(n).unwrap_or(u32::MAX));
-            t.pending.drain(..n);
+            t.pending.drain(0..n);
         }
 
         self.next_seq += 1;

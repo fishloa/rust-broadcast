@@ -526,8 +526,13 @@ fn render_playlist_for(route: &RouteHandle, program: ProgramId) -> String {
 
 /// Resolve one dynamic resource (a served `.ts` segment, by URI) against
 /// `program`'s `HlsOrigin` — the same `ServedEgress::resolve` call
-/// `crate::origin::resource::dynamic_file` drives in production.
-fn resolve_resource(route: &RouteHandle, program: ProgramId, name: &str) -> bytes::Bytes {
+/// `crate::origin::resource::dynamic_file` drives in production. `None` when
+/// the origin has nothing under that name (a gap placeholder has no body).
+fn try_resolve_resource(
+    route: &RouteHandle,
+    program: ProgramId,
+    name: &str,
+) -> Option<bytes::Bytes> {
     let ll_hls = route
         .ll_hls(program)
         .unwrap_or_else(|| panic!("{program:?} must be published before resolving"));
@@ -541,9 +546,17 @@ fn resolve_resource(route: &RouteHandle, program: ProgramId, name: &str) -> byte
         EgressResponse::Ready {
             body: HlsBody::Resource(bytes),
             ..
-        } => bytes,
-        other => panic!("expected Ready(Resource) for {name:?} ({program:?}), got {other:?}"),
+        } => Some(bytes),
+        EgressResponse::NotFound => None,
+        other => {
+            panic!("expected a resource or NotFound for {name:?} ({program:?}), got {other:?}")
+        }
     }
+}
+
+fn resolve_resource(route: &RouteHandle, program: ProgramId, name: &str) -> bytes::Bytes {
+    try_resolve_resource(route, program, name)
+        .unwrap_or_else(|| panic!("expected Ready(Resource) for {name:?} ({program:?})"))
 }
 
 /// The AAC track spec of the public `h264-aac.ts` capture, renumbered.
@@ -840,42 +853,31 @@ fn new_tracks_media_appears_in_output_after_mid_stream_addition() {
         flush_seg_len,
     );
 
-    // Feed samples after the change until we get a genuinely new segment
-    // (beyond the flush trailing segment).
-    for i in 0..MAX_BOUNDED_FEEDS {
-        if trunk.segment_len() > pre_change_seg_len + 1 {
+    // Feed samples after the change until a segment holds the new track: the
+    // flush's trailing segment and the time before the tracks' first key
+    // frames, which has no media, come first.
+    let holds_track_9 = |route: &RouteHandle| {
+        let playlist = render_playlist(route);
+        let seqs = segment_sequences_from_playlist(&playlist);
+        assert!(
+            seqs.iter().any(|&s| s > last_pre_seq) || trunk.segment_len() == flush_seg_len,
+            "post-change playlist must have sequence > last pre-change ({last_pre_seq})"
+        );
+        seqs.iter().filter(|&&seq| seq > last_pre_seq).any(|seq| {
+            let uri = format!("seg-1-{seq}.m4s");
+            try_resolve_resource(route, ProgramId::new(0), &uri)
+                .is_some_and(|bytes| tfhd_track_ids(&bytes).contains(&9))
+        })
+    };
+    let mut found_track_9 = false;
+    for _ in 0..MAX_BOUNDED_FEEDS {
+        found_track_9 = holds_track_9(&route);
+        if found_track_9 {
             break;
         }
         driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
         report_driver_progress(&mut driver, &route, &mut published);
         drive_program_segmenters(&driver, &route, &mut segmenters);
-        if i + 1 >= MAX_BOUNDED_FEEDS {
-            panic!(
-                "no new segment beyond flush after {} feeds (segment_len={})",
-                MAX_BOUNDED_FEEDS,
-                trunk.segment_len(),
-            );
-        }
-    }
-
-    let post_playlist = render_playlist(&route);
-    let post_seqs = segment_sequences_from_playlist(&post_playlist);
-    assert!(
-        post_seqs.iter().any(|&s| s > last_pre_seq),
-        "post-change playlist must have sequence > last pre-change ({last_pre_seq})"
-    );
-
-    let mut found_track_9 = false;
-    for seq in &post_seqs {
-        if *seq <= last_pre_seq {
-            continue;
-        }
-        let uri = format!("seg-1-{seq}.m4s");
-        let bytes = resolve_resource(&route, ProgramId::new(0), &uri);
-        if tfhd_track_ids(&bytes).contains(&9) {
-            found_track_9 = true;
-            break;
-        }
     }
     assert!(
         found_track_9,

@@ -545,11 +545,14 @@ async fn an_mpd_has_the_numbers_and_times_of_the_segments_over_a_gap() {
         let starts: std::collections::BTreeMap<u64, f64> = played
             .segments
             .iter()
+            .filter(|(_, bytes)| !bytes.is_empty())
             .map(|(number, bytes)| {
                 let media = [init.to_vec(), bytes.clone()].concat();
                 let media = media_from_mp4(&media, CollectMode::Seekable).expect("fMP4");
-                let track = media.tracks.iter().find(|t| t.spec.config.is_video());
-                let track = track.expect("video");
+                let video = media.tracks.iter().find(|t| t.spec.config.is_video());
+                let video = video.filter(|t| !t.samples.is_empty());
+                let track = video.or_else(|| media.tracks.iter().find(|t| !t.samples.is_empty()));
+                let track = track.expect("media");
                 let scale = f64::from(track.spec.timescale.get());
                 let shown = track
                     .samples

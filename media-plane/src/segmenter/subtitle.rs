@@ -36,7 +36,7 @@
 //! of the range, and again, with its original start, in every following part
 //! and segment until it closes, when its real end is used.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -57,6 +57,7 @@ use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::ids::SegmentSeq;
 use crate::publish_queue::{PendingPublish, PublishQueueLimits, drain_publish_queue};
 use crate::segmenter::audio::LeaderDurations;
+use crate::segmenter::timeline::SegmentTimeline;
 use crate::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk};
 use broadcast_hls::PartIndex;
 use broadcast_hls::{MediaSequence, PartIndex as HlsPartIndex};
@@ -258,6 +259,7 @@ enum Ready {
 }
 
 /// A part the leader has cut, with the duration its own playlist lists.
+#[derive(Debug, Clone)]
 pub struct LeaderPart {
     /// The leader's part boundary, including its media sequence number.
     pub cut: PartCutReady,
@@ -507,9 +509,8 @@ pub struct SubtitleFollower {
     now: stage::Instant,
     pending: VecDeque<PendingPublish>,
     pending_since: Option<stage::Instant>,
-    next_timeline_ns: u64,
+    playlist: SegmentTimeline,
     first_discontinuous: bool,
-    breaks: BTreeSet<u32>,
     publish: PublishQueueLimits,
     damage: Vec<Damage>,
 }
@@ -536,9 +537,8 @@ impl SubtitleFollower {
             now,
             pending: VecDeque::new(),
             pending_since: None,
-            next_timeline_ns: 0,
+            playlist: SegmentTimeline::default(),
             first_discontinuous: false,
-            breaks: BTreeSet::new(),
             publish,
             damage: Vec::new(),
         })
@@ -559,7 +559,7 @@ impl SubtitleFollower {
     /// Anchors the WebVTT rendition at `start` (elapsed time since the
     /// programme epoch) and marks the next part discontinuous.
     pub fn set_start_time(&mut self, start: Duration) {
-        self.next_timeline_ns = u64::try_from(start.as_nanos()).unwrap_or(u64::MAX);
+        self.playlist.start_at(start);
         self.first_discontinuous = true;
         self.core.mpegts_at_origin = u64::try_from(
             i128::try_from(start.as_nanos()).unwrap_or(i128::MAX) * PTS_HZ_TICKS
@@ -571,8 +571,11 @@ impl SubtitleFollower {
     /// The leader marked its segment `seq` discontinuous: the rendition's
     /// segment of the same number is marked too (RFC 8216bis section 6.2.4:
     /// matching discontinuities in every rendition).
-    pub(crate) fn mark_discontinuous(&mut self, seq: u32) {
-        self.breaks.insert(seq);
+    ///
+    /// `hole` is the time since the segment before it for which the source
+    /// had nothing: the rendition's timeline is that much later from there.
+    pub(crate) fn mark_discontinuous(&mut self, seq: u32, hole: Duration) {
+        self.playlist.break_before(seq, hole);
     }
 
     /// The leader's segment `seq` lasts `time` longer than its media.
@@ -618,7 +621,8 @@ impl SubtitleFollower {
             match item {
                 Ready::Part(part) => {
                     let seq = u32::try_from(part.msn.value()).unwrap_or(u32::MAX);
-                    let discontinuous = part.part_index.value() == 0 && self.breaks.contains(&seq);
+                    let discontinuous =
+                        part.part_index.value() == 0 && self.playlist.hole_before(seq).is_some();
                     self.pending.push_back(PendingPublish::Part(
                         PartEntry::new(
                             part.body.into_bytes(),
@@ -632,20 +636,19 @@ impl SubtitleFollower {
                 }
                 Ready::Segment(segment) => {
                     let seq = u32::try_from(segment.msn.value()).unwrap_or(u32::MAX);
+                    let at = self.playlist.close(seq, segment.duration);
                     let discontinuous =
-                        self.breaks.remove(&seq) | std::mem::take(&mut self.first_discontinuous);
-                    let start_ns = self.next_timeline_ns;
-                    self.next_timeline_ns = self.next_timeline_ns.saturating_add(
-                        u64::try_from(segment.duration.as_nanos()).unwrap_or(u64::MAX),
+                        at.after_break.is_some() | std::mem::take(&mut self.first_discontinuous);
+                    let entry = SegmentEntry::new(
+                        segment.body.into_bytes(),
+                        SegmentSeq::new(seq),
+                        segment.duration,
+                        at.starts,
+                        discontinuous,
                     );
-                    self.pending
-                        .push_back(PendingPublish::Segment(SegmentEntry::new(
-                            segment.body.into_bytes(),
-                            SegmentSeq::new(seq),
-                            segment.duration,
-                            stage::Instant::from_nanos(start_ns),
-                            discontinuous,
-                        )));
+                    self.pending.push_back(PendingPublish::Segment(
+                        entry.with_break_after(at.break_after),
+                    ));
                 }
             }
         }
@@ -1270,7 +1273,7 @@ mod tests {
             .into_iter()
             .collect();
         let none = LeaderDurations::new();
-        follower.mark_discontinuous(2);
+        follower.mark_discontinuous(2, Duration::ZERO);
         follower.on_part_cuts(&[part(MediaSequence::new(1), 0, CUT_START)], &none);
         follower.on_part_cuts(
             &[part(MediaSequence::new(2), 0, CUT_START + SEG_TICKS)],
@@ -1305,6 +1308,11 @@ mod tests {
         assert_eq!(entries[0].timeline_position.as_nanos(), 2_000_000_000);
         assert!(entries[0].discontinuous);
         assert!(entries[1].discontinuous, "the leader's mark on segment 2");
+        assert_eq!(
+            entries[0].break_after,
+            Some(Duration::ZERO),
+            "the segment before the mark says so when it closes"
+        );
         assert_eq!(
             entries[1].timeline_position.as_nanos(),
             4_000_000_000,

@@ -386,6 +386,7 @@ pub struct InitGeneration { pub first_seq: SegmentSeq, pub init: Bytes }
     Rearmed { skipped: u64 },
     Terminated,
     SkippedBeforeInit { seq: SegmentSeq },
+    WithoutMedia { seq: SegmentSeq },
 }
 pub struct WriterCounters { pub gaps: u64, pub segments: u64, pub bytes: u64 }
 ```
@@ -446,6 +447,7 @@ is outstanding every `on_*` returns `ArchiveError::PlanPending`; `Done` commits;
 |---|---|---|
 | any | writer stopped | `Idle` |
 | `Segment` | fMP4, no init yet | `Idle` + `SkippedBeforeInit` |
+| `Segment` | no bytes (time without media) | `Idle` + `WithoutMedia`; the next segment rolls (`SequenceGap`) |
 | `Segment` | seq + offset > u32, or duration ticks > u64 | `Err` before any op |
 | `Segment` | `programme_service` set and `wall` is `None` | `Err(ArchiveError::WallClockRequired)` |
 | `Segment` | no open period | roll (`First`) |
@@ -654,7 +656,7 @@ pub enum ConfigError { EmptyName, TraversalName, NameTooLong { len: usize, max: 
                        NoRetention, UnboundedPeriod, ZeroTargetDuration }
 pub enum ArchiveError { Config(#[from] ConfigError), PlanPending, UnknownPlan { id: PlanId },
                         SeqOverflow { trunk_seq: SegmentSeq, offset: u64 }, DurationOverflow { seq: SegmentSeq },
-                        PeriodNumbersExhausted, EmptySegment { seq: SegmentSeq }, WallClockRequired,
+                        PeriodNumbersExhausted, WallClockRequired,
                         Render(#[from] broadcast_hls::Error) }
 pub enum PlaylistError { Hls(#[from] broadcast_hls::Error), NotAnArchive, UnsupportedVersion { found: u64 },
                          ContainerMismatch, PeriodMismatch { tag: u32, file: u32 },

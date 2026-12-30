@@ -172,6 +172,37 @@ fn fs_recorder_ts_periods_read_back_exactly() {
 }
 
 #[test]
+fn the_media_after_a_segment_without_bytes_reads_back_at_its_own_time() {
+    let root = scratch("round-trip-pause");
+    let trunk = trunk();
+    let writer = trunk.segment_writer().expect("writer");
+    let mut config = config(ArchiveContainer::Ts, 2, periods(10));
+    config.period_duration = Some(Duration::from_secs(86400));
+    let mut recorder = recorder(&root, "pause", config, &trunk);
+    let two = 2_000_000_000;
+    for (seq, len) in [(0, 188), (1, 0), (2, 376), (3, 188)] {
+        let at = u64::from(seq) * two;
+        publish(&writer, seq, len, 0x47, at, false);
+        recorder.poll(Instant::from_nanos(at), None).expect("poll");
+    }
+    let archive = FsArchive::open(
+        &root,
+        &ArchiveName::new("pause").expect("name"),
+        ArchiveContainer::Ts,
+        crate::support::CACHE,
+    );
+    let scan = archive.scan().expect("scan");
+    assert!(scan.unreadable.is_empty(), "{:?}", scan.unreadable);
+    let read: Vec<(u32, u64, u32)> = scan
+        .segments
+        .iter()
+        .map(|s| (s.seq.value(), s.start.as_nanos(), s.period.value()))
+        .collect();
+    assert_eq!(read, [(0, 0, 0), (2, 2 * two, 1), (3, 3 * two, 1)]);
+    assert_eq!(archive.read(&scan.segments[1]).expect("read").len(), 376);
+}
+
+#[test]
 fn a_stale_offset_resyncs_and_the_segment_retries() {
     let root = scratch("stale");
     let trunk = trunk();

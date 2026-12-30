@@ -1349,8 +1349,7 @@ fn next_sequence_numbers_resume_strict_monotonic_numbering() {
         timescale(90_000),
         Duration::from_millis(600),
         Duration::from_millis(200),
-        next_seq,
-        current_segment,
+        transmux::ll_hls::Resume::numbered(next_seq, current_segment),
         test_harness::pending_limits(),
     )
     .expect("resumed segmenter");
@@ -1825,6 +1824,116 @@ fn a_first_sample_longer_than_the_part_target_is_its_own_part() {
         parts[0].duration,
         Duration::from_millis(500),
         "the part is the long sample's own span"
+    );
+}
+
+/// Video-only parts and segments of pictures that last `durations` (90 kHz
+/// ticks), a key frame every `gop`, in segments of 2 s.
+fn cut_pictures(
+    durations: &[u32],
+    gop: usize,
+    part_target: Duration,
+) -> (
+    LlHlsSegmenter,
+    Vec<transmux::ll_hls::PartInfo>,
+    Vec<transmux::ll_hls::SegmentInfo>,
+) {
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![video_track()],
+        timescale(90_000),
+        Duration::from_secs(2),
+        part_target,
+        test_harness::pending_limits(),
+    )
+    .expect("LL-HLS segmenter");
+    let mut dts = 0i64;
+    for (i, &lasts) in durations.iter().enumerate() {
+        seg.push(TrackId::new(1), timed_video(dts, lasts, i % gop == 0))
+            .unwrap();
+        dts += i64::from(lasts);
+    }
+    seg.flush().unwrap();
+    let (parts, segments) = (seg.take_ready_parts(), seg.take_ready_segments());
+    (seg, parts, segments)
+}
+
+/// Every segment's first part starts (`tfdt`) where the segments before it
+/// stated time up to: no media is left for a later segment to state.
+fn assert_segments_start_where_stated(
+    what: &str,
+    parts: &[transmux::ll_hls::PartInfo],
+    segments: &[transmux::ll_hls::SegmentInfo],
+) {
+    let mut stated = Duration::ZERO;
+    for segment in segments {
+        let first = parts
+            .iter()
+            .find(|p| p.segment_seq == segment.segment_seq)
+            .expect("a part");
+        let starts = part_tfdt_for(&first.bytes, 1).expect("tfdt");
+        let starts = Duration::from_nanos(starts * 1_000_000_000 / 90_000);
+        assert!(
+            starts.abs_diff(stated) < Duration::from_micros(20),
+            "{what}: segment {} starts at {starts:?}, {stated:?} stated before it",
+            segment.segment_seq
+        );
+        stated += segment.duration;
+    }
+}
+
+/// #5377: among 40 ms pictures one of 120 ms leaves no cut between 85% and
+/// 100% of the part target (0.40 s or 0.52 s at 0.5 s). The part takes the
+/// picture that crosses the target and states the target; the next part
+/// states the rest with its own media. Every part fits the band, the parts
+/// add up to their segment and no segment leaves media for the next to state.
+#[test]
+fn a_picture_that_crosses_the_part_target_is_made_up_by_the_next_part() {
+    const LONG_EVERY: usize = 74;
+    let durations: Vec<u32> = (1..=600)
+        .map(|i| if i % LONG_EVERY == 0 { 10_800 } else { 3_600 })
+        .collect();
+    for ms in [500, 334, 200] {
+        let what = format!("a 120 ms picture every {LONG_EVERY} at {ms} ms");
+        let (seg, parts, segments) = cut_pictures(&durations, 50, Duration::from_millis(ms));
+        test_harness::ll_hls::assert_parts_fit(&what, &parts, &segments, seg.part_target());
+        assert!(parts.iter().all(|p| p.finding.is_none()), "{what}");
+        assert_segments_start_where_stated(&what, &parts, &segments);
+        let pictures: usize = parts.iter().map(|p| part_sample_count(&p.bytes, 1)).sum();
+        assert_eq!(pictures, durations.len(), "{what}: every picture once");
+    }
+}
+
+/// Pictures of 500 ms at a 500 ms part target, one of them lasting through a
+/// hole of 172 ms: a picture longer than the target fits no part, so the part
+/// that holds it states its own time, over the target, and every other part
+/// states the target.
+#[test]
+fn a_picture_longer_than_the_part_target_states_its_own_time() {
+    const PICTURE: u32 = 45_000;
+    const HOLE: u32 = 15_480;
+    let mut durations = [PICTURE; 24];
+    durations[5] += HOLE;
+    let target = Duration::from_millis(500);
+    let (_, parts, segments) = cut_pictures(&durations, 4, target);
+    assert_segments_start_where_stated("a 172 ms hole", &parts, &segments);
+    let stated: Vec<Duration> = parts.iter().map(|p| p.duration).collect();
+    let mut expected = [target; 24];
+    expected[5] = Duration::from_millis(672);
+    assert_eq!(stated, expected);
+}
+
+/// Pictures of 500 ms at a 250 ms part target: no part states the target and
+/// leaves the rest of its picture to the next one, which no picture makes up
+/// for.
+#[test]
+fn pictures_longer_than_the_part_target_state_their_own_time() {
+    let (_, parts, segments) = cut_pictures(&[45_000; 12], 4, Duration::from_millis(250));
+    assert_segments_start_where_stated("500 ms pictures", &parts, &segments);
+    assert_eq!(parts.len(), 12);
+    assert!(
+        parts
+            .iter()
+            .all(|p| p.duration == Duration::from_millis(500))
     );
 }
 
@@ -3207,6 +3316,91 @@ fn a_follower_part_after_a_silent_segment_does_not_span_the_silence() {
             audio_target,
         );
     }
+}
+
+/// A follower that loses 1.05 s of sound inside a leader segment lists a part
+/// without media for each leader part it has no sample in (RFC 8216bis
+/// section 4.4.4.9, `GAP`) and for the rest of the one in which the sound ends;
+/// every other part states what the leader's does: the parts are numbered
+/// without a hole and add up to each segment. The lost
+/// time was in the segment and in no part (#5310).
+#[test]
+fn a_follower_that_loses_sound_inside_a_segment_lists_parts_without_media() {
+    const LEADER_HZ: i64 = 90_000;
+    const PART_TICKS: i64 = 18_000;
+    const AAC_FRAME: i64 = 1024;
+    const LOST: core::ops::Range<i64> = 62 * AAC_FRAME..111 * AAC_FRAME;
+    let leader = Timescale::try_new(90_000).unwrap();
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![audio_track()],
+        timescale(1000),
+        Duration::from_secs(1),
+        Duration::from_millis(200),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    seg.set_timeline_origin(0, leader);
+    let mut next_frame = 0i64;
+    for segment in 1..=4u64 {
+        let start = (segment as i64 - 1) * LEADER_HZ;
+        for part in 0..5u32 {
+            seg.follow_part_stating(
+                broadcast_hls::MediaSequence::new(segment),
+                broadcast_hls::PartIndex::new(part),
+                start + i64::from(part) * PART_TICKS,
+                leader,
+                Duration::from_millis(200),
+            )
+            .unwrap();
+        }
+        while next_frame * AAC_FRAME < segment as i64 * 48_000 {
+            let dts = next_frame * AAC_FRAME;
+            next_frame += 1;
+            if LOST.contains(&dts) {
+                continue;
+            }
+            if dts == LOST.end {
+                seg.leave_gap(TrackId::new(2), (LOST.end - LOST.start) as u64)
+                    .unwrap();
+            }
+            let sample =
+                Sample::new(vec![1; 8], Some(dts), Some(dts), Some(1024), true).expect("timing");
+            seg.push(TrackId::new(2), sample).unwrap();
+        }
+    }
+    seg.flush().unwrap();
+    let (parts, segments) = (seg.take_ready_parts(), seg.take_ready_segments());
+    test_harness::ll_hls::assert_parts_fit(
+        "sound lost inside a segment",
+        &parts,
+        &segments,
+        Duration::from_micros(213_334),
+    );
+    for segment in &segments {
+        let indexes = parts
+            .iter()
+            .filter(|p| p.segment_seq == segment.segment_seq)
+            .map(|p| p.part_index.value());
+        assert!(indexes.eq(0..segment.part_count), "numbered from 0");
+    }
+    let without_media: Duration = parts
+        .iter()
+        .filter(|p| p.bytes.is_empty())
+        .map(|p| p.duration)
+        .sum();
+    let five_frames = Duration::from_secs(5 * 1024) / 48_000;
+    let rest = Duration::from_millis(200) - five_frames;
+    assert!(
+        without_media.abs_diff(rest + Duration::from_millis(800)) < Duration::from_nanos(2),
+        "{without_media:?}: behind the sound that ends in the part from 1.2 s, and the leader's \
+         four parts from 1.4 s to 2.2 s, in which no sample starts"
+    );
+    let stated: Duration = segments.iter().map(|s| s.duration).sum();
+    assert_eq!(
+        stated,
+        Duration::from_millis(19 * 200 + 192),
+        "nineteen parts of the leader and the sound behind its last cut"
+    );
 }
 
 /// Every reorder group (six 30 fps frames, 200 ms) is longer than the

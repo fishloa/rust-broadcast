@@ -416,10 +416,10 @@ impl Origin {
         out
     }
 
-    /// Smooth chunks last two seconds and start at whole chunk numbers, so a jump is a whole number
-    /// of them.
+    /// Smooth chunks last one second, as long as the fragment that every one of them is, and start
+    /// at whole chunk numbers, so a jump is a whole number of them.
     fn smooth(&self, path: &str, now_us: u64) -> Option<Vec<u8>> {
-        const CHUNK_S: u64 = 2;
+        const CHUNK_S: u64 = 1;
         let number = |index: usize| {
             u64::try_from(self.offset_us(index)).expect("positive") / (CHUNK_S * SECOND_US)
                 + index as u64
@@ -777,7 +777,7 @@ const ALL: &[(Turn, bool)] = &[
 const SMOOTH: &[(Turn, bool)] = &[
     (NONE, false),
     (FORWARD, true),
-    (FORWARD_LATE, false),
+    (FORWARD_LATE, true),
     (BACK, false),
     (FORWARD_HOUR, true),
     (BACK_HOUR, true),
@@ -1060,11 +1060,15 @@ fn shift(arrival: &mut Arrival, by_us: i64, specs: &[transmux::TrackSpec]) {
     arrival.sample.timing.as_mut().expect("timed").shift(ticks);
 }
 
-/// Gives every sample the time to the next one of its track as its duration, as the demuxers of TS
-/// video and of FLV do.
+/// Gives every picture the time to the next one as its duration, as the demuxers of TS video and of
+/// FLV do. Sound keeps its frame's length, as from those demuxers where the codec states one (AAC);
+/// an FLV sound codec without a stated frame length would be stretched too, and is not covered.
 fn last_until_the_next(arrivals: &mut [Arrival]) {
     let mut last = std::collections::HashMap::new();
     for index in 0..arrivals.len() {
+        if !arrivals[index].video {
+            continue;
+        }
         let Some(before) = last.insert(arrivals[index].track, index) else {
             continue;
         };
@@ -1257,8 +1261,8 @@ async fn slow_pictures_are_served_as_they_come() {
     }
 }
 
-/// A demuxer that gives the last picture and the last audio frame before a jump the length of it
-/// (FLV) leaves both tracks on one timeline after it.
+/// A demuxer that gives the last picture before a jump the length of it (FLV) leaves both tracks on
+/// one timeline after it.
 #[tokio::test]
 async fn audio_and_video_stay_together_when_both_span_the_jump() {
     for jump_us in [8_000_000, 3_600_000_000] {

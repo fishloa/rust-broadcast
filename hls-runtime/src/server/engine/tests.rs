@@ -1256,6 +1256,125 @@ fn just_closed_segment_final_part_still_serves() {
     );
 }
 
+/// A segment that a break closes says so when it is published
+/// (`SegmentEntry::break_after`): the playlist that first lists it closed has
+/// `#EXT-X-DISCONTINUITY` before the hint of the next segment's first part,
+/// and the tag stays where it is when that part comes. A client that has
+/// seen the next segment's number without the tag does not take it later
+/// (#5267).
+#[test]
+fn a_break_after_a_segment_is_stated_with_the_segment() {
+    let (_trunk, origin, writer) = make_origin();
+    let playlist = || match resolve_now(
+        &origin,
+        HlsRequest::Playlist {
+            track_id: DEFAULT_TRACK_ID,
+            query: BlockingQuery::default(),
+        },
+    ) {
+        EgressResponse::Ready {
+            body: HlsBody::Playlist(m),
+            ..
+        } => m,
+        other => panic!("expected Ready(Playlist), got {other:?}"),
+    };
+    let after_the_segment = |body: &str| -> Vec<String> {
+        let lines = body.lines().skip_while(|line| *line != "seg-1-7-1.m4s");
+        lines.skip(1).map(str::to_owned).collect()
+    };
+    part(&writer, 1, 0, true);
+    let closed = SegmentEntry::new(
+        Bytes::from(vec![1; 8]),
+        SegmentSeq::new(1),
+        Duration::from_secs(1),
+        stage::Instant::from_nanos(0),
+        false,
+    );
+    writer
+        .publish_segment(closed.with_break_after(Some(Duration::from_secs(5))))
+        .unwrap();
+    assert_eq!(
+        after_the_segment(&playlist()),
+        [
+            "#EXT-X-DISCONTINUITY",
+            "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"part-1-7-2.0.m4s\"",
+        ]
+    );
+
+    let first = PartEntry::new(
+        Bytes::from(vec![0; 4]),
+        SegmentSeq::new(2),
+        PartIndex::new(0),
+        Duration::from_millis(500),
+        true,
+    );
+    writer.publish_part(first.with_discontinuous(true));
+    assert_eq!(
+        after_the_segment(&playlist()),
+        [
+            "#EXT-X-DISCONTINUITY",
+            "#EXT-X-PART:DURATION=0.5,URI=\"part-1-7-2.0.m4s\",INDEPENDENT=YES",
+            "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"part-1-7-2.1.m4s\"",
+        ]
+    );
+}
+
+/// A part without bytes is time without media: the playlist lists it with
+/// `GAP=YES` (RFC 8216bis §4.4.4.9), in a closed segment and in the open
+/// one, and a request for it is not found (#5310).
+#[test]
+fn a_part_without_bytes_is_listed_as_a_gap_and_not_served() {
+    let (_trunk, origin, writer) = make_origin();
+    let without_media = |seg_no: u32, idx: u32| {
+        writer.publish_part(PartEntry::new(
+            Bytes::new(),
+            SegmentSeq::new(seg_no),
+            PartIndex::new(idx),
+            Duration::from_millis(500),
+            false,
+        ));
+    };
+    part(&writer, 1, 0, true);
+    without_media(1, 1);
+    seg(&writer, 1, Duration::from_secs(1), false);
+    without_media(2, 0);
+    part(&writer, 2, 1, true);
+
+    let body = match resolve_now(
+        &origin,
+        HlsRequest::Playlist {
+            track_id: DEFAULT_TRACK_ID,
+            query: BlockingQuery::default(),
+        },
+    ) {
+        EgressResponse::Ready {
+            body: HlsBody::Playlist(m),
+            ..
+        } => m,
+        other => panic!("expected Ready(Playlist), got {other:?}"),
+    };
+    let parts: Vec<&str> = body
+        .lines()
+        .filter(|line| line.starts_with("#EXT-X-PART:"))
+        .collect();
+    assert_eq!(
+        parts,
+        vec![
+            "#EXT-X-PART:DURATION=0.5,URI=\"part-1-7-1.0.m4s\",INDEPENDENT=YES",
+            "#EXT-X-PART:DURATION=0.5,URI=\"part-1-7-1.1.m4s\",GAP=YES",
+            "#EXT-X-PART:DURATION=0.5,URI=\"part-1-7-2.0.m4s\",GAP=YES",
+            "#EXT-X-PART:DURATION=0.5,URI=\"part-1-7-2.1.m4s\",INDEPENDENT=YES",
+        ],
+        "{body}"
+    );
+    for name in ["part-1-7-1.1.m4s", "part-1-7-2.0.m4s"] {
+        let request = HlsRequest::Resource {
+            name: name.to_string(),
+        };
+        assert_eq!(resolve_now(&origin, request), EgressResponse::NotFound);
+    }
+}
+
 // --- 4. MEDIA-SEQUENCE / DISCONTINUITY-SEQUENCE advance as the window
 //        rolls -----------------------------------------------------
 

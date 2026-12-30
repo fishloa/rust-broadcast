@@ -9,10 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `AudioFollower::on_part_cuts` takes `&[LeaderPart]` (each cut with the duration of the leader's part) in place of `Vec<PartCutReady>`; `LeaderPart` is `Debug` and `Clone` (#5310).
 - The parts a program segmenter serves last 85% to 100% of the part target for a stream with reordered pictures, cut inside a reorder group where no closed boundary gives that (transmux, #5355).
 
 ### Added
 
+- `SegmenterConfig::live_multiplex` (`with_live_multiplex`; off at the start) and `SegmenterLimits::anchor_wait` (`with_anchor_wait`; 750 ms on every profile): for a source that delivers its tracks together as they are made, LL-HLS parts go on without the video once it has delivered nothing for that long while the sound went on. For other sources these parts come when the video is back (#5267).
+- `SegmentEntry::break_after` (`with_break_after`): the source's timeline breaks after this segment, with the time for which the source had nothing, so a reader knows of the break before the next segment has a part (#5267).
 - `file_stream::StreamContainer::reads_by_range`: whether the container's bytes are reached by absolute range (MP4 and Matroska); the one owner of that predicate, used by the file reader in `multimux`.
 ### Added
 
@@ -27,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ### Fixed
+- A loss of the video: the sound goes on in LL-HLS parts within the part target and segments within the target duration, and the video comes back inside the running segment. The loss made one part and one segment as long as itself, at which AVPlayer stopped. The same holds for a picture that lasts longer than a part, as MPEG-TS, RTMP and RTP sources give before a loss and screen shares all the time (#5267, #5310).
+- A loss of video and sound together: the segment ends with its last media, and a discontinuity follows; nothing is put in for the time lost. Playback goes on when either track is back, not only when both are. A hole shorter than a part target is no discontinuity (#5267, #5310).
+- After such a discontinuity the timeline (`SegmentEntry::timeline_position`, decode times, and so `EXT-X-PROGRAM-DATE-TIME` and recordings) goes on later by the time for which nothing arrived. It stayed behind by every outage. A jump of the source's clock without an outage moves nothing (#5267).
+- An audio rendition of its own has the parts of the video playlist, with the same numbers and durations; one for which it has no sound is listed without media (`PartEntry::bytes` empty). The two playlists drifted apart by every loss. Segments without sound are listed before the one in which the sound returns, and the samples around a discontinuity are on their own side of it (#5267, #5310).
+- A subtitle rendition states a discontinuity with the segment before it (`SegmentEntry::break_after`), as the other playlists do; its playlist had the tag only with the first part after it (#5267).
+- With an audio rendition of its own, the last pictures before a loss of the video that an MPEG-TS demuxer hands on only when the video is back are left out and reported as damage: hls.js 1.7.5 took them for the time at which they were listed and waited as long (#5267).
 - `ProgramSegmenter` starts every track as far from the others as the source has it, in muxed fMP4, an audio rendition of its own, TS-HLS and DASH (#5339). Before, the first sample of every track was served at the same time, so that a multiplex whose sound is behind its picture when the first key frame comes was out of step by that much for good. Sound that came before the opening picture and is timed after it is now kept. Sound timed before the first picture is served before it in a transport stream, whose first segment then holds as much sound as picture, and is not served in fMP4, where the picture stays at time zero. A programme whose tracks start together is served byte for byte as before.
 - A track that goes on after samples dropped at a track change (the wait for a key frame) is
   placed with their time left out at once; it was served early by that time until the other track got

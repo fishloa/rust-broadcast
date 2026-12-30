@@ -8,6 +8,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 ### Fixed
 
+- LL-HLS: `EXT-X-DISCONTINUITY` before the open segment stands in the playlist as soon as the segment before it is closed, and its `EXT-X-PROGRAM-DATE-TIME` includes the time lost from its first part on. Both changed after the segment had been listed, at which hls.js 1.6 stopped (#5267).
+- A segment without bytes (time the source did not deliver) lists no parts, and a request for it is not found instead of an empty 200 (RFC 8216bis section 4.4.4.7).
+- A part without bytes is listed with `GAP=YES`, and a request for it is not found (RFC 8216bis section 4.4.4.9); it was listed as media and served as an empty 200 (#5310).
+- The I-frame playlist stays when a segment holds no picture (a gap in the video): that segment is an entry with `EXT-X-GAP`. One gap took the whole playlist away (#5267).
 - Playlist Delta Update: a delta request is answered with the whole playlist, without `EXT-X-SKIP`, when no segment lies beyond the Skip Boundary (it was `SKIPPED-SEGMENTS=0`, which Apple's players refuse with -12642 "EXT-X-SKIP too close to live edge"). A segment is omitted when its end, not its start, is further from the end of the last segment than the boundary, so a segment that reaches into the boundary stays (RFC 8216bis section 6.2.5.1) (#5355).
 
 ### Changed
@@ -17,6 +21,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `ArrivalAnchor` and `HlsOriginConfig::with_arrival_anchor`: origins that share one anchor give the same instant the same `EXT-X-PROGRAM-DATE-TIME`, as the renditions of one programme should. An origin without one keeps an anchor of its own (#5267).
 - `client::AudioChoice` (`AudioMode`, `AudioRendition`): the choice of a separate audio rendition from a `MasterSelection` (mode automatic or the host's, the preferred language, the active rendition). `AudioChoice::choose(&MasterSelection)` answers the rendition to play and its playlist URL when it has one of its own; `MasterSelection::audio_candidates()` and `chosen_variant()` answer the candidates and the variant itself. The choice moves here from `broadcast-client`'s HLS session (#5338).
 - `client::HlsSession` over `HlsClient`: the HLS half of a pull host, owning one `HlsClient`. It takes what a host hands over (a body or a failure per fetch) and answers with `Request`s/`Request::Wait` to perform and with `Notice`s in the order things happened (`Error`, `Retry`, `Cancel(FetchId)`, `Progress`, `Output`). It holds the in-flight window and lanes of ordered resources (`window`, moved here from `broadcast-client`), delivery order, what follows a failed playlist, segment or key (retry, skip, give up, the AES-128 key 403 rule, init retry, the refused delta), and the bytes held for a resource whose turn has not come (`held_bytes`). `SessionLimits` (`for_profile`, `with_max_in_flight`, `with_max_failures`) bounds it. `HlsClient` keeps its API and its drivers (#5338).
 - `SUPPLEMENTAL-CODECS` with the `cdm4` brand is announced for an AV1 HDR10+ track (`av01.../cdm4`) as for an HEVC one; the AV1 video range comes from the track's display colour, which the AV1 sequence header now fills (#5283).
