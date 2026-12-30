@@ -583,6 +583,10 @@ impl Session {
 
     fn refresh_read_ahead(&mut self) -> bool {
         let now = self.now;
+        if self.read_ahead.is_on_connection() && self.open.is_empty() {
+            self.forget_read_ahead();
+            return false;
+        }
         let pause = self.read_ahead.pause_due(now);
         let turned = pause || self.read_ahead.resume_due(now);
         if turned {
