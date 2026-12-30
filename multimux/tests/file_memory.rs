@@ -19,6 +19,8 @@ pub mod trunk_drain;
 #[global_allocator]
 static A: test_alloc::ProcessPeak = test_alloc::ProcessPeak::new();
 
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The generated capture's size: big enough that a whole-file read would blow
 /// the budget several times over.
 const FILE_BYTES: u64 = 256 << 20;
@@ -43,6 +45,7 @@ fn trunk() -> Arc<Trunk> {
 
 #[tokio::test(flavor = "current_thread")]
 async fn ts_file_playout_holds_less_than_the_budget() {
+    let _turn = TURN.lock().await;
     let dir = test_fixtures::process::scratch_dir("multimux-file-memory");
     let path = dir.join("big.ts");
     let made = test_harness::big_media::write_big_ts(
@@ -88,6 +91,7 @@ async fn ts_file_playout_holds_less_than_the_budget() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_known_size_matroska_segment_over_the_element_cap_plays_every_sample() {
+    let _turn = TURN.lock().await;
     if std::env::var_os("RUST_BROADCAST_SOAK").is_none() {
         eprintln!("SKIPPED: set RUST_BROADCAST_SOAK=1 to play a 272 MiB Matroska file");
         return;

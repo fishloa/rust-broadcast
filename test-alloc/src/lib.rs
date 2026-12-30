@@ -20,6 +20,9 @@
 //!   a test can bound a writer's whole footprint, not one allocation.
 //! * [`ProcessProfile`] — process-global allocation count, allocated bytes and
 //!   live-byte peak together, with a resettable measurement window.
+//! * [`ThreadPeak`] — per-thread live bytes and high-water mark, for a
+//!   measurement of work that stays on one thread while sibling `#[test]` fns
+//!   allocate beside it; a process-wide peak would include their bytes.
 //! * [`ThreadCounting`] — per-thread counters, so parallel `#[test]` fns
 //!   cannot pollute each other's measurement window.
 //! * [`ThreadCapped`] — per-thread live-byte budget; an allocation that would
@@ -376,8 +379,10 @@ impl ProcessProfile {
         if !self.armed.load(Ordering::Relaxed) {
             return;
         }
-        self.live.fetch_add(size, Ordering::SeqCst);
-        let live = self.live.load(Ordering::SeqCst);
+        let live = self
+            .live
+            .fetch_add(size, Ordering::SeqCst)
+            .saturating_add(size);
         self.peak.fetch_max(live, Ordering::SeqCst);
         self.allocs.fetch_add(1, Ordering::SeqCst);
         self.bytes.fetch_add(size, Ordering::SeqCst);
@@ -503,6 +508,83 @@ unsafe impl GlobalAlloc for ThreadCounting {
     }
 }
 
+/// Per-thread live bytes and their high-water mark: only allocations made by
+/// the calling thread count, so a measured window is not polluted by test
+/// threads running beside it. Work that moves allocations to other threads
+/// needs [`ProcessPeak`].
+///
+/// `dealloc` saturates at zero: a buffer freed on a thread whose counter never
+/// saw it must not wrap.
+#[derive(Debug, Default)]
+pub struct ThreadPeak;
+
+impl ThreadPeak {
+    /// An allocator, usable in a `static`.
+    pub const fn new() -> Self {
+        Self
+    }
+
+    /// This thread's live bytes right now.
+    pub fn live() -> usize {
+        T_LIVE_BYTES.with(Cell::get)
+    }
+
+    /// This thread's live-byte high-water mark since the last
+    /// [`reset_peak`](Self::reset_peak).
+    pub fn peak() -> usize {
+        T_PEAK_BYTES.with(Cell::get)
+    }
+
+    /// Lower this thread's high-water mark to its current live total.
+    pub fn reset_peak() {
+        T_PEAK_BYTES.with(|peak| peak.set(T_LIVE_BYTES.with(Cell::get)));
+    }
+
+    /// Run `f`, returning `(bytes_above_entry, result)`: this thread's
+    /// high-water mark of live bytes during `f` over its live total at entry.
+    pub fn peak_during<R>(f: impl FnOnce() -> R) -> (usize, R) {
+        let entry = Self::live();
+        Self::reset_peak();
+        let result = f();
+        (Self::peak().saturating_sub(entry), result)
+    }
+
+    fn record_live(live: usize) {
+        T_LIVE_BYTES.with(|cell| cell.set(live));
+        if live > T_PEAK_BYTES.with(Cell::get) {
+            T_PEAK_BYTES.with(|peak| peak.set(live));
+        }
+    }
+}
+
+// SAFETY: forwards unchanged to `System`; only thread-local `Cell` bookkeeping.
+unsafe impl GlobalAlloc for ThreadPeak {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the caller's `Layout` contract passes through to `System`.
+        let ptr = unsafe { System.alloc(layout) };
+        if !ptr.is_null() {
+            Self::record_live(Self::live().saturating_add(layout.size()));
+        }
+        ptr
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        T_LIVE_BYTES.with(|c| c.set(c.get().saturating_sub(layout.size())));
+        // SAFETY: `ptr`/`layout` came from this allocator, i.e. `System`.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: `ptr`/`layout` came from this allocator; `new_size` is the caller's.
+        let new_ptr = unsafe { System.realloc(ptr, layout, new_size) };
+        if !new_ptr.is_null() {
+            Self::record_live(Self::live().saturating_add(new_size));
+            T_LIVE_BYTES.with(|c| c.set(c.get().saturating_sub(layout.size())));
+        }
+        new_ptr
+    }
+}
+
 /// Per-thread live-byte budget of `BUDGET` bytes. An `alloc`/`realloc` that
 /// would push this thread's live total over it returns null (so the process
 /// aborts) rather than exhausting the host — safe to run against a hostile
@@ -521,7 +603,7 @@ impl<const BUDGET: usize> ThreadCapped<BUDGET> {
 
     /// This thread's live bytes right now.
     pub fn live() -> usize {
-        T_LIVE_BYTES.with(Cell::get)
+        ThreadPeak::live()
     }
 
     /// This thread's live-byte high-water mark since the last
@@ -531,19 +613,12 @@ impl<const BUDGET: usize> ThreadCapped<BUDGET> {
     /// work came close to it, so a test can record the measured bound rather
     /// than only proving it was not crossed.
     pub fn peak() -> usize {
-        T_PEAK_BYTES.with(Cell::get)
+        ThreadPeak::peak()
     }
 
     /// Zero this thread's live-byte high-water mark.
     pub fn reset_peak() {
-        T_PEAK_BYTES.with(|peak| peak.set(T_LIVE_BYTES.with(Cell::get)));
-    }
-
-    fn record_live(live: usize) {
-        T_LIVE_BYTES.with(|cell| cell.set(live));
-        if live > T_PEAK_BYTES.with(Cell::get) {
-            T_PEAK_BYTES.with(|peak| peak.set(live));
-        }
+        ThreadPeak::reset_peak();
     }
 }
 
@@ -558,7 +633,7 @@ unsafe impl<const BUDGET: usize> GlobalAlloc for ThreadCapped<BUDGET> {
         // SAFETY: the caller's `Layout` contract passes through to `System`.
         let ptr = unsafe { System.alloc(layout) };
         if !ptr.is_null() {
-            Self::record_live(live + layout.size());
+            ThreadPeak::record_live(live + layout.size());
         }
         ptr
     }
@@ -578,7 +653,7 @@ unsafe impl<const BUDGET: usize> GlobalAlloc for ThreadCapped<BUDGET> {
         // SAFETY: `ptr`/`layout` came from this allocator; `new_size` is the caller's.
         let new_ptr = unsafe { System.realloc(ptr, layout, new_size) };
         if !new_ptr.is_null() {
-            Self::record_live(net_live);
+            ThreadPeak::record_live(net_live);
         }
         new_ptr
     }

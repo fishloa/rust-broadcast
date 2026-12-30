@@ -117,8 +117,6 @@ use isobmff::movie_fragment::{
 use isobmff::registered::Brand;
 use isobmff::segments::{FTYP, FileTypeBox, MDAT, MOOF, STYP, SegmentTypeBox};
 
-const PAIR_WINDOW_LEN: usize = 2;
-
 /// The brands a `styp` is expected to carry: the DASH segment brands `msdh` and
 /// `msix` and the CMAF structural and addressable-media-object brands, all as
 /// the MP4 registry lists them.
@@ -657,7 +655,7 @@ fn validate_media_inner(
         // Two runs must not claim the same bytes: overlapping ranges would read
         // one sample's data twice and leave another's unreachable.
         checked.sort_unstable();
-        for w in checked.windows(PAIR_WINDOW_LEN) {
+        for w in checked.windows(2) {
             let ((a_lo, a_hi), (b_lo, b_hi)) = (w[0], w[1]);
             if a_hi > b_lo && b_hi > a_lo {
                 issues.push(ConformanceIssue::error(
@@ -1270,7 +1268,7 @@ pub fn validate_cmaf_track(
         }
     }
 
-    for pair in infos.windows(PAIR_WINDOW_LEN) {
+    for pair in infos.windows(2) {
         let (prev, next) = (&pair[0], &pair[1]);
 
         // mfhd sequence_number strictly increasing (§8.8.5).

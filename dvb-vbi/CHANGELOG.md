@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- `DataUnitId` is written with `spec_enum!`: names, codes, labels and `Display` are unchanged; `Reserved` is now declared after `UserDefined`, and `from_u8` is `const`.
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 
 

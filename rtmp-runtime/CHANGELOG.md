@@ -7,6 +7,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 ### Changed
 
+- `flv::CodecId` and `flv::SoundFormat` are written with `spec_enum!`: names, codes, labels and `Display` are unchanged; `Reserved` is now declared after `Unknown`, and `from_code` is `const`.
 - `engine::Client` and `engine::Server` queue their sends and events in `broadcast_net::connection::Outbox`, which `rtsp-runtime` shares; no public item changes (#5348).
 
 ### Added
