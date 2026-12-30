@@ -2172,21 +2172,24 @@ impl LlHlsSegmenter {
 
     /// A key frame of the anchor arrives in a segment that did not start at
     /// one: the segment ends here when the samples it still has to put in a
-    /// part state time, or it has none of the anchor's left. A key frame for
-    /// time that the parts already stated starts no segment on the timeline:
-    /// the next one ends at the first key frame that adds time.
+    /// part state time, or it has none of the anchor's left. A key frame
+    /// where the stated time ends starts the next segment, with the late
+    /// samples before it; one for time that the parts already stated starts
+    /// none on the timeline: the next segment ends at the first key frame
+    /// that adds time.
     fn end_off_key_segment(&mut self) -> Result<()> {
         let unparted = self.anchor_unparted();
         let anchor = &self.tracks[self.anchor];
         if unparted > self.led() {
             return self.finish_segment();
         }
-        if anchor.part_start == anchor.pending.len() {
+        let at_the_stated_end = unparted == self.led();
+        if at_the_stated_end || anchor.part_start == anchor.pending.len() {
             if self.next_part_index > 0 {
                 self.close_led_segment()?;
             }
             self.led_segment = false;
-            self.off_key = self.led() > 0;
+            self.off_key = !at_the_stated_end;
         }
         Ok(())
     }
@@ -3410,6 +3413,32 @@ mod discontinuity_tests {
                 .expect("push");
         }
         seg
+    }
+
+    #[test]
+    fn a_key_frame_where_the_stated_time_ends_starts_the_next_segment() {
+        let mut seg = settled_two_tracks(4500);
+        let (video, sound) = (TrackId::new(1), TrackId::new(2));
+        for dts in (4500..5000).step_by(100) {
+            seg.push(sound, lasting(dts, 100, true)).expect("push");
+        }
+        seg.lead_without_anchor(5000).expect("lead");
+        for dts in (4500..5000).step_by(100) {
+            seg.push(video, lasting(dts, 100, false)).expect("push");
+        }
+        for dts in (5000..7000).step_by(100) {
+            seg.push(video, lasting(dts, 100, dts % 1000 == 0))
+                .expect("push");
+            seg.push(sound, lasting(dts, 100, true)).expect("push");
+        }
+        seg.flush().expect("flush");
+        let segments: Vec<Duration> = segments(&mut seg).iter().map(|s| s.duration).collect();
+        let longest = segments.iter().max().expect("segments");
+        assert!(
+            *longest <= Duration::from_secs(1),
+            "a segment states {longest:?}: {segments:?}"
+        );
+        assert_eq!(segments.iter().sum::<Duration>(), Duration::from_secs(7));
     }
 
     #[test]
