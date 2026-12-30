@@ -1122,25 +1122,12 @@ fn declared_au_duration(
     config: &CodecConfig,
     clock_rate: Timescale,
 ) -> Option<u32> {
-    let ticks = match (kind, config) {
-        (RtpMediaKind::H264 | RtpMediaKind::H265, config) => {
-            return crate::dts_derive::declared_frame_period(config, clock_rate);
+    match kind {
+        RtpMediaKind::H264 | RtpMediaKind::H265 => {
+            crate::dts_derive::declared_frame_period(config, clock_rate)
         }
-        (RtpMediaKind::Aac, CodecConfig::Aac { esds, .. }) => {
-            let asc = broadcast_bitstream::aac_asc::AudioSpecificConfig::parse(
-                esds.decoder_specific_info_data()?,
-            )
-            .ok()?;
-            let rate = u64::from(asc.effective_sampling_frequency()?);
-            if rate == 0 {
-                return None;
-            }
-            let num = u64::from(asc.samples_per_frame()?) * u64::from(clock_rate);
-            (num + (rate >> 1)) / rate
-        }
-        _ => return None,
-    };
-    u32::try_from(ticks).ok().filter(|&d| d > 0)
+        RtpMediaKind::Aac => crate::dts_derive::declared_audio_frame(config, clock_rate),
+    }
 }
 
 /// The reorder depth the stream's own SPS fixes, or `None` when it must be

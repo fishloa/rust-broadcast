@@ -250,7 +250,7 @@ impl TrackState {
                         None => Err(FlvError::SampleDurationTooLarge { ticks: delta }),
                     },
                 );
-            let duration = match span {
+            let between = match span {
                 Ok(duration) => duration,
                 Err(error) if self.strict => return Err(error),
                 Err(_) => {
@@ -262,6 +262,10 @@ impl TrackState {
                     self.last_duration
                 }
             };
+            let duration = match self.frame() {
+                Some(frame) if between.get() >= 2 * frame.get() => frame,
+                _ => between,
+            };
             self.last_duration = duration;
             let mut emitted = prev.sample;
             emitted.timing = Some(prev.timing.with_duration(duration));
@@ -272,6 +276,15 @@ impl TrackState {
         }
         self.pending = Some(PendingSample { sample, timing });
         Ok(())
+    }
+
+    /// The length of one audio frame of the track. The distance between two
+    /// tags is a frame's duration only to the millisecond of the format: two
+    /// frames' length or more is a step of the timeline, not a longer frame.
+    fn frame(&self) -> Option<NonZeroU32> {
+        let base = self.base.as_ref()?;
+        let frame = crate::dts_derive::declared_audio_frame(&base.config, base.timescale)?;
+        NonZeroU32::new(frame)
     }
 
     /// Flush a trailing pending sample at end-of-stream, reusing the last
@@ -2254,6 +2267,35 @@ mod tests {
             .filter(|e| matches!(e, DemuxEvent::Sample { .. }))
             .count();
         assert_eq!(samples, 1, "the empty access unit is still a sample");
+    }
+
+    /// A sound frame lasts its own length whatever the distance to the next
+    /// tag; the distance only decides between the milliseconds either side.
+    #[test]
+    fn an_aac_frame_before_a_step_of_the_timestamps_lasts_one_frame() {
+        let mut out = flv_header();
+        let mut seq = vec![0xAFu8, aac_packet_type::sequence_header()];
+        seq.extend_from_slice(&[0x12, 0x10]);
+        write_tag(&mut out, tag_type::AUDIO, 0, &seq);
+        for timestamp in [0, 23, 46, 70, 8070, 8093] {
+            write_tag(
+                &mut out,
+                tag_type::AUDIO,
+                timestamp,
+                &[0xAF, aac_packet_type::raw(), 0x21],
+            );
+        }
+        let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
+        let mut events = feed_and_drain(&mut demux, &out).expect("well formed");
+        events.extend(finish_and_drain(&mut demux));
+        let lasts: Vec<Option<u32>> = events
+            .iter()
+            .filter_map(|event| match event {
+                DemuxEvent::Sample { sample, .. } => Some(sample.timing.and_then(|t| t.duration())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lasts, [23, 23, 24, 23, 23, 23].map(Some));
     }
 
     /// An AAC sequence header whose `AudioSpecificConfig` does not parse is
