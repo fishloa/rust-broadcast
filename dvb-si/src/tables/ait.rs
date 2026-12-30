@@ -31,9 +31,6 @@ use super::CRC_LEN;
 pub const AIT_RESERVED_BITS: u32 = 4;
 const APP_HEADER_LEN: usize = 9;
 
-/// Width of the `reserved` length fields and application_type.
-const APPLICATION_TYPE_BITS: u32 = 15;
-
 /// Byte offsets in the AIT section header.
 const AIT_FLAGS_OFFSET: usize = 3;
 const APPLICATION_TYPE_LO_OFFSET: usize = 4;
@@ -50,7 +47,7 @@ const APP_DESC_LEN_END: usize = 9;
 const MIN_SECTION_LEN: usize =
     MIN_HEADER_LEN + EXTENSION_HEADER_LEN + COMMON_DESC_LEN_BYTES + APP_LOOP_LEN_BYTES + CRC_LEN;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Application control code — ETSI TS 102 809 §5.2.4.1 Table 3.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -78,7 +75,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Application type — ETSI TS 102 809 §5.2.4.2 Tables 2-3 (application_type).
     ///
     /// 15-bit field identifying the application environment.
@@ -387,7 +384,7 @@ impl Serialize for AitSection<'_> {
         // (r02-W20).
         let app_type_raw = broadcast_core::len::fit_bits(
             self.application_type.to_u16() as u64,
-            APPLICATION_TYPE_BITS,
+            15,
             "application_type",
         )?;
         buf[0] = TABLE_ID;

@@ -148,7 +148,7 @@ fn pub_enums(src: &str) -> BTreeSet<String> {
 }
 
 /// `pub enum Name: u8 {`, `... & MASK {`, `... = from_x / to_x {` or
-/// `..., name(self) {`: the `broadcast_common::spec_enum!` header, which
+/// `..., name(self) {`: the `broadcast_core::spec_enum!` header, which
 /// generates `name()` and `Display` for every row. A plain enum has no `:` after
 /// its name, and `wire_enum!` continues with `, error(`.
 fn declared_by_spec_enum(src: &str, name: &str) -> bool {
@@ -245,7 +245,7 @@ fn every_public_spec_enum_has_a_display_impl() {
     assert!(
         missing.is_empty(),
         "public enum(s) missing a #204 Display/name() label (or a skip entry in label_data.rs):\n{}\n\
-         Declare the table with `broadcast_common::spec_enum!`, or add `impl_spec_display!(Name)` plus an inherent `name()`, \
+         Declare the table with `broadcast_core::spec_enum!`, or add `impl_spec_display!(Name)` plus an inherent `name()`, \
          or add the enum to the crate's skip list if it is not a spec/field label.",
         missing.join("\n")
     );

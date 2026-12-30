@@ -44,7 +44,7 @@ pub mod tag {
 /// Length of a `TuningInformationMessage` — always 11 bytes (`11 x 8`, §6.1.1).
 pub const TUNING_INFO_MESSAGE_LEN: usize = 11;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `SystemIdentifier` — the delivery system a module connects to (Table 15).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

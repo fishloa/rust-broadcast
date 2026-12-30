@@ -48,9 +48,6 @@ const CCI_WORDS_MIN: usize = 1;
 const CCI_WORDS_MAX: usize = 4;
 /// Bit widths of the first-word fields (RFC 5651 §5.1).
 const VERSION_BITS: u32 = 4;
-const PSI_BITS: u32 = 2;
-const RES_BITS: u32 = 2;
-const HDR_LEN_BITS: u32 = 8;
 /// Bit shifts of the first-word fields, most significant first.
 const VERSION_SHIFT: u32 = 12;
 const C_FLAG_SHIFT: u32 = 10;
@@ -246,8 +243,8 @@ impl<'a> LctHeader<'a> {
                 u32::from(self.version),
             )));
         }
-        broadcast_core::len::fit_bits(self.psi as u64, PSI_BITS, "PSI")?;
-        broadcast_core::len::fit_bits(self.reserved as u64, RES_BITS, "Res")?;
+        broadcast_core::len::fit_bits(self.psi as u64, 2, "PSI")?;
+        broadcast_core::len::fit_bits(self.reserved as u64, 2, "Res")?;
         // Validate the flag-derived widths (also yields C/S/O/H).
         let (c, s, o, h) = flags_from_lengths(self.cci.len(), self.tsi.len(), self.toi.len())?;
 
@@ -260,7 +257,7 @@ impl<'a> LctHeader<'a> {
                 ),
             ));
         }
-        broadcast_core::len::fit_bits(words as u64, HDR_LEN_BITS, "HDR_LEN")?;
+        broadcast_core::len::fit_bits(words as u64, 8, "HDR_LEN")?;
 
         // Pack the first 16-bit word MSB-first:
         // V(4) C(2) PSI(2) S(1) O(2) H(1) Res(2) A(1) B(1).

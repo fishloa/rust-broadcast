@@ -4,7 +4,6 @@
 
 ### Added
 
-- `spec_enum!`: declares a spec enum from the table of the standard, one row per code with its label (`pub enum X: u8 & MASK { 1 => Name "label", _ => Reserved }`). It generates the enum, the lossless `const fn` `from_u8` / `to_u8`, `name()` and `Display`; a code listed twice fails the build.
 - `cli_pipe` (feature `std`): `quiet_on_closed_pipe`, a panic hook that ends a command-line tool quietly with success when a `print!` fails on a closed pipe, `is_closed_pipe` and `CLOSED_PIPE_EXIT_STATUS`. Every command-line tool of the workspace calls it first thing in `main` (#5277).
 
 ### Changed

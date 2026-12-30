@@ -46,23 +46,6 @@ const DTS_CORE_LAYOUT_USE_CHANNEL_LAYOUT: u8 = 31;
 #[cfg(feature = "isobmff")]
 const DTS_RATE_OPEN: u8 = 0b11101;
 
-/// Width of `SHORT`.
-const DTS_SHORT_BITS: usize = 5;
-/// Width of `NBLKS`.
-const DTS_NBLKS_BITS: usize = 7;
-/// Width of `FSIZE`.
-const DTS_FSIZE_BITS: usize = 14;
-/// Width of `AMODE`.
-const DTS_AMODE_BITS: usize = 6;
-/// Width of `SFREQ`.
-const DTS_SFREQ_BITS: usize = 4;
-/// Width of `RATE`.
-const DTS_RATE_BITS: usize = 5;
-/// Width of `EXT_AUDIO_ID`.
-const DTS_EXT_AUDIO_ID_BITS: usize = 3;
-/// Width of `LFF`.
-const DTS_LFF_BITS: usize = 2;
-
 /// DTS core `RATE` field (Table 5-7) → nominal bit rate in bits/s, indices
 /// `0..=28`, the ETSI TS 102 114 values. Index
 /// `DTS_RATE_OPEN` (29) and the two reserved codes above it are not real
@@ -267,9 +250,9 @@ impl DtsCoreFrameInfo {
         // SYNC: 32 bits (already matched by the caller).
         bit_pos += u32::BITS as usize;
         let _ftype = read_bits(es, &mut bit_pos, 1, "FTYPE")?;
-        let _short = read_bits(es, &mut bit_pos, DTS_SHORT_BITS, "SHORT")?;
+        let _short = read_bits(es, &mut bit_pos, 5, "SHORT")?;
         let _cpf = read_bits(es, &mut bit_pos, 1, "CPF")?;
-        let nblks = read_bits(es, &mut bit_pos, DTS_NBLKS_BITS, "NBLKS")? as u8;
+        let nblks = read_bits(es, &mut bit_pos, 7, "NBLKS")? as u8;
         if nblks < DTS_NBLKS_MIN {
             return Err(Error::InvalidValue(InvalidValue::new(
                 "NBLKS",
@@ -277,7 +260,7 @@ impl DtsCoreFrameInfo {
                 "must be >= 5 (0..=4 reserved — Table 5-1)",
             )));
         }
-        let fsize = read_bits(es, &mut bit_pos, DTS_FSIZE_BITS, "FSIZE")? as u16;
+        let fsize = read_bits(es, &mut bit_pos, 14, "FSIZE")? as u16;
         if fsize < DTS_FSIZE_MIN {
             return Err(Error::InvalidValue(InvalidValue::new(
                 "FSIZE",
@@ -285,18 +268,18 @@ impl DtsCoreFrameInfo {
                 "must be >= 95 (0..=94 reserved — Table 5-1)",
             )));
         }
-        let amode = read_bits(es, &mut bit_pos, DTS_AMODE_BITS, "AMODE")? as u8;
-        let sfreq = read_bits(es, &mut bit_pos, DTS_SFREQ_BITS, "SFREQ")? as u8;
-        let rate = read_bits(es, &mut bit_pos, DTS_RATE_BITS, "RATE")? as u8;
+        let amode = read_bits(es, &mut bit_pos, 6, "AMODE")? as u8;
+        let sfreq = read_bits(es, &mut bit_pos, 4, "SFREQ")? as u8;
+        let rate = read_bits(es, &mut bit_pos, 5, "RATE")? as u8;
         let _fixed_bit = read_bits(es, &mut bit_pos, 1, "FixedBit")?;
         let _dynf = read_bits(es, &mut bit_pos, 1, "DYNF")?;
         let _timef = read_bits(es, &mut bit_pos, 1, "TIMEF")?;
         let _auxf = read_bits(es, &mut bit_pos, 1, "AUXF")?;
         let _hdcd = read_bits(es, &mut bit_pos, 1, "HDCD")?;
-        let _ext_audio_id = read_bits(es, &mut bit_pos, DTS_EXT_AUDIO_ID_BITS, "EXT_AUDIO_ID")?;
+        let _ext_audio_id = read_bits(es, &mut bit_pos, 3, "EXT_AUDIO_ID")?;
         let _ext_audio = read_bits(es, &mut bit_pos, 1, "EXT_AUDIO")?;
         let _aspf = read_bits(es, &mut bit_pos, 1, "ASPF")?;
-        let lff = read_bits(es, &mut bit_pos, DTS_LFF_BITS, "LFF")? as u8;
+        let lff = read_bits(es, &mut bit_pos, 2, "LFF")? as u8;
         let _hflag = read_bits(es, &mut bit_pos, 1, "HFLAG")?;
 
         let sample_rate = dts_sfreq_hz(sfreq).ok_or(Error::InvalidValue(InvalidValue::new(

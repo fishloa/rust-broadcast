@@ -48,7 +48,7 @@ fn ser_display<S: serde::Serializer>(
     s.collect_str(e)
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// AC-4 channel mode — ETSI EN 300 468 Table D.12.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

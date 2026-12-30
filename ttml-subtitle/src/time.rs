@@ -840,7 +840,6 @@ fn parse_digits_u8(
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 const NANOS_PER_MILLISECOND: u128 = 1_000_000;
-const SECONDS_PER_MINUTE: u128 = 60;
 const SECONDS_PER_HOUR: u128 = 3600;
 const FRACTION_DIGITS_KEPT: usize = 9;
 const DECIMAL_BASE: u128 = 10;
@@ -917,7 +916,7 @@ impl TimeExpression {
             } => {
                 let (num, den) = match metric {
                     TimeMetric::H => (NANOS_PER_SECOND * SECONDS_PER_HOUR, 1),
-                    TimeMetric::M => (NANOS_PER_SECOND * SECONDS_PER_MINUTE, 1),
+                    TimeMetric::M => (NANOS_PER_SECOND * 60, 1),
                     TimeMetric::S => (NANOS_PER_SECOND, 1),
                     TimeMetric::Ms => (NANOS_PER_MILLISECOND, 1),
                     TimeMetric::F => {
@@ -942,7 +941,7 @@ impl TimeExpression {
                 sub_frames,
             } => {
                 let whole_seconds = u128::from(*hours) * SECONDS_PER_HOUR
-                    + u128::from(*minutes) * SECONDS_PER_MINUTE
+                    + u128::from(*minutes) * 60
                     + u128::from(*seconds);
                 let mut nanos =
                     scaled_nanos(whole_seconds, fraction.as_deref(), NANOS_PER_SECOND, 1)

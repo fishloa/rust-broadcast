@@ -25,8 +25,6 @@ const FIELD_HI_SHIFT: u16 = 6;
 const FIELD2_HI_SHIFT: u16 = 12;
 /// Shift of the middle part of the second field.
 const FIELD2_MID_SHIFT: u16 = 4;
-/// Shift of the low nibble in its wire byte.
-const NIBBLE_SHIFT: u16 = 4;
 /// Shift of the first field's low bits in the serializer.
 const FIELD_LO_SHIFT: u16 = 2;
 /// Body offset of the middle byte of the second field.
@@ -67,7 +65,7 @@ impl<'a> Parse<'a> for VideoWindowDescriptor {
             (u16::from(body[0]) << FIELD_HI_SHIFT) | (u16::from(body[1]) >> FIELD_LO_SHIFT);
         let vertical_offset = ((u16::from(body[1]) & FIELD2_HI_MASK) << FIELD2_HI_SHIFT)
             | (u16::from(body[MIDDLE_BYTE_OFFSET]) << FIELD2_MID_SHIFT)
-            | (u16::from(body[LOW_NIBBLE_OFFSET]) >> NIBBLE_SHIFT);
+            | (u16::from(body[LOW_NIBBLE_OFFSET]) >> 4);
         let window_priority = body[LOW_NIBBLE_OFFSET] & NIBBLE_MASK;
         Ok(Self {
             horizontal_offset,
@@ -110,8 +108,8 @@ impl Serialize for VideoWindowDescriptor {
         buf[HEADER_LEN + 1] = ((ho & SIZE_MASK) << FIELD_LO_SHIFT) as u8
             | ((self.vertical_offset >> FIELD2_HI_SHIFT) as u8 & FIELD2_HI_MASK as u8);
         buf[HEADER_LEN + MIDDLE_BYTE_OFFSET] = (self.vertical_offset >> FIELD2_MID_SHIFT) as u8;
-        buf[HEADER_LEN + LOW_NIBBLE_OFFSET] = ((self.vertical_offset & u16::from(NIBBLE_MASK))
-            << NIBBLE_SHIFT) as u8
+        buf[HEADER_LEN + LOW_NIBBLE_OFFSET] = ((self.vertical_offset & u16::from(NIBBLE_MASK)) << 4)
+            as u8
             | broadcast_core::len::fit_mask(self.window_priority, NIBBLE_MASK, "window_priority")?;
         Ok(len)
     }

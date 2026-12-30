@@ -19,73 +19,21 @@ pub const OP_ID: u16 = 0x0112;
 /// Wire size of one entry (`channel_mode` 1 + `Codec_index` 1).
 pub const ENTRY_LEN: usize = 2;
 
-/// `Codec_index` — Table 9-35.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum CodecIndex {
-    /// 0 — reserved.
-    Reserved,
-    /// 1 — AC-3.
-    Ac3,
-    /// 2 — E-AC-3.
-    Eac3,
-    /// 3 — AAC.
-    Aac,
-    /// 5 — AC-4.
-    Ac4,
-    /// 6 — MPEG-H.
-    MpegH,
-    /// 4 or any value above 6 (reserved by Table 9-35 or unassigned); the byte
-    /// is kept so serialize reproduces it.
-    Unknown(u8),
-}
-
-impl CodecIndex {
-    /// Decode a `Codec_index` byte.
-    #[must_use]
-    pub fn from_u8(b: u8) -> Self {
-        match b {
-            0 => Self::Reserved,
-            1 => Self::Ac3,
-            2 => Self::Eac3,
-            3 => Self::Aac,
-            5 => Self::Ac4,
-            6 => Self::MpegH,
-            other => Self::Unknown(other),
-        }
-    }
-
-    /// The wire byte.
-    #[must_use]
-    pub fn to_u8(self) -> u8 {
-        match self {
-            Self::Reserved => 0,
-            Self::Ac3 => 1,
-            Self::Eac3 => 2,
-            Self::Aac => 3,
-            Self::Ac4 => 5,
-            Self::MpegH => 6,
-            Self::Unknown(b) => b,
-        }
-    }
-
-    /// Label per the project's `name()` convention.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Reserved => "reserved",
-            Self::Ac3 => "AC-3",
-            Self::Eac3 => "E-AC-3",
-            Self::Aac => "AAC",
-            Self::Ac4 => "AC-4",
-            Self::MpegH => "MPEG-H",
-            Self::Unknown(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// `Codec_index` — Table 9-35.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum CodecIndex: u8 {
+        0 => Reserved "reserved",
+        1 => Ac3 "AC-3",
+        2 => Eac3 "E-AC-3",
+        3 => Aac "AAC",
+        5 => Ac4 "AC-4",
+        6 => MpegH "MPEG-H",
+        _ => Unknown "reserved",
     }
 }
-
-broadcast_core::impl_spec_display!(CodecIndex, Unknown);
 
 /// One `for (i<audio_count)` entry of Table 9-34.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

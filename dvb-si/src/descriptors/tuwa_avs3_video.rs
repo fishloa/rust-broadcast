@@ -82,12 +82,6 @@ const ID_TYPE_FLAG_MASK: u8 = 0x01;
 const PEID_SHIFT: u16 = 3;
 /// Shift of `reserved(5)` in the stream-id form.
 const RESERVED_5_SHIFT: u8 = 3;
-/// Bit width of `frame_rate_code`.
-const FRAME_RATE_CODE_BITS: u32 = 4;
-/// Bit width of `sample_precision`.
-const SAMPLE_PRECISION_BITS: u32 = 3;
-/// Bit width of `chroma_format`.
-const CHROMA_FORMAT_BITS: u32 = 2;
 /// Bit width of `num_ref_library_stream`.
 const NUM_REFS_BITS: u32 = 7;
 
@@ -300,19 +294,11 @@ impl Serialize for TuwaAvs3VideoDescriptor {
         }
         let frc = fit_bits(
             u64::from(self.frame_rate_code.to_u8()),
-            FRAME_RATE_CODE_BITS,
+            4,
             "frame_rate_code",
         )? as u8;
-        let sp = fit_bits(
-            u64::from(self.sample_precision),
-            SAMPLE_PRECISION_BITS,
-            "sample_precision",
-        )? as u8;
-        let cf = fit_bits(
-            u64::from(self.chroma_format),
-            CHROMA_FORMAT_BITS,
-            "chroma_format",
-        )? as u8;
+        let sp = fit_bits(u64::from(self.sample_precision), 3, "sample_precision")? as u8;
+        let cf = fit_bits(u64::from(self.chroma_format), 2, "chroma_format")? as u8;
         let rsv = self.reserved.get() as u8;
         write_descriptor_header(buf, TAG, self.body_len())?;
         buf[HEADER_LEN] = self.profile_id;

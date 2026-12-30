@@ -1,29 +1,65 @@
-//! Lexical tripwire: no process-default rustls builder in non-test source of a
-//! crate that depends on the rustls stack. `ClientConfig::builder()` and
-//! `ServerConfig::builder()` take the process-default `CryptoProvider`, which
-//! panics whenever more than one provider is linked; the workspace standard is
-//! ring, selected explicitly with `builder_with_provider`. Test code is exempt.
-//! A tripwire is lexical, not a proof: a call split across lines, or reached
-//! through a wrapper, can evade it.
+//! Lexical tripwire: one rustls crypto provider, taken in one place.
+//!
+//! `rtsp_runtime::tls_provider::crypto_provider` is the only caller of a rustls
+//! `default_provider`. The process-default builders (`ClientConfig::builder()`,
+//! `ServerConfig::builder()`, `WebPkiServerVerifier::builder(`, `WebPkiClientVerifier::builder(`)
+//! take the process default, which panics whenever more than one provider is linked, and rustls
+//! 0.23.49 deprecates them. Both are banned in every Rust file of a crate that depends on the
+//! rustls stack, tests and examples included. A tripwire is lexical, not a proof: a call split
+//! across lines, or reached through a wrapper, can evade it.
 
-use workspace_guards::scan::non_test_source;
-use workspace_guards::{crate_dir, src_files};
+use workspace_guards::scan::blank_comments_and_strings;
+use workspace_guards::{crate_dir, rs_files, workspace_root};
 
 pub struct Crate {
     pub name: &'static str,
 }
 
-const BANNED: [&str; 2] = ["ClientConfig::builder()", "ServerConfig::builder()"];
+const BANNED: [&str; 4] = [
+    "ClientConfig::builder()",
+    "ServerConfig::builder()",
+    "WebPkiServerVerifier::builder(",
+    "WebPkiClientVerifier::builder(",
+];
+
+const HOME_ONLY: [&str; 2] = ["ring::default_provider", "aws_lc_rs::default_provider"];
+
+const PROVIDER_HOME: &str = "rtsp-runtime/src/tls_provider.rs";
 
 const RUSTLS_STACK: [&str; 4] = ["rustls", "tokio-rustls", "hyper-rustls", "reqwest"];
 
-fn problems_in(name: &str, files: &[(String, String)]) -> Vec<String> {
+fn rust_sources(name: &str) -> Vec<(String, String)> {
+    let root = crate_dir(name);
+    rs_files(&root)
+        .into_iter()
+        .filter(|p| !p.starts_with(root.join("target")))
+        .map(|p| {
+            let text = std::fs::read_to_string(&p).expect("read source");
+            let rel = p
+                .strip_prefix(workspace_root())
+                .expect("under the workspace")
+                .to_string_lossy()
+                .replace('\\', "/");
+            (rel, text)
+        })
+        .collect()
+}
+
+fn problems_in(files: &[(String, String)]) -> Vec<String> {
     let mut hits = Vec::new();
     for (path, text) in files {
-        for (no, line) in non_test_source(text).lines().enumerate() {
+        for (no, line) in blank_comments_and_strings(text).lines().enumerate() {
             if let Some(call) = BANNED.iter().find(|b| line.contains(*b)) {
                 hits.push(format!(
-                    "{name}: {path}:{}: `{call}` takes the process-default CryptoProvider; use `builder_with_provider`",
+                    "{path}:{}: `{call}` bypasses the one provider; use `builder_with_provider(rtsp_runtime::tls_provider::crypto_provider())`",
+                    no + 1
+                ));
+            }
+            if path != PROVIDER_HOME
+                && let Some(call) = HOME_ONLY.iter().find(|b| line.contains(*b))
+            {
+                hits.push(format!(
+                    "{path}:{}: `{call}` is taken only in {PROVIDER_HOME}",
                     no + 1
                 ));
             }
@@ -59,12 +95,12 @@ fn manifest_declares_stack(name: &str) -> bool {
 }
 
 #[test]
-fn src_has_no_process_default_rustls_builder() {
+fn no_deprecated_provider_call_and_one_provider_home() {
     let mut hits = Vec::new();
     for c in crate::tls_provider_data::TABLE {
-        let files = src_files(c.name);
-        assert!(!files.is_empty(), "{}: no files under src", c.name);
-        hits.extend(problems_in(c.name, &files));
+        let files = rust_sources(c.name);
+        assert!(!files.is_empty(), "{}: no Rust files", c.name);
+        hits.extend(problems_in(&files));
     }
     assert!(
         hits.is_empty(),
@@ -106,26 +142,30 @@ fn table_covers_every_rustls_dependent() {
 }
 
 #[test]
-fn detector_flags_process_default_builders_and_allows_explicit_provider() {
+fn detector_flags_deprecated_calls_in_any_file_and_allows_an_explicit_provider() {
     let files = vec![(
-        "src/a.rs".to_string(),
-        "fn a() {\n    let c = rustls::ClientConfig::builder().with_no_client_auth();\n    let s = rustls::ServerConfig::builder_with_provider(p()).with_no_client_auth();\n    let t = rustls::ServerConfig::builder();\n}\n"
+        "tests/a.rs".to_string(),
+        "fn a() {\n    let c = rustls::ClientConfig::builder().with_no_client_auth();\n    let s = rustls::ServerConfig::builder_with_provider(p()).with_no_client_auth();\n    let t = rustls::ServerConfig::builder();\n    let v = WebPkiClientVerifier::builder(roots);\n}\n"
             .to_string(),
     )];
-    let hits = problems_in("probe", &files).join("\n");
-    assert!(hits.contains("src/a.rs:2"), "{hits}");
-    assert!(!hits.contains("src/a.rs:3"), "{hits}");
-    assert!(hits.contains("src/a.rs:4"), "{hits}");
+    let hits = problems_in(&files).join("\n");
+    assert!(hits.contains("tests/a.rs:2"), "{hits}");
+    assert!(!hits.contains("tests/a.rs:3"), "{hits}");
+    assert!(hits.contains("tests/a.rs:4"), "{hits}");
+    assert!(hits.contains("tests/a.rs:5"), "{hits}");
 }
 
 #[test]
-fn detector_ignores_test_only_code() {
-    let files = vec![(
-        "src/a.rs".to_string(),
-        "#[cfg(test)]\nmod tests {\n    fn t() {\n        let _ = rustls::ClientConfig::builder();\n    }\n}\n"
-            .to_string(),
-    )];
-    assert!(problems_in("probe", &files).is_empty());
+fn detector_allows_the_default_provider_only_in_its_home() {
+    let literal = "fn p() { rustls::crypto::ring::default_provider() }\n".to_string();
+    let elsewhere = vec![("multimux/src/a.rs".to_string(), literal.clone())];
+    assert!(
+        problems_in(&elsewhere)
+            .join("\n")
+            .contains("multimux/src/a.rs:1")
+    );
+    let home = vec![(PROVIDER_HOME.to_string(), literal)];
+    assert!(problems_in(&home).is_empty());
 }
 
 #[test]

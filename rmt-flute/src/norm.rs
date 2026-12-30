@@ -45,13 +45,8 @@ pub const HET_EXT_RATE: u8 = 128;
 
 /// Bit widths of the packed header fields (RFC 5740 §4.2).
 const VERSION_BITS: u32 = 4;
-const TYPE_BITS: u32 = 4;
-const BACKOFF_BITS: u32 = 4;
-const GSIZE_BITS: u32 = 4;
 /// Bit shift of `version` within the version/type byte.
 const VERSION_SHIFT: u32 = 4;
-/// Mask of the low nibble of a byte.
-const NIBBLE_MASK: u8 = 0x0F;
 /// Bit shift of `backoff` within the backoff/gsize byte.
 const BACKOFF_SHIFT: u32 = 4;
 /// Bit shift of `ack_type` within `ack_or_reserved`.
@@ -96,69 +91,21 @@ const FB_GRTT_SEC_OFFSET: usize = FB_ACK_OFFSET + core::mem::size_of::<u16>();
 const FB_GRTT_USEC_OFFSET: usize = FB_GRTT_SEC_OFFSET + core::mem::size_of::<u32>();
 const FB_BODY_FIXED_LEN: usize = FB_GRTT_USEC_OFFSET + core::mem::size_of::<u32>();
 
-/// NORM message `type` (RFC 5740 §4.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum NormMessageType {
-    /// NORM_INFO (1).
-    Info,
-    /// NORM_DATA (2).
-    Data,
-    /// NORM_CMD (3).
-    Cmd,
-    /// NORM_NACK (4).
-    Nack,
-    /// NORM_ACK (5).
-    Ack,
-    /// NORM_REPORT (6).
-    Report,
-    /// Any other (unassigned) 4-bit type value.
-    Other(u8),
-}
-
-impl NormMessageType {
-    /// Decode a 4-bit type value.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            1 => NormMessageType::Info,
-            2 => NormMessageType::Data,
-            3 => NormMessageType::Cmd,
-            4 => NormMessageType::Nack,
-            5 => NormMessageType::Ack,
-            6 => NormMessageType::Report,
-            other => NormMessageType::Other(other),
-        }
-    }
-
-    /// The 4-bit wire value.
-    pub fn to_u8(self) -> u8 {
-        match self {
-            NormMessageType::Info => 1,
-            NormMessageType::Data => 2,
-            NormMessageType::Cmd => 3,
-            NormMessageType::Nack => 4,
-            NormMessageType::Ack => 5,
-            NormMessageType::Report => 6,
-            NormMessageType::Other(v) => v,
-        }
-    }
-
-    /// Spec label.
-    pub fn name(&self) -> &'static str {
-        match self {
-            NormMessageType::Info => "NORM_INFO",
-            NormMessageType::Data => "NORM_DATA",
-            NormMessageType::Cmd => "NORM_CMD",
-            NormMessageType::Nack => "NORM_NACK",
-            NormMessageType::Ack => "NORM_ACK",
-            NormMessageType::Report => "NORM_REPORT",
-            NormMessageType::Other(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// NORM message `type` (RFC 5740 §4.1).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum NormMessageType: u8 {
+        1 => Info "NORM_INFO",
+        2 => Data "NORM_DATA",
+        3 => Cmd "NORM_CMD",
+        4 => Nack "NORM_NACK",
+        5 => Ack "NORM_ACK",
+        6 => Report "NORM_REPORT",
+        _ => Other "reserved",
     }
 }
-
-broadcast_core::impl_spec_display!(NormMessageType, Other);
 
 /// Converts a message's total header byte length into the `hdr_len` word
 /// count every NORM message type's `serialize_into` writes into the common
@@ -206,7 +153,7 @@ impl NormCommonHeader {
     pub fn parse(data: &[u8]) -> Result<(Self, u8)> {
         need_in(data, COMMON_HEADER_LEN, "NORM common header")?;
         let version = data[COMMON_VERSION_OFFSET] >> VERSION_SHIFT;
-        let message_type = NormMessageType::from_u8(data[COMMON_VERSION_OFFSET] & NIBBLE_MASK);
+        let message_type = NormMessageType::from_u8(data[COMMON_VERSION_OFFSET] & 0x0F);
         let hdr_len = data[COMMON_HDR_LEN_OFFSET];
         let sequence = Reader::at(data, COMMON_SEQUENCE_OFFSET).u16("COMMON_SEQUENCE")?;
         let source_id = Reader::at(data, COMMON_SOURCE_ID_OFFSET).u32("COMMON_SOURCE_ID")?;
@@ -227,8 +174,8 @@ impl NormCommonHeader {
         need_out(out, COMMON_HEADER_LEN, "NormCommonHeader")?;
         broadcast_core::len::fit_bits(self.version as u64, VERSION_BITS, "version")?;
         let ty = self.message_type.to_u8();
-        broadcast_core::len::fit_bits(ty as u64, TYPE_BITS, "type")?;
-        out[COMMON_VERSION_OFFSET] = (self.version << VERSION_SHIFT) | (ty & NIBBLE_MASK);
+        broadcast_core::len::fit_bits(ty as u64, 4, "type")?;
+        out[COMMON_VERSION_OFFSET] = (self.version << VERSION_SHIFT) | (ty & 0x0F);
         out[COMMON_HDR_LEN_OFFSET] = hdr_len;
         out[COMMON_SEQUENCE_OFFSET..COMMON_SOURCE_ID_OFFSET]
             .copy_from_slice(&self.sequence.to_be_bytes());
@@ -261,19 +208,19 @@ impl SenderWord {
             instance_id: Reader::at(data, SENDER_INSTANCE_OFFSET).u16("SENDER_INSTANCE")?,
             grtt: data[SENDER_GRTT_OFFSET],
             backoff: data[SENDER_BACKOFF_OFFSET] >> BACKOFF_SHIFT,
-            gsize: data[SENDER_BACKOFF_OFFSET] & NIBBLE_MASK,
+            gsize: data[SENDER_BACKOFF_OFFSET] & 0x0F,
         })
     }
 
     /// Serialize the 4-byte sender word into `out`.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
         need_out(out, SENDER_WORD_LEN, "SenderWord")?;
-        broadcast_core::len::fit_bits(self.backoff as u64, BACKOFF_BITS, "backoff")?;
-        broadcast_core::len::fit_bits(self.gsize as u64, GSIZE_BITS, "gsize")?;
+        broadcast_core::len::fit_bits(self.backoff as u64, 4, "backoff")?;
+        broadcast_core::len::fit_bits(self.gsize as u64, 4, "gsize")?;
         out[SENDER_INSTANCE_OFFSET..SENDER_GRTT_OFFSET]
             .copy_from_slice(&self.instance_id.to_be_bytes());
         out[SENDER_GRTT_OFFSET] = self.grtt;
-        out[SENDER_BACKOFF_OFFSET] = (self.backoff << BACKOFF_SHIFT) | (self.gsize & NIBBLE_MASK);
+        out[SENDER_BACKOFF_OFFSET] = (self.backoff << BACKOFF_SHIFT) | (self.gsize & 0x0F);
         Ok(SENDER_WORD_LEN)
     }
 }
@@ -573,122 +520,36 @@ impl broadcast_core::Serialize for NormData<'_> {
     }
 }
 
-/// NORM_CMD sub-type (RFC 5740 §4.2.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum NormCmdType {
-    /// NORM_CMD(FLUSH) (1).
-    Flush,
-    /// NORM_CMD(EOT) (2).
-    Eot,
-    /// NORM_CMD(SQUELCH) (3).
-    Squelch,
-    /// NORM_CMD(CC) (4).
-    Cc,
-    /// NORM_CMD(REPAIR_ADV) (5).
-    RepairAdv,
-    /// NORM_CMD(ACK_REQ) (6).
-    AckReq,
-    /// NORM_CMD(APPLICATION) (7).
-    Application,
-    /// Any other sub-type value.
-    Other(u8),
-}
-
-impl NormCmdType {
-    /// Decode a sub-type byte.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            1 => NormCmdType::Flush,
-            2 => NormCmdType::Eot,
-            3 => NormCmdType::Squelch,
-            4 => NormCmdType::Cc,
-            5 => NormCmdType::RepairAdv,
-            6 => NormCmdType::AckReq,
-            7 => NormCmdType::Application,
-            other => NormCmdType::Other(other),
-        }
-    }
-
-    /// The sub-type wire byte.
-    pub fn to_u8(self) -> u8 {
-        match self {
-            NormCmdType::Flush => 1,
-            NormCmdType::Eot => 2,
-            NormCmdType::Squelch => 3,
-            NormCmdType::Cc => 4,
-            NormCmdType::RepairAdv => 5,
-            NormCmdType::AckReq => 6,
-            NormCmdType::Application => 7,
-            NormCmdType::Other(v) => v,
-        }
-    }
-
-    /// Spec label.
-    pub fn name(&self) -> &'static str {
-        match self {
-            NormCmdType::Flush => "NORM_CMD(FLUSH)",
-            NormCmdType::Eot => "NORM_CMD(EOT)",
-            NormCmdType::Squelch => "NORM_CMD(SQUELCH)",
-            NormCmdType::Cc => "NORM_CMD(CC)",
-            NormCmdType::RepairAdv => "NORM_CMD(REPAIR_ADV)",
-            NormCmdType::AckReq => "NORM_CMD(ACK_REQ)",
-            NormCmdType::Application => "NORM_CMD(APPLICATION)",
-            NormCmdType::Other(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// NORM_CMD sub-type (RFC 5740 §4.2.3).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum NormCmdType: u8 {
+        1 => Flush "NORM_CMD(FLUSH)",
+        2 => Eot "NORM_CMD(EOT)",
+        3 => Squelch "NORM_CMD(SQUELCH)",
+        4 => Cc "NORM_CMD(CC)",
+        5 => RepairAdv "NORM_CMD(REPAIR_ADV)",
+        6 => AckReq "NORM_CMD(ACK_REQ)",
+        7 => Application "NORM_CMD(APPLICATION)",
+        _ => Other "reserved",
     }
 }
 
-broadcast_core::impl_spec_display!(NormCmdType, Other);
-
-/// NORM ack_type (RFC 5740 §4.2.3, shared by NORM_CMD(ACK_REQ) and NORM_ACK).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum NormAckType {
-    /// NORM_ACK(CC) (1).
-    Cc,
-    /// NORM_ACK(FLUSH) (2).
-    Flush,
-    /// Reserved for future NORM use (3..=15).
-    Reserved(u8),
-    /// Application discretion (16..=255).
-    Application(u8),
-}
-
-impl NormAckType {
-    /// Decode an ack_type byte.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            1 => NormAckType::Cc,
-            2 => NormAckType::Flush,
-            3..=15 => NormAckType::Reserved(v),
-            _ => NormAckType::Application(v),
-        }
-    }
-
-    /// The wire byte.
-    pub fn to_u8(self) -> u8 {
-        match self {
-            NormAckType::Cc => 1,
-            NormAckType::Flush => 2,
-            NormAckType::Reserved(v) | NormAckType::Application(v) => v,
-        }
-    }
-
-    /// Spec label.
-    pub fn name(&self) -> &'static str {
-        match self {
-            NormAckType::Cc => "NORM_ACK(CC)",
-            NormAckType::Flush => "NORM_ACK(FLUSH)",
-            NormAckType::Reserved(_) => "reserved",
-            NormAckType::Application(_) => "application",
-        }
+broadcast_core::spec_enum! {
+    /// NORM ack_type (RFC 5740 §4.2.3, shared by NORM_CMD(ACK_REQ) and NORM_ACK).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum NormAckType: u8 {
+        1 => Cc "NORM_ACK(CC)",
+        2 => Flush "NORM_ACK(FLUSH)",
+        /// Reserved for future NORM use (3..=15).
+        3..=15 => Reserved "reserved",
+        _ => Application "application" ("Application discretion (16..=255)."),
     }
 }
-
-broadcast_core::impl_spec_display!(NormAckType, Reserved, Application);
 
 /// The sub-type-specific **fixed** body of a NORM_CMD message (RFC 5740
 /// §4.2.3, Figures 10-16): the bytes between the sub-type word and the

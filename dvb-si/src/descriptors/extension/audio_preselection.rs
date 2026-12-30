@@ -46,8 +46,6 @@ pub const AUDIO_PRESELECTION_RESERVED_FUTURE_USE_DEFAULT: ReservedZero<
 pub const AUDIO_PRESELECTION_RESERVED_FUTURE_USE_BITS: u32 = 3;
 /// Width of the 5-bit `reserved_zero_future_use` region.
 pub const AUX_RESERVED_FUTURE_USE_BITS: u32 = 5;
-/// Width of `num_preselections`.
-const NUM_PRESELECTIONS_BITS: u32 = 5;
 /// Shift of `num_preselections`.
 const NUM_PRESELECTIONS_SHIFT: u32 = 3;
 /// Bytes of the per-preselection fixed header.
@@ -78,12 +76,10 @@ const AUX_COUNT_BITS: u32 = 3;
 const AUX_COUNT_SHIFT: u32 = 5;
 /// Mask of `future_extension_length`.
 const EXTENSION_LENGTH_MASK: u8 = 0x1F;
-/// Width of `future_extension_length`.
-const EXTENSION_LENGTH_BITS: u32 = 5;
 /// Shift of the `reserved_zero_future_use` before `future_extension_length`.
 const EXTENSION_RESERVED_SHIFT: u32 = 5;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `audio_rendering_indication` (3 bits) — EN 300 468 Table 111 /
     /// GY/T 422-2025 Table 2.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -311,11 +307,9 @@ impl Serialize for AudioPreselection<'_> {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
         need_out(buf, len, "AudioPreselection")?;
-        let num_preselections = broadcast_core::len::fit_bits(
-            self.preselections.len() as u64,
-            NUM_PRESELECTIONS_BITS,
-            "num_preselections",
-        )? as u8;
+        let num_preselections =
+            broadcast_core::len::fit_bits(self.preselections.len() as u64, 5, "num_preselections")?
+                as u8;
         buf[0] = (num_preselections << NUM_PRESELECTIONS_SHIFT)
             | self.reserved_zero_future_use_3.get() as u8;
         let mut p = 1;
@@ -362,16 +356,14 @@ impl Serialize for AudioPreselection<'_> {
                 p += tags.len();
             }
             if let Some(ext) = s.future_extension {
-                buf[p] = (broadcast_core::len::fit_bits(
-                    ext.len() as u64,
-                    EXTENSION_LENGTH_BITS,
-                    "future_extension_length",
-                )? as u8)
-                    | ((s
-                        .reserved_zero_future_use_3
-                        .unwrap_or(AUDIO_PRESELECTION_RESERVED_FUTURE_USE_DEFAULT)
-                        .get() as u8)
-                        << EXTENSION_RESERVED_SHIFT);
+                buf[p] =
+                    (broadcast_core::len::fit_bits(ext.len() as u64, 5, "future_extension_length")?
+                        as u8)
+                        | ((s
+                            .reserved_zero_future_use_3
+                            .unwrap_or(AUDIO_PRESELECTION_RESERVED_FUTURE_USE_DEFAULT)
+                            .get() as u8)
+                            << EXTENSION_RESERVED_SHIFT);
                 p += 1;
                 buf[p..p + ext.len()].copy_from_slice(ext);
                 p += ext.len();

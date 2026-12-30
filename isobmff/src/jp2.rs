@@ -89,7 +89,6 @@ const DEPTH_MASK: u8 = 0x7F;
 const BPC_VARIES: u8 = 0xFF;
 /// The widest palette value: 38 bits, five bytes.
 const PALETTE_VALUE_MAX_LEN: usize = 5;
-const BITS_PER_BYTE: usize = 8;
 const METH_ENUMERATED: u8 = 1;
 const METH_RESTRICTED_ICC: u8 = 2;
 const ENUM_SRGB: u32 = 16;
@@ -607,7 +606,7 @@ pub struct PaletteBox {
 }
 
 fn value_len(precision: ComponentPrecision) -> usize {
-    usize::from(precision.bit_depth()).div_ceil(BITS_PER_BYTE)
+    usize::from(precision.bit_depth()).div_ceil(8)
 }
 
 impl PaletteBox {
@@ -722,8 +721,7 @@ impl Serialize for PaletteBox {
                 }
                 for (value, depth) in row.iter().zip(&self.depths) {
                     let n = value_len(*depth);
-                    let bits = u32::try_from(n * BITS_PER_BYTE)
-                        .map_err(|_| Error::InvalidInput("pclr"))?;
+                    let bits = u32::try_from(n * 8).map_err(|_| Error::InvalidInput("pclr"))?;
                     broadcast_core::len::fit_bits(*value, bits, "Cji")?;
                     put(buf, cursor, &value.to_be_bytes()[U64_LEN - n..]);
                 }

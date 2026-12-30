@@ -40,8 +40,6 @@ pub const KMS_VERSION_EXTENDED: u8 = 1;
 const U32_LEN: usize = core::mem::size_of::<u32>();
 const U64_LEN: usize = core::mem::size_of::<u64>();
 const U8_LEN: usize = 1;
-/// `selective_encryption` and its seven reserved bits.
-const SELECTIVE_RESERVED_BITS: u32 = 7;
 /// `selective_encryption`/reserved, `key_indicator_length` and `IV_length`.
 const SAMPLE_FORMAT_LEN: usize = U8_LEN + U8_LEN + U8_LEN;
 
@@ -303,7 +301,7 @@ impl<'a> Parse<'a> for SampleFormatBox {
             .read_bool("selective_encryption")
             .map_err(|_| Error::InvalidInput(what))?;
         let reserved = bits
-            .read_bits(SELECTIVE_RESERVED_BITS, "reserved")
+            .read_bits(7, "reserved")
             .ok()
             .and_then(|v| u8::try_from(v).ok())
             .ok_or(Error::InvalidInput(what))?;
@@ -342,13 +340,7 @@ impl Serialize for SampleFormatBox {
         let mut first = [0u8; U8_LEN];
         let mut bits = BitWriter::new(&mut first);
         bits.write_bool(self.selective_encryption, "selective_encryption")
-            .and_then(|()| {
-                bits.write_bits(
-                    u64::from(self.reserved),
-                    SELECTIVE_RESERVED_BITS,
-                    "reserved",
-                )
-            })
+            .and_then(|()| bits.write_bits(u64::from(self.reserved), 7, "reserved"))
             .map_err(|_| Error::InvalidInput("iSFM reserved"))?;
         put(buf, &mut cursor, &first);
         put(

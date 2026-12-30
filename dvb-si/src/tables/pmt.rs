@@ -60,310 +60,162 @@ fn check_descriptor_loop_len(len: usize, what: &'static str) -> Result<()> {
 const ELEMENTARY_PID_HI_OFFSET: usize = 2;
 const ES_INFO_LEN_OFFSET: usize = 3;
 
-/// Stream type coding — Rec. ITU-T H.222.0 (06/2021) Table 2-34.
-///
-/// Identifies the elementary-stream type carried in the associated PID.
-/// Values `0x80`–`0xFF` are user private; only well-established entries
-/// cited to their own specs are named — the rest fall through to
-/// [`UserPrivate`](Self::UserPrivate).
-///
-/// # Examples
-/// ```
-/// use dvb_si::tables::pmt::StreamType;
-///
-/// assert_eq!(StreamType::from_u8(0x02).name(), "MPEG-2 Video");
-/// assert_eq!(StreamType::from_u8(0x1B).to_u8(), 0x1B); // H.264, lossless round-trip
-/// ```
-/// A parsed `PmtStream.stream_type` is already a `StreamType` — match on it directly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum StreamType {
-    /// 0x00 — ITU-T | ISO/IEC Reserved.
-    Reserved,
-    /// 0x01 — ISO/IEC 11172-2 Video (MPEG-1 video).
-    Mpeg1Video,
-    /// 0x02 — Rec. ITU-T H.262 | ISO/IEC 13818-2 Video (MPEG-2 video).
-    Mpeg2Video,
-    /// 0x03 — ISO/IEC 11172-3 Audio (MPEG-1 audio).
-    Mpeg1Audio,
-    /// 0x04 — ISO/IEC 13818-3 Audio (MPEG-2 audio).
-    Mpeg2Audio,
-    /// 0x05 — Rec. ITU-T H.222.0 | ISO/IEC 13818-1 private_sections.
-    PrivateSections,
-    /// 0x06 — Rec. ITU-T H.222.0 | ISO/IEC 13818-1 PES packets containing private data.
-    PesPrivateData,
-    /// 0x07 — ISO/IEC 13522 MHEG.
-    Mheg,
-    /// 0x08 — Rec. ITU-T H.222.0 | ISO/IEC 13818-1 Annex A DSM-CC.
-    DsmCc,
-    /// 0x09 — Rec. ITU-T H.222.1.
-    H222_1,
-    /// 0x0A — ISO/IEC 13818-6 type A.
-    Iso13818_6TypeA,
-    /// 0x0B — ISO/IEC 13818-6 type B.
-    Iso13818_6TypeB,
-    /// 0x0C — ISO/IEC 13818-6 type C.
-    Iso13818_6TypeC,
-    /// 0x0D — ISO/IEC 13818-6 type D.
-    Iso13818_6TypeD,
-    /// 0x0E — Rec. ITU-T H.222.0 | ISO/IEC 13818-1 auxiliary.
-    Auxiliary,
-    /// 0x0F — ISO/IEC 13818-7 Audio with ADTS transport syntax (AAC).
-    AacAdts,
-    /// 0x10 — ISO/IEC 14496-2 Visual (MPEG-4 video).
-    Mpeg4Video,
-    /// 0x11 — ISO/IEC 14496-3 Audio with LATM transport syntax (AAC LATM).
-    AacLatm,
-    /// 0x12 — ISO/IEC 14496-1 SL-packetized / FlexMux stream in PES.
-    SlFlexMuxPes,
-    /// 0x13 — ISO/IEC 14496-1 SL-packetized / FlexMux stream in sections.
-    SlFlexMuxSections,
-    /// 0x14 — ISO/IEC 13818-6 Synchronized Download Protocol.
-    SyncDownload,
-    /// 0x15 — Metadata carried in PES packets.
-    MetadataPes,
-    /// 0x16 — Metadata carried in metadata_sections.
-    MetadataSections,
-    /// 0x17 — Metadata carried in ISO/IEC 13818-6 Data Carousel.
-    MetadataDataCarousel,
-    /// 0x18 — Metadata carried in ISO/IEC 13818-6 Object Carousel.
-    MetadataObjectCarousel,
-    /// 0x19 — Metadata carried in ISO/IEC 13818-6 Synchronized Download Protocol.
-    MetadataSyncDownload,
-    /// 0x1A — IPMP stream (ISO/IEC 13818-11, MPEG-2 IPMP).
-    Ipmp,
-    /// 0x1B — AVC video stream (Rec. ITU-T H.264 | ISO/IEC 14496-10).
-    H264,
-    /// 0x1C — ISO/IEC 14496-3 Audio without additional transport syntax (DST, ALS, SLS).
-    Iso14496_3Audio,
-    /// 0x1D — ISO/IEC 14496-17 Text.
-    Iso14496_17Text,
-    /// 0x1E — Auxiliary video stream (ISO/IEC 23002-3).
-    AuxiliaryVideo,
-    /// 0x1F — SVC video sub-bitstream of an AVC video stream (H.264 Annex G).
-    Svc,
-    /// 0x20 — MVC video sub-bitstream of an AVC video stream (H.264 Annex H).
-    Mvc,
-    /// 0x21 — JPEG 2000 video (Rec. ITU-T T.800 | ISO/IEC 15444-1).
-    Jpeg2000,
-    /// 0x22 — Additional view H.262 | ISO/IEC 13818-2 video for service-compatible stereoscopic 3D.
-    AdditionalViewH262,
-    /// 0x23 — Additional view H.264 | ISO/IEC 14496-10 video for service-compatible stereoscopic 3D.
-    AdditionalViewH264,
-    /// 0x24 — Rec. ITU-T H.265 | ISO/IEC 23008-2 video (HEVC) or HEVC temporal sub-bitstream.
-    Hevc,
-    /// 0x25 — HEVC temporal video subset (H.265 Annex A profiles).
-    HevcTemporalSubset,
-    /// 0x26 — MVCD video sub-bitstream of an AVC video stream (H.264 Annex I).
-    Mvcd,
-    /// 0x27 — Timeline and External Media Information (TEMI, H.222.0 Annex U).
-    Temi,
-    /// 0x28 — HEVC enhancement sub-partition incl. TemporalId 0 (H.265 Annex G).
-    HevcAnnexG,
-    /// 0x29 — HEVC temporal enhancement sub-partition (H.265 Annex G).
-    HevcAnnexGTemporal,
-    /// 0x2A — HEVC enhancement sub-partition incl. TemporalId 0 (H.265 Annex H).
-    HevcAnnexH,
-    /// 0x2B — HEVC temporal enhancement sub-partition (H.265 Annex H).
-    HevcAnnexHTemporal,
-    /// 0x2C — Green access units carried in MPEG-2 sections.
-    GreenAccessUnits,
-    /// 0x2D — ISO/IEC 23008-3 Audio with MHAS transport syntax — main stream.
-    MhasAudioMain,
-    /// 0x2E — ISO/IEC 23008-3 Audio with MHAS transport syntax — auxiliary stream.
-    MhasAudioAux,
-    /// 0x2F — Quality access units carried in sections.
-    QualityAccessUnits,
-    /// 0x30 — Media Orchestration Access Units carried in sections.
-    MediaOrchestration,
-    /// 0x31 — MCTS substream of an H.265 | ISO/IEC 23008-2 video stream.
-    MctsHevc,
-    /// 0x32 — JPEG XS video stream (ISO/IEC 21122-2 profiles).
-    JpegXs,
-    /// 0x33 — VVC video stream (Rec. ITU-T H.266 | ISO/IEC 23090-3) or VVC temporal sub-bitstream.
-    Vvc,
-    /// 0x34 — VVC temporal video subset (H.266 Annex A profiles).
-    VvcTemporalSubset,
-    /// 0x35 — EVC video stream or EVC temporal sub-bitstream (ISO/IEC 23094-1).
-    Evc,
-    /// Rec. ITU-T H.222.0 reserved range `0x36`..=`0x7E`.
-    ReservedRange(u8),
-    /// 0x7F — IPMP stream (H.222.0 Table 2-34).
-    IpmpHigh,
-    /// 0x80 — China DTV closed-caption data PES (GY/T 270-2013 clause 6.2, Table 3:
-    /// `cc_data()` in a dedicated PES, stream_id 0xBD). Elsewhere (ATSC/DigiCipher)
-    /// that value is a different vendor-specific type; the meaning here is Chinese-DTV only.
-    ChinaClosedCaption,
-    /// 0x81 — ATSC AC-3 audio (A/52).
-    Ac3,
-    /// 0x86 — SCTE-35 splice_info_section (ANSI/SCTE 35).
-    Scte35,
-    /// 0x87 — ATSC E-AC-3 / Dolby Digital Plus audio (A/52B).
-    EAc3,
-    /// 0xD2 — AVS2 video elementary stream (GY/T 420-2025 clause 7.2.1 Table 2, with an
-    /// AVS2_video_descriptor, tag 0x40).
-    Avs2Video,
-    /// 0xD3 — AVS2 audio elementary stream (T/AI 109.7-2024 clause 8.2; AATF framing,
-    /// PES stream_id private_stream_1).
-    Avs2Audio,
-    /// 0xD4 — AVS3 video elementary stream (T/AI 109.6; ETSI TS 101 154 V2.10.1
-    /// §4.1.8.31 "Encoding": stream_id `0xFD`, stream_id_extension `0x41`).
-    /// Not to be confused with `0x33` (VVC).
-    Avs3Video,
-    /// 0xD5 — AVS3-P3 (immersive audio) elementary stream (T/AI 109.7 clause
-    /// 8.1.2; ETSI TS 101 154 V2.10.1 §4.1.8.35: stream_id `0xFD`,
-    /// stream_id_extension `0b100_1111`).
-    Avs3Audio,
-    /// User private range `0x80`..=`0xFF` (except named entries).
-    UserPrivate(u8),
+broadcast_core::spec_enum! {
+    /// Stream type coding — Rec. ITU-T H.222.0 (06/2021) Table 2-34.
+    ///
+    /// Identifies the elementary-stream type carried in the associated PID.
+    /// Values `0x80`–`0xFF` are user private; only well-established entries
+    /// cited to their own specs are named — the rest fall through to
+    /// [`UserPrivate`](Self::UserPrivate).
+    ///
+    /// # Examples
+    /// ```
+    /// use dvb_si::tables::pmt::StreamType;
+    ///
+    /// assert_eq!(StreamType::from_u8(0x02).name(), "MPEG-2 Video");
+    /// assert_eq!(StreamType::from_u8(0x1B).to_u8(), 0x1B); // H.264, lossless round-trip
+    /// ```
+    /// A parsed `PmtStream.stream_type` is already a `StreamType` — match on it directly.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum StreamType: u8, name(self) {
+        /// ITU-T | ISO/IEC Reserved.
+        0x00 => Reserved "Reserved",
+        /// ISO/IEC 11172-2 Video (MPEG-1 video).
+        0x01 => Mpeg1Video "MPEG-1 Video",
+        /// Rec. ITU-T H.262 | ISO/IEC 13818-2 Video (MPEG-2 video).
+        0x02 => Mpeg2Video "MPEG-2 Video",
+        /// ISO/IEC 11172-3 Audio (MPEG-1 audio).
+        0x03 => Mpeg1Audio "MPEG-1 Audio",
+        /// ISO/IEC 13818-3 Audio (MPEG-2 audio).
+        0x04 => Mpeg2Audio "MPEG-2 Audio",
+        /// Rec. ITU-T H.222.0 | ISO/IEC 13818-1 private_sections.
+        0x05 => PrivateSections "Private Sections",
+        /// Rec. ITU-T H.222.0 | ISO/IEC 13818-1 PES packets containing private data.
+        0x06 => PesPrivateData "PES Private Data",
+        /// ISO/IEC 13522 MHEG.
+        0x07 => Mheg "MHEG",
+        /// Rec. ITU-T H.222.0 | ISO/IEC 13818-1 Annex A DSM-CC.
+        0x08 => DsmCc "DSM-CC",
+        /// Rec. ITU-T H.222.1.
+        0x09 => H222_1 "H.222.1",
+        0x0A => Iso13818_6TypeA "ISO/IEC 13818-6 Type A",
+        0x0B => Iso13818_6TypeB "ISO/IEC 13818-6 Type B",
+        0x0C => Iso13818_6TypeC "ISO/IEC 13818-6 Type C",
+        0x0D => Iso13818_6TypeD "ISO/IEC 13818-6 Type D",
+        /// Rec. ITU-T H.222.0 | ISO/IEC 13818-1 auxiliary.
+        0x0E => Auxiliary "Auxiliary",
+        /// ISO/IEC 13818-7 Audio with ADTS transport syntax (AAC).
+        0x0F => AacAdts "AAC ADTS",
+        /// ISO/IEC 14496-2 Visual (MPEG-4 video).
+        0x10 => Mpeg4Video "MPEG-4 Video",
+        /// ISO/IEC 14496-3 Audio with LATM transport syntax (AAC LATM).
+        0x11 => AacLatm "AAC LATM",
+        /// ISO/IEC 14496-1 SL-packetized / FlexMux stream in PES.
+        0x12 => SlFlexMuxPes "SL/FlexMux in PES",
+        /// ISO/IEC 14496-1 SL-packetized / FlexMux stream in sections.
+        0x13 => SlFlexMuxSections "SL/FlexMux in Sections",
+        /// ISO/IEC 13818-6 Synchronized Download Protocol.
+        0x14 => SyncDownload "Sync Download Protocol",
+        /// Metadata carried in PES packets.
+        0x15 => MetadataPes "Metadata in PES",
+        /// Metadata carried in metadata_sections.
+        0x16 => MetadataSections "Metadata in Sections",
+        /// Metadata carried in ISO/IEC 13818-6 Data Carousel.
+        0x17 => MetadataDataCarousel "Metadata Data Carousel",
+        /// Metadata carried in ISO/IEC 13818-6 Object Carousel.
+        0x18 => MetadataObjectCarousel "Metadata Object Carousel",
+        /// Metadata carried in ISO/IEC 13818-6 Synchronized Download Protocol.
+        0x19 => MetadataSyncDownload "Metadata Sync Download",
+        /// IPMP stream (ISO/IEC 13818-11, MPEG-2 IPMP).
+        0x1A => Ipmp "IPMP",
+        /// AVC video stream (Rec. ITU-T H.264 | ISO/IEC 14496-10).
+        0x1B => H264 "H.264/AVC",
+        /// ISO/IEC 14496-3 Audio without additional transport syntax (DST, ALS, SLS).
+        0x1C => Iso14496_3Audio "ISO/IEC 14496-3 Audio",
+        0x1D => Iso14496_17Text "ISO/IEC 14496-17 Text",
+        /// Auxiliary video stream (ISO/IEC 23002-3).
+        0x1E => AuxiliaryVideo "Auxiliary Video",
+        /// SVC video sub-bitstream of an AVC video stream (H.264 Annex G).
+        0x1F => Svc "SVC",
+        /// MVC video sub-bitstream of an AVC video stream (H.264 Annex H).
+        0x20 => Mvc "MVC",
+        /// JPEG 2000 video (Rec. ITU-T T.800 | ISO/IEC 15444-1).
+        0x21 => Jpeg2000 "JPEG 2000",
+        /// Additional view H.262 | ISO/IEC 13818-2 video for service-compatible stereoscopic 3D.
+        0x22 => AdditionalViewH262 "Additional View H.262 (3D)",
+        /// Additional view H.264 | ISO/IEC 14496-10 video for service-compatible stereoscopic 3D.
+        0x23 => AdditionalViewH264 "Additional View H.264 (3D)",
+        /// Rec. ITU-T H.265 | ISO/IEC 23008-2 video (HEVC) or HEVC temporal sub-bitstream.
+        0x24 => Hevc "HEVC/H.265",
+        /// HEVC temporal video subset (H.265 Annex A profiles).
+        0x25 => HevcTemporalSubset "HEVC Temporal Subset",
+        /// MVCD video sub-bitstream of an AVC video stream (H.264 Annex I).
+        0x26 => Mvcd "MVCD (H.264 Annex I)",
+        /// Timeline and External Media Information (TEMI, H.222.0 Annex U).
+        0x27 => Temi "TEMI",
+        /// HEVC enhancement sub-partition incl. TemporalId 0 (H.265 Annex G).
+        0x28 => HevcAnnexG "HEVC Annex G",
+        /// HEVC temporal enhancement sub-partition (H.265 Annex G).
+        0x29 => HevcAnnexGTemporal "HEVC Annex G Temporal",
+        /// HEVC enhancement sub-partition incl. TemporalId 0 (H.265 Annex H).
+        0x2A => HevcAnnexH "HEVC Annex H",
+        /// HEVC temporal enhancement sub-partition (H.265 Annex H).
+        0x2B => HevcAnnexHTemporal "HEVC Annex H Temporal",
+        /// Green access units carried in MPEG-2 sections.
+        0x2C => GreenAccessUnits "Green Access Units",
+        /// ISO/IEC 23008-3 Audio with MHAS transport syntax — main stream.
+        0x2D => MhasAudioMain "MHAS Audio Main",
+        /// ISO/IEC 23008-3 Audio with MHAS transport syntax — auxiliary stream.
+        0x2E => MhasAudioAux "MHAS Audio Aux",
+        /// Quality access units carried in sections.
+        0x2F => QualityAccessUnits "Quality Access Units",
+        /// Media Orchestration Access Units carried in sections.
+        0x30 => MediaOrchestration "Media Orchestration",
+        /// MCTS substream of an H.265 | ISO/IEC 23008-2 video stream.
+        0x31 => MctsHevc "MCTS HEVC",
+        /// JPEG XS video stream (ISO/IEC 21122-2 profiles).
+        0x32 => JpegXs "JPEG XS",
+        /// VVC video stream (Rec. ITU-T H.266 | ISO/IEC 23090-3) or VVC temporal sub-bitstream.
+        0x33 => Vvc "VVC/H.266",
+        /// VVC temporal video subset (H.266 Annex A profiles).
+        0x34 => VvcTemporalSubset "VVC Temporal Subset",
+        /// EVC video stream or EVC temporal sub-bitstream (ISO/IEC 23094-1).
+        0x35 => Evc "EVC",
+        /// Rec. ITU-T H.222.0 reserved range `0x36`..=`0x7E`.
+        0x36..=0x7E => ReservedRange "Reserved",
+        /// IPMP stream (H.222.0 Table 2-34).
+        0x7F => IpmpHigh "IPMP (0x7F)",
+        /// China DTV closed-caption data PES (GY/T 270-2013 clause 6.2, Table 3:
+        /// `cc_data()` in a dedicated PES, stream_id 0xBD). Elsewhere (ATSC/DigiCipher)
+        /// that value is a different vendor-specific type; the meaning here is Chinese-DTV only.
+        0x80 => ChinaClosedCaption "China Closed Caption (GY/T 270)",
+        /// ATSC AC-3 audio (A/52).
+        0x81 => Ac3 "AC-3",
+        /// SCTE-35 splice_info_section (ANSI/SCTE 35).
+        0x86 => Scte35 "SCTE-35",
+        /// ATSC E-AC-3 / Dolby Digital Plus audio (A/52B).
+        0x87 => EAc3 "E-AC-3",
+        /// AVS2 video elementary stream (GY/T 420-2025 clause 7.2.1 Table 2, with an
+        /// AVS2_video_descriptor, tag 0x40).
+        0xD2 => Avs2Video "AVS2 Video",
+        /// AVS2 audio elementary stream (T/AI 109.7-2024 clause 8.2; AATF framing,
+        /// PES stream_id private_stream_1).
+        0xD3 => Avs2Audio "AVS2 Audio",
+        /// AVS3 video elementary stream (T/AI 109.6; ETSI TS 101 154 V2.10.1
+        /// §4.1.8.31 "Encoding": stream_id `0xFD`, stream_id_extension `0x41`).
+        /// Not to be confused with `0x33` (VVC).
+        0xD4 => Avs3Video "AVS3 Video",
+        /// AVS3-P3 (immersive audio) elementary stream (T/AI 109.7 clause
+        /// 8.1.2; ETSI TS 101 154 V2.10.1 §4.1.8.35: stream_id `0xFD`,
+        /// stream_id_extension `0b100_1111`).
+        0xD5 => Avs3Audio "AVS3-P3 Audio",
+        _ => UserPrivate "User Private" ("User private range `0x80`..=`0xFF` (except named entries)."),
+    }
 }
 
 impl StreamType {
-    /// Decode from the wire byte. Every byte maps to a variant (lossless).
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            0x00 => Self::Reserved,
-            0x01 => Self::Mpeg1Video,
-            0x02 => Self::Mpeg2Video,
-            0x03 => Self::Mpeg1Audio,
-            0x04 => Self::Mpeg2Audio,
-            0x05 => Self::PrivateSections,
-            0x06 => Self::PesPrivateData,
-            0x07 => Self::Mheg,
-            0x08 => Self::DsmCc,
-            0x09 => Self::H222_1,
-            0x0A => Self::Iso13818_6TypeA,
-            0x0B => Self::Iso13818_6TypeB,
-            0x0C => Self::Iso13818_6TypeC,
-            0x0D => Self::Iso13818_6TypeD,
-            0x0E => Self::Auxiliary,
-            0x0F => Self::AacAdts,
-            0x10 => Self::Mpeg4Video,
-            0x11 => Self::AacLatm,
-            0x12 => Self::SlFlexMuxPes,
-            0x13 => Self::SlFlexMuxSections,
-            0x14 => Self::SyncDownload,
-            0x15 => Self::MetadataPes,
-            0x16 => Self::MetadataSections,
-            0x17 => Self::MetadataDataCarousel,
-            0x18 => Self::MetadataObjectCarousel,
-            0x19 => Self::MetadataSyncDownload,
-            0x1A => Self::Ipmp,
-            0x1B => Self::H264,
-            0x1C => Self::Iso14496_3Audio,
-            0x1D => Self::Iso14496_17Text,
-            0x1E => Self::AuxiliaryVideo,
-            0x1F => Self::Svc,
-            0x20 => Self::Mvc,
-            0x21 => Self::Jpeg2000,
-            0x22 => Self::AdditionalViewH262,
-            0x23 => Self::AdditionalViewH264,
-            0x24 => Self::Hevc,
-            0x25 => Self::HevcTemporalSubset,
-            0x26 => Self::Mvcd,
-            0x27 => Self::Temi,
-            0x28 => Self::HevcAnnexG,
-            0x29 => Self::HevcAnnexGTemporal,
-            0x2A => Self::HevcAnnexH,
-            0x2B => Self::HevcAnnexHTemporal,
-            0x2C => Self::GreenAccessUnits,
-            0x2D => Self::MhasAudioMain,
-            0x2E => Self::MhasAudioAux,
-            0x2F => Self::QualityAccessUnits,
-            0x30 => Self::MediaOrchestration,
-            0x31 => Self::MctsHevc,
-            0x32 => Self::JpegXs,
-            0x33 => Self::Vvc,
-            0x34 => Self::VvcTemporalSubset,
-            0x35 => Self::Evc,
-            0x36..=0x7E => Self::ReservedRange(v),
-            0x7F => Self::IpmpHigh,
-            0x80 => Self::ChinaClosedCaption,
-            0x81 => Self::Ac3,
-            0x86 => Self::Scte35,
-            0x87 => Self::EAc3,
-            0xD2 => Self::Avs2Video,
-            0xD3 => Self::Avs2Audio,
-            0xD4 => Self::Avs3Video,
-            0xD5 => Self::Avs3Audio,
-            _ => Self::UserPrivate(v),
-        }
-    }
-
-    /// Encode to the wire byte. Inverse of `from_u8`.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Reserved => 0x00,
-            Self::Mpeg1Video => 0x01,
-            Self::Mpeg2Video => 0x02,
-            Self::Mpeg1Audio => 0x03,
-            Self::Mpeg2Audio => 0x04,
-            Self::PrivateSections => 0x05,
-            Self::PesPrivateData => 0x06,
-            Self::Mheg => 0x07,
-            Self::DsmCc => 0x08,
-            Self::H222_1 => 0x09,
-            Self::Iso13818_6TypeA => 0x0A,
-            Self::Iso13818_6TypeB => 0x0B,
-            Self::Iso13818_6TypeC => 0x0C,
-            Self::Iso13818_6TypeD => 0x0D,
-            Self::Auxiliary => 0x0E,
-            Self::AacAdts => 0x0F,
-            Self::Mpeg4Video => 0x10,
-            Self::AacLatm => 0x11,
-            Self::SlFlexMuxPes => 0x12,
-            Self::SlFlexMuxSections => 0x13,
-            Self::SyncDownload => 0x14,
-            Self::MetadataPes => 0x15,
-            Self::MetadataSections => 0x16,
-            Self::MetadataDataCarousel => 0x17,
-            Self::MetadataObjectCarousel => 0x18,
-            Self::MetadataSyncDownload => 0x19,
-            Self::Ipmp => 0x1A,
-            Self::H264 => 0x1B,
-            Self::Iso14496_3Audio => 0x1C,
-            Self::Iso14496_17Text => 0x1D,
-            Self::AuxiliaryVideo => 0x1E,
-            Self::Svc => 0x1F,
-            Self::Mvc => 0x20,
-            Self::Jpeg2000 => 0x21,
-            Self::AdditionalViewH262 => 0x22,
-            Self::AdditionalViewH264 => 0x23,
-            Self::Hevc => 0x24,
-            Self::HevcTemporalSubset => 0x25,
-            Self::Mvcd => 0x26,
-            Self::Temi => 0x27,
-            Self::HevcAnnexG => 0x28,
-            Self::HevcAnnexGTemporal => 0x29,
-            Self::HevcAnnexH => 0x2A,
-            Self::HevcAnnexHTemporal => 0x2B,
-            Self::GreenAccessUnits => 0x2C,
-            Self::MhasAudioMain => 0x2D,
-            Self::MhasAudioAux => 0x2E,
-            Self::QualityAccessUnits => 0x2F,
-            Self::MediaOrchestration => 0x30,
-            Self::MctsHevc => 0x31,
-            Self::JpegXs => 0x32,
-            Self::Vvc => 0x33,
-            Self::VvcTemporalSubset => 0x34,
-            Self::Evc => 0x35,
-            Self::ReservedRange(v) => v,
-            Self::IpmpHigh => 0x7F,
-            Self::ChinaClosedCaption => 0x80,
-            Self::Ac3 => 0x81,
-            Self::Scte35 => 0x86,
-            Self::EAc3 => 0x87,
-            Self::Avs2Video => 0xD2,
-            Self::Avs2Audio => 0xD3,
-            Self::Avs3Video => 0xD4,
-            Self::Avs3Audio => 0xD5,
-            Self::UserPrivate(v) => v,
-        }
-    }
-
     /// Returns `true` if this stream_type carries a video elementary stream.
     ///
     /// Covers the video-coded stream types defined in Rec. ITU-T H.222.0 |
@@ -530,80 +382,7 @@ impl StreamType {
     pub fn is_data(self) -> bool {
         !self.is_video() && !self.is_audio() && !self.is_subtitle()
     }
-
-    /// Human-readable spec display name.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Reserved => "Reserved",
-            Self::Mpeg1Video => "MPEG-1 Video",
-            Self::Mpeg2Video => "MPEG-2 Video",
-            Self::Mpeg1Audio => "MPEG-1 Audio",
-            Self::Mpeg2Audio => "MPEG-2 Audio",
-            Self::PrivateSections => "Private Sections",
-            Self::PesPrivateData => "PES Private Data",
-            Self::Mheg => "MHEG",
-            Self::DsmCc => "DSM-CC",
-            Self::H222_1 => "H.222.1",
-            Self::Iso13818_6TypeA => "ISO/IEC 13818-6 Type A",
-            Self::Iso13818_6TypeB => "ISO/IEC 13818-6 Type B",
-            Self::Iso13818_6TypeC => "ISO/IEC 13818-6 Type C",
-            Self::Iso13818_6TypeD => "ISO/IEC 13818-6 Type D",
-            Self::Auxiliary => "Auxiliary",
-            Self::AacAdts => "AAC ADTS",
-            Self::Mpeg4Video => "MPEG-4 Video",
-            Self::AacLatm => "AAC LATM",
-            Self::SlFlexMuxPes => "SL/FlexMux in PES",
-            Self::SlFlexMuxSections => "SL/FlexMux in Sections",
-            Self::SyncDownload => "Sync Download Protocol",
-            Self::MetadataPes => "Metadata in PES",
-            Self::MetadataSections => "Metadata in Sections",
-            Self::MetadataDataCarousel => "Metadata Data Carousel",
-            Self::MetadataObjectCarousel => "Metadata Object Carousel",
-            Self::MetadataSyncDownload => "Metadata Sync Download",
-            Self::Ipmp => "IPMP",
-            Self::H264 => "H.264/AVC",
-            Self::Iso14496_3Audio => "ISO/IEC 14496-3 Audio",
-            Self::Iso14496_17Text => "ISO/IEC 14496-17 Text",
-            Self::AuxiliaryVideo => "Auxiliary Video",
-            Self::Svc => "SVC",
-            Self::Mvc => "MVC",
-            Self::Jpeg2000 => "JPEG 2000",
-            Self::AdditionalViewH262 => "Additional View H.262 (3D)",
-            Self::AdditionalViewH264 => "Additional View H.264 (3D)",
-            Self::Hevc => "HEVC/H.265",
-            Self::HevcTemporalSubset => "HEVC Temporal Subset",
-            Self::Mvcd => "MVCD (H.264 Annex I)",
-            Self::Temi => "TEMI",
-            Self::HevcAnnexG => "HEVC Annex G",
-            Self::HevcAnnexGTemporal => "HEVC Annex G Temporal",
-            Self::HevcAnnexH => "HEVC Annex H",
-            Self::HevcAnnexHTemporal => "HEVC Annex H Temporal",
-            Self::GreenAccessUnits => "Green Access Units",
-            Self::MhasAudioMain => "MHAS Audio Main",
-            Self::MhasAudioAux => "MHAS Audio Aux",
-            Self::QualityAccessUnits => "Quality Access Units",
-            Self::MediaOrchestration => "Media Orchestration",
-            Self::MctsHevc => "MCTS HEVC",
-            Self::JpegXs => "JPEG XS",
-            Self::Vvc => "VVC/H.266",
-            Self::VvcTemporalSubset => "VVC Temporal Subset",
-            Self::Evc => "EVC",
-            Self::ReservedRange(_) => "Reserved",
-            Self::IpmpHigh => "IPMP (0x7F)",
-            Self::ChinaClosedCaption => "China Closed Caption (GY/T 270)",
-            Self::Ac3 => "AC-3",
-            Self::Scte35 => "SCTE-35",
-            Self::EAc3 => "E-AC-3",
-            Self::Avs2Video => "AVS2 Video",
-            Self::Avs2Audio => "AVS2 Audio",
-            Self::Avs3Video => "AVS3 Video",
-            Self::Avs3Audio => "AVS3-P3 Audio",
-            Self::UserPrivate(_) => "User Private",
-        }
-    }
 }
-broadcast_core::impl_spec_display!(StreamType, ReservedRange, UserPrivate);
 
 /// One elementary stream entry in the PMT's ES loop.
 #[derive(Debug, Clone, PartialEq, Eq)]

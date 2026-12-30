@@ -13,7 +13,6 @@ use crate::lex::{RANGE_SEP, VALUE_SEP};
 const TIME_SEP: char = ':';
 const DECIMAL_POINT: char = '.';
 const NOW: &str = "now";
-const SECONDS_PER_MINUTE: u64 = 60;
 const SECONDS_PER_HOUR: u64 = 3600;
 /// Digits of every clock field: `npt-mm-comp`, `npt-ss-comp` and the fields of `smpte-time`.
 const FIELD_DIGITS: usize = 2;
@@ -244,12 +243,12 @@ impl NptTime {
         let minutes = scan::number(minutes, FIELD_DIGITS).ok_or(HeaderFault::Syntax(WHAT))?;
         let (seconds, nanos) =
             read_decimal(seconds, FIELD_DIGITS).ok_or(HeaderFault::Syntax(WHAT))?;
-        if minutes >= SECONDS_PER_MINUTE || seconds >= SECONDS_PER_MINUTE {
+        if minutes >= 60 || seconds >= 60 {
             return Err(HeaderFault::OutOfRange(WHAT));
         }
         hours
             .checked_mul(SECONDS_PER_HOUR)
-            .and_then(|total| total.checked_add(minutes * SECONDS_PER_MINUTE + seconds))
+            .and_then(|total| total.checked_add(minutes * 60 + seconds))
             .map(|total| Duration::new(total, nanos))
             .ok_or(HeaderFault::OutOfRange(WHAT))
     }

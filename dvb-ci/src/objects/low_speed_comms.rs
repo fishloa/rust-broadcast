@@ -16,7 +16,7 @@ use crate::traits::ApduDef;
 use broadcast_core::len::need_in;
 use broadcast_core::{Parse, ParsePrefix, Serialize};
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `comms_command_id` values (Table 52, p. 52).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -36,7 +36,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `connection_descriptor_type` values (Table 53, p. 52).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -370,7 +370,7 @@ impl<'a> ApduDef<'a> for CommsCmd<'a> {
     const NAME: &'static str = "COMMS_CMD";
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `comms_reply_id` values (Table 54, p. 53).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

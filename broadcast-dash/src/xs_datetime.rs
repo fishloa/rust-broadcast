@@ -15,7 +15,6 @@ use thiserror::Error;
 const NANOS_DIGITS: usize = 9;
 const MICROS_DIGITS: usize = 6;
 const SECONDS_PER_HOUR: i32 = 3_600;
-const SECONDS_PER_MINUTE: i32 = 60;
 const MAX_ZONE_HOUR: u8 = 14;
 const MAX_MINUTE: u8 = 59;
 const MAX_SECOND: u8 = 59;
@@ -26,8 +25,6 @@ const YEAR_DIGITS: usize = 4;
 pub const NTP_RESOLUTION_US: u64 = 1_000;
 const NTP_FRACTION_BITS: u32 = 32;
 const NTP_TIMESTAMP_LEN: usize = 8;
-/// Radix of the decimal fields.
-const DECIMAL_BASE: u32 = 10;
 /// Radix of the nanosecond accumulator.
 const DECIMAL_BASE_I32: i32 = 10;
 /// Digits of every fixed-width two-digit field: month, day, hour, minute,
@@ -112,7 +109,7 @@ impl Cursor<'_> {
         self.i = end;
         Ok(slice
             .iter()
-            .fold(0u32, |acc, d| acc * DECIMAL_BASE + u32::from(d - b'0')))
+            .fold(0u32, |acc, d| acc * 10 + u32::from(d - b'0')))
     }
 
     fn expect(&mut self, c: u8, what: &'static str) -> Result<(), DateTimeError> {
@@ -240,7 +237,7 @@ fn parse_zone(c: &mut Cursor<'_>) -> Result<Offset, DateTimeError> {
     if h > MAX_ZONE_HOUR || m > MAX_MINUTE || (h == MAX_ZONE_HOUR && m != 0) {
         return Err(DateTimeError::Field("zone offset"));
     }
-    let seconds = sign * (i32::from(h) * SECONDS_PER_HOUR + i32::from(m) * SECONDS_PER_MINUTE);
+    let seconds = sign * (i32::from(h) * SECONDS_PER_HOUR + i32::from(m) * 60);
     Offset::from_seconds(seconds).map_err(|_| DateTimeError::Field("zone offset"))
 }
 

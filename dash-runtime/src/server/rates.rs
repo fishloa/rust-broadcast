@@ -13,8 +13,6 @@ use isobmff::track_select::segment_track_sizes;
 
 use super::lock;
 
-const BITS_PER_BYTE: u128 = 8;
-
 /// A segment shorter than half the longest one counts as lasting that long: a
 /// segment cut short by a break holds little but a key frame, and is no
 /// measure of the rate (RFC 8216 section 4.3.4.2 measures runs of at least half
@@ -122,14 +120,14 @@ fn raise(held: &mut u64, rate: u64) {
 }
 
 fn rate(bytes: u64, duration: Duration) -> u64 {
-    let bits = u128::from(bytes) * BITS_PER_BYTE * u128::from(NANOS_PER_SEC);
+    let bits = u128::from(bytes) * 8 * u128::from(NANOS_PER_SEC);
     u64::try_from(bits.div_ceil(duration.as_nanos().max(1))).unwrap_or(u64::MAX)
 }
 
 /// The bytes `bits_per_second` takes over `ticks` of `timescale`, rounded up.
 pub(super) fn bytes_over(bits_per_second: u64, ticks: u64, timescale: Timescale) -> u64 {
     let bits = u128::from(bits_per_second) * u128::from(ticks);
-    u64::try_from(bits.div_ceil(BITS_PER_BYTE * u128::from(timescale.get()))).unwrap_or(u64::MAX)
+    u64::try_from(bits.div_ceil(8 * u128::from(timescale.get()))).unwrap_or(u64::MAX)
 }
 
 /// `xml` with `bits_per_second` as the `@bandwidth` of its `Representation`s.

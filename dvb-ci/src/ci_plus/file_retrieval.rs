@@ -40,7 +40,7 @@ pub mod tag {
 
 // --- AckCode (Table 74) ---
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `AckCode` values (Table 74), the Host's response to a [`FileSystemOffer`].
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

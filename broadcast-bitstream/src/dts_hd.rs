@@ -97,65 +97,6 @@ const PCM_SAMPLE_DEPTH_16: u8 = 16;
 #[cfg(feature = "isobmff")]
 const PCM_SAMPLE_DEPTH_24: u8 = 24;
 
-// Field widths of the syntax elements, as their descriptors state.
-const DRCCOEFF_REV2_BITS: usize = 8;
-const DRCVERSION_REV2_BITS: usize = 4;
-const IGNORE_BITS: usize = 16;
-const INFOTEXTSTRING_BITS: usize = 8;
-const LANGUAGEDESCRIPTOR_BITS: usize = 24;
-const NCRC16EXTSSHEADER_BITS: usize = 16;
-const NEXTSSINDEX_BITS: usize = 2;
-const NLSB_BITS: usize = 4;
-const NUACTIVEASSETMASK_BITS: usize = 8;
-const NUASSETDESCRIPTFSIZE_BITS: usize = 9;
-const NUASSETINDEX_BITS: usize = 3;
-const NUASSETTYPEDESCRIPTOR_BITS: usize = 4;
-const NUAUXCODECID_BITS: usize = 8;
-const NUBCCOREASSETINDEX_BITS: usize = 3;
-const NUBCCOREEXTSSINDEX_BITS: usize = 2;
-const NUBITRESOLUTION_BITS: usize = 5;
-const NUBITS4MIXOUTMASK_BITS: usize = 2;
-const NUBITSINITDECDLY_BITS: usize = 5;
-const NUCODINGMODE_BITS: usize = 2;
-const NUCONTROLMIXERDRC_BITS: usize = 2;
-const NUCOREEXTENSIONMASK_BITS: usize = 12;
-const NUCUSTOMDRCCODE_BITS: usize = 8;
-const NUDIALNORMCODE_BITS: usize = 5;
-const NUDRC2CHDMIXCODE_BITS: usize = 8;
-const NUDRCCODE_BITS: usize = 8;
-const NUDTSHDSTREAMID_BITS: usize = 3;
-const NUEXSSAUXFSIZE_BITS: usize = 14;
-const NUEXSSAUXSYNCDISTINFRAMES_BITS: usize = 3;
-const NUEXSSCOREFSIZE_BITS: usize = 14;
-const NUEXSSCORESYNCDISTINFRAMES_BITS: usize = 2;
-const NUEXSSFRAMEDURATIONCODE_BITS: usize = 3;
-const NUEXSSLBRFSIZE_BITS: usize = 14;
-const NUEXSSLBRSYNCDISTINFRAMES_BITS: usize = 2;
-const NUEXSSX96FSIZE_BITS: usize = 12;
-const NUEXSSXBRFSIZE_BITS: usize = 14;
-const NUEXSSXXCHFSIZE_BITS: usize = 14;
-const NUINFOTEXTBYTESIZE_BITS: usize = 10;
-const NULIMIT4EMBEDDEDDRC_BITS: usize = 3;
-const NUMAINAUDIOSCALECODE_BITS: usize = 6;
-const NUMAXSAMPLERATE_BITS: usize = 4;
-const NUMIXCOEFFS_BITS: usize = 6;
-const NUMIXMETADATAADJLEVEL_BITS: usize = 2;
-const NUNUMASSETS_BITS: usize = 3;
-const NUNUMAUDIOPRESNT_BITS: usize = 3;
-const NUNUMBITS4SAMASK_BITS: usize = 2;
-const NUNUMDECCH4REMAP_BITS: usize = 5;
-const NUNUMMIXOUTCONFIGS_BITS: usize = 2;
-const NUNUMSPKRREMAPSETS_BITS: usize = 3;
-const NUPEAKBRCNTRLBUFFSZKB_BITS: usize = 4;
-const NUPOSTMIXGAINADJCODE_BITS: usize = 6;
-const NUREFCLOCKCODE_BITS: usize = 2;
-const NUREPRESENTATIONTYPE_BITS: usize = 3;
-const NUSPKRREMAPCODES_BITS: usize = 5;
-const NUTIMESTAMP_BITS: usize = 32;
-const NUTOTALNUMCHS_BITS: usize = 8;
-const SYNCEXTSSH_BITS: usize = 32;
-const USERDEFINEDBITS_BITS: usize = 8;
-
 /// `SYNCEXTSSH`, the extension substream sync word (Table 7-2, page 96).
 pub const DTS_HD_SYNC_WORD: u32 = 0x6458_2025;
 /// `SYNCEXTSSHXLL` / XLL sync word (Table F-1, page 286): opens an XLL frame.
@@ -418,7 +359,7 @@ impl DtsHdExtensionSubstream {
     pub fn parse(data: &[u8], start: usize) -> Result<Self> {
         let mut r = BitReader::from_rbsp(data.get(start..).unwrap_or(&[]), "DTS-HD EXSS")?;
         let mut out = Self {
-            sync_word: r.read_bits(SYNCEXTSSH_BITS, "SYNCEXTSSH")? as u32,
+            sync_word: r.read_bits(32, "SYNCEXTSSH")? as u32,
             ..Self::default()
         };
         if out.sync_word != DTS_HD_SYNC_WORD {
@@ -428,8 +369,8 @@ impl DtsHdExtensionSubstream {
                 "not the DTS-HD extension substream sync word 0x64582025",
             )));
         }
-        out.user_defined_bits = r.read_bits(USERDEFINEDBITS_BITS, "UserDefinedBits")? as u8;
-        out.ext_ss_index = r.read_bits(NEXTSSINDEX_BITS, "nExtSSIndex")? as u8;
+        out.user_defined_bits = r.read_bits(8, "UserDefinedBits")? as u8;
+        out.ext_ss_index = r.read_bits(2, "nExtSSIndex")? as u8;
         out.header_size_type = r.read_flag("bHeaderSizeType")?;
         let (header_bits, fsize_bits) = if out.header_size_type {
             EXTENDED_HEADER_SIZE_BITS
@@ -441,21 +382,16 @@ impl DtsHdExtensionSubstream {
         out.static_fields_present = r.read_flag("bStaticFieldsPresent")?;
         let bits4_exss_fsize = fsize_bits as u32;
         if out.static_fields_present {
-            out.ref_clock_code = Some(r.read_bits(NUREFCLOCKCODE_BITS, "nuRefClockCode")? as u8);
-            out.frame_duration_code = Some(
-                FRAME_DURATION_UNIT
-                    * (r.read_bits(NUEXSSFRAMEDURATIONCODE_BITS, "nuExSSFrameDurationCode")?
-                        as u32
-                        + 1),
-            );
+            out.ref_clock_code = Some(r.read_bits(2, "nuRefClockCode")? as u8);
+            out.frame_duration_code =
+                Some(FRAME_DURATION_UNIT * (r.read_bits(3, "nuExSSFrameDurationCode")? as u32 + 1));
             if r.read_flag("bTimeStampFlag")? {
-                let high = r.read_bits(NUTIMESTAMP_BITS, "nuTimeStamp")?;
-                let lsb = r.read_bits(NLSB_BITS, "nLSB")?;
+                let high = r.read_bits(32, "nuTimeStamp")?;
+                let lsb = r.read_bits(4, "nLSB")?;
                 out.timestamp = Some((high << TIME_STAMP_LSB_SHIFT) | lsb);
             }
-            out.num_audio_presnt =
-                r.read_bits(NUNUMAUDIOPRESNT_BITS, "nuNumAudioPresnt")? as u8 + 1;
-            out.num_assets = r.read_bits(NUNUMASSETS_BITS, "nuNumAssets")? as u8 + 1;
+            out.num_audio_presnt = r.read_bits(3, "nuNumAudioPresnt")? as u8 + 1;
+            out.num_assets = r.read_bits(3, "nuNumAssets")? as u8 + 1;
             let mask_bits = u64::from(out.ext_ss_index) + 1;
             for _ in 0..out.num_audio_presnt {
                 out.active_ex_ss_mask
@@ -466,8 +402,7 @@ impl DtsHdExtensionSubstream {
                 let mut assets = Vec::new();
                 for n_ss in 0..=out.ext_ss_index {
                     if mask >> n_ss & 1 == 1 {
-                        assets
-                            .push(r.read_bits(NUACTIVEASSETMASK_BITS, "nuActiveAssetMask")? as u8);
+                        assets.push(r.read_bits(8, "nuActiveAssetMask")? as u8);
                     } else {
                         assets.push(0);
                     }
@@ -476,10 +411,9 @@ impl DtsHdExtensionSubstream {
             }
             out.mix_metadata_enbl = r.read_flag("bMixMetadataEnbl")?;
             if out.mix_metadata_enbl {
-                let _ = r.read_bits(NUMIXMETADATAADJLEVEL_BITS, "nuMixMetadataAdjLevel")?;
-                let mix_bits = (r.read_bits(NUBITS4MIXOUTMASK_BITS, "nuBits4MixOutMask")? + 1)
-                    << MIX_OUT_MASK_SHIFT;
-                let configs = r.read_bits(NUNUMMIXOUTCONFIGS_BITS, "nuNumMixOutConfigs")? + 1;
+                let _ = r.read_bits(2, "nuMixMetadataAdjLevel")?;
+                let mix_bits = (r.read_bits(2, "nuBits4MixOutMask")? + 1) << MIX_OUT_MASK_SHIFT;
+                let configs = r.read_bits(2, "nuNumMixOutConfigs")? + 1;
                 for _ in 0..configs {
                     out.mix_out_ch_mask
                         .push(r.read_bits(mix_bits as usize, "nuMixOutChMask")? as u16);
@@ -520,8 +454,8 @@ impl DtsHdExtensionSubstream {
         }
         for &present in &bc_core_present {
             if present {
-                let _ = r.read_bits(NUBCCOREEXTSSINDEX_BITS, "nuBcCoreExtSSIndex")?;
-                let _ = r.read_bits(NUBCCOREASSETINDEX_BITS, "nuBcCoreAssetIndex")?;
+                let _ = r.read_bits(2, "nuBcCoreExtSSIndex")?;
+                let _ = r.read_bits(3, "nuBcCoreAssetIndex")?;
             }
         }
         out.bc_core_present = bc_core_present;
@@ -538,7 +472,7 @@ impl DtsHdExtensionSubstream {
                     left -= step;
                 }
             }
-            out.crc16 = r.read_bits(NCRC16EXTSSHEADER_BITS, "nCRC16ExtSSHeader")? as u16;
+            out.crc16 = r.read_bits(16, "nCRC16ExtSSHeader")? as u16;
         }
         Ok(out)
     }
@@ -582,10 +516,8 @@ impl DtsHdAsset {
         mix_out_ch_mask: &[u16],
     ) -> Result<Self> {
         let mut out = Self {
-            asset_descript_fsize: r.read_bits(NUASSETDESCRIPTFSIZE_BITS, "nuAssetDescriptFsize")?
-                as u16
-                + 1,
-            asset_index: r.read_bits(NUASSETINDEX_BITS, "nuAssetIndex")? as u8,
+            asset_descript_fsize: r.read_bits(9, "nuAssetDescriptFsize")? as u16 + 1,
+            asset_index: r.read_bits(3, "nuAssetIndex")? as u8,
             ..Self::default()
         };
         let mut one_to_one = false;
@@ -593,25 +525,23 @@ impl DtsHdAsset {
         let mut num_spkr_remap_sets = 0u64;
         if static_fields {
             if r.read_flag("bAssetTypeDescrPresent")? {
-                out.asset_type_descriptor =
-                    Some(r.read_bits(NUASSETTYPEDESCRIPTOR_BITS, "nuAssetTypeDescriptor")? as u8);
+                out.asset_type_descriptor = Some(r.read_bits(4, "nuAssetTypeDescriptor")? as u8);
             }
             if r.read_flag("bLanguageDescrPresent")? {
-                out.language_descriptor =
-                    Some(r.read_bits(LANGUAGEDESCRIPTOR_BITS, "LanguageDescriptor")? as u32);
+                out.language_descriptor = Some(r.read_bits(24, "LanguageDescriptor")? as u32);
             }
             if r.read_flag("bInfoTextPresent")? {
-                let size = r.read_bits(NUINFOTEXTBYTESIZE_BITS, "nuInfoTextByteSize")? as usize + 1;
+                let size = r.read_bits(10, "nuInfoTextByteSize")? as usize + 1;
                 let mut text = Vec::with_capacity(size.min(INFO_TEXT_CAPACITY_CAP));
                 for _ in 0..size {
-                    text.push(r.read_bits(INFOTEXTSTRING_BITS, "InfoTextString")? as u8);
+                    text.push(r.read_bits(8, "InfoTextString")? as u8);
                 }
                 out.info_text = Some(text);
             }
-            out.bit_resolution = r.read_bits(NUBITRESOLUTION_BITS, "nuBitResolution")? as u8 + 1;
-            out.max_sample_rate_code = r.read_bits(NUMAXSAMPLERATE_BITS, "nuMaxSampleRate")? as u8;
+            out.bit_resolution = r.read_bits(5, "nuBitResolution")? as u8 + 1;
+            out.max_sample_rate_code = r.read_bits(4, "nuMaxSampleRate")? as u8;
             out.max_sample_rate = max_sample_rate_hz(out.max_sample_rate_code);
-            out.total_num_chs = r.read_bits(NUTOTALNUMCHS_BITS, "nuTotalNumChs")? as u16 + 1;
+            out.total_num_chs = r.read_bits(8, "nuTotalNumChs")? as u16 + 1;
             one_to_one = r.read_flag("bOne2OneMapChannels2Speakers")?;
             out.one_to_one_map_channels_to_speakers = one_to_one;
             if one_to_one {
@@ -623,14 +553,13 @@ impl DtsHdAsset {
                 }
                 let spkr_mask_enabled = r.read_flag("bSpkrMaskEnabled")?;
                 if spkr_mask_enabled {
-                    num_bits_sa_mask =
-                        ((r.read_bits(NUNUMBITS4SAMASK_BITS, "nuNumBits4SAMask")? as usize + 1)
-                            << MIX_OUT_MASK_SHIFT)
-                            .min(SPEAKER_MASK_BITS_MAX);
+                    num_bits_sa_mask = ((r.read_bits(2, "nuNumBits4SAMask")? as usize + 1)
+                        << MIX_OUT_MASK_SHIFT)
+                        .min(SPEAKER_MASK_BITS_MAX);
                     out.spkr_activity_mask =
                         Some(r.read_bits(num_bits_sa_mask, "nuSpkrActivityMask")? as u16);
                 }
-                num_spkr_remap_sets = r.read_bits(NUNUMSPKRREMAPSETS_BITS, "nuNumSpkrRemapSets")?;
+                num_spkr_remap_sets = r.read_bits(3, "nuNumSpkrRemapSets")?;
                 for _ in 0..num_spkr_remap_sets {
                     let mask = r.read_bits(
                         if spkr_mask_enabled {
@@ -641,31 +570,29 @@ impl DtsHdAsset {
                         "nuStndrSpkrLayoutMask",
                     )? as u32;
                     let speakers = speaker_mask_channels(mask);
-                    let dec_channels = r.read_bits(NUNUMDECCH4REMAP_BITS, "nuNumDecCh4Remap")? + 1;
+                    let dec_channels = r.read_bits(5, "nuNumDecCh4Remap")? + 1;
                     for _ in 0..speakers {
                         let remap_mask =
                             r.read_bits(dec_channels as usize, "nuRemapDecChMask")? as u32;
                         let coefs = remap_mask.count_ones();
                         for _ in 0..coefs {
-                            let _ = r.read_bits(NUSPKRREMAPCODES_BITS, "nuSpkrRemapCodes")?;
+                            let _ = r.read_bits(5, "nuSpkrRemapCodes")?;
                         }
                     }
                 }
             } else {
-                out.representation_type =
-                    Some(r.read_bits(NUREPRESENTATIONTYPE_BITS, "nuRepresentationType")? as u8);
+                out.representation_type = Some(r.read_bits(3, "nuRepresentationType")? as u8);
             }
         }
         let drc_coef_present = r.read_flag("bDRCCoefPresent")?;
         if drc_coef_present {
-            out.drc_code = Some(r.read_bits(NUDRCCODE_BITS, "nuDRCCode")? as u8);
+            out.drc_code = Some(r.read_bits(8, "nuDRCCode")? as u8);
         }
         if r.read_flag("bDialNormPresent")? {
-            out.dial_norm_code = Some(r.read_bits(NUDIALNORMCODE_BITS, "nuDialNormCode")? as u8);
+            out.dial_norm_code = Some(r.read_bits(5, "nuDialNormCode")? as u8);
         }
         if drc_coef_present && out.embedded_stereo_flag {
-            out.drc_2ch_dmix_code =
-                Some(r.read_bits(NUDRC2CHDMIXCODE_BITS, "nuDRC2ChDmixCode")? as u8);
+            out.drc_2ch_dmix_code = Some(r.read_bits(8, "nuDRC2ChDmixCode")? as u8);
         }
         let mix_metadata_present = if mix_metadata_enbl {
             r.read_flag("bMixMetadataPresent")?
@@ -674,19 +601,19 @@ impl DtsHdAsset {
         };
         if mix_metadata_present {
             let _external_mix = r.read_flag("bExternalMixFlag")?;
-            let _ = r.read_bits(NUPOSTMIXGAINADJCODE_BITS, "nuPostMixGainAdjCode")?;
-            let control_mixer_drc = r.read_bits(NUCONTROLMIXERDRC_BITS, "nuControlMixerDRC")?;
+            let _ = r.read_bits(6, "nuPostMixGainAdjCode")?;
+            let control_mixer_drc = r.read_bits(2, "nuControlMixerDRC")?;
             if control_mixer_drc < MIXER_DRC_CUSTOM_CODE {
-                let _ = r.read_bits(NULIMIT4EMBEDDEDDRC_BITS, "nuLimit4EmbeddedDRC")?;
+                let _ = r.read_bits(3, "nuLimit4EmbeddedDRC")?;
             } else {
-                let _ = r.read_bits(NUCUSTOMDRCCODE_BITS, "nuCustomDRCCode")?;
+                let _ = r.read_bits(8, "nuCustomDRCCode")?;
             }
             let per_ch = r.read_flag("bEnblPerChMainAudioScale")?;
             for &mask in mix_out_ch_mask {
                 let channels = speaker_mask_channels(u32::from(mask));
                 let count = if per_ch { channels } else { 1 };
                 for _ in 0..count.max(1) {
-                    let _ = r.read_bits(NUMAINAUDIOSCALECODE_BITS, "nuMainAudioScaleCode")?;
+                    let _ = r.read_bits(6, "nuMainAudioScaleCode")?;
                 }
             }
             let mut embedded = alloc::vec![u32::from(out.total_num_chs)];
@@ -703,79 +630,63 @@ impl DtsHdAsset {
                         let map_mask =
                             r.read_bits(mix_out_channels as usize, "nuMixMapMask")? as u32;
                         for _ in 0..map_mask.count_ones().min(MIX_OUT_CHANNELS_MAX) {
-                            let _ = r.read_bits(NUMIXCOEFFS_BITS, "nuMixCoeffs")?;
+                            let _ = r.read_bits(6, "nuMixCoeffs")?;
                         }
                     }
                 }
             }
         }
         let _ = (num_spkr_remap_sets, num_bits_sa_mask);
-        out.coding_mode =
-            DtsHdCodingMode::from_code(r.read_bits(NUCODINGMODE_BITS, "nuCodingMode")?);
+        out.coding_mode = DtsHdCodingMode::from_code(r.read_bits(2, "nuCodingMode")?);
         match out.coding_mode {
             DtsHdCodingMode::DtsHd => {
-                let mask = r.read_bits(NUCOREEXTENSIONMASK_BITS, "nuCoreExtensionMask")? as u16;
+                let mask = r.read_bits(12, "nuCoreExtensionMask")? as u16;
                 out.core_extension_mask = Some(mask);
                 if mask & dts_hd_mask::EXSUB_STREAM_CORE != 0 {
-                    out.ex_ss_core_fsize =
-                        Some(r.read_bits(NUEXSSCOREFSIZE_BITS, "nuExSSCoreFsize")? as u32 + 1);
+                    out.ex_ss_core_fsize = Some(r.read_bits(14, "nuExSSCoreFsize")? as u32 + 1);
                     if r.read_flag("bExSSCoreSyncPresent")? {
-                        let _ = r.read_bits(
-                            NUEXSSCORESYNCDISTINFRAMES_BITS,
-                            "nuExSSCoreSyncDistInFrames",
-                        )?;
+                        let _ = r.read_bits(2, "nuExSSCoreSyncDistInFrames")?;
                     }
                 }
                 if mask & dts_hd_mask::EXSUB_STREAM_XBR != 0 {
-                    out.ex_ss_xbr_fsize =
-                        Some(r.read_bits(NUEXSSXBRFSIZE_BITS, "nuExSSXBRFsize")? as u32 + 1);
+                    out.ex_ss_xbr_fsize = Some(r.read_bits(14, "nuExSSXBRFsize")? as u32 + 1);
                 }
                 if mask & dts_hd_mask::EXSUB_STREAM_XXCH != 0 {
-                    out.ex_ss_xxch_fsize =
-                        Some(r.read_bits(NUEXSSXXCHFSIZE_BITS, "nuExSSXXCHFsize")? as u32 + 1);
+                    out.ex_ss_xxch_fsize = Some(r.read_bits(14, "nuExSSXXCHFsize")? as u32 + 1);
                 }
                 if mask & dts_hd_mask::EXSUB_STREAM_X96 != 0 {
-                    out.ex_ss_x96_fsize =
-                        Some(r.read_bits(NUEXSSX96FSIZE_BITS, "nuExSSX96Fsize")? as u32 + 1);
+                    out.ex_ss_x96_fsize = Some(r.read_bits(12, "nuExSSX96Fsize")? as u32 + 1);
                 }
                 if mask & dts_hd_mask::EXSUB_STREAM_LBR != 0 {
-                    out.ex_ss_lbr_fsize =
-                        Some(r.read_bits(NUEXSSLBRFSIZE_BITS, "nuExSSLBRFsize")? as u32 + 1);
+                    out.ex_ss_lbr_fsize = Some(r.read_bits(14, "nuExSSLBRFsize")? as u32 + 1);
                     if r.read_flag("bExSSLBRSyncPresent")? {
-                        let _ = r.read_bits(
-                            NUEXSSLBRSYNCDISTINFRAMES_BITS,
-                            "nuExSSLBRSyncDistInFrames",
-                        )?;
+                        let _ = r.read_bits(2, "nuExSSLBRSyncDistInFrames")?;
                     }
                 }
                 if mask & dts_hd_mask::EXSUB_STREAM_XLL != 0 {
                     Self::parse_xll(r, &mut out, bits4_exss_fsize)?;
                 }
                 if mask & dts_hd_mask::RESERVED_1 != 0 {
-                    let _ = r.read_bits(IGNORE_BITS, "Ignore")?;
+                    let _ = r.read_bits(16, "Ignore")?;
                 }
                 if mask & dts_hd_mask::RESERVED_2 != 0 {
-                    let _ = r.read_bits(IGNORE_BITS, "Ignore")?;
+                    let _ = r.read_bits(16, "Ignore")?;
                 }
             }
             DtsHdCodingMode::Lossless => {
                 Self::parse_xll(r, &mut out, bits4_exss_fsize)?;
             }
             DtsHdCodingMode::LowBitRate => {
-                out.ex_ss_lbr_fsize =
-                    Some(r.read_bits(NUEXSSLBRFSIZE_BITS, "nuExSSLBRFsize")? as u32 + 1);
+                out.ex_ss_lbr_fsize = Some(r.read_bits(14, "nuExSSLBRFsize")? as u32 + 1);
                 if r.read_flag("bExSSLBRSyncPresent")? {
-                    let _ =
-                        r.read_bits(NUEXSSLBRSYNCDISTINFRAMES_BITS, "nuExSSLBRSyncDistInFrames")?;
+                    let _ = r.read_bits(2, "nuExSSLBRSyncDistInFrames")?;
                 }
             }
             DtsHdCodingMode::Auxiliary => {
-                out.ex_ss_aux_fsize =
-                    Some(r.read_bits(NUEXSSAUXFSIZE_BITS, "nuExSSAuxFsize")? as u32 + 1);
-                out.aux_codec_id = Some(r.read_bits(NUAUXCODECID_BITS, "nuAuxCodecID")? as u8);
+                out.ex_ss_aux_fsize = Some(r.read_bits(14, "nuExSSAuxFsize")? as u32 + 1);
+                out.aux_codec_id = Some(r.read_bits(8, "nuAuxCodecID")? as u8);
                 if r.read_flag("bExSSAuxSyncPresent")? {
-                    let _ =
-                        r.read_bits(NUEXSSAUXSYNCDISTINFRAMES_BITS, "nuExSSAuxSyncDistInFrames")?;
+                    let _ = r.read_bits(3, "nuExSSAuxSyncDistInFrames")?;
                 }
             }
         }
@@ -785,8 +696,7 @@ impl DtsHdAsset {
                     .core_extension_mask
                     .is_some_and(|m| m & dts_hd_mask::EXSUB_STREAM_XLL != 0));
         if xll {
-            out.dts_hd_stream_id =
-                Some(r.read_bits(NUDTSHDSTREAMID_BITS, "nuDTSHDStreamID")? as u8);
+            out.dts_hd_stream_id = Some(r.read_bits(3, "nuDTSHDStreamID")? as u8);
         }
         if one_to_one && mix_metadata_enbl && !mix_metadata_present {
             let one_to_one_mixing = r.read_flag("bOnetoOneMixingFlag")?;
@@ -796,19 +706,19 @@ impl DtsHdAsset {
                     let channels = speaker_mask_channels(u32::from(mask));
                     let count = if per_ch { channels } else { 1 };
                     for _ in 0..count.max(1) {
-                        let _ = r.read_bits(NUMAINAUDIOSCALECODE_BITS, "nuMainAudioScaleCode")?;
+                        let _ = r.read_bits(6, "nuMainAudioScaleCode")?;
                     }
                 }
             }
         }
         out.decode_asset_in_secondary_decoder = r.read_flag("bDecodeAssetInSecondaryDecoder")?;
         if r.read_flag("bDRCMetadataRev2Present")? {
-            let version = r.read_bits(DRCVERSION_REV2_BITS, "DRCversion_Rev2")? as u8;
+            let version = r.read_bits(4, "DRCversion_Rev2")? as u8;
             out.drc_version_rev2 = Some(version);
             let count = frame_duration_code / REV2_DRC_SAMPLES;
             for _ in 0..count {
                 out.drc_coeff_rev2
-                    .push(r.read_bits(DRCCOEFF_REV2_BITS, "DRCCoeff_Rev2")? as u8);
+                    .push(r.read_bits(8, "DRCCoeff_Rev2")? as u8);
             }
         }
         Ok(out)
@@ -818,8 +728,8 @@ impl DtsHdAsset {
         out.ex_ss_xll_fsize =
             Some(r.read_bits(bits4_exss_fsize as usize, "nuExSSXLLFsize")? as u32 + 1);
         if r.read_flag("bExSSXLLSyncPresent")? {
-            let _ = r.read_bits(NUPEAKBRCNTRLBUFFSZKB_BITS, "nuPeakBRCntrlBuffSzkB")?;
-            let bits_init_dec_dly = r.read_bits(NUBITSINITDECDLY_BITS, "nuBitsInitDecDly")? + 1;
+            let _ = r.read_bits(4, "nuPeakBRCntrlBuffSzkB")?;
+            let bits_init_dec_dly = r.read_bits(5, "nuBitsInitDecDly")? + 1;
             let _ = r.read_bits(bits_init_dec_dly as usize, "nuInitLLDecDlyFrames")?;
             let _ = r.read_bits(bits4_exss_fsize as usize, "nuExSSXLLSyncOffset")?;
         }

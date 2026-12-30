@@ -18,7 +18,7 @@ use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
 use mpeg_ts::pid::Pid;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `ca_pmt_list_management` values (Table, p. 31).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -40,7 +40,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `ca_pmt_cmd_id` values (Table, p. 31).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

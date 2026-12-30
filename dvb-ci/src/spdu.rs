@@ -35,7 +35,7 @@ pub mod tags {
     pub const CLOSE_SESSION_RESPONSE: u8 = 0x96;
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `session_status` values — Tables 7 (open/create) and 12 (close), pp. 20-22.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

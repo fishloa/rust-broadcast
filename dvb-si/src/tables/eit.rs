@@ -54,9 +54,6 @@ const EVENT_DURATION_OFFSET: usize = EVENT_START_TIME_OFFSET + START_TIME_LEN;
 const EVENT_STATUS_OFFSET: usize = EVENT_DURATION_OFFSET + DURATION_LEN;
 const EVENT_DLL_OFFSET: usize = EVENT_STATUS_OFFSET + 1;
 
-/// Width of `descriptors_loop_length`.
-const DESCRIPTORS_LOOP_LEN_BITS: u32 = 12;
-
 /// EIT variant distinguished by table_id range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -335,7 +332,7 @@ impl Serialize for EitSection<'_> {
                 .copy_from_slice(&ev.duration_raw);
             let dll = broadcast_core::len::fit_bits(
                 ev.descriptors.len() as u64,
-                DESCRIPTORS_LOOP_LEN_BITS,
+                12,
                 "descriptors_loop_length",
             )?;
             buf[pos + EVENT_STATUS_OFFSET] = super::status_byte(

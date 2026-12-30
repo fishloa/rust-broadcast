@@ -42,10 +42,6 @@ const NUMBER_OF_FRAMES_OFFSET: usize = 24;
 pub const COUNTER_FLAG: u32 = 0x0008;
 /// The `Drop frame` flag (0x0001).
 pub const DROP_FRAME_FLAG: u32 = 0x0001;
-/// Minutes per hour.
-const MINUTES_PER_HOUR: u64 = 60;
-/// Seconds per minute.
-const SECONDS_PER_MINUTE: u64 = 60;
 /// Minutes in the drop-frame cycle: no frame number is skipped on every tenth minute.
 const DROP_CYCLE_MINUTES: u64 = 10;
 /// Frames of the nominal rate for each frame number skipped at a drop-frame minute.
@@ -271,15 +267,15 @@ pub fn timecode_from_sample(entry: &TimecodeEntry, sample: &[u8]) -> Result<Time
     };
     let frames = label % rate;
     let seconds_total = label / rate;
-    let minutes_total = seconds_total / SECONDS_PER_MINUTE;
+    let minutes_total = seconds_total / 60;
     let field = |value: u64| {
         u8::try_from(value)
             .map_err(|_| Error::InvalidInput("timecode counter leaves the 8-bit time fields"))
     };
     Ok(Timecode {
-        hours: field(minutes_total / MINUTES_PER_HOUR)?,
-        minutes: field(minutes_total % MINUTES_PER_HOUR)?,
-        seconds: field(seconds_total % SECONDS_PER_MINUTE)?,
+        hours: field(minutes_total / 60)?,
+        minutes: field(minutes_total % 60)?,
+        seconds: field(seconds_total % 60)?,
         frames: field(frames)?,
         negative,
         drop_frame: entry.drop_frame(),
@@ -294,9 +290,9 @@ pub fn sample_from_timecode(
     timecode: &Timecode,
 ) -> Result<[u8; TMCD_SAMPLE_LEN]> {
     let rate = nominal_rate(entry)?;
-    let minutes_total = u64::from(timecode.hours) * MINUTES_PER_HOUR + u64::from(timecode.minutes);
-    let label = (minutes_total * SECONDS_PER_MINUTE + u64::from(timecode.seconds)) * rate
-        + u64::from(timecode.frames);
+    let minutes_total = u64::from(timecode.hours) * 60 + u64::from(timecode.minutes);
+    let label =
+        (minutes_total * 60 + u64::from(timecode.seconds)) * rate + u64::from(timecode.frames);
     let count = if drops(entry, rate) {
         let per_minute = rate / NOMINAL_FRAMES_PER_DROPPED;
         let skipped_label = timecode.seconds == 0
@@ -335,9 +331,8 @@ fn drops(entry: &TimecodeEntry, rate: u64) -> bool {
 
 fn dropped_before(count: u64, rate: u64) -> u64 {
     let per_minute = rate / NOMINAL_FRAMES_PER_DROPPED;
-    let per_ten_minutes =
-        rate * SECONDS_PER_MINUTE * DROP_CYCLE_MINUTES - per_minute * (DROP_CYCLE_MINUTES - 1);
-    let per_minute_counted = rate * SECONDS_PER_MINUTE - per_minute;
+    let per_ten_minutes = rate * 60 * DROP_CYCLE_MINUTES - per_minute * (DROP_CYCLE_MINUTES - 1);
+    let per_minute_counted = rate * 60 - per_minute;
     let cycles = count / per_ten_minutes;
     let within = count % per_ten_minutes;
     let extra = within.saturating_sub(per_minute) / per_minute_counted;

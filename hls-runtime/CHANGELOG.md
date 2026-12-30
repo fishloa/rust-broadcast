@@ -6,6 +6,10 @@ documented here. The format follows
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+
+- Playlist Delta Update: a delta request is answered with the whole playlist, without `EXT-X-SKIP`, when no segment lies beyond the Skip Boundary (it was `SKIPPED-SEGMENTS=0`, which Apple's players refuse with -12642 "EXT-X-SKIP too close to live edge"). A segment is omitted when its end, not its start, is further from the end of the last segment than the boundary, so a segment that reaches into the boundary stays (RFC 8216bis section 6.2.5.1) (#5355).
+
 ### Changed
 
 - The I-frame playlist stays when a segment after its first entry holds no picture (the time of a video gap that the segmenter cut without the video, or a segment without bytes): that segment is an entry with `EXT-X-GAP` and no byte range. A segment that has pictures but does not start with a key frame still takes the playlist away, as before (#5267).

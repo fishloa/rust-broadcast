@@ -7,7 +7,7 @@ This is `0.1`: the API is **not yet frozen**. It is meant to freeze at
 promise:
 
 - every item's name, signature, trait items, derives and `impl` set, and the
-  expansion of the two exported macros, `timescale!` and `impl_spec_display!` (the `core_api_pin` workspace guard
+  expansion of the three exported macros, `timescale!`, `impl_spec_display!` and `spec_enum!` (the `core_api_pin` workspace guard
   pins all of them and fails on any un-reviewed change);
 - the shared error kinds stay `Copy`, carry only `&'static str` labels and
   plain numbers, and grow only by new fields reached through their

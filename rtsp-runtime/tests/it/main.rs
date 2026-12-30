@@ -24,6 +24,8 @@ mod secret_debug;
 mod send_sync;
 mod session_edge_cases;
 mod support;
+#[cfg(feature = "tls")]
+mod tls_openssl_peers;
 mod transport_session;
 mod v1_engine;
 #[cfg(feature = "tokio")]

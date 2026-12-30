@@ -76,8 +76,6 @@ const FRAME_CRC_BITS: u32 = 8;
 /// The fixed prefix before the codec header: `syncword | audio_codec_id |
 /// anc_data_index`.
 const AATF_FIXED_PREFIX_BITS: u32 = SYNCWORD_BITS + AUDIO_CODEC_ID_BITS + ANC_DATA_INDEX_BITS;
-/// Bits per octet (the `byte_alignment()` granularity).
-const BITS_PER_BYTE: usize = u8::BITS as usize;
 /// `coding_profile` selecting the HOA (higher-order ambisonics) content.
 const HOA_CODING_PROFILE: u8 = 2;
 /// `coding_profile` values that carry no typed content (reserved range).
@@ -92,8 +90,6 @@ const FMTP_RATE_SLOT: usize = 0;
 const FMTP_BITRATE_SLOT: usize = 1;
 const FMTP_CODEC_NN_ID_SLOT: usize = 2;
 const FMTP_CONFIG_SLOT: usize = 3;
-/// Radix of the hexadecimal `codec-nn-id` value.
-const HEX_RADIX: u32 = 16;
 
 fn bad(field: &'static str, value: u64, reason: &'static str) -> Error {
     Error::InvalidValue(broadcast_core::error::InvalidValue::new(
@@ -396,13 +392,13 @@ impl<'a> AatfFrame<'a> {
                 ));
             }
         };
-        let pad_bits = (BITS_PER_BYTE - r.bits_read() % BITS_PER_BYTE) % BITS_PER_BYTE;
+        let pad_bits = (8 - r.bits_read() % 8) % 8;
         let alignment = if pad_bits == 0 {
             0
         } else {
             rd(&mut r, pad_bits as u32, w)? as u8
         };
-        let consumed = r.bits_read() / BITS_PER_BYTE;
+        let consumed = r.bits_read() / 8;
         Ok(Self {
             anc_data_index,
             header,
@@ -471,7 +467,7 @@ impl<'a> AatfFrame<'a> {
     /// Serialized length: the byte-aligned header plus [`AatfFrame::body`].
     #[must_use]
     pub fn serialized_len(&self) -> usize {
-        self.header_bits().div_ceil(BITS_PER_BYTE) + self.body.len()
+        self.header_bits().div_ceil(8) + self.body.len()
     }
 
     /// Serialize the frame (header bits, alignment padding, body).
@@ -483,7 +479,7 @@ impl<'a> AatfFrame<'a> {
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "AatfFrame")?;
-        let hdr_bytes = self.header_bits().div_ceil(BITS_PER_BYTE);
+        let hdr_bytes = self.header_bits().div_ceil(8);
         buf[..hdr_bytes].fill(0);
         {
             let mut w = BitWriter::new(&mut buf[..hdr_bytes]);
@@ -686,7 +682,7 @@ impl<'a> AatfFrame<'a> {
                     )?;
                 }
             }
-            let pad = hdr_bytes * BITS_PER_BYTE - self.header_bits();
+            let pad = hdr_bytes * 8 - self.header_bits();
             if pad > 0 {
                 put(u64::from(self.alignment), pad as u32, "byte_alignment")?;
             }
@@ -895,7 +891,7 @@ impl Av3aFmtp {
                     if !h.bytes().all(|c| c.is_ascii_hexdigit()) {
                         return Err(bad("codec-nn-id", 0, "not a 16-bit hex value"));
                     }
-                    let n = u16::from_str_radix(h, HEX_RADIX)
+                    let n = u16::from_str_radix(h, 16)
                         .map_err(|_| bad("codec-nn-id", 0, "not a 16-bit hex value"))?;
                     out.codec_nn_id = Some(CodecNnId::from_u16(n));
                 }

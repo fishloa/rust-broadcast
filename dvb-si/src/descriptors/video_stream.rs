@@ -56,7 +56,7 @@ const CONSTRAINED_PARAMETER_FLAG_SHIFT: u8 = 1;
 /// Shift of `frame_rate_extension_flag` in the second MPEG-2 byte.
 const FRAME_RATE_EXTENSION_FLAG_SHIFT: u8 = 5;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Frame rate code — ISO/IEC 13818-1 Table 2-47.
     ///
     /// 4-bit code in the video_stream_descriptor. The "also includes" column

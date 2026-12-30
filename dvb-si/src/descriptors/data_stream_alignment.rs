@@ -13,7 +13,7 @@ pub const TAG: u8 = 0x06;
 const HEADER_LEN: usize = 2;
 const BODY_LEN: u8 = 1;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Alignment type values per ISO/IEC 13818-1 Table 2-53.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

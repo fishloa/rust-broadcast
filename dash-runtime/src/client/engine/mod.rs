@@ -3816,15 +3816,13 @@ fn trim_to_window(
 
 /// Microseconds as ticks of a `timescale` clock.
 fn micros_ticks(us: i128, timescale: u32) -> i64 {
-    i64::try_from(us * i128::from(timescale) / i128::from(MICROS_PER_SECOND)).unwrap_or(i64::MAX)
+    i64::try_from(us * i128::from(timescale) / 1_000_000).unwrap_or(i64::MAX)
 }
 
 /// `ticks` of a `timescale` clock in microseconds.
 fn ticks_micros(ticks: u64, timescale: u32) -> i128 {
-    i128::from(ticks) * i128::from(MICROS_PER_SECOND) / i128::from(timescale.max(1))
+    i128::from(ticks) * 1_000_000 / i128::from(timescale.max(1))
 }
-
-const MICROS_PER_SECOND: u32 = 1_000_000;
 
 fn ranges_overlap(a_base: u32, a_len: u32, b_base: u32, b_len: u32) -> bool {
     let a_end = a_base.saturating_add(a_len);

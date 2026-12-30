@@ -44,10 +44,6 @@ const IS_EX_VIDEO_HEADER: u8 = 0x80;
 const EX_FRAME_TYPE_SHIFT: u32 = 4;
 /// Mask of the 3-bit `VideoFrameType` (`UB[3]`).
 const EX_FRAME_TYPE_MASK: u8 = 0x07;
-/// Mask of a 4-bit packet type, multitrack type or `ModEx` type (`UB[4]`).
-const NIBBLE_MASK: u8 = 0x0F;
-/// Shift of the high nibble of a byte that packs two `UB[4]` fields.
-const HIGH_NIBBLE_SHIFT: u32 = 4;
 /// Shift of the 4-bit `SoundFormat` in the first audio byte.
 const SOUND_FORMAT_SHIFT: u32 = 4;
 /// Byte width of a FourCC.
@@ -664,11 +660,11 @@ impl<'a> ModEx<'a> {
         let packed = r.u8("ModEx type")?;
         Ok((
             Self {
-                mod_ex_type: ModExType::from_code(packed >> HIGH_NIBBLE_SHIFT),
+                mod_ex_type: ModExType::from_code(packed >> 4),
                 data,
                 long_size,
             },
-            packed & NIBBLE_MASK,
+            packed & 0x0F,
         ))
     }
 
@@ -782,9 +778,9 @@ impl Sink for Writer<'_> {
 }
 
 fn pack_nibbles(high: u8, low: u8, field: &'static str) -> ExResult<u8> {
-    let high = fit_mask(high, NIBBLE_MASK, field)?;
-    let low = fit_mask(low, NIBBLE_MASK, field)?;
-    Ok((high << HIGH_NIBBLE_SHIFT) | low)
+    let high = fit_mask(high, 0x0F, field)?;
+    let low = fit_mask(low, 0x0F, field)?;
+    Ok((high << 4) | low)
 }
 
 fn encoded_len(encode: impl FnOnce(&mut Counter) -> ExResult<()>) -> usize {
@@ -1247,7 +1243,7 @@ impl<'a> ExVideoTag<'a> {
             EX_FRAME_TYPE_MASK,
             "VideoFrameType",
         )?;
-        let nibble = fit_mask(self.header_nibble(), NIBBLE_MASK, "VideoPacketType")?;
+        let nibble = fit_mask(self.header_nibble(), 0x0F, "VideoPacketType")?;
         out.put(&[IS_EX_VIDEO_HEADER | (frame << EX_FRAME_TYPE_SHIFT) | nibble])?;
         write_mod_ex(
             &self.mod_ex,
@@ -1276,11 +1272,8 @@ impl<'a> Parse<'a> for ExVideoTag<'a> {
             ));
         }
         let frame_type = FrameType::from_code((first >> EX_FRAME_TYPE_SHIFT) & EX_FRAME_TYPE_MASK);
-        let (mod_ex, packet_code) = read_mod_ex(
-            &mut r,
-            first & NIBBLE_MASK,
-            VideoPacketType::ModEx.to_code(),
-        )?;
+        let (mod_ex, packet_code) =
+            read_mod_ex(&mut r, first & 0x0F, VideoPacketType::ModEx.to_code())?;
         let mut packet_type = VideoPacketType::from_code(packet_code);
         let body = if packet_type != VideoPacketType::Metadata && frame_type == FrameType::VideoInfo
         {
@@ -1293,8 +1286,8 @@ impl<'a> Parse<'a> for ExVideoTag<'a> {
             ExVideoBody::Command(command)
         } else if packet_type == VideoPacketType::Multitrack {
             let packed = r.u8("AvMultitrackType")?;
-            let multitrack_type = AvMultitrackType::from_code(packed >> HIGH_NIBBLE_SHIFT);
-            packet_type = VideoPacketType::from_code(packed & NIBBLE_MASK);
+            let multitrack_type = AvMultitrackType::from_code(packed >> 4);
+            packet_type = VideoPacketType::from_code(packed & 0x0F);
             if matches!(
                 packet_type,
                 VideoPacketType::Multitrack | VideoPacketType::ModEx
@@ -1573,16 +1566,13 @@ impl<'a> Parse<'a> for ExAudioTag<'a> {
                 "audio body without SoundFormat ExHeader is not E-RTMP",
             ));
         }
-        let (mod_ex, packet_code) = read_mod_ex(
-            &mut r,
-            first & NIBBLE_MASK,
-            AudioPacketType::ModEx.to_code(),
-        )?;
+        let (mod_ex, packet_code) =
+            read_mod_ex(&mut r, first & 0x0F, AudioPacketType::ModEx.to_code())?;
         let mut packet_type = AudioPacketType::from_code(packet_code);
         let tracks = if packet_type == AudioPacketType::Multitrack {
             let packed = r.u8("AvMultitrackType")?;
-            let multitrack_type = AvMultitrackType::from_code(packed >> HIGH_NIBBLE_SHIFT);
-            packet_type = AudioPacketType::from_code(packed & NIBBLE_MASK);
+            let multitrack_type = AvMultitrackType::from_code(packed >> 4);
+            packet_type = AudioPacketType::from_code(packed & 0x0F);
             if matches!(
                 packet_type,
                 AudioPacketType::Multitrack | AudioPacketType::ModEx

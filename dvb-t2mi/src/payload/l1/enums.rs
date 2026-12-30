@@ -5,7 +5,7 @@
 //! PAPR and PLP code-rate decoding are version/profile-dependent and are
 //! handled as methods on `L1Pre` and `PlpConfig` (see `pre.rs` / `post.rs`).
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Transmitter input stream types — EN 302 755 §7.2.2 Table 21 (8-bit field).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -23,7 +23,7 @@ broadcast_common::spec_enum! {
 
 const GUARD_INTERVAL_MASK: u8 = 0x07;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Guard interval — EN 302 755 §7.2.2 Table 22 (3-bit field).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -42,7 +42,7 @@ broadcast_common::spec_enum! {
 
 const L1_MODULATION_MASK: u8 = 0x0F;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// L1-post constellation — EN 302 755 §7.2.2 Table 24 (4-bit field).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -124,7 +124,7 @@ impl L1FecType {
 
 const PILOT_PATTERN_MASK: u8 = 0x0F;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// Scattered pilot pattern — EN 302 755 §7.2.2 Table 27 (4-bit field).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -144,7 +144,7 @@ broadcast_common::spec_enum! {
 
 const T2_VERSION_MASK: u8 = 0x0F;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// T2 version field — EN 302 755 §7.2.2 Table 28 (4-bit field).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -162,7 +162,7 @@ broadcast_common::spec_enum! {
 
 const PLP_TYPE_MASK: u8 = 0x07;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// PLP type — EN 302 755 §7.2.3.1 Table 30 (3-bit field).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -180,7 +180,7 @@ broadcast_common::spec_enum! {
 
 const PLP_PAYLOAD_TYPE_MASK: u8 = 0x1F;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// PLP payload type — EN 302 755 §7.2.3.1 Table 31 (5-bit field).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -196,7 +196,7 @@ broadcast_common::spec_enum! {
 
 const PLP_MODULATION_MASK: u8 = 0x07;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// PLP modulation — EN 302 755 §7.2.3.1 Table 33 (3-bit field).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -212,7 +212,7 @@ broadcast_common::spec_enum! {
 
 const PLP_FEC_TYPE_MASK: u8 = 0x03;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// PLP FEC type — EN 302 755 §7.2.3.1 Table 34 (2-bit field).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -226,7 +226,7 @@ broadcast_common::spec_enum! {
 
 const PLP_MODE_MASK: u8 = 0x03;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// PLP mode — EN 302 755 §7.2.3.1 Table 35 (2-bit field).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -277,7 +277,7 @@ impl AuxStreamType {
 
 const PAPR_REDUCTION_V0_MASK: u8 = 0x0F;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// PAPR reduction for T2_VERSION = '0000' — EN 302 755 §7.2.2 Table 23a (4-bit field).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -297,7 +297,7 @@ broadcast_common::spec_enum! {
 
 const PAPR_REDUCTION_VN_MASK: u8 = 0x0F;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// PAPR reduction for T2_VERSION > '0000' — EN 302 755 §7.2.2 Table 23b (4-bit field).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -328,7 +328,7 @@ pub enum PaprReduction {
 
 const PLP_CODE_RATE_MASK: u8 = 0x07;
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// PLP code rate (T2-base profile column) — EN 302 755 §7.2.3.1 Table 32 (3-bit field).
     ///
     /// The T2-Lite column differs (see Table 32); this enum decodes the T2-base column only.

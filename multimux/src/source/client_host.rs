@@ -122,21 +122,19 @@ fn tls_files(spec: &TlsClientSpec) -> Result<TlsFiles, (TlsClientKey, String)> {
     let mut identity = None;
     if let Some(certificate) = &spec.client_certificate {
         let (chain, key) = client_identity(certificate).map_err(client)?;
-        rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .and_then(|builder| {
-            builder
-                .with_root_certificates(store)
-                .with_client_auth_cert(chain.clone(), key.clone_key())
-        })
-        .map_err(|e| {
-            client(format!(
-                "certificate {} with private key {}: {e}",
-                certificate.certificate_pem_file, certificate.private_key_pem_file
-            ))
-        })?;
+        rustls::ClientConfig::builder_with_provider(rtsp_runtime::tls_provider::crypto_provider())
+            .with_safe_default_protocol_versions()
+            .and_then(|builder| {
+                builder
+                    .with_root_certificates(store)
+                    .with_client_auth_cert(chain.clone(), key.clone_key())
+            })
+            .map_err(|e| {
+                client(format!(
+                    "certificate {} with private key {}: {e}",
+                    certificate.certificate_pem_file, certificate.private_key_pem_file
+                ))
+            })?;
         identity = Some((chain, key));
     }
     Ok((roots, identity))
@@ -176,7 +174,7 @@ pub(crate) fn http_client_with(
     identity: Option<ClientIdentity>,
     connect_timeout: Option<Duration>,
 ) -> Result<reqwest::Client, String> {
-    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let provider = rtsp_runtime::tls_provider::crypto_provider();
     let verified = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?

@@ -11,8 +11,6 @@ use broadcast_core::error::InvalidValue;
 
 /// `bit_rate_mode` values of Table E.8.
 const BIT_RATE_MODE_BITS: u32 = 2;
-/// `bit_rate` and `bit_rate_precision` are 32-bit fields.
-const BIT_RATE_BITS: u32 = 32;
 
 /// `bit_rate_mode` (Table E.8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,8 +121,8 @@ impl Ac4BitrateDsi {
 
     pub(super) fn parse(r: &mut Reader<'_>) -> Result<Self> {
         let mode = Ac4BitRateMode::from_raw(r.u8(BIT_RATE_MODE_BITS, "bit_rate_mode")?);
-        let bit_rate = r.u32(BIT_RATE_BITS, "bit_rate")?;
-        let bit_rate_precision = r.u32(BIT_RATE_BITS, "bit_rate_precision")?;
+        let bit_rate = r.u32(32, "bit_rate")?;
+        let bit_rate_precision = r.u32(32, "bit_rate_precision")?;
         Ok(Self {
             mode,
             bit_rate,
@@ -138,12 +136,8 @@ impl Ac4BitrateDsi {
             BIT_RATE_MODE_BITS,
             "bit_rate_mode",
         )?;
-        w.write_bits(u64::from(self.bit_rate), BIT_RATE_BITS, "bit_rate")?;
-        w.write_bits(
-            u64::from(self.bit_rate_precision),
-            BIT_RATE_BITS,
-            "bit_rate_precision",
-        )?;
+        w.write_bits(u64::from(self.bit_rate), 32, "bit_rate")?;
+        w.write_bits(u64::from(self.bit_rate_precision), 32, "bit_rate_precision")?;
         Ok(())
     }
 }

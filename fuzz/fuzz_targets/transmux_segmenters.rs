@@ -410,9 +410,8 @@ fn ts_roundtrip(bytes: &[u8], script: &Script, tracks_change: bool) {
 }
 
 fn ticks_nanos(ticks: u64, timescale: u32) -> u128 {
-    const NANOS_PER_SEC: u128 = 1_000_000_000;
     let scale = u128::from(timescale);
-    ((u128::from(ticks) * NANOS_PER_SEC + scale / 2) / scale).min(u128::from(u64::MAX))
+    ((u128::from(ticks) * 1_000_000_000 + scale / 2) / scale).min(u128::from(u64::MAX))
 }
 
 fn smooth_spans(

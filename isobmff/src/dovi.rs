@@ -48,66 +48,25 @@ pub const CCID_SHIFT: u32 = 4;
 /// Mask of `dv_bl_signal_compatibility_id` (4 bits).
 pub const CCID_MASK: u8 = 0x0F;
 
-/// `dv_bl_signal_compatibility_id` (profiles-levels spec, Table 1 and the
-/// compatibility-ID list in section 2.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum DoviBlSignalCompatibilityId {
-    /// 0: no cross-compatibility; the base layer is Dolby Vision specific.
-    None,
-    /// 1: HDR10 compatible.
-    Hdr10,
-    /// 2: SDR compatible.
-    Sdr,
-    /// 4: HLG compatible.
-    Hlg,
-    /// 6: Ultra HD Blu-ray HDR compatible.
-    UhdBdHdr,
-    /// Any other 4-bit value. Build it through [`Self::from_code`]: a defined
-    /// code wrapped here serializes unchanged but parses back as its named
-    /// variant.
-    Reserved(u8),
-}
-
-impl DoviBlSignalCompatibilityId {
-    /// The 4-bit wire value.
-    pub fn code(self) -> u8 {
-        match self {
-            Self::None => 0,
-            Self::Hdr10 => 1,
-            Self::Sdr => 2,
-            Self::Hlg => 4,
-            Self::UhdBdHdr => 6,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Decode a 4-bit wire value.
-    pub fn from_code(code: u8) -> Self {
-        match code & CCID_MASK {
-            0 => Self::None,
-            1 => Self::Hdr10,
-            2 => Self::Sdr,
-            4 => Self::Hlg,
-            6 => Self::UhdBdHdr,
-            v => Self::Reserved(v),
-        }
-    }
-
-    /// Spec label.
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Hdr10 => "HDR10",
-            Self::Sdr => "SDR",
-            Self::Hlg => "HLG",
-            Self::UhdBdHdr => "UHD BD HDR",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// `dv_bl_signal_compatibility_id` (profiles-levels spec, Table 1 and the
+    /// compatibility-ID list in section 2.1).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[non_exhaustive]
+    pub enum DoviBlSignalCompatibilityId: u8 & CCID_MASK = pub from_code / pub code {
+        /// no cross-compatibility; the base layer is Dolby Vision specific.
+        0 => None "none",
+        /// HDR10 compatible.
+        1 => Hdr10 "HDR10",
+        /// SDR compatible.
+        2 => Sdr "SDR",
+        /// HLG compatible.
+        4 => Hlg "HLG",
+        /// Ultra HD Blu-ray HDR compatible.
+        6 => UhdBdHdr "UHD BD HDR",
+        _ => Reserved,
     }
 }
-
-broadcast_core::impl_spec_display!(DoviBlSignalCompatibilityId, Reserved);
 
 /// How the Dolby Vision stream is announced at the ISOBMFF sample-entry level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

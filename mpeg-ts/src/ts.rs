@@ -39,9 +39,6 @@ pub(crate) const SECTION_LENGTH_HI_MASK: u8 = 0x0F;
 /// MPEG-2 stuffing byte (ISO/IEC 13818-1 §2.4.4.1: `0xFF` fill after the last section in a payload; also the packet fill value).
 pub(crate) const STUFFING_BYTE: u8 = 0xFF;
 
-/// Bit shift that places the high byte of a 16-bit field in position.
-const HIGH_BYTE_SHIFT: u32 = 8;
-
 /// Decode the 12-bit `section_length` field from a section's first 3 bytes
 /// (byte 1 bits 3-0 hi, byte 2 lo) and return the section's **total** size:
 /// `section_length + SECTION_HEADER_LEN`, the 3-byte common header plus every
@@ -54,8 +51,7 @@ pub(crate) fn section_total_len(bytes: &[u8]) -> Option<usize> {
     if bytes.len() < SECTION_HEADER_LEN {
         return None;
     }
-    let section_length = ((bytes[SECTION_FLAGS_OFFSET] & SECTION_LENGTH_HI_MASK) as usize)
-        << HIGH_BYTE_SHIFT
+    let section_length = ((bytes[SECTION_FLAGS_OFFSET] & SECTION_LENGTH_HI_MASK) as usize) << 8
         | bytes[SECTION_LENGTH_LO_OFFSET] as usize;
     Some(SECTION_HEADER_LEN + section_length)
 }
@@ -378,8 +374,7 @@ impl TsHeader {
 
         let tei = (b1 & TEI_MASK) != 0;
         let pusi = (b1 & PUSI_MASK) != 0;
-        let pid =
-            Pid::from_wire_masked((u16::from(b1 & PID_MASK_HI) << HIGH_BYTE_SHIFT) | u16::from(b2));
+        let pid = Pid::from_wire_masked((u16::from(b1 & PID_MASK_HI) << 8) | u16::from(b2));
         let has_adaptation = (b3 & ADAPTATION_FLAG) != 0;
         let has_payload = (b3 & PAYLOAD_FLAG) != 0;
 
@@ -432,7 +427,7 @@ impl TsHeader {
             b[1] |= PUSI_MASK;
         }
         let pid = self.pid.value();
-        b[TEI_PUSI_PID_HI_OFFSET] |= ((pid >> HIGH_BYTE_SHIFT) as u8) & PID_MASK_HI;
+        b[TEI_PUSI_PID_HI_OFFSET] |= ((pid >> 8) as u8) & PID_MASK_HI;
         b[PID_LO_OFFSET] = pid.to_be_bytes()[1];
         b[SCRAMBLING_AFC_CC_OFFSET] = (self.scrambling.to_bits() << SCRAMBLING_SHIFT)
             | ((self.adaptation_field_control.to_bits() & ADAPTATION_CONTROL_MASK)
@@ -913,7 +908,7 @@ impl LtwOffset {
     /// lossless.
     #[must_use]
     pub(crate) fn from_wire_masked(high: u8, low: u8) -> Self {
-        Self((u16::from(high & LTW_OFFSET_HI_MASK) << HIGH_BYTE_SHIFT) | u16::from(low))
+        Self((u16::from(high & LTW_OFFSET_HI_MASK) << 8) | u16::from(low))
     }
 
     /// The offset value.
@@ -962,8 +957,6 @@ pub struct SeamlessSplice {
 const SPLICE_TYPE_BITS: u32 = 4;
 /// Bits in `DTS_next_AU` (a 33-bit decoding time, as in a PES PTS/DTS field).
 const DTS_NEXT_AU_BITS: u32 = 33;
-/// Bits in the three `marker_bit`s of `DTS_next_AU`.
-const SPLICE_MARKER_BITS: u32 = 3;
 
 impl SeamlessSplice {
     /// A seamless-splice field with spec-conformant marker bits (all `1`).
@@ -1005,7 +998,7 @@ impl SeamlessSplice {
         )?;
         broadcast_core::len::fit_bits(
             u64::from(self.marker_bits),
-            SPLICE_MARKER_BITS,
+            3,
             "seamless_splice.marker_bit",
         )?;
         Ok(broadcast_common::clock33::pack_marked_with(
@@ -1136,7 +1129,7 @@ impl PiecewiseRate {
     pub(crate) fn from_wire_masked(high: u8, mid: u8, low: u8) -> Self {
         Self(
             (u32::from(high & PIECEWISE_RATE_HI_MASK) << PIECEWISE_RATE_HI_SHIFT)
-                | (u32::from(mid) << HIGH_BYTE_SHIFT)
+                | (u32::from(mid) << 8)
                 | u32::from(low),
         )
     }
@@ -1297,7 +1290,7 @@ impl<'a> AdaptationFieldExtension<'a> {
                 LTW_OFFSET_BITS,
                 "ltw_offset",
             )?;
-            buf[cursor] = ltw_valid | ((offset >> HIGH_BYTE_SHIFT) as u8 & LTW_OFFSET_HI_MASK);
+            buf[cursor] = ltw_valid | ((offset >> 8) as u8 & LTW_OFFSET_HI_MASK);
             buf[cursor + 1] = offset as u8;
             cursor += LTW_FIELD_LEN;
         }
@@ -1314,7 +1307,7 @@ impl<'a> AdaptationFieldExtension<'a> {
                 "piecewise_rate.reserved",
             )? << PIECEWISE_RATE_RESERVED_SHIFT)
                 | ((rate >> PIECEWISE_RATE_HI_SHIFT) as u8 & PIECEWISE_RATE_HI_MASK);
-            buf[cursor + 1] = (rate >> HIGH_BYTE_SHIFT) as u8;
+            buf[cursor + 1] = (rate >> 8) as u8;
             buf[cursor + PIECEWISE_RATE_LO_OFFSET] = rate as u8;
             cursor += PIECEWISE_RATE_FIELD_LEN;
         }

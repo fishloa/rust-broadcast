@@ -13,32 +13,11 @@ use alloc::vec::Vec;
 
 /// Widths of §E.10.1.
 const PRESENTATION_VERSION_BITS: u32 = 8;
-const PRES_BYTES_BITS: u32 = 8;
-const ADD_PRES_BYTES_BITS: u32 = 16;
-const PRESENTATION_CONFIG_BITS: u32 = 5;
-const MD_COMPAT_BITS: u32 = 3;
-const PRESENTATION_ID_BITS: u32 = 5;
 const FIXED_INFO_BITS: u32 = 2;
-const EMDF_VERSION_BITS: u32 = 5;
-const KEY_ID_BITS: u32 = 10;
-const CH_MODE_BITS: u32 = 5;
 const TOP_CHANNELS_BITS: u32 = 2;
-const RESERVED_BITS: u32 = 6;
-const CHANNEL_GROUPS_BITS: u32 = 18;
 const CORE_CHANNEL_MODE_BITS: u32 = 2;
-const N_FILTER_BYTES_BITS: u32 = 8;
-const FILTER_DATA_BITS: u32 = 8;
 const N_GROUPS_MINUS2_BITS: u32 = 3;
-const N_SKIP_BYTES_BITS: u32 = 7;
-const N_ADD_EMDF_BITS: u32 = 7;
-const SUBSTREAM_EMDF_VERSION_BITS: u32 = 5;
-const SUBSTREAM_KEY_ID_BITS: u32 = 10;
-const ALT_NAME_LEN_BITS: u32 = 16;
-const ALT_N_TARGETS_BITS: u32 = 5;
-const ALT_TARGET_MD_COMPAT_BITS: u32 = 3;
 const ALT_TARGET_DEVICE_BITS: u32 = 8;
-const EXTENDED_PRESENTATION_ID_BITS: u32 = 9;
-const TAIL_RESERVED_BITS: u32 = 4;
 const BIT_BITS: u32 = 1;
 /// Bytes-to-bits factor (`8 = u8::BITS`), for the `pres_bytes`/`bits_read()`
 /// comparisons of §E.10.1.
@@ -421,9 +400,9 @@ impl Ac4AlternativeTarget {
 /// body of its `presentation_version`, then `skip_area` to `pres_bytes`.
 pub(super) fn parse_presentation(r: &mut Reader<'_>) -> Result<Ac4DsiPresentation> {
     let presentation_version = r.u8(PRESENTATION_VERSION_BITS, "presentation_version")?;
-    let short = r.u8(PRES_BYTES_BITS, "pres_bytes")?;
+    let short = r.u8(8, "pres_bytes")?;
     let pres_bytes = if short == PRES_BYTES_ESCAPE {
-        let add_raw = r.bits(ADD_PRES_BYTES_BITS, "add_pres_bytes")?;
+        let add_raw = r.bits(16, "add_pres_bytes")?;
         let add = u32::try_from(add_raw).map_err(|_| super::overflow("add_pres_bytes", add_raw))?;
         u32::from(short) + add
     } else {
@@ -482,11 +461,11 @@ pub(super) fn write_presentation(w: &mut Writer, p: &Ac4DsiPresentation) -> Resu
         "presentation_version",
     )?;
     if body.len() >= super::PRES_BYTES_ESCAPE as usize {
-        w.write_bits(u64::from(PRES_BYTES_ESCAPE), PRES_BYTES_BITS, "pres_bytes")?;
+        w.write_bits(u64::from(PRES_BYTES_ESCAPE), 8, "pres_bytes")?;
         let add = body.len() - usize::from(PRES_BYTES_ESCAPE);
-        w.write_bits(add as u64, ADD_PRES_BYTES_BITS, "add_pres_bytes")?;
+        w.write_bits(add as u64, 16, "add_pres_bytes")?;
     } else {
-        w.write_bits(body.len() as u64, PRES_BYTES_BITS, "pres_bytes")?;
+        w.write_bits(body.len() as u64, 8, "pres_bytes")?;
     }
     for &b in &body {
         w.write_bits(u64::from(b), BODY_BYTE_BITS, "presentation body")?;
@@ -499,7 +478,7 @@ pub(super) fn write_presentation(w: &mut Writer, p: &Ac4DsiPresentation) -> Resu
 /// the caller (the entry parser skips it to `pres_bytes`).
 fn parse_v1(r: &mut Reader<'_>, pres_bytes: usize) -> Result<Ac4PresentationV1Dsi> {
     let start = r.bits_read();
-    let presentation_config_v1 = r.u8(PRESENTATION_CONFIG_BITS, "presentation_config_v1")?;
+    let presentation_config_v1 = r.u8(5, "presentation_config_v1")?;
     let mut md_compat = 0u8;
     let mut presentation_id = None;
     let mut dsi_frame_rate_multiply_info = 0u8;
@@ -524,16 +503,16 @@ fn parse_v1(r: &mut Reader<'_>, pres_bytes: usize) -> Result<Ac4PresentationV1Ds
     if presentation_config_v1 == CONFIG_V1_EMDF {
         b_add_emdf_substreams = true;
     } else {
-        md_compat = r.u8(MD_COMPAT_BITS, "md_compat")?;
+        md_compat = r.u8(3, "md_compat")?;
         if r.flag("b_presentation_id")? {
-            presentation_id = Some(r.u8(PRESENTATION_ID_BITS, "presentation_id")?);
+            presentation_id = Some(r.u8(5, "presentation_id")?);
         }
         dsi_frame_rate_multiply_info = r.u8(FIXED_INFO_BITS, "dsi_frame_rate_multiply_info")?;
         dsi_frame_rate_fraction_info = r.u8(FIXED_INFO_BITS, "dsi_frame_rate_fraction_info")?;
-        presentation_emdf_version = r.u8(EMDF_VERSION_BITS, "presentation_emdf_version")?;
-        presentation_key_id = r.u16(KEY_ID_BITS, "presentation_key_id")?;
+        presentation_emdf_version = r.u8(5, "presentation_emdf_version")?;
+        presentation_key_id = r.u16(10, "presentation_key_id")?;
         if r.flag("b_presentation_channel_coded")? {
-            let ch_mode = r.u8(CH_MODE_BITS, "dsi_presentation_ch_mode")?;
+            let ch_mode = r.u8(5, "dsi_presentation_ch_mode")?;
             let (b4, top) = if (CH_MODE_WIDE_FIRST..=CH_MODE_WIDE_LAST).contains(&ch_mode) {
                 (
                     Some(r.flag("pres_b_4_back_channels_present")?),
@@ -542,8 +521,8 @@ fn parse_v1(r: &mut Reader<'_>, pres_bytes: usize) -> Result<Ac4PresentationV1Ds
             } else {
                 (None, None)
             };
-            let _reserved = r.bits(RESERVED_BITS, "reserved_zero")?;
-            let groups_raw = r.bits(CHANNEL_GROUPS_BITS, "presentation_v1_channel_groups")?;
+            let _reserved = r.bits(6, "reserved_zero")?;
+            let groups_raw = r.bits(18, "presentation_v1_channel_groups")?;
             let groups = u32::try_from(groups_raw)
                 .map_err(|_| super::overflow("presentation_v1_channel_groups", groups_raw))?;
             channel = Some(Ac4PresentationChannelDsi {
@@ -568,10 +547,10 @@ fn parse_v1(r: &mut Reader<'_>, pres_bytes: usize) -> Result<Ac4PresentationV1Ds
         }
         if r.flag("b_presentation_filter")? {
             let b_enable_presentation = r.flag("b_enable_presentation")?;
-            let n = r.u8(N_FILTER_BYTES_BITS, "n_filter_bytes")?;
+            let n = r.u8(8, "n_filter_bytes")?;
             let mut filter_data = Vec::with_capacity(usize::from(n));
             for _ in 0..n {
-                filter_data.push(r.u8(FILTER_DATA_BITS, "filter_data")?);
+                filter_data.push(r.u8(8, "filter_data")?);
             }
             filter = Some(Ac4PresentationFilterDsi {
                 b_enable_presentation,
@@ -598,7 +577,7 @@ fn parse_v1(r: &mut Reader<'_>, pres_bytes: usize) -> Result<Ac4PresentationV1Ds
                     parse_n(usize::from(m2) + GROUPS_BASE, r, &mut substream_groups)?;
                 }
                 _ => {
-                    let n = r.u8(N_SKIP_BYTES_BITS, "n_skip_bytes")?;
+                    let n = r.u8(7, "n_skip_bytes")?;
                     for _ in 0..n {
                         let _ = r.bits(BODY_BYTE_BITS, "skip_data")?;
                     }
@@ -609,12 +588,11 @@ fn parse_v1(r: &mut Reader<'_>, pres_bytes: usize) -> Result<Ac4PresentationV1Ds
         b_add_emdf_substreams = r.flag("b_add_emdf_substreams")?;
     }
     if b_add_emdf_substreams {
-        let n = r.u8(N_ADD_EMDF_BITS, "n_add_emdf_substreams")?;
+        let n = r.u8(7, "n_add_emdf_substreams")?;
         for _ in 0..n {
             emdf_substreams.push(Ac4EmdfSubstreamDsi {
-                substream_emdf_version: r
-                    .u8(SUBSTREAM_EMDF_VERSION_BITS, "substream_emdf_version")?,
-                substream_key_id: r.u16(SUBSTREAM_KEY_ID_BITS, "substream_key_id")?,
+                substream_emdf_version: r.u8(5, "substream_emdf_version")?,
+                substream_key_id: r.u16(10, "substream_key_id")?,
             });
         }
     }
@@ -633,10 +611,9 @@ fn parse_v1(r: &mut Reader<'_>, pres_bytes: usize) -> Result<Ac4PresentationV1Ds
     if pres_bytes >= MIN_PRES_BYTES && bits_read <= (pres_bytes - MIN_PRES_BYTES) * BITS_PER_BYTE {
         de_indicator = Some(r.flag("de_indicator")?);
         immersive_audio_indicator = Some(r.flag("immersive_audio_indicator")?);
-        let _reserved = r.bits(TAIL_RESERVED_BITS, "reserved")?;
+        let _reserved = r.bits(4, "reserved")?;
         if r.flag("b_extended_presentation_id")? {
-            extended_presentation_id =
-                Some(r.u16(EXTENDED_PRESENTATION_ID_BITS, "extended_presentation_id")?);
+            extended_presentation_id = Some(r.u16(9, "extended_presentation_id")?);
         } else {
             let _reserved = r.bits(BIT_BITS, "reserved")?;
         }
@@ -670,16 +647,16 @@ fn parse_v1(r: &mut Reader<'_>, pres_bytes: usize) -> Result<Ac4PresentationV1Ds
 /// (`8 * name_len`), `n_targets` (5), then `n_targets` pairs of
 /// `(target_md_compat` 3, `target_device_category` 8).
 fn parse_alternative_info(r: &mut Reader<'_>) -> Result<Ac4AlternativeInfo> {
-    let name_len = usize::from(r.u16(ALT_NAME_LEN_BITS, "name_len")?);
+    let name_len = usize::from(r.u16(16, "name_len")?);
     let mut presentation_name = Vec::with_capacity(name_len);
     for _ in 0..name_len {
         presentation_name.push(r.u8(BODY_BYTE_BITS, "presentation_name")?);
     }
-    let n_targets = usize::from(r.u8(ALT_N_TARGETS_BITS, "n_targets")?);
+    let n_targets = usize::from(r.u8(5, "n_targets")?);
     let mut targets = Vec::with_capacity(n_targets);
     for _ in 0..n_targets {
         targets.push(Ac4AlternativeTarget {
-            target_md_compat: r.u8(ALT_TARGET_MD_COMPAT_BITS, "target_md_compat")?,
+            target_md_compat: r.u8(3, "target_md_compat")?,
             target_device_category: r.u8(ALT_TARGET_DEVICE_BITS, "target_device_category")?,
         });
     }
@@ -696,7 +673,7 @@ fn v1_body(p: &Ac4PresentationV1Dsi) -> Result<Vec<u8>> {
     let mut w = Writer::new();
     w.write_bits(
         u64::from(p.presentation_config_v1),
-        PRESENTATION_CONFIG_BITS,
+        5,
         "presentation_config_v1",
     )?;
     let b_add_emdf_substreams;
@@ -706,11 +683,11 @@ fn v1_body(p: &Ac4PresentationV1Dsi) -> Result<Vec<u8>> {
         // branches on the same config and reads none).
         b_add_emdf_substreams = true;
     } else {
-        w.write_bits(u64::from(p.md_compat), MD_COMPAT_BITS, "md_compat")?;
+        w.write_bits(u64::from(p.md_compat), 3, "md_compat")?;
         match p.presentation_id {
             Some(id) => {
                 w.write_bool(true, "b_presentation_id")?;
-                w.write_bits(u64::from(id), PRESENTATION_ID_BITS, "presentation_id")?;
+                w.write_bits(u64::from(id), 5, "presentation_id")?;
             }
             None => w.write_bool(false, "b_presentation_id")?,
         }
@@ -726,20 +703,16 @@ fn v1_body(p: &Ac4PresentationV1Dsi) -> Result<Vec<u8>> {
         )?;
         w.write_bits(
             u64::from(p.presentation_emdf_version),
-            EMDF_VERSION_BITS,
+            5,
             "presentation_emdf_version",
         )?;
-        w.write_bits(
-            u64::from(p.presentation_key_id),
-            KEY_ID_BITS,
-            "presentation_key_id",
-        )?;
+        w.write_bits(u64::from(p.presentation_key_id), 10, "presentation_key_id")?;
         match &p.channel {
             Some(ch) => {
                 w.write_bool(true, "b_presentation_channel_coded")?;
                 w.write_bits(
                     u64::from(ch.dsi_presentation_ch_mode),
-                    CH_MODE_BITS,
+                    5,
                     "dsi_presentation_ch_mode",
                 )?;
                 if (CH_MODE_WIDE_FIRST..=CH_MODE_WIDE_LAST).contains(&ch.dsi_presentation_ch_mode) {
@@ -752,10 +725,10 @@ fn v1_body(p: &Ac4PresentationV1Dsi) -> Result<Vec<u8>> {
                     w.write_bool(b4, "pres_b_4_back_channels_present")?;
                     w.write_bits(u64::from(top), TOP_CHANNELS_BITS, "pres_top_channel_pairs")?;
                 }
-                w.write_bits(0, RESERVED_BITS, "reserved_zero")?;
+                w.write_bits(0, 6, "reserved_zero")?;
                 w.write_bits(
                     u64::from(ch.presentation_v1_channel_groups),
-                    CHANNEL_GROUPS_BITS,
+                    18,
                     "presentation_v1_channel_groups",
                 )?;
             }
@@ -792,9 +765,9 @@ fn v1_body(p: &Ac4PresentationV1Dsi) -> Result<Vec<u8>> {
                         "ac4_presentation_v1_dsi: filter_data longer than 255 bytes",
                     )
                 })?;
-                w.write_bits(u64::from(len), N_FILTER_BYTES_BITS, "n_filter_bytes")?;
+                w.write_bits(u64::from(len), 8, "n_filter_bytes")?;
                 for &b in &f.filter_data {
-                    w.write_bits(u64::from(b), FILTER_DATA_BITS, "filter_data")?;
+                    w.write_bits(u64::from(b), 8, "filter_data")?;
                 }
             }
             None => w.write_bool(false, "b_presentation_filter")?,
@@ -839,7 +812,7 @@ fn v1_body(p: &Ac4PresentationV1Dsi) -> Result<Vec<u8>> {
                 other if other > CONFIG_V1_ARBITRARY => {
                     // §E.10.1: `n_skip_bytes` (7 bits) then that many bytes of
                     // `skip_data`. The model writes it empty.
-                    w.write_bits(0, N_SKIP_BYTES_BITS, "n_skip_bytes")?;
+                    w.write_bits(0, 7, "n_skip_bytes")?;
                 }
                 _ => {
                     return Err(Error::InvalidInput(
@@ -856,18 +829,14 @@ fn v1_body(p: &Ac4PresentationV1Dsi) -> Result<Vec<u8>> {
         let n = u8::try_from(p.emdf_substreams.len()).map_err(|_| {
             Error::InvalidInput("ac4_presentation_v1_dsi: more than 127 EMDF substreams")
         })?;
-        w.write_bits(u64::from(n), N_ADD_EMDF_BITS, "n_add_emdf_substreams")?;
+        w.write_bits(u64::from(n), 7, "n_add_emdf_substreams")?;
         for e in &p.emdf_substreams {
             w.write_bits(
                 u64::from(e.substream_emdf_version),
-                SUBSTREAM_EMDF_VERSION_BITS,
+                5,
                 "substream_emdf_version",
             )?;
-            w.write_bits(
-                u64::from(e.substream_key_id),
-                SUBSTREAM_KEY_ID_BITS,
-                "substream_key_id",
-            )?;
+            w.write_bits(u64::from(e.substream_key_id), 10, "substream_key_id")?;
         }
     }
     match &p.bitrate {
@@ -896,15 +865,11 @@ fn v1_body(p: &Ac4PresentationV1Dsi) -> Result<Vec<u8>> {
             p.immersive_audio_indicator.unwrap_or(false),
             "immersive_audio_indicator",
         )?;
-        w.write_bits(0, TAIL_RESERVED_BITS, "reserved")?;
+        w.write_bits(0, 4, "reserved")?;
         match p.extended_presentation_id {
             Some(id) => {
                 w.write_bool(true, "b_extended_presentation_id")?;
-                w.write_bits(
-                    u64::from(id),
-                    EXTENDED_PRESENTATION_ID_BITS,
-                    "extended_presentation_id",
-                )?;
+                w.write_bits(u64::from(id), 9, "extended_presentation_id")?;
             }
             None => {
                 w.write_bool(false, "b_extended_presentation_id")?;
@@ -920,19 +885,15 @@ fn write_alternative_info(w: &mut Writer, a: &Ac4AlternativeInfo) -> Result<()> 
     let name_len = u16::try_from(a.presentation_name.len()).map_err(|_| {
         Error::InvalidInput("alternative_info: presentation_name longer than 65535 bytes")
     })?;
-    w.write_bits(u64::from(name_len), ALT_NAME_LEN_BITS, "name_len")?;
+    w.write_bits(u64::from(name_len), 16, "name_len")?;
     for &b in &a.presentation_name {
         w.write_bits(u64::from(b), BODY_BYTE_BITS, "presentation_name")?;
     }
     let n = u8::try_from(a.targets.len())
         .map_err(|_| Error::InvalidInput("alternative_info: more than 31 targets"))?;
-    w.write_bits(u64::from(n), ALT_N_TARGETS_BITS, "n_targets")?;
+    w.write_bits(u64::from(n), 5, "n_targets")?;
     for t in &a.targets {
-        w.write_bits(
-            u64::from(t.target_md_compat),
-            ALT_TARGET_MD_COMPAT_BITS,
-            "target_md_compat",
-        )?;
+        w.write_bits(u64::from(t.target_md_compat), 3, "target_md_compat")?;
         w.write_bits(
             u64::from(t.target_device_category),
             ALT_TARGET_DEVICE_BITS,

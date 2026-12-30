@@ -100,10 +100,8 @@ impl NonLinearError {
     }
 }
 
-const NANOS_PER_SECOND: u128 = 1_000_000_000;
-
 fn ticks(value: u64, timescale: u32) -> Duration {
-    let nanos = u128::from(value) * NANOS_PER_SECOND / u128::from(timescale.max(1));
+    let nanos = u128::from(value) * 1_000_000_000 / u128::from(timescale.max(1));
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
 }
 

@@ -42,8 +42,6 @@ const FORMAT_IDENTIFIER_LEN: usize = core::mem::size_of::<u32>();
 const TIME_BASE_FIELD_LEN: usize = 5;
 /// Width of the two-group time base block, bytes.
 const TIME_BASE_BLOCK_LEN: usize = TIME_BASE_FIELD_LEN + TIME_BASE_FIELD_LEN;
-/// Width of a 33-bit time base value, bits.
-const TIME_BASE_VALUE_BITS: u32 = 33;
 /// Shift that places the 33-bit value's high bit.
 const TIME_BASE_HI_SHIFT: u32 = 32;
 /// Shift between the reserved bits and the 33-bit value's high bit.
@@ -214,7 +212,7 @@ fn write_33bit(
 ) -> Result<()> {
     // A value wider than 33 bits used to be masked down silently (audit
     // r03-W3 class).
-    let v = broadcast_core::len::fit_bits(value, TIME_BASE_VALUE_BITS, "time_base_value")?;
+    let v = broadcast_core::len::fit_bits(value, 33, "time_base_value")?;
     buf[pos] = ((reserved.get() as u8) << RESERVED_SHIFT)
         | ((v >> TIME_BASE_HI_SHIFT) as u8 & LOW_BIT_MASK);
     buf[pos + 1..pos + TIME_BASE_FIELD_LEN].copy_from_slice(&(v as u32).to_be_bytes());

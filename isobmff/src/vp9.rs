@@ -32,8 +32,6 @@ const BIT_DEPTH_SHIFT: u8 = 4;
 /// `chromaSubsampling` is 3 bits, so 0..=7 (values 4..7 reserved); the record
 /// packs `bitDepth(4)` then `chromaSubsampling(3)` in one byte.
 const CHROMA_SUBSAMPLING_MASK: u8 = 0x07;
-/// Width of `chromaSubsampling`, `u(3)`.
-const CHROMA_SUBSAMPLING_BITS: u32 = 3;
 /// `videoFullRangeFlag` is the low bit of the packed nibble byte.
 const VIDEO_FULL_RANGE_MASK: u8 = 0x01;
 /// The codecs string's default `chromaSubsampling`: 4:2:0 colocated with
@@ -243,7 +241,7 @@ impl Serialize for Vp9ConfigurationBox {
         )?;
         let chroma = broadcast_core::len::fit_bits(
             u64::from(self.chroma_subsampling),
-            CHROMA_SUBSAMPLING_BITS,
+            3,
             "chromaSubsampling",
         )?;
         r[VPCC_BIT_DEPTH_OFFSET] = ((bit_depth as u8) << BIT_DEPTH_SHIFT)

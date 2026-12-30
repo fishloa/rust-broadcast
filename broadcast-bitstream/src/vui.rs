@@ -15,9 +15,7 @@ use crate::facts::{
 use crate::ps_writer::RbspWriter;
 use broadcast_core::error::InvalidValue;
 
-const ASPECT_RATIO_IDC_BITS: usize = 8;
 const SAR_DIMENSION_BITS: usize = 16;
-const VIDEO_FORMAT_BITS: usize = 3;
 const COLOUR_CODE_BITS: usize = 8;
 
 /// Each field is `Some` exactly when its `*_present_flag` is 1 and the field was
@@ -41,7 +39,7 @@ pub(crate) fn read_aspect_ratio(r: &mut BitReader) -> Result<Option<AspectRatioI
     if !r.read_flag("aspect_ratio_info_present_flag")? {
         return Ok(None);
     }
-    let idc = r.read_bits(ASPECT_RATIO_IDC_BITS, "aspect_ratio_idc")? as u8;
+    let idc = r.read_bits(8, "aspect_ratio_idc")? as u8;
     let extended = if idc == EXTENDED_SAR_IDC {
         let width = r.read_bits(SAR_DIMENSION_BITS, "sar_width")? as u16;
         let height = r.read_bits(SAR_DIMENSION_BITS, "sar_height")? as u16;
@@ -63,7 +61,7 @@ pub(crate) fn read_video_signal(r: &mut BitReader) -> Result<Option<VideoSignalT
     if !r.read_flag("video_signal_type_present_flag")? {
         return Ok(None);
     }
-    let code = r.read_bits(VIDEO_FORMAT_BITS, "video_format")? as u8;
+    let code = r.read_bits(3, "video_format")? as u8;
     let video_format = VideoFormat::from_wire(code).ok_or(Error::InvalidValue(
         InvalidValue::new("video_format", u64::from(code), "not a u(3) value"),
     ))?;
@@ -137,11 +135,7 @@ impl VuiPicture {
             "video_signal_type_present_flag",
         )?;
         if let Some(signal) = &self.video_signal {
-            w.bits(
-                u64::from(signal.video_format().code()),
-                VIDEO_FORMAT_BITS as u32,
-                "video_format",
-            )?;
+            w.bits(u64::from(signal.video_format().code()), 3, "video_format")?;
             w.flag(signal.full_range(), "video_full_range_flag")?;
             w.flag(signal.colour().is_some(), "colour_description_present_flag")?;
             if let Some(colour) = signal.colour() {

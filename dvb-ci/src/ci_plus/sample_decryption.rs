@@ -213,7 +213,7 @@ impl<'a> DrmMetadataRecord<'a> {
     fn validate(&self) -> Result<()> {
         objects::fit_bits(
             self.drm_metadata.len() as u64,
-            DRM_METADATA_LENGTH_BITS,
+            16,
             "drm_metadata drm_metadata_length",
         )?;
         Ok(())
@@ -262,8 +262,6 @@ const TRACK_PID_PACK_SHIFT: u32 = 13;
 pub const TS_FLAG_RESERVED_BITS: u32 = 7;
 /// Width of a count/length field carried in one byte.
 const COUNT_BYTE_BITS: u32 = 8;
-/// Width of `drm_metadata_length`.
-const DRM_METADATA_LENGTH_BITS: u32 = 16;
 
 /// The Sample-decryption payload that follows the per-LTS fixed header in both
 /// `sd_start` (Table 33) and `sd_update` (Table 38): selected by `ts_flag`.
@@ -473,7 +471,7 @@ impl Serialize for SdStart<'_> {
 
 // --- sd_start_reply (Table 35) ---
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `transmission_status` values (Table 36).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -489,7 +487,7 @@ broadcast_common::spec_enum! {
     }
 }
 
-broadcast_common::spec_enum! {
+broadcast_core::spec_enum! {
     /// `drm_status` values (Table 37).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]

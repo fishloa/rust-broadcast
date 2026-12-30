@@ -58,38 +58,26 @@ const LRAP_HEADER_LEN: usize = 1;
 /// Width of one `LibrarySampleRef` in a `lrap` entry.
 const LIBRARY_SAMPLE_LEN: usize = 2;
 
-/// Width of the reserved run in a configuration record's trailing byte.
-const RESERVED6_BITS: u32 = 6;
 /// Mask and shift of `library_dependency_idc` in that byte.
 const LIBRARY_DEPENDENCY_MASK: u8 = 0x03;
 const RESERVED_TAIL_SHIFT: u32 = 2;
 
 /// Bit layout of a temporal-layer record.
 const TEMPORAL_LAYER_ID_SHIFT: u32 = 5;
-const TEMPORAL_LAYER_ID_BITS: u32 = 3;
 const FRAME_RATE_CODE_SHIFT: u32 = 1;
 const FRAME_RATE_CODE_MASK: u8 = 0x0F;
-const FRAME_RATE_CODE_BITS: u32 = 4;
 const RESERVED_A_MASK: u8 = 1;
 const BIT_RATE_LOWER_SHIFT: u32 = 14;
-const BIT_RATE_LOWER_BITS: u32 = 18;
 const BIT_RATE_UPPER_SHIFT: u32 = 2;
 const BIT_RATE_UPPER_MASK: u32 = 0xFFF;
-const BIT_RATE_UPPER_BITS: u32 = 12;
 const RESERVED_B_MASK: u32 = 0x03;
-const RESERVED_B_BITS: u32 = 2;
 
 /// Bit layout of a `lrap` entry.
 const LRAP_TYPE_SHIFT: u32 = 5;
-const LRAP_TYPE_BITS: u32 = 3;
 const LRAP_ENTRY_COUNT_SHIFT: u32 = 2;
 const LRAP_ENTRY_COUNT_MASK: u8 = 0x07;
-const LRAP_ENTRY_COUNT_BITS: u32 = 3;
-const LRAP_RESERVED_BITS: u32 = 2;
 const LIBRARY_SAMPLE_NUMBER_SHIFT: u32 = 7;
-const LIBRARY_SAMPLE_NUMBER_BITS: u32 = 9;
 const LIBRARY_SAMPLE_RESERVED_MASK: u16 = 0x7F;
-const LIBRARY_SAMPLE_RESERVED_BITS: u32 = 7;
 
 /// `library_dependency_idc` (2 bits) — GY/T 420-2025 Table A.1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,97 +131,27 @@ impl LibraryDependencyIdc {
 }
 broadcast_core::impl_spec_display!(LibraryDependencyIdc);
 
-/// `frame_rate_code` (4 bits) of the AVS2/AVS3 specifications (GY/T 420-2025
-/// Table 7 / Table 4: the frame rate the code stands for).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum AvsFrameRateCode {
-    /// `0b0000` — forbidden.
-    Forbidden,
-    /// `0b0001` — 23.976 Hz.
-    Fps23_976,
-    /// `0b0010` — 24 Hz.
-    Fps24,
-    /// `0b0011` — 25 Hz.
-    Fps25,
-    /// `0b0100` — 29.97 Hz.
-    Fps29_97,
-    /// `0b0101` — 30 Hz.
-    Fps30,
-    /// `0b0110` — 50 Hz.
-    Fps50,
-    /// `0b0111` — 59.94 Hz.
-    Fps59_94,
-    /// `0b1000` — 60 Hz.
-    Fps60,
-    /// `0b1001` — 100 Hz.
-    Fps100,
-    /// `0b1010` — 120 Hz.
-    Fps120,
-    /// `0b1011..=0b1111` — reserved; carries the value.
-    Reserved(u8),
-}
-
-impl AvsFrameRateCode {
-    /// Decode from the 4-bit wire value (lossless).
-    #[must_use]
-    pub const fn from_u8(v: u8) -> Self {
-        match v & 0x0F {
-            0 => Self::Forbidden,
-            1 => Self::Fps23_976,
-            2 => Self::Fps24,
-            3 => Self::Fps25,
-            4 => Self::Fps29_97,
-            5 => Self::Fps30,
-            6 => Self::Fps50,
-            7 => Self::Fps59_94,
-            8 => Self::Fps60,
-            9 => Self::Fps100,
-            10 => Self::Fps120,
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The 4-bit wire value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Forbidden => 0,
-            Self::Fps23_976 => 1,
-            Self::Fps24 => 2,
-            Self::Fps25 => 3,
-            Self::Fps29_97 => 4,
-            Self::Fps30 => 5,
-            Self::Fps50 => 6,
-            Self::Fps59_94 => 7,
-            Self::Fps60 => 8,
-            Self::Fps100 => 9,
-            Self::Fps120 => 10,
-            Self::Reserved(v) => v,
-        }
-    }
-
-    /// Spec label (frame rate in Hz).
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Forbidden => "forbidden",
-            Self::Fps23_976 => "23.976 Hz",
-            Self::Fps24 => "24 Hz",
-            Self::Fps25 => "25 Hz",
-            Self::Fps29_97 => "29.97 Hz",
-            Self::Fps30 => "30 Hz",
-            Self::Fps50 => "50 Hz",
-            Self::Fps59_94 => "59.94 Hz",
-            Self::Fps60 => "60 Hz",
-            Self::Fps100 => "100 Hz",
-            Self::Fps120 => "120 Hz",
-            Self::Reserved(_) => "reserved",
-        }
+broadcast_core::spec_enum! {
+    /// `frame_rate_code` (4 bits) of the AVS2/AVS3 specifications (GY/T 420-2025
+    /// Table 7 / Table 4: the frame rate the code stands for).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum AvsFrameRateCode: u8 & FRAME_RATE_CODE_MASK {
+        0 => Forbidden "forbidden",
+        1 => Fps23_976 "23.976 Hz",
+        2 => Fps24 "24 Hz",
+        3 => Fps25 "25 Hz",
+        4 => Fps29_97 "29.97 Hz",
+        5 => Fps30 "30 Hz",
+        6 => Fps50 "50 Hz",
+        7 => Fps59_94 "59.94 Hz",
+        8 => Fps60 "60 Hz",
+        9 => Fps100 "100 Hz",
+        10 => Fps120 "120 Hz",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(AvsFrameRateCode, Reserved);
 
 /// `Avs3DecoderConfigurationRecord` — the body of the `av3c` box (A.3.2.2).
 ///
@@ -340,7 +258,7 @@ impl Serialize for Avs3ConfigurationBox {
         let need = self.serialized_len();
         need_out(buf, need, "Avs3ConfigurationBox")?;
         let len = fit_u16(self.sequence_header.len(), "sequence_header_length")?;
-        let reserved = fit_bits(u64::from(self.reserved), RESERVED6_BITS, "reserved")? as u8;
+        let reserved = fit_bits(u64::from(self.reserved), 6, "reserved")? as u8;
         buf[0] = self.configuration_version;
         buf[1..CONFIG_HEADER_LEN].copy_from_slice(&len.to_be_bytes());
         buf[CONFIG_HEADER_LEN..CONFIG_HEADER_LEN + self.sequence_header.len()]
@@ -471,28 +389,20 @@ impl Serialize for LAvsConfigurationBox {
         buf[1] = broadcast_core::len::fit_u8(self.layers.len(), "num_temporal_layers")?;
         let mut i = LAYER_RECORD_HEADER_LEN;
         for l in &self.layers {
-            let id = fit_bits(
-                u64::from(l.temporal_layer_id),
-                TEMPORAL_LAYER_ID_BITS,
-                "temporal_layer_id",
-            )? as u8;
-            let frc = fit_bits(
-                u64::from(l.frame_rate_code.to_u8()),
-                FRAME_RATE_CODE_BITS,
-                "frame_rate_code",
-            )? as u8;
+            let id = fit_bits(u64::from(l.temporal_layer_id), 3, "temporal_layer_id")? as u8;
+            let frc = fit_bits(u64::from(l.frame_rate_code.to_u8()), 4, "frame_rate_code")? as u8;
             let ra = fit_bits(u64::from(l.reserved_a), 1, "reserved")? as u8;
             let lo = fit_bits(
                 u64::from(l.temporal_bit_rate_lower),
-                BIT_RATE_LOWER_BITS,
+                18,
                 "temporal_bit_rate_lower",
             )? as u32;
             let hi = fit_bits(
                 u64::from(l.temporal_bit_rate_upper),
-                BIT_RATE_UPPER_BITS,
+                12,
                 "temporal_bit_rate_upper",
             )? as u32;
-            let rb = fit_bits(u64::from(l.reserved_b), RESERVED_B_BITS, "reserved")? as u32;
+            let rb = fit_bits(u64::from(l.reserved_b), 2, "reserved")? as u32;
             buf[i] = (id << TEMPORAL_LAYER_ID_SHIFT) | (frc << FRAME_RATE_CODE_SHIFT) | ra;
             buf[i + LAYER_TAIL_OFFSET..i + LAYER_LEN].copy_from_slice(
                 &((lo << BIT_RATE_LOWER_SHIFT) | (hi << BIT_RATE_UPPER_SHIFT) | rb).to_be_bytes(),
@@ -639,26 +549,18 @@ impl Serialize for VisualLrapEntry {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "VisualLrapEntry")?;
-        let t = fit_bits(u64::from(self.lrap_type), LRAP_TYPE_BITS, "LRAP_type")? as u8;
-        let n = fit_bits(
-            self.library_samples.len() as u64,
-            LRAP_ENTRY_COUNT_BITS,
-            "entry_count",
-        )? as u8;
-        let r = fit_bits(u64::from(self.reserved), LRAP_RESERVED_BITS, "reserved")? as u8;
+        let t = fit_bits(u64::from(self.lrap_type), 3, "LRAP_type")? as u8;
+        let n = fit_bits(self.library_samples.len() as u64, 3, "entry_count")? as u8;
+        let r = fit_bits(u64::from(self.reserved), 2, "reserved")? as u8;
         buf[0] = (t << LRAP_TYPE_SHIFT) | (n << LRAP_ENTRY_COUNT_SHIFT) | r;
         let mut i = 1;
         for s in &self.library_samples {
             let num = fit_bits(
                 u64::from(s.library_sample_number),
-                LIBRARY_SAMPLE_NUMBER_BITS,
+                9,
                 "library_sample_number",
             )? as u16;
-            let rs = fit_bits(
-                u64::from(s.reserved),
-                LIBRARY_SAMPLE_RESERVED_BITS,
-                "reserved",
-            )? as u16;
+            let rs = fit_bits(u64::from(s.reserved), 7, "reserved")? as u16;
             buf[i..i + LIBRARY_SAMPLE_LEN]
                 .copy_from_slice(&((num << LIBRARY_SAMPLE_NUMBER_SHIFT) | rs).to_be_bytes());
             i += LIBRARY_SAMPLE_LEN;

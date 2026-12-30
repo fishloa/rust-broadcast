@@ -68,8 +68,6 @@ const STATE_EXECUTION_COUNT: &str = "execution-count#";
 const UNKNOWN_DELTA: &str = "0";
 /// Table I.5: the value of an unknown `expected-duration` or `execution-count`.
 const UNKNOWN: &str = "-1";
-const NANOS_PER_SECOND: u128 = 1_000_000_000;
-const MICROS_PER_SECOND: u64 = 1_000_000;
 const DELTA_DECIMALS: usize = 6;
 /// Table 63 `@noJump` values.
 const NO_JUMP_ALL: i64 = 1;
@@ -141,7 +139,7 @@ pub(crate) struct AltEvent {
 }
 
 fn ticks(value: u64, timescale: u32) -> Duration {
-    let nanos = u128::from(value) * NANOS_PER_SECOND / u128::from(timescale.max(1));
+    let nanos = u128::from(value) * 1_000_000_000 / u128::from(timescale.max(1));
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
 }
 
@@ -361,7 +359,7 @@ fn resumption(
 }
 
 fn seconds(d: Duration) -> String {
-    let micros = d.as_micros() % u128::from(MICROS_PER_SECOND);
+    let micros = d.as_micros() % 1_000_000;
     let text = format!("{}.{micros:0width$}", d.as_secs(), width = DELTA_DECIMALS);
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
