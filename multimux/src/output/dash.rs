@@ -655,6 +655,10 @@ mod tests {
             .replace(
                 "timeShiftBufferDepth=\"PT0.3S\"",
                 "timeShiftBufferDepth=\"PT0.30000000000000004S\""
+            )
+            .replace(
+                "minimumUpdatePeriod=\"PT0S\"",
+                "minimumUpdatePeriod=\"PT0.1S\""
             ),
             main,
             "our fractional MPD must differ from main's by ONLY PT0.30000000000000004S -> PT0.3S"
@@ -720,6 +724,10 @@ mod tests {
             .replace(
                 "timeShiftBufferDepth=\"PT1M\"",
                 "timeShiftBufferDepth=\"PT60S\""
+            )
+            .replace(
+                "minimumUpdatePeriod=\"PT0S\"",
+                "minimumUpdatePeriod=\"PT4S\""
             ),
             main,
             "our 60 s MPD must differ from main's by ONLY PT60S -> PT1M"
@@ -779,6 +787,10 @@ mod tests {
             .replace(
                 "timeShiftBufferDepth=\"PT1H\"",
                 "timeShiftBufferDepth=\"PT3600S\""
+            )
+            .replace(
+                "minimumUpdatePeriod=\"PT0S\"",
+                "minimumUpdatePeriod=\"PT4S\""
             ),
             main,
             "our 3600 s MPD must differ from main's by ONLY PT3600S -> PT1H"
