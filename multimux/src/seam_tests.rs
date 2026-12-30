@@ -121,6 +121,10 @@ pub mod cold_playlist_hold;
 
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
+pub mod cold_mpd_hold;
+
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod damage_policy;
 
 #[doc = "Test-only module."]
