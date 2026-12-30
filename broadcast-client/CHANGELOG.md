@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - An HLS, DASH or Smooth session answers `Session::default_rendered_tracks` with the lowest announced video and audio track, as every other source does; it answered `(None, None)` (#5334).
 - A host `Session::hint` on an HLS, DASH or Smooth session no longer starts a buffer controller that nothing feeds, and records no buffer input (#5334).
+- A sample that reveals a timeline jump counts toward the read-ahead of the new timeline, which starts at that sample, as it does for TS over HTTP; the RTSP and RTMP sources counted it before the jump and began the new timeline at the sample after it (#5334).
 - `Session::payload_bytes` counts the bytes an RTMP connection delivers; it stayed 0 (#5334).
 - `Config::max_unauthenticated_replays` is obeyed by HLS, DASH and Smooth as well as TS over HTTP: a request lineage whose challenge is answered more often than that without an `Authorization` header fails instead of replaying for ever (#5334).
 - A UDP, RTP or SRT session announces its `Action::WakeAt` after the `Action::Send` it was armed with (SRT keep-alives), at the same instant; it came before it (#5334).

@@ -840,6 +840,7 @@ impl Session {
             return;
         }
         self.now = now;
+        // A rendition's track is announced when its own playlist is read: the start waits for it.
         if !matches!(self.source, Src::TsHttp(_) | Src::Datagram { .. }) {
             self.buffer.set_rendered(self.now, Some(tracks));
             self.jump.set_rendered(Some(tracks));
