@@ -126,7 +126,7 @@ async fn start(case: &Case) -> Started {
     let config = serde_json::from_value(config).expect("config");
     let request = crate::ServeRequest::new(config).with_prebound_media(listener);
     let server = tokio::spawn(crate::Server::new(request).serve());
-    wait_for_media(&format!("http://{bind}/cam/manifest.mpd"), case.target_secs).await;
+    wait_for_media(&format!("http://{bind}/cam/manifest.mpd")).await;
     Started { bind, server }
 }
 
@@ -215,10 +215,33 @@ fn decoded(case: &Case, choice: Option<usize>, played: &Played) -> Result<(), St
     Ok(())
 }
 
+/// The segments the first `SegmentTimeline` of `mpd` states.
+fn stated_segments(mpd: &str) -> u64 {
+    let Some(at) = mpd.find("<SegmentTimeline>") else {
+        return 0;
+    };
+    let timeline = mpd[at..]
+        .split("</SegmentTimeline>")
+        .next()
+        .unwrap_or_default();
+    timeline
+        .split("<S ")
+        .skip(1)
+        .map(|entry| {
+            let repeat = entry
+                .split("r=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .and_then(|r| r.parse::<u64>().ok());
+            1 + repeat.unwrap_or(0)
+        })
+        .sum()
+}
+
 /// Until the live window has a few segments, so the player joins a stream and
 /// not its first second.
-async fn wait_for_media(url: &str, target_secs: u64) {
-    let windows = [3, 4].map(|n| format!("timeShiftBufferDepth=\"PT{}S\"", n * target_secs));
+async fn wait_for_media(url: &str) {
+    const SEGMENTS: u64 = 3;
     let client = crate::support::http::client();
     let ready = async {
         loop {
@@ -226,7 +249,7 @@ async fn wait_for_media(url: &str, target_secs: u64) {
                 Ok(response) => response.text().await.unwrap_or_default(),
                 Err(_) => String::new(),
             };
-            if windows.iter().any(|window| mpd.contains(window)) {
+            if stated_segments(&mpd) >= SEGMENTS {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
