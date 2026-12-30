@@ -205,7 +205,7 @@ fn drive<S>(
                         .collect();
                     if script.clean
                         && stated == Some(anchor)
-                        && let Some(span) = segmenter_script::presented_span(&anchored)
+                        && let Some(span) = presented_span(&anchored)
                     {
                         assert_eq!(
                             segment.summary.duration, span,
@@ -500,6 +500,18 @@ fn check_segment(
             );
         }
     }
+}
+
+fn presented_span(samples: &[&Sent]) -> Option<u64> {
+    let mut run: Vec<(i64, u32)> = samples
+        .iter()
+        .map(|s| (s.pts, s.duration.unwrap_or(0)))
+        .collect();
+    run.sort_unstable();
+    let contiguous = run
+        .windows(2)
+        .all(|w| i128::from(w[0].0) + i128::from(w[0].1) == i128::from(w[1].0));
+    contiguous.then(|| run.iter().map(|p| u64::from(p.1)).sum())
 }
 
 fuzz_target!(|data: &[u8]| {

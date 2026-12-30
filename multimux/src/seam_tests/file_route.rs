@@ -262,8 +262,7 @@ async fn file_route_loop_false_stops() {
     // it rides in a part with video time, so no part outlasts its bound and
     // every segment's parts add up to its EXTINF (#4970).
     // `h264-aac.ts` closes a reorder group every four 40 ms frames, longer
-    // than this route's part target: its parts end inside a group and still
-    // stay within PART-TARGET (#4980).
+    // than this route's part target: its parts end inside a group.
     let parts = test_harness::ll_hls::assert_playlist_parts_fit("file route", &body);
     assert!(parts > 0, "the playlist lists parts:\n{body}");
 
