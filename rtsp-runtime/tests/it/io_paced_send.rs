@@ -7,15 +7,18 @@
 use core::time::Duration;
 
 use broadcast_core::Profile;
-use buffering_runtime::pacer::{PacerConfig, RtpSendPacer, RtpSpreadConfig};
+use buffering_runtime::pacer::{
+    PacerConfig, RTP_DEFAULT_CLOCK_RATE, RtpSendPacer, RtpSpreadConfig,
+};
 use rtsp_runtime::AsyncRtspClient;
 
-fn pacer() -> RtpSendPacer<Vec<u8>, 90_000> {
+fn pacer() -> RtpSendPacer<Vec<u8>> {
     RtpSendPacer::new(
         PacerConfig::for_rtp_profile(Profile::Server),
         RtpSpreadConfig::for_profile(Profile::Server)
             .with_initial_interval(Duration::from_nanos(1_000_000_000 / 60))
             .expect("60 fps initial interval"),
+        RTP_DEFAULT_CLOCK_RATE,
     )
     .expect("valid pacing config")
 }
@@ -210,10 +213,7 @@ const POLL_BUDGET: usize = 64;
 /// wait (`sleep_until_pacing`) for the next deadline, at most `POLL_BUDGET`
 /// times. A pacer that never makes progress (an epoch-based wait that returns
 /// at once and spins) exhausts the budget and fails instead of hanging.
-async fn drive<S, const HZ: u32>(
-    client: &mut AsyncRtspClient<S>,
-    pacer: &mut RtpSendPacer<Vec<u8>, HZ>,
-) -> usize
+async fn drive<S>(client: &mut AsyncRtspClient<S>, pacer: &mut RtpSendPacer<Vec<u8>>) -> usize
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
@@ -501,13 +501,14 @@ async fn rtcp_sender_reports_keep_flowing_while_a_long_frame_is_paced() {
     const PACKETS: u16 = 101;
     const REPORT_EVERY: Duration = Duration::from_millis(100);
     let (mut client, mut arrivals) = connected().await;
-    let mut pacer: RtpSendPacer<Vec<u8>, 90_000> = RtpSendPacer::new(
+    let mut pacer: RtpSendPacer<Vec<u8>> = RtpSendPacer::new(
         PacerConfig::for_rtp_profile(Profile::Server),
         RtpSpreadConfig::for_profile(Profile::Server)
             .with_initial_interval(Duration::from_secs(1))
             .expect("a one-second frame")
             .with_max_hold(Duration::from_secs(2))
             .expect("a hold past the frame"),
+        RTP_DEFAULT_CLOCK_RATE,
     )
     .expect("valid pacing config");
     let start = tokio::time::Instant::now();

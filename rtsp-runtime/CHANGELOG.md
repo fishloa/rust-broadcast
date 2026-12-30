@@ -5,6 +5,10 @@ All notable changes to `rtsp-runtime` are documented here. The format follows
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+
+- **Breaking:** `AsyncRtspClient::queue_interleaved_paced` and `pump_interleaved_paced` take a `RtpSendPacer<P>` without the clock-rate const generic (`buffering-runtime`): before `pacer: &mut RtpSendPacer<P, 90_000>` with `fn f<const HZ: u32>`, now `pacer: &mut RtpSendPacer<P>`; the rate is given to `RtpSendPacer::new`.
+
 ### Fixed
 
 - `rtsps://` uses rustls 0.23.49, still with *ring* (#5317). rustls prefers P-384 for the key exchange since 0.23.48, so the first connection to a peer that takes only X25519 or P-256 costs one more round trip.
