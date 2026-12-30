@@ -1902,7 +1902,10 @@ impl LlHlsSegmenter {
     /// without bytes, which stand for media that is not there.
     ///
     /// # Errors
-    /// A part or segment build failure.
+    /// A part or segment build failure;
+    /// [`LimitExceeded`](Error::LimitExceeded), and nothing cut, when the
+    /// time up to `until` is more parts than [`PendingLimits::max_samples`]
+    /// lets a track hold samples.
     pub fn lead_without_anchor(&mut self, until: i64) -> Result<()> {
         self.lead_towards(until)?;
         self.close_full_led_segment()
@@ -1914,6 +1917,23 @@ impl LlHlsSegmenter {
         let Some(end_dts) = self.anchor_end_dts().filter(|_| !self.external_cuts) else {
             return Ok(());
         };
+        let ahead = until
+            .saturating_sub(end_dts)
+            .saturating_sub(ticks_to_i64(self.led_ticks()));
+        let parts = u64::try_from(ahead)
+            .unwrap_or(0)
+            .checked_div(self.part_target_ticks)
+            .unwrap_or(0);
+        let most = u64::try_from(self.pending_limits.max_samples.get()).unwrap_or(u64::MAX);
+        if parts > most {
+            return Err(Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded::new(
+                    "parts cut without the anchor",
+                    most,
+                    parts,
+                ),
+            ));
+        }
         self.part_out_full_parts()?;
         loop {
             let t = &self.tracks[self.anchor];
@@ -1995,7 +2015,7 @@ impl LlHlsSegmenter {
     /// segment. Call before [`Self::leave_gap`] for the anchor.
     ///
     /// # Errors
-    /// A part or segment build failure.
+    /// As [`Self::lead_without_anchor`].
     pub fn lead_until_anchor(&mut self, resumes: i64) -> Result<()> {
         self.lead_towards(resumes)?;
         let Some(end_dts) = self.anchor_end_dts().filter(|_| !self.external_cuts) else {
@@ -3425,6 +3445,23 @@ mod discontinuity_tests {
             2200,
             "from the end of the last picture at 4800 to 7000"
         );
+    }
+
+    #[test]
+    fn leading_over_more_parts_than_a_track_may_hold_samples_is_refused() {
+        let mut seg = two_track_segmenter();
+        let (video, sound) = (TrackId::new(1), TrackId::new(2));
+        seg.push(video, lasting(0, 200, true)).expect("push");
+        seg.push(sound, lasting(0, 200, true)).expect("push");
+        let most = crate::segmenter::test_pending_limits().max_samples.get();
+        let until = 200 + 500 * (i64::try_from(most).expect("fits") + 1);
+        let refused = seg.lead_until_anchor(until);
+        assert!(
+            matches!(refused, Err(Error::LimitExceeded(_))),
+            "{refused:?}"
+        );
+        assert!(seg.poll().is_none(), "nothing is cut");
+        seg.lead_until_anchor(until - 500).expect("one part less");
     }
 
     #[test]

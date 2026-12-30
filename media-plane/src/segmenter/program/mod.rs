@@ -2530,7 +2530,12 @@ impl ProgramSegmenter {
             let scale = lead.timescale;
             let moved = rescale_i64(gap.past_anchor, scale, PTS_TIMESCALE, Rounding::Nearest);
             if let Some(resumes) = resumes.map(declared) {
-                self.seg.lead_until_anchor(resumes)?;
+                match self.seg.lead_until_anchor(resumes) {
+                    Err(transmux::Error::LimitExceeded(e)) => {
+                        tracing::warn!(error = %e, %track_id, "gap not led in parts");
+                    }
+                    led => led?,
+                }
             }
             *self
                 .anchor_moves
