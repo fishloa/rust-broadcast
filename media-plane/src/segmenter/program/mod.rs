@@ -2334,8 +2334,7 @@ impl ProgramSegmenter {
     /// ([`Self::held_over`]): the time it went on lasting is time without the
     /// track's media before this one, as after a loss. Before a sample that
     /// starts a new timeline, found or reported, it is no time of the programme's: the sample
-    /// held lasts as the source has it. So it does where the other tracks stopped with it:
-    /// none has a part target of media beyond where the held sample began.
+    /// held lasts as the source has it. So it does while no other track has a place.
     fn after_held(&mut self, waiting: &mut Waiting) {
         let Some((track_id, held)) = self
             .held_over
@@ -2343,20 +2342,9 @@ impl ProgramSegmenter {
         else {
             return;
         };
-        let scale = self
-            .published_tracks
-            .iter()
-            .find(|t| t.track_id == track_id);
-        let lasted =
-            scale.map(|t| rescale_u64(held, t.timescale, Timescale::MICROS, Rounding::Floor));
         let next = waiting.sample.timing.and_then(|t| t.dts());
-        let behind = next.and_then(|at| self.clock.others_behind_us(track_id, at));
-        let part_us = i128::try_from(self.config.part_target.as_micros()).unwrap_or(i128::MAX);
-        let beside = lasted
-            .zip(behind)
-            .map(|(lasted, behind)| i128::from(lasted) - behind);
-        let alone = beside.is_none_or(|beside_us| beside_us < part_us);
-        if waiting.jump || self.reported_break || alone {
+        let beside = next.and_then(|at| self.clock.others_behind_us(track_id, at));
+        if waiting.jump || self.reported_break || beside.is_none() {
             if let Err(e) = self.seg.leave_gap(track_id, held) {
                 tracing::warn!(error = %e, %track_id, "segmenter refused a sample's duration");
             }

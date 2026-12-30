@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use broadcast_core::Profile;
 use broadcast_core::ids::TrackId;
-use broadcast_core::stage::Instant;
+use broadcast_core::stage::{Instant, Stage};
 use media_plane::ids::SegmentSeq;
 use media_plane::ingress::ProgramId;
 use media_plane::segmenter::audio::{AudioFollower, AudioFollowerLimits};
@@ -28,6 +28,7 @@ use test_harness::collect::{
     CollectMode, Collected, CollectedTrack, media_from_mp4, media_from_ts,
 };
 use test_harness::values::nz;
+use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{Sample, TrackSpec};
 
 const VIDEO: usize = 0;
@@ -383,7 +384,7 @@ fn serve_arrivals(
 }
 
 fn audio_led_skip(output: Output, segment: &SeenSegment) -> bool {
-    output == Output::SplitAudio && segment.video.is_empty()
+    segment.video.is_empty() && (output == Output::SplitAudio || segment.audio.is_empty())
 }
 
 /// The payloads of the samples the source fed, video then audio, in order.
@@ -749,6 +750,90 @@ fn the_two_playlists_state_the_same_time_when_the_video_returns() {
             assert!(
                 of_video.abs_diff(of_sound) <= PART_TARGET + frame,
                 "{lost_s} s without video: up to segment {number} the video states {of_video:?}, the sound {of_sound:?}"
+            );
+        }
+    }
+}
+
+/// `media` without the pictures and the sound of `lost_s` seconds from
+/// [`GAP_AT_S`] on, as an MPEG-TS demuxer hands it on: a picture lasts until
+/// the next one comes. The key frames are where [`source`] has them.
+fn through_ts_without(media: &Collected, lost_s: f64) -> Collected {
+    let from = 1.0 + GAP_AT_S;
+    let mut stage = transmux::TsMuxStage::new(
+        Some(transmux::DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        Duration::from_secs(10),
+    );
+    for track in &media.tracks {
+        let spec = Box::new(track.spec.clone());
+        stage
+            .feed(MuxInput::Track(spec), Instant::ZERO)
+            .expect("track");
+    }
+    for (_, index, sample) in arrivals(media, 0.0) {
+        let spec = &media.tracks[index].spec;
+        let t = seconds(&sample, spec);
+        if t >= from && t < from + lost_s {
+            continue;
+        }
+        let track = spec.track_id;
+        stage
+            .feed(MuxInput::Sample { track, sample }, Instant::ZERO)
+            .expect("sample");
+    }
+    stage.finish().expect("finish");
+    let mut bytes = Vec::new();
+    while let Some(output) = stage.poll() {
+        if let MuxOutput::Bytes(piece) = output {
+            bytes.extend_from_slice(&piece);
+        }
+    }
+    let mut received = media_from_ts(&bytes).expect("ts");
+    received.tracks.sort_by_key(|t| !t.spec.config.is_video());
+    let video = &mut received.tracks[VIDEO];
+    let picture = i64::from(video.spec.timescale.get()) / FPS;
+    let first = dts(&video.samples[0]);
+    for sample in &mut video.samples {
+        sample.flags.is_sync = (dts(sample) - first) / picture % FPS == 0;
+    }
+    received
+}
+
+/// A source that loses its pictures and its sound together, through MPEG-TS:
+/// the time lost is in segments without media, no part is longer than the
+/// part target and none but a segment's last shorter than 85% of it, no
+/// segment longer than the target (issue #5267; RFC 8216bis section 4.4.4.9,
+/// `private/specs-verified/hls/ietf/rfc8216bis-low-latency.md`).
+#[test]
+fn a_hole_in_both_tracks_of_a_ts_source_is_time_without_media() {
+    let media = source(LENGTH_S);
+    for lost_s in [2.0_f64, 5.0] {
+        let received = through_ts_without(&media, lost_s);
+        for output in OUTPUTS {
+            let served = serve_arrivals(output, &received, 0.0, arrivals(&received, 0.0));
+            let what = format!("{lost_s} s lost in both tracks");
+            assert_within_the_targets(&served, output, &what);
+            for (seq, parts) in &served.parts {
+                let before_the_last = parts.split_last().map_or(&[][..], |(_, rest)| rest);
+                for part in before_the_last {
+                    assert!(
+                        part.duration * 100 >= PART_TARGET * 85,
+                        "{output:?} {what}: segment {seq} has a part of {:?} before its last",
+                        part.duration
+                    );
+                }
+            }
+            let without_media: Duration = served
+                .segments
+                .iter()
+                .filter(|s| s.video.is_empty() && s.audio.is_empty())
+                .map(|s| s.duration)
+                .sum();
+            let lost = Duration::from_secs_f64(lost_s);
+            assert!(
+                without_media.abs_diff(lost) < PART_TARGET,
+                "{output:?} {what}: {without_media:?} in segments without media"
             );
         }
     }

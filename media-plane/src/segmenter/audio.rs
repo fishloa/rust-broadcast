@@ -405,7 +405,7 @@ impl AudioFollower {
     /// Applies part boundaries the leader has just cut, cutting matching
     /// audio parts as soon as the audio reaches each boundary.
     pub fn on_part_cuts(&mut self, parts: &[LeaderPart], leaders: &LeaderDurations) {
-        self.cuts.extend(parts);
+        self.cuts.extend(parts.iter().cloned());
         self.release_cuts(false);
         self.publish_ready(leaders);
     }
@@ -418,7 +418,7 @@ impl AudioFollower {
     /// Applies queued leader boundaries once the audio has reached them, so a
     /// segment is never closed before the audio it will contain has arrived.
     fn release_cuts(&mut self, force: bool) {
-        while let Some(part) = self.cuts.front().copied() {
+        while let Some(part) = self.cuts.front().cloned() {
             let ready = force
                 || self.origin.is_none()
                 || self.caught_up(&part.cut)
