@@ -948,6 +948,19 @@ fn time_is_taken_out_only_where_no_track_has_media() {
                     broken.push(format!("{case}: {stated:.3?} stated for {media:.3} s"));
                 }
                 for after in breaks {
+                    let last = playlist.segments.iter().rfind(|s| s.number < after.number);
+                    let in_last = last.iter().flat_map(|s| &s.parts).flat_map(|p| &p.tracks);
+                    let pictures: Vec<&InPart> = in_last.filter(|t| t.video).collect();
+                    if let [first, .., end] = &pictures[..] {
+                        let media = end.ends - first.starts;
+                        let count: usize = pictures.iter().map(|t| t.samples.len()).sum();
+                        let frame = PICTURE_MS as f64 / 1000.0;
+                        if (media - count as f64 * frame).abs() > frame / 2.0 {
+                            broken.push(format!(
+                                "{case}: {count} pictures before the break last {media:.3} s"
+                            ));
+                        }
+                    }
                     let before = playlist.segments.iter().filter(|s| s.number < after.number);
                     let before: Duration = before.map(|s| s.duration).sum();
                     let ended = silent_from.unwrap_or(0) as f64 / 1000.0;
@@ -960,6 +973,68 @@ fn time_is_taken_out_only_where_no_track_has_media() {
                     if (later - back as f64 / 1000.0).abs() > part {
                         broken.push(format!("{case}: goes on at {later:.3} s"));
                     }
+                }
+            }
+        }
+    }
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
+}
+
+/// A break states as a hole the time in which nothing arrived, and no more:
+/// a jump of the source's clock without an outage states none, also when the
+/// source has fallen behind real time since it connected.
+///
+/// A source that came in a burst and is ahead of real time states an outage
+/// shorter by what it was ahead: after it the date agrees with arrival again,
+/// which is what the first segment's date is reckoned from.
+#[test]
+fn a_break_states_the_time_in_which_nothing_arrived() {
+    const JUMP_MS: i64 = 30_000;
+    const BREAKS_MS: i64 = 8000;
+    const STALLS_MS: i64 = 4000;
+    // (the case, how far ahead (+) or behind (-) of real time the source is from `STALLS_MS`
+    // on, the outage, a jump after it)
+    let cases = [
+        ("a jump", 0, 0, true),
+        ("a jump of a source that is ahead", 4000, 0, true),
+        ("a jump of a source that fell behind", -3000, 0, true),
+        ("an outage of a source that fell behind", -3000, 5000, false),
+        ("a jump during an outage", 0, 5000, true),
+    ];
+    let mut broken = Vec::new();
+    for (name, ahead_ms, outage_ms, jumps) in cases {
+        for split in [false, true] {
+            let back_ms = BREAKS_MS + outage_ms;
+            let whole = source(LENGTH_MS, 25, 0);
+            let mut arrivals = lose(&whole, true, BREAKS_MS, back_ms);
+            arrivals = lose(&arrivals, false, BREAKS_MS, back_ms);
+            for a in &mut arrivals {
+                if jumps && a.at_ms >= back_ms {
+                    let scale = if a.video { VIDEO_SCALE } else { AUDIO_SCALE };
+                    a.dts += JUMP_MS * scale / 1000;
+                }
+                if a.at_ms >= STALLS_MS {
+                    a.at_ms = (a.at_ms - ahead_ms).max(STALLS_MS);
+                }
+            }
+            arrivals.sort_by_key(|a| a.at_ms);
+            let served = serve(split, &arrivals);
+            let case = format!("{name}, split {split}");
+            for playlist in [Some(&served.main), served.rendition.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                let after: Vec<usize> = (0..playlist.segments.len())
+                    .filter(|&i| playlist.segments[i].discontinuous)
+                    .collect();
+                let [after] = after[..] else {
+                    broken.push(format!("{case}: {} breaks", after.len()));
+                    continue;
+                };
+                let before = &playlist.segments[after - 1];
+                let hole = playlist.segments[after].starts - (before.starts + before.duration);
+                if hole.abs_diff(Duration::from_millis(outage_ms as u64)) > PART_TARGET {
+                    broken.push(format!("{case}: a hole of {hole:.3?}, not {outage_ms} ms"));
                 }
             }
         }

@@ -1113,6 +1113,10 @@ pub struct ProgramSegmenter {
     held_over: Option<(TrackId, u64, i64)>,
     /// [`Self::lag_us`] when the first segment was queued.
     usual_lag_us: Option<i128>,
+    /// When each track's last sample arrived, and the last time for which it
+    /// had none for longer than a part target: when that ended and how long
+    /// it was.
+    heard: BTreeMap<TrackId, (stage::Instant, Option<(stage::Instant, Duration)>)>,
     /// The time for which the source had nothing before the segment that the
     /// last break opens ([`Self::hole_before_break`]), until that segment is
     /// queued.
@@ -1207,6 +1211,8 @@ struct Waiting {
     /// The ticks it lasts beyond a part, which are time without its track's
     /// media.
     holds: u32,
+    /// The time for which its track had nothing, when it came just after it.
+    quiet: Duration,
     /// Its times stepped and the step is taken out of the timeline: the time
     /// for which the source had nothing before it.
     broke: Option<Duration>,
@@ -1833,6 +1839,7 @@ impl ProgramSegmenter {
             returning: Vec::new(),
             held_over: None,
             usual_lag_us: None,
+            heard: BTreeMap::new(),
             hole_ns: 0,
             segment_earliest_pts: BTreeMap::new(),
             clock: clock::ProgramClock::default(),
@@ -2144,8 +2151,22 @@ impl ProgramSegmenter {
             follows: placed.is_some_and(|placed| placed.follows),
             held: 0,
             holds: held,
+            quiet: Duration::ZERO,
             broke: None,
         };
+        let short = self.config.part_target;
+        let (heard, paused) = self.heard.entry(track_id).or_insert((self.now, None));
+        let pause = self.now.saturating_duration_since(*heard);
+        *heard = self.now;
+        if pause > short {
+            *paused = Some((self.now, pause));
+        }
+        let just_now = |(ended, _): &(stage::Instant, Duration)| {
+            self.now.saturating_duration_since(*ended) <= short
+        };
+        waiting.quiet = paused
+            .filter(just_now)
+            .map_or(Duration::ZERO, |(_, quiet)| quiet);
         let hole = self.hole_before_break();
         let own = |w: &&mut Waiting| w.track_id == track_id && w.stepped;
         if let Some(stepped) = self.stepped.iter_mut().find(own) {
@@ -2154,7 +2175,7 @@ impl ProgramSegmenter {
                 stepped.shift = waiting.shift;
                 stepped.gap = Some(gap);
             } else if !waiting.stepped {
-                stepped.broke = Some(hole);
+                stepped.broke = Some(hole.min(stepped.quiet));
             }
         }
         if !waiting.stepped && self.went_on_without(&waiting) {
@@ -2427,6 +2448,9 @@ impl ProgramSegmenter {
 
     fn learn_tracks(&mut self) {
         self.clock.on_tracks(&self.published_tracks);
+        let tracks = &self.published_tracks;
+        self.heard
+            .retain(|id, _| tracks.iter().any(|t| t.track_id == *id));
     }
 
     /// What to take from the times of a track that the clock does not place:
@@ -3231,8 +3255,11 @@ impl ProgramSegmenter {
 
     /// The time for which the source had nothing before the sample that came
     /// last: how much further behind its arrival the timeline is than it was
-    /// at the start. Less than a part target is none: so short a hole is no
-    /// break.
+    /// at the start, which is right to within one piece for a source fetched
+    /// in pieces; no more than the time for which the sample's track had
+    /// nothing ([`Waiting::quiet`]), since a source may have fallen behind
+    /// without losing anything. Less than a part target is none: so short a
+    /// hole is no break.
     fn hole_before_break(&self) -> Duration {
         let more_us = self
             .lag_us()

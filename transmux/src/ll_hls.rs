@@ -67,7 +67,9 @@
 //! # Timeline discontinuity
 //!
 //! [`MuxInput::Discontinuity`] with no named track closes the open segment and
-//! its parts at the break. The segment that follows carries
+//! its parts at the break; a picture held beyond a part before it
+//! ([`LlHlsSegmenter::push_held`]) lasts one frame there, the rest of its
+//! time being the source's time without media. The segment that follows carries
 //! [`SegmentInfo::discontinuous`], so the caller renders
 //! `#EXT-X-DISCONTINUITY` before it and advances
 //! `#EXT-X-DISCONTINUITY-SEQUENCE` when a marked segment leaves the window
@@ -956,6 +958,13 @@ impl LlHlsSegmenter {
         Ok(held)
     }
 
+    /// What a held picture lasts beyond the tick it is counted as when no
+    /// other track leads through its time: the rest of a frame.
+    fn frame_beyond_a_tick(&self) -> u64 {
+        let tick = u64::from(NonZeroU32::MIN.get());
+        self.anchor_last_frame.saturating_sub(tick)
+    }
+
     /// What [`Self::push_held`] would return for `sample` now.
     #[must_use]
     pub fn held_ticks(&self, track_id: TrackId, sample: &Sample) -> u64 {
@@ -1002,9 +1011,11 @@ impl LlHlsSegmenter {
             return Ok(());
         }
         let last = self.tracks[idx].pending.len().checked_sub(1);
-        if idx == self.anchor {
-            self.held = 0;
-        }
+        let ticks = if idx == self.anchor {
+            ticks.max(std::mem::take(&mut self.held).min(self.frame_beyond_a_tick()))
+        } else {
+            ticks
+        };
         if !last.is_some_and(|last| self.tracks[idx].pending.lengthen(last, ticks)) {
             if last.is_some() {
                 self.flush()?;

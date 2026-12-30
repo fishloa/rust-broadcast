@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- LL-HLS: a picture held beyond a part lasts one frame when the segment closes before anything states the rest of its time, as at a break after an outage. It was written and counted as one tick, so the segment before the break was a frame short (#5267).
 - LL-HLS: no segment of a few milliseconds without media before a returning picture. Where the parts cut without the picture end shortly before it returns and no other track has a sample in the rest, `lead_until_anchor` no longer states the rest as a part without bytes, which became a segment of its own (10 ms, listed with `EXT-X-GAP`); the picture's next part states that time.
 - `StreamingFlvDemux`: an AAC frame lasts its own length. Where the next tag of the track is two frames or more away, the frame keeps the length its `AudioSpecificConfig` states and the rest is a step of the timestamps, as from the TS demuxer; it used to last up to the next tag, so the last frame before an outage of 8 s was stated 8 s long. A distance under two frames is the frame's duration as before (the millisecond either side). The frame length has one home, which the RTP depacketiser uses too. A sound codec whose configuration states no frame length is unchanged.
 - LL-HLS: a segment that a discontinuity opens ends at its first key frame, as one that starts off a key frame does. It ran on to the first key frame past the target, 1.96 s at a target of 1 s (#5267).

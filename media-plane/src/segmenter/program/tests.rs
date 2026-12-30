@@ -151,6 +151,7 @@ pub(crate) mod segmenter_tests {
             returning: Vec::new(),
             held_over: None,
             usual_lag_us: None,
+            heard: BTreeMap::new(),
             hole_ns: 0,
             segment_earliest_pts: Default::default(),
             clock: Default::default(),
