@@ -1037,13 +1037,14 @@ impl DecimalSeconds {
     /// `duration` as seconds, infallibly: a `Duration` is always finite and
     /// non-negative, so there is no invalid value to reject.
     ///
-    /// A duration whose seconds do not fit an `f64` saturates there, which
-    /// keeps the value finite (an `f64`'s infinity is not a valid decimal
-    /// seconds attribute).
+    /// The value is the `f64` nearest to the duration's decimal seconds, so
+    /// it is written with the duration's own digits: `Duration::as_secs_f64`
+    /// adds the seconds and the fraction as two `f64`, and 2.28 s came out as
+    /// `2.2800000000000002`.
     #[must_use]
     pub fn from_duration(duration: Duration) -> Self {
-        let secs = duration.as_secs_f64();
-        Self(if secs.is_finite() { secs } else { f64::MAX })
+        let decimal = format!("{}.{:09}", duration.as_secs(), duration.subsec_nanos());
+        Self(decimal.parse().unwrap_or(f64::MAX))
     }
 
     /// `scale` times `duration` as seconds, infallibly: a non-negative

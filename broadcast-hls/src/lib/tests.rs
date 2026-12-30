@@ -180,6 +180,20 @@ fn program_date_time_requires_a_time_but_not_a_zone() {
 
 use alloc::vec;
 
+/// A duration is written with its own digits, never with those of a sum of
+/// two `f64` (`Duration::as_secs_f64` gives 2.2800000000000002 for 2.28 s).
+#[test]
+fn a_duration_is_written_with_its_own_digits() {
+    for nanos in [2_280_000_000u64, 1_100_000_001, 4_010_666_667, 16_683_333] {
+        let duration = Duration::from_nanos(nanos);
+        let written = format_secs(DecimalSeconds::from_duration(duration));
+        let (whole, fraction) = written.split_once('.').expect("a fraction");
+        assert!(fraction.len() <= 9, "{written}");
+        let digits = format!("{whole}{fraction:0<9}");
+        assert_eq!(digits.parse::<u64>(), Ok(nanos), "{written}");
+    }
+}
+
 /// A `Duration` is always a valid decimal-seconds value, so the
 /// duration constructors need no validation and never panic.
 #[test]
