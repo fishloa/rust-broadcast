@@ -2485,6 +2485,8 @@ struct Stated {
 /// One `#EXT-X-PART` line.
 struct ListedPart {
     lasts: f64,
+    /// The number of the segment in its URI.
+    of: u64,
     independent: bool,
     gap: bool,
 }
@@ -2517,7 +2519,14 @@ fn listed(playlist: &str) -> Vec<Listed> {
         } else if let Some(part) = line.strip_prefix("#EXT-X-PART:DURATION=") {
             open = true;
             let seconds = part.split(',').next().and_then(|d| d.parse().ok());
+            let uri = part
+                .split("URI=\"")
+                .nth(1)
+                .and_then(|u| u.split('"').next());
+            let name = uri.and_then(|uri| uri.rsplit('/').next()).unwrap_or("");
+            let mut part_then_segment = name.rsplit(['-', '.']).filter_map(|n| n.parse().ok());
             parts.push(ListedPart {
+                of: part_then_segment.nth(1).expect("a segment number"),
                 lasts: seconds.expect("a part's duration"),
                 independent: part.contains("INDEPENDENT=YES"),
                 gap: part.contains("GAP=YES"),
@@ -2615,17 +2624,25 @@ async fn what_a_playlist_says_about_a_segment_never_changes() {
     };
     let part_target = f64::from(PART_TARGET_MS) / 1000.0;
 
-    // (the case, the sound is lost too, there is a loss at all)
+    // (the case, the picture is lost, the sound is lost)
     let cases = [
         ("nothing lost", false, false),
         ("picture and sound lost", true, true),
-        ("the picture lost", false, true),
+        ("the picture lost", true, false),
+        ("the sound lost", false, true),
     ];
     let mut broken = Vec::new();
-    for (case, sound_too, loses) in cases {
-        let lost =
-            |ti: usize, at: f64| loses && in_a_loss(at) && (sound_too || sources[ti].is_video());
-        let breaks_each = if sound_too { lost_from.len() } else { 0 };
+    for (case, picture_lost, sound_lost) in cases {
+        let lost = |ti: usize, at: f64| {
+            let its_track = if sources[ti].is_video() {
+                picture_lost
+            } else {
+                sound_lost
+            };
+            its_track && in_a_loss(at)
+        };
+        let both = picture_lost && sound_lost;
+        let breaks_each = if both { lost_from.len() } else { 0 };
 
         let trunk = new_trunk();
         let writer = trunk.writer().expect("trunk writer");
@@ -2695,6 +2712,12 @@ async fn what_a_playlist_says_about_a_segment_never_changes() {
                 let playlist = String::from_utf8(body).expect("utf8 playlist");
                 for segment in listed(&playlist) {
                     let (number, now) = (segment.number, segment.said);
+                    if let Some(part) = segment.parts.iter().find(|p| p.of != number) {
+                        broken.push(format!(
+                            "{case}: {name} at {arrives:.2} s: a part of segment {} where {number} is",
+                            part.of
+                        ));
+                    }
                     if let Some(lasts) = segment.lasts {
                         lasting.insert((name, number), lasts);
                     }

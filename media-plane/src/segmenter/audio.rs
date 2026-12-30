@@ -536,6 +536,7 @@ impl AudioFollower {
             self.next_seq = segment_seq.saturating_add(1);
         }
         for part in parts {
+            self.fill_gaps(part.segment_seq, leaders);
             self.queue_part(part);
         }
         self.drain();
