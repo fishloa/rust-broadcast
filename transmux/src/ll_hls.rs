@@ -2187,24 +2187,42 @@ impl LlHlsSegmenter {
         Ok(())
     }
 
-    /// The samples that the parts cut without the anchor left over go in one
-    /// more such part, which states the time of the track the segment would
-    /// state its own from: a segment of such parts ends before the next one
-    /// fits (a break in the timeline, the end of the stream).
-    fn lead_last_part(&mut self) -> Result<()> {
-        let unparted = |t: &TrackState| t.span(t.part_start..t.pending.len());
+    /// The span of the samples no part has taken in the tracks beside the
+    /// anchor, in the anchor's ticks, and the track that states it.
+    fn unparted_beside_anchor(&self) -> (usize, u64) {
         let anchor = self.anchor;
+        let unparted = |t: &TrackState| t.span(t.part_start..t.pending.len());
         let (leader, span) = self.stating_span(|i, t| if i == anchor { 0 } else { unparted(t) });
-        let scale = self.tracks[anchor].spec.timescale;
         let ticks = broadcast_core::timescale::rescale_u64(
             span,
             self.tracks[leader].spec.timescale,
-            scale,
+            self.tracks[anchor].spec.timescale,
             Rounding::Floor,
         );
-        let (Some(end_dts), true) = (self.anchor_end_dts(), ticks > 0) else {
+        (leader, ticks)
+    }
+
+    /// The samples that the parts cut without the anchor left over go in more
+    /// such parts ([`Self::lead_without_anchor`]) up to where the track ends
+    /// that the segment would state its own time from; what is left of it
+    /// below a part target is the last part (a break in the timeline, the end
+    /// of the stream).
+    fn lead_last_part(&mut self) -> Result<()> {
+        let Some(end_dts) = self.anchor_end_dts() else {
             return Ok(());
         };
+        let led = ticks_to_i64(self.led_ticks());
+        let (_, ticks) = self.unparted_beside_anchor();
+        self.lead_towards(
+            end_dts
+                .saturating_add(led)
+                .saturating_add(ticks_to_i64(ticks)),
+        )?;
+        let (leader, ticks) = self.unparted_beside_anchor();
+        if ticks == 0 {
+            return Ok(());
+        }
+        let scale = self.tracks[self.anchor].spec.timescale;
         let take_ends: Vec<usize> = self.tracks.iter().map(|t| t.pending.len()).collect();
         let t = &self.tracks[leader];
         let independent = t.pending[t.part_start..].iter().any(|s| s.flags.is_sync);
@@ -2913,31 +2931,23 @@ impl Stage for LlHlsSegmenter {
         )
     }
 }
-/// How many of `t`'s un-parted samples (`pending[part_start..]`) fit inside a
-/// decode span of `target_ticks` (in this track's timescale).
-///
-/// Walks the samples with a [`MediaClock`] resumed at the last drained sample's
-/// `dts`, so the duration-then-dts-delta rule matches the drain accounting in
-/// [`LlHlsSegmenter::emit_part`] exactly, and stops *before* the sample that
-/// crosses `target_ticks` (a part never over-runs the anchor's part span by a
-/// whole sample; the overhang lands in the next part). Always takes at least one
-/// sample that adds time when one is available, so an unusually long sample
-/// cannot stall the drain forever.
 /// The end of the samples of `t` not yet in a part that last no longer than
 /// `ticks` together: none when the first one is longer.
 fn take_span_within(t: &TrackState, ticks: u64) -> usize {
-    let mut span: u64 = 0;
-    let mut end = t.part_start;
-    for index in t.part_start..t.pending.len() {
-        span = span.saturating_add(t.span(index..index + 1));
-        if span > ticks {
-            break;
-        }
-        end += 1;
-    }
-    end
+    let fits = |&end: &usize| t.span(t.part_start..end) <= ticks;
+    (t.part_start..=t.pending.len())
+        .take_while(fits)
+        .last()
+        .unwrap_or(t.part_start)
 }
 
+/// How many of `t`'s un-parted samples (`pending[part_start..]`) fit inside a
+/// decode span of `target_ticks` (in this track's timescale).
+///
+/// Stops *before* the sample that crosses `target_ticks` (a part never
+/// over-runs the anchor's part span by a whole sample; the overhang lands in
+/// the next part). Always takes at least one sample that adds time when one is
+/// available, so an unusually long sample cannot stall the drain forever.
 fn take_span(t: &TrackState, target_ticks: u64) -> usize {
     if t.part_start >= t.pending.len() {
         return t.part_start;
@@ -3462,6 +3472,40 @@ mod discontinuity_tests {
         );
         assert!(seg.poll().is_none(), "nothing is cut");
         seg.lead_until_anchor(until - 500).expect("one part less");
+    }
+
+    #[test]
+    fn sound_that_goes_on_to_the_end_without_pictures_is_cut_into_parts() {
+        let mut seg = two_track_segmenter();
+        let (video, sound) = (TrackId::new(1), TrackId::new(2));
+        for dts in (0..2000).step_by(100) {
+            seg.push(video, lasting(dts, 100, dts % 1000 == 0))
+                .expect("push");
+            seg.push(sound, lasting(dts, 100, true)).expect("push");
+        }
+        for dts in (2000..2600).step_by(100) {
+            seg.push(sound, lasting(dts, 100, true)).expect("push");
+        }
+        seg.lead_without_anchor(2500).expect("lead");
+        for dts in (2600..6000).step_by(100) {
+            seg.push(sound, lasting(dts, 100, true)).expect("push");
+        }
+        seg.flush().expect("flush");
+        let mut parts = Vec::new();
+        let mut stated = Duration::ZERO;
+        while let Some(item) = seg.poll() {
+            match item {
+                LlHlsStageOutput::Part(part) => parts.push(part.duration),
+                LlHlsStageOutput::Segment(segment) => stated += segment.duration,
+            }
+        }
+        let longest = parts.iter().max().expect("parts");
+        assert!(
+            *longest <= Duration::from_millis(500),
+            "a part states {longest:?}: {parts:?}"
+        );
+        assert_eq!(stated, Duration::from_secs(6), "all the sound is stated");
+        assert_eq!(parts.iter().sum::<Duration>(), stated);
     }
 
     #[test]
