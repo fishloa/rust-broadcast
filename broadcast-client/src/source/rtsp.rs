@@ -19,6 +19,7 @@ use alloc::vec::Vec;
 use crate::ConnId;
 use crate::events::{Action, ErrorKind, Event, LossCause, RequestPhase, Status};
 use crate::redirect;
+use crate::source::fetch::conn::{ConnAlloc, ConnLease};
 use crate::source::fetch::retry::ReconnectTimer;
 use crate::source::rtp_sdp::loss_damage;
 use crate::source::rtsp_sdp::{
@@ -46,7 +47,6 @@ use rtsp_runtime::auto::{AutoAnswer, AutoClient, AutoConfig, AutoEvent, KnownSer
 const SCHEME_RTSPS: &str = "rtsps";
 const RTSP_DEFAULT_PORT: u16 = 554;
 const RTSPS_DEFAULT_PORT: u16 = 322;
-const FIRST_CONN_ID: u32 = 1;
 
 const STATUS_UNAUTHORIZED: u16 = 401;
 const STATUS_FORBIDDEN: u16 = 403;
@@ -128,7 +128,7 @@ enum Phase {
 struct Live {
     conn: AutoClient,
     /// The host connection this value is about.
-    id: ConnId,
+    lease: ConnLease,
     phase: Phase,
     /// The tracks of the description, in SETUP order.
     tracks: Vec<TrackInit>,
@@ -174,8 +174,8 @@ struct Live {
 }
 
 impl Live {
-    const fn conn_id(&self) -> ConnId {
-        self.id
+    fn conn_id(&self) -> ConnId {
+        self.lease.id()
     }
 }
 
@@ -229,7 +229,7 @@ pub(crate) struct RtspSource {
     /// What the source is doing without a connection: in backoff, waiting for credentials, or
     /// closed. `Standby::Live` means `live` is `Some`.
     standby: Standby,
-    next_conn: u32,
+    conns: ConnAlloc,
     connections: u32,
     /// The last challenge the server gave: the next connection answers it at once.
     challenge: Option<String>,
@@ -321,7 +321,7 @@ impl RtspSource {
             cfg: cfg.clone(),
             live: None,
             standby: Standby::Backoff(Some(now)),
-            next_conn: FIRST_CONN_ID,
+            conns: ConnAlloc::new(),
             connections: 0,
             limits,
             max_tracks,
@@ -495,10 +495,11 @@ impl RtspSource {
             conn.set_credentials(creds.clone(), self.challenge.as_deref());
         }
         self.standby = Standby::Live;
-        let id = self.alloc_conn();
+        let lease = self.conns.lease();
+        let id = lease.id();
         self.live = Some(Live {
             conn,
-            id,
+            lease,
             phase: Phase::Connecting,
             tracks: Vec::new(),
             plan: None,
@@ -562,21 +563,11 @@ impl RtspSource {
             .with_again(again))
     }
 
-    fn alloc_conn(&mut self) -> ConnId {
-        loop {
-            let candidate = self.next_conn;
-            self.next_conn = candidate.checked_add(1).unwrap_or(FIRST_CONN_ID);
-            if Some(ConnId::new(candidate)) != self.conn() {
-                return ConnId::new(candidate);
-            }
-        }
-    }
-
     /// Ends the connection: a TEARDOWN first when `teardown` and the engine has a session. The
     /// connection's value is dropped with it.
     fn drop_connection(&mut self, teardown: bool, now: Instant) {
         if let Some(mut live) = self.live.take() {
-            let conn = live.id;
+            let conn = live.lease.id();
             if teardown
                 && live.conn.has_session()
                 && live
@@ -656,7 +647,7 @@ impl RtspSource {
         loop {
             let mut sends = Vec::new();
             if let Some(live) = self.live.as_mut()
-                && live.id == conn
+                && live.lease.id() == conn
             {
                 while let Some(action) = live.conn.poll(now) {
                     if let ConnAction::Send(bytes) = action {
@@ -674,7 +665,7 @@ impl RtspSource {
                     return;
                 }
                 let event = match self.live.as_mut() {
-                    Some(live) if live.id == conn => live.conn.next_event(),
+                    Some(live) if live.lease.id() == conn => live.conn.next_event(),
                     _ => None,
                 };
                 let Some(event) = event else {
@@ -1582,7 +1573,7 @@ impl RtspSource {
         let Some(live) = self.live.as_mut() else {
             return;
         };
-        let conn = live.id;
+        let conn = live.lease.id();
         if live.wake.is_none_or(|due| now < due) {
             return;
         }
@@ -1710,7 +1701,7 @@ impl Source for RtspSource {
         let Some(live) = self.live.as_mut() else {
             return;
         };
-        if live.id != conn || live.phase != Phase::Connecting {
+        if live.lease.id() != conn || live.phase != Phase::Connecting {
             return;
         }
         self.connections = self.connections.saturating_add(1);
@@ -1736,7 +1727,7 @@ impl Source for RtspSource {
             len,
             pcrs: Vec::new(),
         }));
-        if let Some(live) = self.live.as_mut().filter(|live| live.id == conn) {
+        if let Some(live) = self.live.as_mut().filter(|live| live.lease.id() == conn) {
             live.conn.on_data(bytes, now);
             self.pump(conn, now, Some(&mut *cx.auth));
             if self.conn() != Some(conn) && self.discontinuity_pending {
@@ -1755,7 +1746,7 @@ impl Source for RtspSource {
 
     fn on_closed(&mut self, conn: ConnId, error: Option<&TransportError>, cx: &mut Cx<'_>) {
         let now = cx.now;
-        let Some(live) = self.live.as_mut().filter(|live| live.id == conn) else {
+        let Some(live) = self.live.as_mut().filter(|live| live.lease.id() == conn) else {
             return;
         };
         live.conn.on_closed(now);
@@ -2043,31 +2034,6 @@ mod tests {
             )]
         );
         assert!(errors[0].0.is_permanent());
-    }
-
-    #[test]
-    fn reconnect_never_reuses_the_live_connection_id() {
-        let url = Url::parse("rtsp://cam.test/live/").unwrap();
-        let mut source = rtsp_source(&url);
-        source.take_actions();
-        source.next_conn = u32::MAX;
-        source.live.as_mut().expect("a connecting socket").id = ConnId::new(u32::MAX);
-        source.start_connect(Instant::ZERO, None);
-        assert_ne!(source.conn(), Some(ConnId::new(u32::MAX)));
-        assert!(source.conn().is_some());
-    }
-
-    #[test]
-    fn connection_ids_wrap_to_one_and_skip_zero() {
-        let url = Url::parse("rtsp://cam.test/live/").unwrap();
-        let mut source = rtsp_source(&url);
-        source.live = None;
-        source.next_conn = u32::MAX;
-        source.start_connect(Instant::ZERO, None);
-        assert_eq!(source.conn(), Some(ConnId::new(u32::MAX)));
-        source.live = None;
-        source.start_connect(Instant::ZERO, None);
-        assert_eq!(source.conn(), Some(ConnId::new(1)));
     }
 
     fn placeholder_avc() -> CodecConfig {

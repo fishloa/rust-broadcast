@@ -20,6 +20,7 @@ use core::time::Duration;
 use http::{HeaderMap, StatusCode};
 
 use crate::bounds::RtmpPlayBounds;
+use crate::source::fetch::conn::{ConnAlloc, ConnLease};
 use crate::tshttp::TsHttpConfig as TsConfig;
 use crate::tshttp::TsHttpPolicy;
 use broadcast_core::ids::TrackId;
@@ -43,7 +44,6 @@ use broadcast_core::stage::Instant;
 
 pub(crate) const SCHEME_RTMP: &str = "rtmp";
 pub(crate) const SCHEME_RTMPS: &str = "rtmps";
-const FIRST_CONN_ID: u32 = 1;
 const STATUS_STREAM_NOT_FOUND: &str = "NetStream.Play.StreamNotFound";
 
 /// The parsed target: [`rtmp_runtime::target::RtmpTarget`] (which owns the RTMP URL grammar:
@@ -93,8 +93,8 @@ pub(crate) struct RtmpSource {
     policy: TsHttpPolicy,
     demux: StreamingFlvDemux,
     client: Option<Engine>,
-    conn: Option<ConnId>,
-    next_conn: u32,
+    conn: Option<ConnLease>,
+    conns: ConnAlloc,
     recorded: bool,
     media_mark: u64,
     demux_fed: bool,
@@ -136,7 +136,7 @@ impl RtmpSource {
             profile,
             client: None,
             conn: None,
-            next_conn: FIRST_CONN_ID,
+            conns: ConnAlloc::new(),
             recorded: false,
             media_mark: 0,
             demux_fed: false,
@@ -192,7 +192,7 @@ impl RtmpSource {
 
     /// The engine ended the connection itself: close it and take it from there as a lost one.
     fn engine_ended(&mut self, conn: ConnId, error: bool, now: Instant) {
-        if self.conn != Some(conn) {
+        if !self.is_on(conn) {
             return;
         }
         self.conn = None;
@@ -246,19 +246,13 @@ impl RtmpSource {
         config
     }
 
-    fn alloc_conn(&mut self) -> ConnId {
-        loop {
-            let candidate = self.next_conn;
-            self.next_conn = candidate.checked_add(1).unwrap_or(FIRST_CONN_ID);
-            if Some(ConnId::new(candidate)) != self.conn {
-                return ConnId::new(candidate);
-            }
-        }
+    fn is_on(&self, conn: ConnId) -> bool {
+        self.conn.as_ref().is_some_and(|lease| lease.id() == conn)
     }
 
     fn drop_connection(&mut self) {
-        if let Some(conn) = self.conn.take() {
-            self.actions.push_back(Action::Close { conn });
+        if let Some(lease) = self.conn.take() {
+            self.actions.push_back(Action::Close { conn: lease.id() });
         }
         self.client = None;
     }
@@ -361,8 +355,9 @@ impl RtmpSource {
                 self.demux_fed = false;
                 self.recorded = false;
                 self.client = None;
-                let conn = self.alloc_conn();
-                self.conn = Some(conn);
+                let lease = self.conns.lease();
+                let conn = lease.id();
+                self.conn = Some(lease);
                 self.actions.push_back(Action::TcpConnect {
                     conn,
                     host: self.target.host.clone(),
@@ -485,7 +480,7 @@ use buffering_runtime::Hint;
 impl Source for RtmpSource {
     fn on_connected(&mut self, conn: ConnId, cx: &mut Cx<'_>) {
         let now = cx.now;
-        if self.ended || self.conn != Some(conn) || self.client.is_some() {
+        if self.ended || !self.is_on(conn) || self.client.is_some() {
             return;
         }
         self.now = now;
@@ -515,7 +510,7 @@ impl Source for RtmpSource {
             len,
             pcrs: Vec::new(),
         }));
-        if self.ended || self.conn != Some(conn) {
+        if self.ended || !self.is_on(conn) {
             return;
         }
         self.now = now;
@@ -542,7 +537,7 @@ impl Source for RtmpSource {
 
     fn on_closed(&mut self, conn: ConnId, error: Option<&TransportError>, cx: &mut Cx<'_>) {
         let now = cx.now;
-        if self.ended || self.conn != Some(conn) {
+        if self.ended || !self.is_on(conn) {
             return;
         }
         self.now = now;
@@ -651,7 +646,7 @@ mod tests {
     #[test]
     fn on_connected_from_another_connection_or_a_repeat_is_ignored() {
         let mut source = rtmp_source();
-        let conn = source.conn.expect("a connecting socket");
+        let conn = source.conn.as_ref().expect("a connecting socket").id();
         core::mem::take(&mut source.actions);
         source.on_connected(ConnId::new(conn.0 + 1), &mut Probe::new().at(at(0)));
         assert!(
@@ -673,7 +668,7 @@ mod tests {
     #[test]
     fn on_data_and_on_closed_from_another_connection_are_ignored() {
         let mut source = rtmp_source();
-        let conn = source.conn.expect("a connecting socket");
+        let conn = source.conn.as_ref().expect("a connecting socket").id();
         source.on_connected(conn, &mut Probe::new().at(at(0)));
         core::mem::take(&mut source.actions);
         source.on_data(
@@ -685,15 +680,15 @@ mod tests {
             core::mem::take(&mut source.actions).is_empty(),
             "another connection's bytes"
         );
-        assert_eq!(source.conn, Some(conn));
+        assert!(source.is_on(conn));
         source.on_closed(ConnId::new(conn.0 + 1), None, &mut Probe::new().at(at(0)));
-        assert_eq!(source.conn, Some(conn), "another connection's close");
+        assert!(source.is_on(conn), "another connection's close");
     }
 
     #[test]
     fn events_after_the_stream_ended_are_ignored() {
         let mut source = rtmp_source();
-        let conn = source.conn.expect("a connecting socket");
+        let conn = source.conn.as_ref().expect("a connecting socket").id();
         source.ended = true;
         source.client = None;
         core::mem::take(&mut source.actions);
@@ -704,7 +699,7 @@ mod tests {
         );
 
         let mut source = rtmp_source();
-        let conn = source.conn.expect("a connecting socket");
+        let conn = source.conn.as_ref().expect("a connecting socket").id();
         source.on_connected(conn, &mut Probe::new().at(at(0)));
         core::mem::take(&mut source.actions);
         source.ended = true;
@@ -713,20 +708,20 @@ mod tests {
         assert_eq!(source.now, Instant::ZERO, "an ended stream ignores bytes");
 
         let mut source = rtmp_source();
-        let conn = source.conn.expect("a connecting socket");
+        let conn = source.conn.as_ref().expect("a connecting socket").id();
         source.ended = true;
         source.on_closed(conn, None, &mut Probe::new().at(at(0)));
-        assert_eq!(source.conn, Some(conn), "an ended stream keeps no close");
+        assert!(source.is_on(conn), "an ended stream keeps no close");
     }
 
     #[test]
     fn on_closed_reports_established_only_after_a_connection_completed() {
         let mut source = rtmp_source();
-        let conn = source.conn.expect("a connecting socket");
+        let conn = source.conn.as_ref().expect("a connecting socket").id();
         source.on_closed(conn, None, &mut Probe::new().at(at(0)));
         assert!(source.after.is_empty(), "nothing established yet");
         let mut source = rtmp_source();
-        let conn = source.conn.expect("a connecting socket");
+        let conn = source.conn.as_ref().expect("a connecting socket").id();
         source.map_event(TsEvent::Connected);
         source.on_closed(conn, None, &mut Probe::new().at(at(0)));
         assert!(
