@@ -108,3 +108,70 @@ fn a_part_outside_the_band_is_reported() {
         }
     }
 }
+
+/// The fuzz target's case: five pictures of 40 ms whose presentation order
+/// differs from decode order, among which no cut gives a part between 85% and
+/// 100% of every target at a reorder-closed boundary.
+#[test]
+fn parts_of_a_reordering_run_add_up_to_the_segment_and_report_what_misses_the_band() {
+    const TICKS: u32 = 3600;
+    const DTS_PTS: [(i64, i64); 5] = [
+        (18000, 32400),
+        (21600, 25200),
+        (25200, 28800),
+        (28800, 43200),
+        (32400, 36000),
+    ];
+    for ms in PART_TARGETS_MS {
+        let spec = crate::hub_fixtures::video_track();
+        let mut segmenter = LlHlsSegmenter::with_part_target(
+            vec![spec.clone()],
+            test_harness::values::timescale(1000),
+            SEGMENT_TARGET,
+            Duration::from_millis(ms),
+            test_harness::pending_limits(),
+        )
+        .expect("segmenter");
+        for (i, (dts, pts)) in DTS_PTS.into_iter().enumerate() {
+            let mut sample =
+                transmux::Sample::timed(vec![0u8; 16], dts, pts, core::num::NonZeroU32::new(TICKS));
+            sample.flags.is_sync = i == 0;
+            segmenter.push(spec.track_id, sample).expect("push");
+        }
+        segmenter.flush().expect("flush");
+        let parts = segmenter.take_ready_parts();
+        let segments = segmenter.take_ready_segments();
+        let target = segmenter.part_target();
+        let total: Duration = parts.iter().map(|part| part.duration).sum();
+        assert_eq!(
+            total,
+            Duration::from_millis(200),
+            "{ms} ms: no picture lost or doubled"
+        );
+        for segment in &segments {
+            let sum: Duration = parts
+                .iter()
+                .filter(|part| part.segment_seq == segment.segment_seq)
+                .map(|part| part.duration)
+                .sum();
+            assert_eq!(sum, segment.duration, "{ms} ms: parts add up to EXTINF");
+        }
+        for part in &parts {
+            let last = segments.iter().any(|segment| {
+                segment.segment_seq == part.segment_seq
+                    && segment.part_count == part.part_index.value() + 1
+            });
+            let outside = part.duration > target
+                || (!part.independent
+                    && !last
+                    && part.duration.as_nanos() * 100 < target.as_nanos() * 85);
+            if outside {
+                let finding = part
+                    .finding
+                    .as_ref()
+                    .expect("a part outside the band is reported");
+                assert_eq!(finding.what(), transmux::ll_hls::PART_TARGET_UNFIT);
+            }
+        }
+    }
+}
