@@ -10,6 +10,33 @@
 //! chunk (a `moof`+`mdat` fragment) covering a sub-duration of the parent segment,
 //! delivered before the parent segment finalizes.
 //!
+//! # One timeline
+//!
+//! [`LlHlsSegmenter`] states time on one line: the decode timeline of its
+//! anchor track (the video, where there is one), in that track's ticks. It
+//! keeps up to where the parts have stated time on it and where the open
+//! segment began. A part states the time from there to its own end, so the
+//! parts of a segment add up to it, and the segments to the timeline.
+//!
+//! A part ends where the anchor's media in it ends, at most a part target
+//! from where the one before ended and, where a picture boundary allows it,
+//! at least 85% of one. While the anchor has no media and the programme goes
+//! on ([`LlHlsSegmenter::lead_without_anchor`]), parts end a part target
+//! apart and hold what the other tracks have for that time. Anchor media that
+//! comes for time already stated goes in the next part and adds none. A
+//! picture that crosses a part's end and is no longer than a part target goes
+//! in whole, and the part states time only up to its end; a longer picture
+//! states its own time.
+//!
+//! A segment begins at a key frame of the anchor and ends at the first one
+//! past the segment target. One of parts cut without the anchor ends at the
+//! target, and the one in which the anchor comes back ends at its first key
+//! frame. A segment is the bytes of its parts: time for which no track has
+//! media is a segment without bytes, and no part of it is listed.
+//!
+//! A segmenter that follows another ([`LlHlsSegmenter::follow_part_stating`])
+//! cuts where that one cut and states, part for part, what that one stated.
+//!
 //! # Part structure (ISO/IEC 14496-12:2026)
 //!
 //! A part is the same fragment structure the batch builder
@@ -443,15 +470,12 @@ pub struct LlHlsSegmenter {
     /// What the parts of the open segment state from another track's media
     /// than the anchor's ([`Self::emit_anchorless_parts`]).
     stated_beside: Duration,
-    /// The open segment holds nothing but parts cut without the anchor.
-    led_segment: bool,
+    /// How the open segment began.
+    opened: Opened,
     /// Where the anchor of the segmenter before this one ended, on the clock
     /// of its samples in this anchor's ticks: where this anchor's media ends
     /// until it has a sample.
     resumed_end: Option<i64>,
-    /// The open segment did not start at a key frame of the anchor: it ends at
-    /// the first one.
-    off_key: bool,
     /// `mfhd.sequence_number` of the next part/segment `moof`, 1-based, contiguous.
     next_seq: u32,
     /// 1-based number of the segment currently being built.
@@ -669,9 +693,8 @@ impl LlHlsSegmenter {
             stated_end: 0,
             segment_from: 0,
             stated_beside: Duration::ZERO,
-            led_segment: false,
+            opened: Opened::AtKey,
             resumed_end: None,
-            off_key: false,
             next_seq: 1,
             current_segment: 1,
             next_part_index: 0,
@@ -778,12 +801,10 @@ impl LlHlsSegmenter {
             seg.resumed_end = Some(end);
             seg.stated_end = rescale_u64(stated.led, stated.scale, scale, Rounding::Floor);
             seg.segment_from = seg.stated_end;
-            seg.led_segment = seg.stated_end > 0;
+            if seg.stated_end > 0 {
+                seg.opened = Opened::Led;
+            }
         }
-        // Restart the part counter at 0 (the new segment being built is
-        // fresh), but the segment *number* resumes from where the old
-        // segmenter's `current_segment` was (it was already incremented
-        // past the last emitted segment).
         seg.next_part_index = 0;
         Ok(seg)
     }
@@ -852,8 +873,7 @@ impl LlHlsSegmenter {
             }
         }
 
-        // Segment boundary: anchor keyframe past target → finalize the segment.
-        if idx == self.anchor && sample.flags.is_sync && self.off_key {
+        if idx == self.anchor && sample.flags.is_sync && self.opened != Opened::AtKey {
             self.end_off_key_segment()?;
         } else if idx == self.anchor
             && sample.flags.is_sync
@@ -895,12 +915,6 @@ impl LlHlsSegmenter {
         }
         self.tracks[idx].pending.push(sample);
 
-        // Part boundary: the anchor's buffered-since-last-part span has reached
-        // the part target. `emit_part` then drains only the samples that fit
-        // *within* the part target (RFC 8216bis §4.4.4.9 puts a partial
-        // segment's duration at no more than the Part Target Duration), leaving the crossing sample for the next part. This holds
-        // past the segment target too: a segment waiting for its next keyframe
-        // keeps cutting parts, so its final part is only the short remainder.
         if idx == self.anchor
             && !self.frame_probe.is_measuring()
             && self.pushed_end() >= self.stated_end.saturating_add(self.part_trigger_ticks)
@@ -1491,7 +1505,7 @@ impl LlHlsSegmenter {
         }
         if self.tracks.iter().any(|t| !t.pending.is_empty()) {
             self.finish_segment()?;
-        } else if self.led_segment && self.next_part_index > 0 {
+        } else if self.opened == Opened::Led && self.next_part_index > 0 {
             self.close_led_segment()?;
         }
         Ok(())
@@ -1856,12 +1870,8 @@ impl LlHlsSegmenter {
                 .and_then(|s| s.timing.and_then(|t| t.dts()))
                 .unwrap_or_else(|| ticks_to_i64(t.seg_base_decode()))
         };
-        // Any samples buffered since the last part become the segment's final
-        // part (also carries trailing non-anchor samples). A part that would
-        // take the last anchor samples is that final part, so the trailing
-        // samples ride with anchor time instead of forming a part of their own.
         self.part_out_full_parts()?;
-        if self.led_segment && self.next_part_index > 0 {
+        if self.opened == Opened::Led && self.next_part_index > 0 {
             self.lead_last_part()?;
         }
         if self.segment_span() == 0 && self.next_part_index == 0 && self.led() == 0 {
@@ -1895,7 +1905,6 @@ impl LlHlsSegmenter {
             };
         }
 
-        // See `part_target_secs` above for why `.max(1)` guards this division.
         let anchor_span = self.segment_span();
         let (stating, stated_ticks) = self.stating_span(|i, t| {
             if i == self.anchor {
@@ -1941,8 +1950,7 @@ impl LlHlsSegmenter {
         self.segment_from = self.stated_end;
         self.anchorless_leader = None;
         self.part_deferred = false;
-        self.led_segment = false;
-        self.off_key = false;
+        self.opened = Opened::AtKey;
         self.current_segment += 1;
         self.next_part_index = 0;
         Ok(())
@@ -2079,14 +2087,15 @@ impl LlHlsSegmenter {
             if reach <= ticks_to_i64(stated_end.max(pushed_end)) {
                 return Ok(());
             }
-            if self.led() == 0 && unparted == 0 && !self.led_segment {
+            let led = self.opened == Opened::Led;
+            if self.led() == 0 && unparted == 0 && !led {
                 if self.next_part_index > 0 {
                     self.close_led_segment()?;
                     continue;
                 }
-                self.led_segment = true;
+                self.opened = Opened::Led;
             }
-            let first = self.led() == 0 && !self.led_segment;
+            let first = self.led() == 0 && self.opened != Opened::Led;
             let parted = self
                 .segment_span()
                 .saturating_sub(if first { unparted } else { 0 });
@@ -2112,7 +2121,9 @@ impl LlHlsSegmenter {
             }
             let independent = self.any_sync(&take_ends);
             self.part_deferred = false;
-            self.led_segment |= !first;
+            if !first {
+                self.opened = Opened::Led;
+            }
             self.publish_led_part(&take_ends, stated_end, next, independent)?;
         }
     }
@@ -2180,9 +2191,8 @@ impl LlHlsSegmenter {
 
     /// The anchor goes on: a segment of parts cut without it ends.
     fn end_led_segment(&mut self) {
-        if self.led_segment {
-            self.led_segment = false;
-            self.off_key = true;
+        if self.opened == Opened::Led {
+            self.opened = Opened::OffKey;
         }
     }
 
@@ -2260,8 +2270,7 @@ impl LlHlsSegmenter {
         }
         self.segment_from = self.stated_end;
         self.anchorless_leader = None;
-        self.led_segment = true;
-        self.off_key = true;
+        self.opened = Opened::Led;
         self.current_segment += 1;
         self.next_part_index = 0;
         Ok(())
@@ -2285,8 +2294,10 @@ impl LlHlsSegmenter {
             if self.next_part_index > 0 {
                 self.close_led_segment()?;
             }
-            self.led_segment = false;
-            self.off_key = !at_the_stated_end;
+            self.opened = match at_the_stated_end {
+                true => Opened::AtKey,
+                false => Opened::OffKey,
+            };
         }
         Ok(())
     }
@@ -2724,11 +2735,6 @@ impl LlHlsSegmenter {
         let anchor = self.anchor;
         let part_start = self.tracks[anchor].part_dts();
 
-        // The decode span this part may cover, in the *anchor's* timescale: the
-        // part target, capped by what the anchor has actually buffered
-        // (`anchor_unparted`). A regular part must not exceed the part target
-        // (RFC 8216bis §4.4.4.9), so the drain stops at the first sample that
-        // would cross it; the final part of a segment drains everything.
         let anchor_end = if final_part {
             self.tracks[anchor].pending.len()
         } else {
@@ -2745,7 +2751,6 @@ impl LlHlsSegmenter {
             self.ends_beside(anchor, anchor_end)
         };
 
-        // Nothing new for any track → skip (keeps sequence numbers meaningful).
         if take_ends
             .iter()
             .zip(&self.tracks)
@@ -2754,11 +2759,6 @@ impl LlHlsSegmenter {
             return Ok(());
         }
 
-        // Part duration = the anchor's decoded span actually drained into this
-        // part (`take_ends[anchor] - part_start` samples), not the whole
-        // buffered span — the samples past the part target stay for the next
-        // part, so `#EXT-X-PART:DURATION` must reflect what is really here.
-        // See `part_target_secs` above for why `.max(1)` guards this division.
         let (anchor_media_ticks, last_picture) = {
             let t = &self.tracks[anchor];
             let end = take_ends[anchor];
@@ -2887,9 +2887,11 @@ impl LlHlsSegmenter {
         if self.next_part_index == 0 || without_media != listed {
             return Ok(take_ends.to_vec());
         }
-        let led = self.led_segment;
+        let led = self.opened == Opened::Led;
         self.close_led_segment()?;
-        self.led_segment = led;
+        if !led {
+            self.opened = Opened::OffKey;
+        }
         Ok(take_ends
             .iter()
             .zip(starts)
@@ -2958,7 +2960,6 @@ impl LlHlsSegmenter {
         let part_index = broadcast_hls::PartIndex::new(self.next_part_index);
         self.next_part_index += 1;
 
-        // Re-seed the accumulator with the span still buffered on the anchor.
         if !without_media {
             self.ready.push_back(LlHlsStageOutput::Part(PartInfo {
                 bytes: part_bytes,
@@ -2984,6 +2985,20 @@ impl LlHlsSegmenter {
         }
         Ok(())
     }
+}
+
+/// How a segment that the segmenter cuts on its own began.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Opened {
+    /// At a key frame of the anchor: it ends at the first one past the
+    /// segment target.
+    AtKey,
+    /// With a part cut without the anchor
+    /// ([`LlHlsSegmenter::lead_without_anchor`]): it holds no other part and
+    /// ends at the segment target.
+    Led,
+    /// With the anchor's media off a key frame: it ends at the first one.
+    OffKey,
 }
 
 /// Where [`LlHlsSegmenter::part_end`] puts a part's end.

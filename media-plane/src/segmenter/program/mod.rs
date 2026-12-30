@@ -2342,9 +2342,8 @@ impl ProgramSegmenter {
         else {
             return;
         };
-        let next = waiting.sample.timing.and_then(|t| t.dts());
-        let beside = next.and_then(|at| self.clock.others_behind_us(track_id, at));
-        if waiting.jump || self.reported_break || beside.is_none() {
+        let alone = self.clock.beside_us(track_id).is_none();
+        if waiting.jump || self.reported_break || alone {
             if let Err(e) = self.seg.leave_gap(track_id, held) {
                 tracing::warn!(error = %e, %track_id, "segmenter refused a sample's duration");
             }
