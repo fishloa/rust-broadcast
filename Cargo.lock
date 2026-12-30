@@ -2612,7 +2612,6 @@ dependencies = [
  "rtp-packet",
  "rtsp-runtime",
  "rustls",
- "rustls-platform-verifier",
  "scte35-splice",
  "sdp-types",
  "serde",

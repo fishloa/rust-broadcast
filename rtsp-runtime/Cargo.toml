@@ -65,7 +65,7 @@ serde = ["dep:serde", "bytes/serde"]
 # Real-socket client + server IO over the sans-IO core (pulls tokio).
 tokio = ["dep:tokio", "dep:tokio-util", "dep:futures-util", "dep:buffering-runtime", "broadcast-net/driver"]
 # `rtsps://` (RTSP over TLS) on top of the tokio adapter.
-tls   = ["tokio", "dep:tokio-rustls", "dep:rustls", "dep:rustls-platform-verifier"]
+tls   = ["tokio", "tokio/rt-multi-thread", "dep:tokio-rustls", "dep:rustls", "dep:rustls-platform-verifier"]
 
 [dev-dependencies]
 test-harness = { path = "../test-harness" }

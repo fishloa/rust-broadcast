@@ -27,7 +27,6 @@ use broadcast_core::timescale::{Rounding, Timescale, rescale};
 use broadcast_core::units::NANOS_PER_MICRO;
 use futures_util::StreamExt;
 use media_plane::ingress::{IngestDriver, IngestSession, SessionEvent};
-use rustls_platform_verifier::BuilderVerifierExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::mpsc;
@@ -178,8 +177,10 @@ pub(crate) fn http_client_with(
     let verified = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
-        .with_platform_verifier()
-        .map_err(|e| e.to_string())?;
+        .dangerous()
+        .with_custom_certificate_verifier(
+            rtsp_runtime::tls_provider::platform_verifier().map_err(|e| e.to_string())?,
+        );
     let tls = match identity {
         Some((chain, key)) => verified
             .with_client_auth_cert(chain, key)
