@@ -24,7 +24,11 @@ use test_harness::values::nz;
 const SEGMENT_SECS: u64 = 4;
 const NORMAL: u8 = 0xAB;
 
-fn setup(low_latency: bool, window: usize) -> (Arc<Trunk>, HlsOrigin, SegmentWriter) {
+fn setup(
+    low_latency: bool,
+    window: usize,
+    container: transmux::Container,
+) -> (Arc<Trunk>, HlsOrigin, SegmentWriter) {
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
@@ -44,7 +48,8 @@ fn setup(low_latency: bool, window: usize) -> (Arc<Trunk>, HlsOrigin, SegmentWri
     )
     .with_max_cached_renders(16)
     .with_init_history(8)
-    .with_max_frame_rate_millihertz(300_000);
+    .with_max_frame_rate_millihertz(300_000)
+    .with_container(container);
     if low_latency {
         config = config.with_low_latency(Duration::from_millis(500));
     }
@@ -150,6 +155,9 @@ fn assert_time_and_numbering_kept(text: &str, pattern: &[bool], first_seq: u32) 
     assert_eq!(sorted.len(), uris.len(), "uri repeated: {text}");
 }
 
+const CONTAINERS: [transmux::Container; 2] =
+    [transmux::Container::Fmp4, transmux::Container::MpegTs];
+
 const PATTERNS: [&[bool]; 5] = [
     &[false, true, false],
     &[false, true, true, false],
@@ -160,8 +168,11 @@ const PATTERNS: [&[bool]; 5] = [
 
 #[test]
 fn classic_playlist_keeps_time_and_numbering_around_empty_segments() {
-    for pattern in PATTERNS {
-        let (_trunk, origin, writer) = setup(false, 8);
+    for (pattern, container) in PATTERNS
+        .into_iter()
+        .flat_map(|p| CONTAINERS.map(|c| (p, c)))
+    {
+        let (_trunk, origin, writer) = setup(false, 8, container);
         publish_all(&writer, pattern);
         assert_time_and_numbering_kept(&playlist_text(&origin, None), pattern, 1);
     }
@@ -169,8 +180,11 @@ fn classic_playlist_keeps_time_and_numbering_around_empty_segments() {
 
 #[test]
 fn low_latency_playlist_keeps_time_and_numbering_around_empty_segments() {
-    for pattern in PATTERNS {
-        let (_trunk, origin, writer) = setup(true, 8);
+    for (pattern, container) in PATTERNS
+        .into_iter()
+        .flat_map(|p| CONTAINERS.map(|c| (p, c)))
+    {
+        let (_trunk, origin, writer) = setup(true, 8, container);
         publish_all(&writer, pattern);
         assert_time_and_numbering_kept(&playlist_text(&origin, None), pattern, 1);
     }
@@ -178,7 +192,7 @@ fn low_latency_playlist_keeps_time_and_numbering_around_empty_segments() {
 
 #[test]
 fn parts_published_before_an_empty_segment_closed_are_not_offered() {
-    let (_trunk, origin, writer) = setup(true, 8);
+    let (_trunk, origin, writer) = setup(true, 8, transmux::Container::Fmp4);
     publish(&writer, 1, false);
     for idx in 0..2 {
         publish_part(&writer, 2, idx);
@@ -192,23 +206,25 @@ fn parts_published_before_an_empty_segment_closed_are_not_offered() {
 
 #[test]
 fn the_request_for_an_empty_segment_is_not_an_empty_body() {
-    let (_trunk, origin, writer) = setup(false, 8);
-    publish_all(&writer, &[false, true, true, false]);
-    let text = playlist_text(&origin, None);
-    let parsed = parse(&text);
-    for s in &parsed.segments {
-        let response = fetch(&origin, &s.uri);
-        if s.gap {
-            assert_eq!(response, EgressResponse::NotFound, "{}", s.uri);
-        } else {
-            let EgressResponse::Ready {
-                body: HlsBody::Resource(bytes),
-                ..
-            } = response
-            else {
-                panic!("{} not served", s.uri);
-            };
-            assert!(!bytes.is_empty(), "{}", s.uri);
+    for container in CONTAINERS {
+        let (_trunk, origin, writer) = setup(false, 8, container);
+        publish_all(&writer, &[false, true, true, false]);
+        let text = playlist_text(&origin, None);
+        let parsed = parse(&text);
+        for s in &parsed.segments {
+            let response = fetch(&origin, &s.uri);
+            if s.gap {
+                assert_eq!(response, EgressResponse::NotFound, "{}", s.uri);
+            } else {
+                let EgressResponse::Ready {
+                    body: HlsBody::Resource(bytes),
+                    ..
+                } = response
+                else {
+                    panic!("{} not served", s.uri);
+                };
+                assert!(!bytes.is_empty(), "{}", s.uri);
+            }
         }
     }
 }
@@ -218,7 +234,7 @@ fn delta_update_over_empty_segments_keeps_the_sequence() {
     let pattern = [
         true, true, false, false, false, false, false, false, true, false,
     ];
-    let (_trunk, origin, writer) = setup(true, 16);
+    let (_trunk, origin, writer) = setup(true, 16, transmux::Container::Fmp4);
     publish_all(&writer, &pattern);
     let full = parse(&playlist_text(&origin, None));
     let delta_text = playlist_text(&origin, Some(SkipDirective::Yes));
