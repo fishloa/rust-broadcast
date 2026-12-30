@@ -654,6 +654,18 @@ impl Run {
     }
 
     /// An entry that is no closed segment is the one under way, and only `ll_dash` has it.
+    /// A segment is under way and the part ring still holds its first part: with the first parts
+    /// gone nothing can be fetched as the segment, so none is listed.
+    fn whole_open_segment(&self) -> bool {
+        let trunk = self.connection.trunk();
+        trunk.open_segment().is_some_and(|segment| {
+            trunk
+                .parts_in_segment(segment)
+                .first()
+                .is_some_and(|part| part.part_index.value() == 0)
+        })
+    }
+
     async fn judge_open(
         &self,
         offer: &Offer,
@@ -835,7 +847,7 @@ impl Run {
         let low_latency = view.offers.iter().any(|offer| offer.ahead > 0.0);
         if low_latency
             && self.unsettled == 0
-            && self.connection.trunk().open_segment().is_some()
+            && self.whole_open_segment()
             && self.connection.closed > 0
             && !view
                 .offers
