@@ -6,32 +6,27 @@
 //! `private/specs-verified/hls/ietf/rfc8216bis-low-latency.md`). #5310.
 #![cfg(feature = "test-support")]
 
+mod rig;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_core::Profile;
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use broadcast_core::timescale::Timescale;
 use media_plane::ids::SegmentSeq;
 use media_plane::ingress::ProgramId;
-use media_plane::segmenter::audio::{AudioFollower, AudioFollowerLimits};
-use media_plane::segmenter::program::{
-    IdrWaitBound, ProgramSegmenter, SegmenterConfig, SegmenterEvent, SegmenterLimits,
-    SegmenterTargets, SiblingTrunks, TsHlsIdrFallback,
-};
-use media_plane::segmenter::subtitle::SubtitleFollower;
-use media_plane::trunk::{
-    RetentionClass, SegmentCursor, SegmentCursorItem, Trunk, TrunkConfig, TrunkLimits, TrunkWriter,
-};
+use media_plane::segmenter::audio::AudioFollower;
+use media_plane::segmenter::program::{ProgramSegmenter, SegmenterConfig, SegmenterEvent};
+use media_plane::trunk::{RetentionClass, SegmentCursor, SegmentCursorItem, Trunk};
 use test_harness::collect::{CollectMode, media_from_mp4, media_from_ts};
-use test_harness::values::nz;
 use transmux::{Sample, TrackSpec};
+
+use rig::{AudioTrunk, config, trunk};
 
 const TARGET: Duration = Duration::from_secs(1);
 const PART_TARGET: Duration = Duration::from_millis(250);
-const ANCHOR_WAIT: Duration = Duration::from_millis(750);
 const VIDEO_SCALE: i64 = 90_000;
 const AUDIO_SCALE: i64 = 48_000;
 const PICTURE_MS: i64 = 40;
@@ -51,6 +46,19 @@ struct Arrival {
     dts: i64,
     duration: u32,
     sync: bool,
+}
+
+impl Arrival {
+    /// Media that says which of the source's samples it is.
+    fn data(&self, id: usize) -> Vec<u8> {
+        let nal = if self.sync { 0x65 } else { 0x41 };
+        [&[0, 0, 0, 5, nal], &(id as u32).to_be_bytes()[..]].concat()
+    }
+
+    fn sample(&self, id: usize) -> Sample {
+        let dts = Some(self.dts);
+        Sample::new(self.data(id), dts, dts, Some(self.duration), self.sync).expect("a sample")
+    }
 }
 
 /// Pictures of 40 ms with a key frame every `gop`, and AAC frames that
@@ -115,44 +123,6 @@ fn hold_picture(source: &[Arrival], from_ms: i64, to_ms: i64) -> Vec<Arrival> {
     out
 }
 
-struct AudioTrunk(Arc<Trunk>);
-
-impl SiblingTrunks for AudioTrunk {
-    fn build_audio_followers(
-        &self,
-        _: &Trunk,
-        mapped: &[(usize, TrackSpec)],
-        target: Duration,
-        part: Duration,
-        now: Instant,
-    ) -> Vec<AudioFollower> {
-        let limits = AudioFollowerLimits::for_profile(Profile::Server);
-        let build = |(_, spec): &(usize, TrackSpec)| {
-            AudioFollower::try_new(spec, &self.0, target, part, limits, now)
-        };
-        mapped.iter().filter_map(build).collect()
-    }
-
-    fn build_subtitle_followers(
-        &self,
-        _: &Trunk,
-        _: &[TrackSpec],
-        _: Instant,
-    ) -> Vec<SubtitleFollower> {
-        Vec::new()
-    }
-}
-
-fn trunk() -> (Arc<Trunk>, TrunkWriter) {
-    let limits = TrunkLimits::for_profile(Profile::Server)
-        .with_timed_capacity(nz(1 << 14))
-        .with_segment_capacity(nz(1 << 12))
-        .with_part_capacity(nz(1 << 14));
-    let trunk = Trunk::new(TrunkConfig::new(limits));
-    let writer = trunk.writer().expect("writer");
-    (trunk, writer)
-}
-
 fn specs() -> Vec<TrackSpec> {
     let capture = media_from_ts(&test_fixtures::read("ts/h264-aac-40s.ts")).expect("demux");
     let of = |video: bool| {
@@ -168,31 +138,6 @@ fn specs() -> Vec<TrackSpec> {
     sound.track_id = SOUND;
     sound.timescale = Timescale::try_new(AUDIO_SCALE as u32).expect("non-zero");
     vec![video, sound]
-}
-
-fn config(split: bool) -> SegmenterConfig {
-    config_for(split, TARGET, PART_TARGET)
-}
-
-fn config_for(split: bool, target_duration: Duration, part_target: Duration) -> SegmenterConfig {
-    let limits = SegmenterLimits::for_profile(Profile::Server).with_anchor_wait(ANCHOR_WAIT);
-    let targets = SegmenterTargets {
-        target_duration,
-        part_target,
-        window_segments_cap: nz(6),
-        ts_idr_fallback: TsHlsIdrFallback::Never(IdrWaitBound {
-            targets: 3,
-            floor: Duration::from_secs(10),
-        }),
-        timeline_jump: Some(transmux::TimelineJumpConfig::for_profile(Profile::Server)),
-    };
-    let config = SegmenterConfig::new(limits, targets).with_live_multiplex(true);
-    if split {
-        let first = transmux::audio_profile::AudioTrackSelector::Index(0);
-        config.with_audio_rendition_sources(vec![first])
-    } else {
-        config
-    }
 }
 
 /// What one track has in a part: which of the source's samples, where the
@@ -297,8 +242,14 @@ struct Served {
     rendition: Option<Playlist>,
 }
 
+impl Served {
+    fn playlists(&self) -> impl Iterator<Item = &Playlist> {
+        core::iter::once(&self.main).chain(&self.rendition)
+    }
+}
+
 fn serve(split: bool, arrivals: &[Arrival]) -> Served {
-    serve_as(config(split), arrivals)
+    serve_as(config(split, TARGET, PART_TARGET), arrivals)
 }
 
 fn serve_as(config: SegmenterConfig, arrivals: &[Arrival]) -> Served {
@@ -327,15 +278,9 @@ fn serve_as(config: SegmenterConfig, arrivals: &[Arrival]) -> Served {
     };
     let mut now = Instant::ZERO;
     for (id, arrival) in arrivals.iter().enumerate() {
-        let id = (id as u32).to_be_bytes();
-        let nal = if arrival.sync { 0x65 } else { 0x41 };
-        let data = vec![0, 0, 0, 5, nal, id[0], id[1], id[2], id[3]];
         now = Instant::from_micros(arrival.at_ms as u64 * 1000);
-        let dts = Some(arrival.dts);
-        let sample =
-            Sample::new(data, dts, dts, Some(arrival.duration), arrival.sync).expect("a sample");
         let track = if arrival.video { VIDEO } else { SOUND };
-        writer.publish(track, RetentionClass::Timed, sample);
+        writer.publish(track, RetentionClass::Timed, arrival.sample(id));
         let mut events = Vec::new();
         segmenter.pump(ProgramId::new(0), &main, &mut events, &siblings, now);
         for event in events {
@@ -552,8 +497,7 @@ fn check_samples(
     found: &mut Vec<(&'static str, String)>,
 ) {
     let mut times: BTreeMap<u32, usize> = BTreeMap::new();
-    let playlists = [Some(&served.main), served.rendition.as_ref()];
-    for playlist in playlists.into_iter().flatten() {
+    for playlist in served.playlists() {
         let segments = playlist.segments.iter();
         let parts = segments.flat_map(|s| &s.parts).flat_map(|p| &p.tracks);
         for id in parts.flat_map(|t| &t.samples) {
@@ -800,7 +744,8 @@ fn late_pictures_after_a_track_change_state_no_time_twice() {
     let (main, writer) = trunk();
     writer.set_tracks(specs());
     let mut cursor = main.subscribe_segments();
-    let (segmenter, _) = ProgramSegmenter::try_new(&main, config(false), Instant::ZERO);
+    let (segmenter, _) =
+        ProgramSegmenter::try_new(&main, config(false, TARGET, PART_TARGET), Instant::ZERO);
     let mut segmenter = segmenter.expect("a segmenter");
     let mut changed = false;
     let mut now = Instant::ZERO;
@@ -813,15 +758,9 @@ fn late_pictures_after_a_track_change_state_no_time_twice() {
             writer.set_tracks(more);
             changed = true;
         }
-        let id = (id as u32).to_be_bytes();
-        let nal = if arrival.sync { 0x65 } else { 0x41 };
-        let data = vec![0, 0, 0, 5, nal, id[0], id[1], id[2], id[3]];
         now = Instant::from_micros(arrival.at_ms as u64 * 1000);
-        let dts = Some(arrival.dts);
-        let sample =
-            Sample::new(data, dts, dts, Some(arrival.duration), arrival.sync).expect("a sample");
         let track = if arrival.video { VIDEO } else { SOUND };
-        writer.publish(track, RetentionClass::Timed, sample);
+        writer.publish(track, RetentionClass::Timed, arrival.sample(id));
         segmenter.pump(ProgramId::new(0), &main, &mut Vec::new(), &(), now);
     }
     segmenter.flush(now);
@@ -835,9 +774,7 @@ fn late_pictures_after_a_track_change_state_no_time_twice() {
         served.extend_from_slice(&entry.bytes);
     }
     let times_served = |id: usize, arrival: &Arrival| {
-        let id = (id as u32).to_be_bytes();
-        let nal = if arrival.sync { 0x65 } else { 0x41 };
-        let sample = [0, 0, 0, 5, nal, id[0], id[1], id[2], id[3]];
+        let sample = arrival.data(id);
         served
             .windows(sample.len())
             .filter(|w| *w == sample)
@@ -936,10 +873,7 @@ fn sound_without_a_hole_keeps_the_time_whatever_the_pictures_do() {
                 let arrivals = slow_pictures(apart_ms, length_ms, at_its_end);
                 let served = serve(split, &arrivals);
                 let case = format!("{name}, at its end {at_its_end}, separate audio {split}");
-                for playlist in [Some(&served.main), served.rendition.as_ref()]
-                    .into_iter()
-                    .flatten()
-                {
+                for playlist in served.playlists() {
                     check_places(&case, playlist, &arrivals, &mut broken);
                     let breaks = playlist.segments.iter().filter(|s| s.discontinuous).count();
                     let stated: Duration = playlist.segments.iter().map(|s| s.duration).sum();
@@ -1006,10 +940,7 @@ fn time_is_taken_out_only_where_no_track_has_media() {
             let silent_from = sound_from.map(|from| from.max(pictures_from));
             let out = silent_from.map_or(0.0, |from| (back - from) as f64 / 1000.0);
             let part = PART_TARGET.as_secs_f64();
-            for playlist in [Some(&served.main), served.rendition.as_ref()]
-                .into_iter()
-                .flatten()
-            {
+            for playlist in served.playlists() {
                 let Some(first) = playlist.segments.first() else {
                     broken.push(format!("{case}: nothing served"));
                     continue;
@@ -1130,10 +1061,7 @@ fn a_break_states_the_time_in_which_nothing_arrived() {
             arrivals.sort_by_key(|a| a.at_ms);
             let served = serve(split, &arrivals);
             let case = format!("{name}, split {split}");
-            for playlist in [Some(&served.main), served.rendition.as_ref()]
-                .into_iter()
-                .flatten()
-            {
+            for playlist in served.playlists() {
                 let after: Vec<usize> = (0..playlist.segments.len())
                     .filter(|&i| playlist.segments[i].discontinuous)
                     .collect();
@@ -1279,8 +1207,8 @@ fn a_part_states_the_time_its_pictures_take() {
                 .iter()
                 .filter(|a| !(a.video && lost_at.contains(&a.dts)));
             let arrivals = one_behind(&kept.cloned().collect::<Vec<_>>());
-            let config = config_for(false, Duration::from_secs(segment_s as u64), part_target);
-            let served = serve_as(config, &arrivals);
+            let target = Duration::from_secs(segment_s as u64);
+            let served = serve_as(config(false, target, part_target), &arrivals);
             let (untrue, found) = untrue_parts(&case, &served.main, &arrivals);
             untrue_at += usize::from(untrue > 0 && of_a_part.contains(&position));
             broken.extend(found);
@@ -1357,10 +1285,8 @@ fn a_hole_in_the_pictures_is_one_and_holds_no_media_of_another_time() {
                         broken.push(format!("{case}: {holes} runs without pictures"));
                     }
                 }
-                let playlists = [Some(&served.main), served.rendition.as_ref()];
-                let served: BTreeSet<u32> = playlists
-                    .into_iter()
-                    .flatten()
+                let served: BTreeSet<u32> = served
+                    .playlists()
                     .flat_map(tracks)
                     .flat_map(|t| t.samples.iter().copied())
                     .collect();

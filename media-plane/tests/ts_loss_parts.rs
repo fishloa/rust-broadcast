@@ -6,30 +6,25 @@
 
 #![cfg(feature = "test-support")]
 
+mod rig;
+
 use std::time::Duration;
 
-use broadcast_core::Profile;
 use broadcast_core::stage::{Instant, Stage};
 use media_plane::ids::SegmentSeq;
 use media_plane::ingress::{ProgramId, SessionEvent};
-use media_plane::segmenter::audio::AudioFollower;
-use media_plane::segmenter::program::{
-    ProgramSegmenter, SegmenterConfig, SegmenterLimits, SegmenterTargets, SiblingTrunks,
-    TsHlsIdrFallback,
-};
-use media_plane::segmenter::subtitle::SubtitleFollower;
-use media_plane::trunk::{SegmentCursorItem, Trunk, TrunkConfig, TrunkLimits};
+use media_plane::segmenter::program::ProgramSegmenter;
+use media_plane::trunk::SegmentCursorItem;
 use media_plane::ts_session::TsIngestSession;
 use test_harness::collect::{CollectMode, media_from_mp4};
-use test_harness::values::nz;
-use transmux::TrackSpec;
+
+use rig::{AudioTrunk, config, trunk};
 
 const TS_PACKET: usize = 188;
 const DATAGRAM: usize = 7 * TS_PACKET;
 const PES_CLOCK: f64 = 90_000.0;
 const TARGET: Duration = Duration::from_secs(2);
 const PART_TARGET: Duration = Duration::from_millis(500);
-const ANCHOR_WAIT: Duration = Duration::from_millis(1500);
 const LOST_FROM_S: f64 = 11.4;
 const LOST_TO_S: f64 = 14.57;
 
@@ -122,45 +117,6 @@ fn sent_at(ts: &[u8]) -> Vec<(f64, &[u8])> {
     out
 }
 
-struct NoSiblings;
-
-impl SiblingTrunks for NoSiblings {
-    fn build_audio_followers(
-        &self,
-        _: &Trunk,
-        _: &[(usize, TrackSpec)],
-        _: Duration,
-        _: Duration,
-        _: Instant,
-    ) -> Vec<AudioFollower> {
-        Vec::new()
-    }
-
-    fn build_subtitle_followers(
-        &self,
-        _: &Trunk,
-        _: &[TrackSpec],
-        _: Instant,
-    ) -> Vec<SubtitleFollower> {
-        Vec::new()
-    }
-}
-
-fn config(live: bool, part_target: Duration) -> SegmenterConfig {
-    let limits = SegmenterLimits::for_profile(Profile::Server).with_anchor_wait(ANCHOR_WAIT);
-    let targets = SegmenterTargets {
-        target_duration: TARGET,
-        part_target,
-        window_segments_cap: nz(64),
-        ts_idr_fallback: TsHlsIdrFallback::Never(media_plane::segmenter::program::IdrWaitBound {
-            targets: 3,
-            floor: Duration::from_secs(10),
-        }),
-        timeline_jump: Some(transmux::TimelineJumpConfig::for_profile(Profile::Server)),
-    };
-    SegmenterConfig::new(limits, targets).with_live_multiplex(live)
-}
-
 struct Part {
     duration: Duration,
     /// When the bytes that completed it were fed, in seconds.
@@ -210,13 +166,8 @@ fn serve(ts: &[u8], live: bool) -> Served {
 }
 
 fn serve_in_parts(ts: &[u8], live: bool, part_target: Duration) -> Served {
-    let limits = TrunkLimits::for_profile(Profile::Server)
-        .with_timed_capacity(nz(1 << 14))
-        .with_segment_capacity(nz(512))
-        .with_part_capacity(nz(1 << 12));
-    let main = Trunk::new(TrunkConfig::new(limits));
-    let writer = main.writer().expect("writer");
-    let siblings = NoSiblings;
+    let (main, writer) = trunk();
+    let siblings = AudioTrunk(trunk().0);
     let mut session = TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
         test_harness::collect::ts_limits(),
     ));
@@ -255,7 +206,7 @@ fn serve_in_parts(ts: &[u8], live: bool, part_target: Duration) -> Served {
         if segmenter.is_none() && video.is_some() {
             segmenter = ProgramSegmenter::try_new_with_siblings(
                 &main,
-                config(live, part_target),
+                config(false, TARGET, part_target).with_live_multiplex(live),
                 &siblings,
                 now,
             )
@@ -393,7 +344,7 @@ fn a_live_stream_that_loses_video_goes_on_in_parts_of_sound() {
     let healthy = serve(&whole(), true);
     let lossy = serve(&without_video(&whole(), LOST_FROM_S, LOST_TO_S), true);
     assert_parts_fit(&lossy, &healthy, "live");
-    let wait = ANCHOR_WAIT.as_secs_f64();
+    let wait = (PART_TARGET * rig::ANCHOR_WAIT_PARTS).as_secs_f64();
     let meanwhile = lossy
         .parts()
         .filter(|p| p.at > LOST_FROM_S + wait && p.at < LOST_TO_S)

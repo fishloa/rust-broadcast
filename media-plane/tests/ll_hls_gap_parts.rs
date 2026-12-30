@@ -7,29 +7,25 @@
 //! while the video is absent.
 #![cfg(feature = "std")]
 
+mod rig;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_core::Profile;
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use media_plane::ids::SegmentSeq;
 use media_plane::ingress::ProgramId;
-use media_plane::segmenter::audio::{AudioFollower, AudioFollowerLimits};
-use media_plane::segmenter::program::{
-    ProgramSegmenter, SegmenterConfig, SegmenterLimits, SegmenterTargets, SiblingTrunks,
-    TsHlsIdrFallback,
-};
-use media_plane::segmenter::subtitle::SubtitleFollower;
-use media_plane::trunk::{
-    RetentionClass, SegmentCursorItem, Trunk, TrunkConfig, TrunkLimits, TrunkWriter,
-};
+use media_plane::segmenter::audio::AudioFollower;
+use media_plane::segmenter::program::{ProgramSegmenter, SegmenterConfig};
+use media_plane::trunk::{RetentionClass, SegmentCursorItem};
 use test_harness::collect::{
     CollectMode, Collected, CollectedTrack, media_from_mp4, media_from_ts,
 };
-use test_harness::values::nz;
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{Sample, TrackSpec};
+
+use rig::{AudioTrunk, config, trunk};
 
 const VIDEO: usize = 0;
 const RETURNED_TRACK: u32 = 77;
@@ -39,7 +35,6 @@ const GAP_AT_S: f64 = 20.0;
 const LENGTH_S: f64 = 60.0;
 const TARGET: Duration = Duration::from_secs(1);
 const PART_TARGET: Duration = Duration::from_millis(250);
-const ANCHOR_WAIT: Duration = Duration::from_millis(750);
 /// The longest a picture of the capture is shown after it is decoded.
 const REORDER_S: f64 = 0.4;
 
@@ -148,68 +143,9 @@ enum Output {
 
 const OUTPUTS: [Output; 2] = [Output::Fmp4, Output::SplitAudio];
 
-struct AudioTrunk(Arc<Trunk>);
-
-impl SiblingTrunks for AudioTrunk {
-    fn build_audio_followers(
-        &self,
-        _: &Trunk,
-        mapped: &[(usize, TrackSpec)],
-        target: Duration,
-        part: Duration,
-        now: Instant,
-    ) -> Vec<AudioFollower> {
-        let limits = AudioFollowerLimits::for_profile(Profile::Server);
-        mapped
-            .iter()
-            .filter_map(|(_, spec)| {
-                AudioFollower::try_new(spec, &self.0, target, part, limits, now)
-            })
-            .collect()
-    }
-
-    fn build_subtitle_followers(
-        &self,
-        _: &Trunk,
-        _: &[TrackSpec],
-        _: Instant,
-    ) -> Vec<SubtitleFollower> {
-        Vec::new()
-    }
-}
-
-fn trunk() -> (Arc<Trunk>, TrunkWriter) {
-    let limits = TrunkLimits::for_profile(Profile::Server)
-        .with_timed_capacity(nz(1 << 14))
-        .with_segment_capacity(nz(512))
-        .with_part_capacity(nz(1 << 12));
-    let trunk = Trunk::new(TrunkConfig::new(limits));
-    let writer = trunk.writer().expect("writer");
-    (trunk, writer)
-}
-
-fn config(output: Output) -> SegmenterConfig {
-    let limits = SegmenterLimits::for_profile(Profile::Server).with_anchor_wait(ANCHOR_WAIT);
-    let targets = SegmenterTargets {
-        target_duration: TARGET,
-        part_target: PART_TARGET,
-        window_segments_cap: nz(6),
-        ts_idr_fallback: TsHlsIdrFallback::Never(media_plane::segmenter::program::IdrWaitBound {
-            targets: 3,
-            floor: Duration::from_secs(10),
-        }),
-        timeline_jump: Some(transmux::TimelineJumpConfig::for_profile(Profile::Server)),
-    };
-    let config = SegmenterConfig::new(limits, targets);
-    match output {
-        Output::Fmp4 => config.with_live_multiplex(true),
-        Output::InPieces => config,
-        Output::SplitAudio => config
-            .with_live_multiplex(true)
-            .with_audio_rendition_sources(vec![
-                transmux::audio_profile::AudioTrackSelector::Index(0),
-            ]),
-    }
+fn config_for(output: Output) -> SegmenterConfig {
+    let split = output == Output::SplitAudio;
+    config(split, TARGET, PART_TARGET).with_live_multiplex(output != Output::InPieces)
 }
 
 /// The payload bytes of the video and audio samples in a fragment
@@ -280,8 +216,12 @@ fn serve_arrivals(
     let siblings = AudioTrunk(Arc::clone(&audio));
     let mut cursor = main.subscribe_segments();
     let mut audio_cursor = audio.subscribe_segments();
-    let (segmenter, _) =
-        ProgramSegmenter::try_new_with_siblings(&main, config(output), &siblings, Instant::ZERO);
+    let (segmenter, _) = ProgramSegmenter::try_new_with_siblings(
+        &main,
+        config_for(output),
+        &siblings,
+        Instant::ZERO,
+    );
     let mut segmenter = segmenter.expect("a segmenter");
     let init = segmenter.init_segment().expect("init");
     let audio_init = segmenter
@@ -602,7 +542,7 @@ fn parts_for_a_gap_hold_the_sound_that_arrives_after_the_video_is_back() {
 #[test]
 fn parts_come_out_while_the_video_is_missing() {
     let media = source(LENGTH_S);
-    let bound = (ANCHOR_WAIT + PART_TARGET).as_secs_f64() + 0.05;
+    let bound = (PART_TARGET * (rig::ANCHOR_WAIT_PARTS + 1)).as_secs_f64() + 0.05;
     for gap in [2.0_f64, 5.0, 10.0] {
         for output in OUTPUTS {
             let served = serve(output, &media, gap);
@@ -633,7 +573,7 @@ fn video_that_comes_late_in_a_burst_is_served_whole() {
     const LATE_S: f64 = 3.0;
     let media = source(LENGTH_S);
     let (want_video, want_audio) = fed_payloads(&media, 0.0);
-    let bound = (ANCHOR_WAIT + PART_TARGET).as_secs_f64() + 0.05;
+    let bound = (PART_TARGET * (rig::ANCHOR_WAIT_PARTS + 1)).as_secs_f64() + 0.05;
     for output in OUTPUTS {
         let in_time = serve(output, &media, 0.0);
         let late = arrivals_without(&media, LATE_S, true);
@@ -704,7 +644,7 @@ fn stated_when_video_returns(
     let mut audio_cursor = audio.subscribe_segments();
     let (segmenter, _) = ProgramSegmenter::try_new_with_siblings(
         &main,
-        config(Output::SplitAudio),
+        config_for(Output::SplitAudio),
         &siblings,
         Instant::ZERO,
     );
