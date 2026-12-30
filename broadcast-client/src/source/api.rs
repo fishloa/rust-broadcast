@@ -54,6 +54,16 @@ pub(crate) enum Said {
     Hint(Hint),
 }
 
+impl From<Event> for Said {
+    /// A new connection is more than an event: the session starts its tracking afresh.
+    fn from(event: Event) -> Self {
+        match event {
+            Event::Status(Status::Establishing) => Self::Connected,
+            event => Self::Event(event),
+        }
+    }
+}
+
 impl Said {
     /// The connection ended: with a transport error it failed, without one it finished.
     pub(crate) fn ended(error: Option<&TransportError>) -> Self {
@@ -117,10 +127,7 @@ impl Out {
             return Some(read);
         }
         if let Some(event) = self.events.pop_front() {
-            return Some(match event {
-                Event::Status(Status::Establishing) => Said::Connected,
-                event => Said::Event(event),
-            });
+            return Some(event.into());
         }
         if let Some(deadline) = deadline
             && let Some(wake) = self.wake.arm(now, deadline)

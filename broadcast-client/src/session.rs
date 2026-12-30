@@ -771,12 +771,7 @@ impl Session {
     /// [`Error::NotHls`] for a session that is neither HLS nor DASH, [`Error::NoSuchVariant`] for an
     /// unknown index.
     pub fn select_variant(&mut self, index: usize, now: Instant) -> Result<(), Error> {
-        let mut done = Ok(());
-        if self.refuses_selection() {
-            return Err(Error::NotHls);
-        }
-        self.feed(now, |source, cx| done = source.select_variant(index, cx));
-        done
+        self.select(now, |source, cx| source.select_variant(index, cx))
     }
 
     /// Select the separate audio rendition, or `None` for no separate audio.
@@ -798,17 +793,21 @@ impl Session {
         index: Option<usize>,
         now: Instant,
     ) -> Result<(), Error> {
-        let mut done = Ok(());
-        if self.refuses_selection() {
-            return Err(Error::NotHls);
-        }
-        self.feed(now, |source, cx| done = source.select_audio(index, cx));
-        done
+        self.select(now, |source, cx| source.select_audio(index, cx))
     }
 
-    fn refuses_selection(&mut self) -> bool {
+    fn select(
+        &mut self,
+        now: Instant,
+        pick: impl FnOnce(&mut dyn Source, &mut Cx<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let pulls = matches!(self.source, Src::Hls(_) | Src::Dash(_) | Src::Smooth(_));
-        !pulls && self.closed
+        if !pulls && self.closed {
+            return Err(Error::NotHls);
+        }
+        let mut done = Ok(());
+        self.feed(now, |source, cx| done = pick(source, cx));
+        done
     }
 
     /// Playback position update: the player's current presentation time on
@@ -903,10 +902,7 @@ impl Session {
             return;
         }
         self.buffer.hint(self.now, h);
-        let evs = self.buffer.drain();
-        for e in evs {
-            self.events.push_back(e);
-        }
+        self.events.extend(self.buffer.drain());
     }
 
     /// Re-arm join state without PcrDiscontinuity hint or controller reset. `now` is the host
@@ -1157,8 +1153,7 @@ impl Session {
     /// ends here.
     fn settle_buffer(&mut self) {
         self.buffer.flush_pending(self.now);
-        let evs = self.buffer.drain();
-        self.events.extend(evs);
+        self.events.extend(self.buffer.drain());
     }
 
     fn buffer_reconnected(&mut self) {

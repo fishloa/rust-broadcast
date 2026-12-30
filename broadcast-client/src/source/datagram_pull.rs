@@ -112,7 +112,7 @@ impl DatagramPull {
     fn hear_link(&mut self, cx: &Cx<'_>) {
         let sampled = self.datagram.has_sdp_sample();
         let (events, accepted) = self.datagram.take_sdp_output();
-        let mut steps: Vec<Step> = events.into_iter().map(Step::Say).collect();
+        let mut heard: VecDeque<Step> = events.into_iter().map(Step::Say).collect();
         if accepted > 0 {
             let len = usize::try_from(accepted).unwrap_or(usize::MAX);
             self.said.push_back(Said::Bytes {
@@ -136,13 +136,12 @@ impl DatagramPull {
                 let error = kind
                     .is_some()
                     .then(|| TransportError::other("srt link lost".to_string()));
-                steps.extend(kind.map(|kind| Step::Say(Event::Error { kind, fatal: false })));
-                steps.push(Step::Lost(error));
+                heard.extend(kind.map(|kind| Step::Say(Event::Error { kind, fatal: false })));
+                heard.push_back(Step::Lost(error));
             }
         }
-        for step in steps.into_iter().rev() {
-            self.steps.push_front(step);
-        }
+        heard.append(&mut self.steps);
+        self.steps = heard;
     }
 
     fn lost(&mut self, error: Option<&TransportError>, cx: &Cx<'_>) {

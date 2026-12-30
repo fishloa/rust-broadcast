@@ -11,7 +11,7 @@ use broadcast_core::stage::Instant;
 
 use crate::ConnId;
 use crate::error::TransportError;
-use crate::events::{Action, Event, Status};
+use crate::events::{Action, Event};
 use crate::playout::Liveness;
 use crate::source::api::{Cx, Said, Source};
 use crate::source::fetch::conn::{ConnAlloc, ConnLease};
@@ -65,10 +65,7 @@ impl TsFeed {
         if matches!(event, Event::Finite { .. }) {
             said.push_back(Said::Playout(Liveness::Vod));
         }
-        said.push_back(match event {
-            Event::Status(Status::Establishing) => Said::Connected,
-            event => Said::Event(event),
-        });
+        said.push_back(event.into());
         true
     }
 
