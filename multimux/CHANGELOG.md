@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+### Fixed
+- The first TLS connection to a server outside the configured roots, by an HTTP pull or push or an `rtsps://` input, no longer blocks the runtime's other tasks while the operating system checks the certificate (one admin request waited 5.6 s behind it on macOS) (#5370).
 ### Changed
 - The HLS, DASH and Smooth pulls share one retry schedule: 0.5, 1, 2, 4 and 8 s, then every 10 s. DASH and Smooth used to wait 2 s before the first retry, and HLS up to 30 s before a later one, so a pull goes on sooner after an outage. How long a missing segment is asked for before it is given up stays as it was: about 15 s for DASH, about a minute for HLS and Smooth.
 - `max_http_body_bytes` also bounds the MPD of a DASH pull and `max_inflight_fetches` also applies to a Smooth pull; both were ignored there. The Smooth default is unchanged (4 segments).
