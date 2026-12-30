@@ -93,7 +93,7 @@ impl DashStream {
         }
         let segment = u64::from(opts.segment_duration.max(1));
         let beyond_tolerance = specs.iter().zip(offsets).any(|(spec, base)| {
-            base.saturating_mul(PERCENT)
+            base.saturating_mul(100)
                 > DASH_DEFAULT_TOLERANCE_PERCENT
                     .saturating_mul(segment)
                     .saturating_mul(u64::from(spec.timescale.get()))
@@ -189,7 +189,7 @@ impl DashStream {
         state.base = offset;
         state.clock = clock_at(offset);
         let scale = u64::from(state.spec.timescale.get());
-        let beyond_tolerance = offset.saturating_mul(PERCENT)
+        let beyond_tolerance = offset.saturating_mul(100)
             > DASH_DEFAULT_TOLERANCE_PERCENT
                 .saturating_mul(segment)
                 .saturating_mul(scale);

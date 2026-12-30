@@ -45,7 +45,7 @@ pub(super) fn emit_pcr_only_packets(
     }
     pcr_stamps.sort_unstable();
     let mut insertions: Vec<u64> = Vec::new();
-    for w in pcr_stamps.windows(PCR_STAMP_PAIR_LEN) {
+    for w in pcr_stamps.windows(2) {
         let (a, b) = (w[0], w[1]);
         if b - a <= MAX_PCR_INTERVAL_TICKS || b - a > max_fill_ticks {
             continue;

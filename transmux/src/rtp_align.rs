@@ -80,7 +80,6 @@ broadcast_core::impl_spec_display!(AvSync);
 pub const SR_SWITCH_TOLERANCE_US: i128 = 100_000;
 #[cfg(test)]
 const MAX_HELD_SAMPLES: usize = 256;
-const SLEW_DIVISOR: i64 = 2;
 
 /// One result of [`TrackAligner::push`].
 #[non_exhaustive]
@@ -376,8 +375,7 @@ impl TrackAligner {
                 } else if diff > 0 {
                     lane.delta = target;
                 } else {
-                    let step = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0))
-                        / SLEW_DIVISOR;
+                    let step = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0)) / 2;
                     lane.delta = lane.delta.saturating_add(diff.max(-step));
                 }
             }
