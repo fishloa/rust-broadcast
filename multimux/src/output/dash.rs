@@ -354,6 +354,26 @@ mod tests {
         format!("{}1{}", &mpd[..at], &mpd[end..])
     }
 
+    /// Main stated every segment with the target duration in `@duration`; a timeline
+    /// of equal segments is folded back to it, for the same comparisons.
+    fn as_nominal(mpd: &str) -> String {
+        let open = mpd.find("<SegmentTimeline>").expect("a SegmentTimeline");
+        let close = mpd.find("</SegmentTemplate>").expect("a closing template");
+        let timeline = &mpd[open..close];
+        let key = "d=\"";
+        let at = timeline.find(key).expect("S@d") + key.len();
+        let ticks = &timeline[at..at + timeline[at..].find('"').expect("closing quote")];
+        let head = mpd[..open].trim_end();
+        let head = head.strip_suffix('>').expect("template tag");
+        let head = head.replacen(
+            "<SegmentTemplate timescale=\"90000\"",
+            &format!("<SegmentTemplate timescale=\"90000\" duration=\"{ticks}\""),
+            1,
+        );
+        let tail = &mpd[close + "</SegmentTemplate>".len()..];
+        format!("{head}/>{tail}")
+    }
+
     /// Folds the per-init-generation `initialization` template (issue #2441)
     /// back to main's bare `init-$RepresentationID$.mp4`, so the `*-main.golden`
     /// comparisons hold a *historical* pin of main and still differ from it by
@@ -404,7 +424,16 @@ mod tests {
     }
 
     fn seg(seq: u32, duration: Duration) -> SegmentInfo {
-        SegmentInfo::new(vec![seq as u8; 8], duration, seq).with_part_count(1)
+        seg_from(seq, duration * (seq - 1), duration)
+    }
+
+    fn seg_from(seq: u32, start: Duration, duration: Duration) -> SegmentInfo {
+        SegmentInfo::new(
+            crate::testutil::video_segment(seq, start, duration),
+            duration,
+            seq,
+        )
+        .with_part_count(1)
     }
 
     fn gap_seg(seq: u32, duration: Duration) -> SegmentInfo {
@@ -620,7 +649,10 @@ mod tests {
             "main's frac golden must carry the raw f64 depth: {main}"
         );
         assert_eq!(
-            without_init_generation(&without_bandwidth(&without_publish_time(&ours))).replace(
+            without_init_generation(&without_bandwidth(&without_publish_time(&as_nominal(
+                &ours
+            ))))
+            .replace(
                 "timeShiftBufferDepth=\"PT0.3S\"",
                 "timeShiftBufferDepth=\"PT0.30000000000000004S\""
             ),
@@ -682,7 +714,10 @@ mod tests {
         );
         // Exactly the one intended substitution: PT60S -> PT1M.
         assert_eq!(
-            without_init_generation(&without_bandwidth(&without_publish_time(&ours))).replace(
+            without_init_generation(&without_bandwidth(&without_publish_time(&as_nominal(
+                &ours
+            ))))
+            .replace(
                 "timeShiftBufferDepth=\"PT1M\"",
                 "timeShiftBufferDepth=\"PT60S\""
             ),
@@ -738,7 +773,10 @@ mod tests {
             "main's golden must carry PT3600S: {main}"
         );
         assert_eq!(
-            without_init_generation(&without_bandwidth(&without_publish_time(&ours))).replace(
+            without_init_generation(&without_bandwidth(&without_publish_time(&as_nominal(
+                &ours
+            ))))
+            .replace(
                 "timeShiftBufferDepth=\"PT1H\"",
                 "timeShiftBufferDepth=\"PT3600S\""
             ),
@@ -1124,7 +1162,17 @@ mod tests {
         start_number: u64,
         presentation_time_offset: Option<u64>,
         timescale: u64,
-        template_duration: u64,
+    }
+
+    impl PeriodFacts {
+        /// What an MPD update never changes: the number the window's oldest
+        /// segment of the Period has moves with the window.
+        fn identity(&self) -> PeriodFacts {
+            PeriodFacts {
+                start_number: 0,
+                ..self.clone()
+            }
+        }
     }
 
     fn period_facts(mpd: &str) -> Vec<PeriodFacts> {
@@ -1146,7 +1194,6 @@ mod tests {
                     start_number: template.multi.start_number.expect("startNumber"),
                     presentation_time_offset: template.multi.base.presentation_time_offset,
                     timescale: u64::from(template.multi.base.timescale.expect("timescale")),
-                    template_duration: template.multi.duration.unwrap_or_default(),
                 }
             })
             .collect()
@@ -1207,8 +1254,11 @@ mod tests {
         assert_eq!(before[0].id, "0");
         assert_eq!(before[0].start, Duration::ZERO);
 
-        new.add_segment(program, seg(1, Duration::from_secs(4)))
-            .expect("add_segment");
+        new.add_segment(
+            program,
+            seg_from(1, Duration::from_secs(16), Duration::from_secs(4)),
+        )
+        .expect("add_segment");
         let mpd = render_mpd_at(&new, now).expect("new MPD");
         let after = period_facts(&mpd);
         assert_eq!(after.len(), 2, "the replaced Period stays listed: {mpd}");
@@ -1217,8 +1267,9 @@ mod tests {
             PeriodFacts {
                 duration: None,
                 ..replaced_period.clone()
-            },
-            before[0],
+            }
+            .identity(),
+            before[0].identity(),
             "the replaced Period keeps its identity: {mpd}"
         );
         assert_eq!(
@@ -1241,16 +1292,14 @@ mod tests {
             period.start_number > 3,
             "the numbering continues past the replaced route's: {mpd}"
         );
-        let ticks_per_segment = before[0].template_duration;
-        let elapsed_ticks = (period.start_number - before[0].start_number) * ticks_per_segment;
         assert_eq!(
             period.start,
-            Duration::from_secs(elapsed_ticks / before[0].timescale),
-            "Period@start is the first new segment's MPD start on the replaced numbering: {mpd}"
+            Duration::from_secs(16),
+            "Period@start is the first new segment's place after the replaced ones: {mpd}"
         );
         assert_eq!(
             period.presentation_time_offset,
-            Some(elapsed_ticks),
+            Some(16 * period.timescale),
             "@presentationTimeOffset is the first new segment's media start: {mpd}"
         );
         validate_against_ed6_schema(&mpd, "reload-new-period");
@@ -1266,14 +1315,24 @@ mod tests {
             .expect("in range");
         let (_old, new) = replaced(vec![0xA1; 8], vec![0xB2; 8]);
         let empty = period_facts(&render_mpd_at(&new, now).expect("MPD before a segment"));
-        new.add_segment(program, seg(1, Duration::from_secs(4)))
-            .expect("add_segment");
+        new.add_segment(
+            program,
+            seg_from(1, Duration::from_secs(16), Duration::from_secs(4)),
+        )
+        .expect("add_segment");
         let first = period_facts(&render_mpd_at(&new, now).expect("MPD after a segment"));
-        assert_eq!(empty, first);
+        let who = |facts: &[PeriodFacts]| {
+            facts
+                .iter()
+                .map(|f| (f.id.clone(), f.start))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(who(&empty), who(&first));
     }
 
-    /// §5.4.1: `Period@id`, `@start`, `startNumber` and `@presentationTimeOffset` never change
-    /// in an MPD update, even once the window has slid past the Period's first segment.
+    /// §5.4.1: `Period@id`, `@start` and `@presentationTimeOffset` never change in an MPD update,
+    /// even once the window has slid past the Period's first segment; `startNumber` is the
+    /// number of the oldest segment the window still lists.
     #[test]
     fn a_reload_period_keeps_its_identity_as_the_window_slides() {
         let program = crate::route::SPTS_PROGRAM_ID;
@@ -1290,10 +1349,18 @@ mod tests {
                 .expect("add_segment");
             let mpd = render_mpd_at(&new, now).expect("MPD");
             let facts = period_facts(&mpd);
-            assert_eq!(facts.last(), opened.last(), "after segment {seq}: {mpd}");
+            assert_eq!(
+                facts.last().map(PeriodFacts::identity),
+                opened.last().map(PeriodFacts::identity),
+                "after segment {seq}: {mpd}"
+            );
             let replaced_listed = facts.len() == 2;
             if replaced_listed {
-                assert_eq!(facts[0], opened[0], "after segment {seq}: {mpd}");
+                assert_eq!(
+                    facts[0].identity(),
+                    opened[0].identity(),
+                    "after segment {seq}: {mpd}"
+                );
             }
             assert_eq!(
                 serving.retained_servings().is_empty(),
@@ -1345,7 +1412,8 @@ mod tests {
         let mpd = render_mpd_at(&route, now).expect("MPD");
         let later = period_facts(&mpd);
         assert_eq!(later.len(), 1, "{mpd}");
-        assert_eq!(later[0], both[1], "{mpd}");
+        assert_eq!(later[0].identity(), both[1].identity(), "{mpd}");
+        assert_eq!(later[0].start_number, 4, "{mpd}");
         validate_against_ed6_schema(&mpd, "slid-period");
     }
 
@@ -1361,8 +1429,16 @@ mod tests {
             .expect("in range");
         let (old, new) = replaced(vec![0xA1; 8], vec![0xA1; 8]);
         let before = period_facts(&render_mpd_at(&old, now).expect("old MPD"));
-        new.add_segment(program, seg(1, Duration::from_secs(4)))
-            .expect("add_segment");
+        let first_new = new
+            .window_segments(program)
+            .first()
+            .map_or(5, |s| s.public_seq);
+        let skipped = first_new - 1;
+        new.add_segment(
+            program,
+            seg_from(1, Duration::from_secs(16), Duration::from_secs(4)),
+        )
+        .expect("add_segment");
         let mpd = render_mpd_at(&new, now).expect("new MPD");
         let after = period_facts(&mpd);
         assert_eq!(after.len(), 2, "{mpd}");
@@ -1370,15 +1446,14 @@ mod tests {
             PeriodFacts {
                 duration: None,
                 ..after[0].clone()
-            },
-            before[0],
+            }
+            .identity(),
+            before[0].identity(),
             "{mpd}"
         );
-        let skipped = new.window_segments(program)[0].public_seq - 1;
         assert_eq!(after[1].start_number, skipped + 1, "{mpd}");
-        let at = |number: u64| Duration::from_secs(4 * (number - before[0].start_number));
-        assert_eq!(after[0].duration, Some(at(skipped)), "{mpd}");
-        assert_eq!(after[1].start, at(skipped + 1), "{mpd}");
+        assert_eq!(after[0].duration, Some(Duration::from_secs(12)), "{mpd}");
+        assert_eq!(after[1].start, Duration::from_secs(16), "{mpd}");
         let parsed = broadcast_dash::Mpd::parse_with(mpd.as_bytes(), &test_harness::limits::dash())
             .expect("parses");
         let connectivity = &parsed.periods[1].adaptation_sets[0].supplemental_properties;
@@ -1399,6 +1474,40 @@ mod tests {
             "no new init generation"
         );
         validate_against_ed6_schema(&mpd, "reload-same-period");
+    }
+
+    /// The replacement's timeline starts where the replaced route's last segment ended, not
+    /// where the target duration says it would have: segments longer than the target (a key
+    /// frame every 6 s with a 4 s target) must not leave the Periods overlapping.
+    #[test]
+    fn a_replacement_starts_after_the_end_of_the_replaced_segments() {
+        let program = crate::route::SPTS_PROGRAM_ID;
+        let now = Timestamp::from_second(i64::try_from(RELOAD_NOW_SECS).expect("fits"))
+            .expect("in range");
+        let long = Duration::from_secs(6);
+        let old = reload_route();
+        old.publish_new_program(program);
+        old.set_init(program, vec![0xA1; 8]);
+        old.set_track_specs(program, vec![video_spec(TrackId::new(1))]);
+        for seq in 1..=3 {
+            old.add_segment(program, seg(seq, long))
+                .expect("add_segment");
+        }
+        let new = reload_route();
+        new.continue_from(&old);
+        new.publish_new_program(program);
+        new.set_init(program, vec![0xB2; 8]);
+        new.set_track_specs(program, vec![video_spec(TrackId::new(1))]);
+        new.add_segment(program, seg_from(1, long * 3, long))
+            .expect("add_segment");
+        let mpd = render_mpd_at(&new, now).expect("MPD");
+        let facts = period_facts(&mpd);
+        assert_eq!(facts.len(), 2, "{mpd}");
+        assert_eq!(facts[0].duration, Some(long * 3), "{mpd}");
+        assert!(
+            facts[1].start >= facts[0].start + long * 3,
+            "the Periods overlap: {mpd}"
+        );
     }
 
     /// §5.3.2.4: continuity and connectivity both need functionally equivalent Initialization

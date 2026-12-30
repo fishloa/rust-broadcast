@@ -16,6 +16,7 @@ fn whole_second(secs: i64) -> Timestamp {
 
 use broadcast_core::ParseWith;
 use broadcast_core::ids::TrackId;
+use broadcast_core::units::NANOS_PER_SEC;
 use dash_runtime::server::{
     DashFlavour, DashServing, DashState, DashWindowSegment, FIRST_SEGMENT_NUMBER, MpdStamp,
     PeriodAnchor, PeriodDocument, PresentationEpoch, assemble_mpd, first_period, format_iso8601,
@@ -28,7 +29,7 @@ use media_plane::trunk::{SegmentCursorItem, SegmentEntry};
 use std::num::NonZeroUsize;
 use std::time::Duration;
 use transmux::CodecConfig;
-use transmux::pipeline::TrackSpec;
+use transmux::pipeline::{FragmentTrackData, Sample, TrackSpec, build_media_segment};
 
 const TARGET: Duration = Duration::from_secs(4);
 const PART: Duration = Duration::from_millis(500);
@@ -74,29 +75,80 @@ fn teletext_spec(track_id: u32) -> TrackSpec {
     )
 }
 
-fn entry(seq: u32, duration: Duration, gap: bool) -> SegmentEntry {
+fn ticks(time: Duration) -> u64 {
+    (time.as_nanos() * u128::from(TIMESCALE) / u128::from(NANOS_PER_SEC)) as u64
+}
+
+/// A media segment of one track that starts at `start` ticks and holds one
+/// sample of each of `durations` ticks.
+fn segment_bytes(seq: u32, track: u32, start: u64, durations: &[u32]) -> Vec<u8> {
+    let mut at = start as i64;
+    let samples: Vec<Sample> = durations
+        .iter()
+        .map(|d| {
+            let sample =
+                Sample::new(vec![7u8; 8], Some(at), Some(at), Some(*d), true).expect("sample");
+            at += i64::from(*d);
+            sample
+        })
+        .collect();
+    build_media_segment(
+        seq,
+        &[FragmentTrackData::new(TrackId::new(track), start, &samples)],
+    )
+    .expect("segment")
+}
+
+/// A segment whose media starts `media_start` after the program's start, lasts
+/// `duration` and sits at `position`.
+fn entry_at(
+    seq: u32,
+    position: Duration,
+    media_start: Duration,
+    duration: Duration,
+) -> SegmentEntry {
+    let bytes = segment_bytes(
+        seq,
+        1,
+        ticks(media_start),
+        &[u32::try_from(ticks(duration)).expect("fits")],
+    );
     SegmentEntry::new(
-        if gap { Vec::new() } else { vec![seq as u8; 8] },
+        bytes,
         SegmentSeq::new(seq),
         duration,
-        broadcast_core::stage::Instant::from_nanos(u64::from(seq - 1) * duration.as_nanos() as u64),
+        broadcast_core::stage::Instant::from_nanos(position.as_nanos() as u64),
         false,
     )
 }
 
+fn entry(seq: u32, duration: Duration, gap: bool) -> SegmentEntry {
+    let position = duration * (seq - 1);
+    if gap {
+        return SegmentEntry::new(
+            Vec::new(),
+            SegmentSeq::new(seq),
+            duration,
+            broadcast_core::stage::Instant::from_nanos(position.as_nanos() as u64),
+            false,
+        );
+    }
+    entry_at(seq, position, position, duration)
+}
+
 fn discontinuous_entry(seq: u32, position: Duration) -> SegmentEntry {
-    SegmentEntry::new(
-        vec![seq as u8; 8],
-        SegmentSeq::new(seq),
-        TARGET,
-        broadcast_core::stage::Instant::from_nanos(position.as_nanos() as u64),
-        true,
-    )
+    let mut entry = entry_at(seq, position, position, TARGET);
+    entry.discontinuous = true;
+    entry
+}
+
+fn limits() -> isobmff::Limits {
+    isobmff::Limits::for_profile(broadcast_core::Profile::Server)
 }
 
 fn drain(state: &DashState, items: Vec<SegmentCursorItem>) {
     let mut items = items.into_iter();
-    state.drain(&mut items, |_| Generation::new(1));
+    state.drain(&mut items, &limits(), |_| Generation::new(1));
 }
 
 fn drain_with(
@@ -105,7 +157,7 @@ fn drain_with(
     generation_of: impl Fn(SegmentSeq) -> Generation,
 ) {
     let mut items = items.into_iter();
-    state.drain(&mut items, generation_of);
+    state.drain(&mut items, &limits(), generation_of);
 }
 
 fn media(seq: u32) -> SegmentCursorItem {
@@ -273,7 +325,6 @@ fn xs_duration_secs_refuses_every_value_that_is_not_a_positive_finite_duration()
 fn a_zero_target_duration_is_refused_with_a_typed_error() {
     let error = PeriodDocument::new(
         1,
-        true,
         1,
         Generation::new(1),
         origin(),
@@ -303,9 +354,9 @@ fn a_target_duration_below_one_tick_is_refused() {
     let error = render_period_document(
         &state.window_segments(),
         &[video_spec(1)],
+        &first_period(1),
         PeriodDocument::new(
             1,
-            true,
             1,
             Generation::new(1),
             origin(),
@@ -358,7 +409,6 @@ fn render_mpd_at_reports_a_zero_target_duration_to_the_caller() {
 fn a_zero_part_target_is_refused_with_a_typed_error() {
     let error = PeriodDocument::new(
         1,
-        true,
         1,
         Generation::new(1),
         origin(),
@@ -477,7 +527,7 @@ fn a_segment_marked_discontinuous_opens_a_new_period() {
 #[test]
 fn period_runs_split_at_a_gap_and_at_a_period_change() {
     let anchor = first_period(1);
-    let later = anchor.with_ordinal(1);
+    let later = anchor.clone().with_ordinal(1);
     let segment = |seq: u32, gap: bool, period: Option<PeriodAnchor>| {
         let segment = DashWindowSegment::new(
             SegmentSeq::new(seq),
@@ -490,10 +540,10 @@ fn period_runs_split_at_a_gap_and_at_a_period_change() {
         if gap { segment.as_gap() } else { segment }
     };
     let window = [
-        segment(1, false, Some(anchor)),
-        segment(2, false, Some(anchor)),
-        segment(3, true, Some(anchor)),
-        segment(4, false, Some(later)),
+        segment(1, false, Some(anchor.clone())),
+        segment(2, false, Some(anchor.clone())),
+        segment(3, true, Some(anchor.clone())),
+        segment(4, false, Some(later.clone())),
     ];
     let runs = period_runs(&window);
     assert_eq!(runs.len(), 2);
@@ -512,7 +562,7 @@ fn plan_ids_and_starts_are_fixed_for_the_life_of_the_window() {
     drain(&state, vec![media(3)]);
     let plans = period_plans(&state, &state.window_segments(), None);
     assert_eq!(plans.len(), 1, "the gap slid out of a 2-segment window");
-    assert_eq!(plans[0].anchor.first_public_seq, 3);
+    assert_eq!(plans[0].anchor.first.number, 3);
     let mpd = render(&state, DashFlavour::Standard).expect("renders");
     assert!(mpd.contains("startNumber=\"3\""), "{mpd}");
 }
@@ -627,7 +677,7 @@ fn presentation_time_offset_is_the_period_starts_media_time() {
     let window = state.window_segments();
     let plans = period_plans(&state, &window, None);
     assert_eq!(plans.len(), 2, "the discontinuity opens a second Period");
-    assert_eq!(plans[1].anchor.media_start_ns, 4_000_000_000);
+    assert_eq!(plans[1].anchor.first.position_ns, 4_000_000_000);
     let mpd = render(&state, DashFlavour::Standard).expect("renders");
     assert!(
         mpd.contains("presentationTimeOffset=\"360000\""),
@@ -720,9 +770,9 @@ fn assembled_periods_keep_the_presentation_level_attributes() {
     let xml = render_period_document(
         &state.window_segments(),
         &state.track_specs(),
+        &first_period(1),
         PeriodDocument::new(
             1,
-            true,
             1,
             Generation::new(1),
             origin(),
@@ -740,7 +790,8 @@ fn assembled_periods_keep_the_presentation_level_attributes() {
         .expect("parses");
     let min_buffer_time = template.min_buffer_time;
     let period = template.periods.first().expect("one Period").clone();
-    let assembled = assemble_mpd(&template, vec![period], origin(), &[]).expect("assembles");
+    let assembled =
+        assemble_mpd(&template, vec![period], origin(), &[], TARGET).expect("assembles");
     assert_eq!(
         broadcast_dash::Mpd::parse_with(assembled.as_bytes(), &test_harness::limits::dash())
             .expect("parses")
@@ -807,8 +858,12 @@ fn the_default_period_document_wire_spelling_is_pinned() {
             "    <AdaptationSet id=\"0\" contentType=\"video\" segmentAlignment=\"true\" startWithSAP=\"1\" mimeType=\"video/mp4\">\n",
             "      <InbandEventStream schemeIdUri=\"urn:scte:scte35:2013:bin\"/>\n",
             "      <Role schemeIdUri=\"urn:mpeg:dash:role:2011\" value=\"main\"/>\n",
-            "      <Representation id=\"1\" bandwidth=\"16\" mimeType=\"video/mp4\" codecs=\"vp08.00.00.08\" width=\"1280\" height=\"720\">\n",
-            "        <SegmentTemplate timescale=\"90000\" duration=\"360000\" startNumber=\"1\" initialization=\"init-$RepresentationID$-1-1.mp4\" media=\"seg-$RepresentationID$-$Number$.m4s\"/>\n",
+            "      <Representation id=\"1\" bandwidth=\"280\" mimeType=\"video/mp4\" codecs=\"vp08.00.00.08\" width=\"1280\" height=\"720\">\n",
+            "        <SegmentTemplate timescale=\"90000\" startNumber=\"1\" initialization=\"init-$RepresentationID$-1-1.mp4\" media=\"seg-$RepresentationID$-$Number$.m4s\">\n",
+            "          <SegmentTimeline>\n",
+            "            <S t=\"0\" d=\"360000\"/>\n",
+            "          </SegmentTimeline>\n",
+            "        </SegmentTemplate>\n",
             "      </Representation>\n",
             "    </AdaptationSet>\n",
             "  </Period>\n",
@@ -896,9 +951,9 @@ fn a_period_document_for_an_opaque_track_is_none_not_an_error() {
     let document = render_period_document(
         &state.window_segments(),
         &[teletext_spec(1)],
+        &first_period(1),
         PeriodDocument::new(
             1,
-            true,
             1,
             Generation::new(1),
             origin(),
@@ -920,9 +975,9 @@ fn a_period_document_that_cannot_be_dated_is_none_not_an_error() {
     let document = render_period_document(
         &state.window_segments(),
         &[video_spec(1)],
+        &first_period(1),
         PeriodDocument::new(
             1,
-            true,
             1,
             Generation::new(1),
             Timestamp::MAX,
@@ -958,58 +1013,449 @@ fn an_unrepresentable_origin_is_a_missing_mpd_on_the_multi_period_path() {
     assert_eq!(render_with_origin(&state, Timestamp::MAX), Ok(None));
 }
 
-/// A segment that lasts longer than its media ends its Period, and what follows starts as much later
-/// (issue #5260).
-#[test]
-fn the_time_without_media_moves_the_periods_after_it() {
-    use dash_runtime::server::PeriodCursor;
-    let state = state(16);
-    let mut at = Duration::ZERO;
-    for seq in 1..=9 {
-        let lost = Duration::from_secs(match seq {
-            3 => 10,
-            4 => 1,
-            7 => 2,
-            _ => 0,
-        });
-        let start = broadcast_core::stage::Instant::from_nanos(at.as_nanos() as u64);
-        let bytes = vec![seq as u8; 8];
-        let entry = SegmentEntry::new(bytes, SegmentSeq::new(seq), TARGET + lost, start, false);
-        let entry = entry.with_time_without_media(lost);
-        drain(&state, vec![SegmentCursorItem::Segment(entry)]);
-        at += TARGET + lost;
+fn mpd_of(xml: &str) -> broadcast_dash::Mpd {
+    broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
+        .expect("the MPD parses")
+}
+
+fn template_of(
+    representation: &broadcast_dash::Representation,
+) -> &broadcast_dash::SegmentTemplate {
+    representation
+        .segment
+        .template
+        .as_ref()
+        .expect("a SegmentTemplate")
+}
+
+/// The `(t, d)` of every segment a `SegmentTimeline` states.
+fn stated(template: &broadcast_dash::SegmentTemplate) -> Vec<(u64, u64)> {
+    let timeline = template.multi.timeline.as_ref().expect("a SegmentTimeline");
+    let mut at = 0;
+    let mut out = Vec::new();
+    for entry in &timeline.entries {
+        at = entry.t.unwrap_or(at);
+        let d = entry.d.expect("a duration");
+        for _ in 0..=entry.r {
+            out.push((at, d));
+            at += d;
+        }
     }
-    state.set_track_specs(vec![video_spec(1)]);
-    let xml = render(&state, DashFlavour::Standard).expect("an MPD");
-    let mpd = broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
-        .expect("the MPD parses");
-    let secs = Duration::from_secs;
-    let periods: Vec<_> = mpd
-        .periods
+    out
+}
+
+/// What the fragments of `window`'s segments say, one `(tfdt, spacing)` per
+/// segment of `track`: the last segment lasts what its samples last.
+fn tfdt_of(entries: &[SegmentEntry], track: u32) -> Vec<(u64, u64)> {
+    let spans: Vec<_> = entries
         .iter()
-        .map(|p| {
-            let set = &p.adaptation_sets[0].representations[0].segment;
-            let multi = &set.template.as_ref().expect("a template").multi;
-            let offset = multi.base.presentation_time_offset.unwrap_or(0) / u64::from(TIMESCALE);
-            (p.start, p.duration, multi.start_number, offset)
+        .map(|entry| {
+            isobmff::track_select::segment_track_spans(&entry.bytes, &limits())
+                .expect("spans")
+                .into_iter()
+                .find(|(id, _)| *id == TrackId::new(track))
+                .expect("the track")
+                .1
         })
         .collect();
-    let expected = [
-        (Some(secs(0)), Some(secs(22)), Some(1), 0),
-        (Some(secs(22)), Some(secs(5)), Some(4), 22),
-        (Some(secs(27)), Some(secs(14)), Some(5), 27),
-        (Some(secs(41)), None, Some(8), 41),
-    ];
-    assert_eq!(periods, expected, "{xml}");
+    spans
+        .iter()
+        .enumerate()
+        .map(|(at, span)| {
+            let lasting = spans
+                .get(at + 1)
+                .map_or(span.duration, |next| next.start - span.start);
+            (span.start, lasting)
+        })
+        .collect()
+}
 
-    let mut cursor = PeriodCursor::default();
-    let init = Generation::new(1);
-    cursor.advance(false, init, (1, 0), (1, 0), false);
-    cursor.time_without_media(secs(10));
-    let later = cursor
-        .continued(2)
-        .advance(false, init, (2, 14), (2, 14), false);
-    let later = later.expect("a Period");
-    assert_eq!((later.ordinal, later.connected_to), (1, Some(0)));
-    assert_eq!(later.without_media_ns, 10_000_000_000);
+fn millis(values: &[u64]) -> Vec<Duration> {
+    values.iter().map(|ms| Duration::from_millis(*ms)).collect()
+}
+
+fn entries_lasting(lasting: &[Duration]) -> Vec<SegmentEntry> {
+    let mut at = Duration::ZERO;
+    lasting
+        .iter()
+        .zip(1..)
+        .map(|(duration, seq)| {
+            let entry = entry_at(seq, at, at, *duration);
+            at += *duration;
+            entry
+        })
+        .collect()
+}
+
+fn state_with(entries: &[SegmentEntry], capacity: usize) -> DashState {
+    let state = state(capacity);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(
+        &state,
+        entries
+            .iter()
+            .cloned()
+            .map(SegmentCursorItem::Segment)
+            .collect(),
+    );
+    state
+}
+
+/// Every segment the window lists is stated with its own `tfdt` and real
+/// duration, and the numbers the MPD lists are the numbers served, whatever
+/// the key frames made the segments last: 2 s that match the target, 3.84 s
+/// (two pictures 1.92 s apart against a target of 2 s), 5 s, and an irregular
+/// run.
+#[test]
+fn every_segment_is_stated_as_it_is() {
+    let patterns: [(&str, Vec<Duration>); 4] = [
+        ("2 s", millis(&[2000; 12])),
+        ("3.84 s", millis(&[3840; 12])),
+        ("5 s", millis(&[5000; 12])),
+        (
+            "irregular",
+            millis(&[
+                1000, 4000, 2400, 5000, 1920, 3000, 2000, 4400, 1000, 3840, 2000, 5000,
+            ]),
+        ),
+    ];
+    for (name, lasting) in patterns {
+        let entries = entries_lasting(&lasting);
+        for flavour in [DashFlavour::Standard, DashFlavour::LowLatency] {
+            let state = state_with(&entries, 12);
+            let xml = render(&state, flavour).expect("renders");
+            let mpd = mpd_of(&xml);
+            assert_eq!(mpd.periods.len(), 1, "{name}: {xml}");
+            let template = template_of(&mpd.periods[0].adaptation_sets[0].representations[0]);
+            assert_eq!(template.multi.duration, None, "{name}: {xml}");
+            assert_eq!(template.multi.start_number, Some(1), "{name}: {xml}");
+            assert!(
+                template
+                    .media
+                    .as_deref()
+                    .is_some_and(|m| m.contains("$Number$")),
+                "{name}: {xml}"
+            );
+            assert_eq!(stated(template), tfdt_of(&entries, 1), "{name}: {xml}");
+            let total: Duration = lasting.iter().sum();
+            assert_eq!(
+                mpd.time_shift_buffer_depth,
+                Some(total),
+                "{name}: the buffer is what the window spans: {xml}"
+            );
+        }
+    }
+}
+
+/// A window that has slid keeps the Period's `@start` and
+/// `@presentationTimeOffset`, and names its oldest segment as `startNumber`
+/// and its `S@t`.
+#[test]
+fn a_sliding_window_moves_the_timeline_and_nothing_else() {
+    let entries = entries_lasting(&millis(&[5000; 12]));
+    let few = state_with(&entries[..6], 4);
+    let many = state_with(&entries, 4);
+    let period_of = |state: &DashState| {
+        let mpd = mpd_of(&render(state, DashFlavour::Standard).expect("renders"));
+        let period = mpd.periods[0].clone();
+        let template = template_of(&period.adaptation_sets[0].representations[0]).clone();
+        (period.id.clone(), period.start, template)
+    };
+    let (id_a, start_a, a) = period_of(&few);
+    let (id_b, start_b, b) = period_of(&many);
+    assert_eq!((id_a, start_a), (id_b, start_b));
+    assert_eq!(
+        a.multi.base.presentation_time_offset,
+        b.multi.base.presentation_time_offset
+    );
+    assert_eq!(
+        (a.multi.start_number, stated(&a)[0].0),
+        (Some(3), 2 * 5 * u64::from(TIMESCALE))
+    );
+    assert_eq!(
+        (b.multi.start_number, stated(&b)[0].0),
+        (Some(9), 8 * 5 * u64::from(TIMESCALE))
+    );
+}
+
+/// Over 2 000 segments of 3.84 s and of an irregular run the newest segment
+/// ends where the wall clock says it does: the MPD neither lags nor leads
+/// after a day, which `@duration` did by 1.84 s a segment.
+#[test]
+fn the_presentation_neither_lags_nor_leads_over_two_thousand_segments() {
+    let irregular = millis(&[1000, 4000, 2400, 5000, 1920, 3000, 2000, 4400, 1000, 3840]);
+    for lasting in [millis(&[3840]), irregular] {
+        let all: Vec<Duration> = lasting.iter().cycle().take(2000).copied().collect();
+        let total: Duration = all.iter().sum();
+        let entries = entries_lasting(&all);
+        let state = state_with(&entries, 2000);
+        let xml = render(&state, DashFlavour::Standard).expect("renders");
+        let mpd = mpd_of(&xml);
+        let template = template_of(&mpd.periods[0].adaptation_sets[0].representations[0]);
+        let (t, d) = *stated(template).last().expect("segments");
+        assert_eq!(stated(template).len(), 2000);
+        assert_eq!(
+            Duration::from_secs_f64((t + d) as f64 / f64::from(TIMESCALE)),
+            total
+        );
+        assert_eq!(mpd.time_shift_buffer_depth, Some(total));
+        assert_eq!(publish_time_of(&xml), publish_time_at(total), "{xml}");
+    }
+}
+
+fn publish_time_at(since_origin: Duration) -> String {
+    format_iso8601(
+        origin()
+            .checked_add(jiff::SignedDuration::from_millis(
+                i64::try_from(since_origin.as_millis()).expect("fits"),
+            ))
+            .expect("in range"),
+    )
+    .expect("formats")
+}
+
+/// The source had no media for 10 s inside a segment: that segment lasts its
+/// media and the hole, the next one's `tfdt` moves by the hole, and no Period
+/// opens for it.
+#[test]
+fn time_without_media_inside_a_segment_is_part_of_its_stated_duration() {
+    let secs = Duration::from_secs;
+    let first = entry_at(1, secs(0), secs(0), secs(4));
+    let hole = {
+        let bytes = segment_bytes(
+            2,
+            1,
+            ticks(secs(4)),
+            &[u32::try_from(ticks(secs(4))).expect("fits")],
+        );
+        SegmentEntry::new(
+            bytes,
+            SegmentSeq::new(2),
+            secs(14),
+            broadcast_core::stage::Instant::from_nanos(secs(4).as_nanos() as u64),
+            false,
+        )
+    };
+    let after = entry_at(3, secs(18), secs(18), secs(4));
+    let state = state_with(&[first, hole, after], 8);
+    let xml = render(&state, DashFlavour::Standard).expect("renders");
+    let mpd = mpd_of(&xml);
+    assert_eq!(mpd.periods.len(), 1, "{xml}");
+    let template = template_of(&mpd.periods[0].adaptation_sets[0].representations[0]);
+    let whole = |s: u64| s * u64::from(TIMESCALE);
+    assert_eq!(
+        stated(template),
+        [(0, whole(4)), (whole(4), whole(14)), (whole(18), whole(4))],
+        "{xml}"
+    );
+}
+
+/// After an outage a Period opens with a short segment, and the one before
+/// the break was short as well: the timeline states both, the break's hole is
+/// in `Period@start` once, and each Period's media time starts where its first
+/// segment's `tfdt` does.
+#[test]
+fn short_segments_at_a_break_and_the_hole_between_two_periods() {
+    let secs = Duration::from_secs;
+    let ms = Duration::from_millis;
+    let clock = secs(1000);
+    let entries = vec![
+        entry_at(1, secs(0), secs(0), secs(4)),
+        entry_at(2, secs(4), secs(4), ms(1960)),
+        {
+            let position = secs(4) + ms(1960) + secs(3);
+            let mut entry = entry_at(3, position, clock + position, ms(451));
+            entry.discontinuous = true;
+            entry
+        },
+        {
+            let position = secs(4) + ms(1960) + secs(3) + ms(451);
+            entry_at(4, position, clock + position, secs(1))
+        },
+    ];
+    let state = state_with(&entries, 8);
+    let xml = render(&state, DashFlavour::Standard).expect("renders");
+    let mpd = mpd_of(&xml);
+    assert_eq!(mpd.periods.len(), 2, "{xml}");
+    let (one, two) = (&mpd.periods[0], &mpd.periods[1]);
+    assert_eq!(one.start, Some(Duration::ZERO));
+    assert_eq!(one.duration, Some(secs(4) + ms(1960)), "{xml}");
+    assert_eq!(two.start, Some(secs(4) + ms(1960) + secs(3)), "{xml}");
+    let template = template_of(&two.adaptation_sets[0].representations[0]);
+    assert_eq!(
+        stated(template),
+        [
+            (ticks(clock + secs(8) + ms(960)), ticks(ms(451))),
+            (ticks(clock + secs(9) + ms(411)), ticks(secs(1))),
+        ],
+        "{xml}"
+    );
+    assert_eq!(
+        template.multi.base.presentation_time_offset,
+        Some(ticks(clock + secs(8) + ms(960))),
+        "{xml}"
+    );
+    assert_eq!(template.multi.start_number, Some(3), "{xml}");
+    let first = template_of(&one.adaptation_sets[0].representations[0]);
+    assert_eq!(
+        stated(first),
+        [(0, ticks(secs(4))), (ticks(secs(4)), ticks(ms(1960)))],
+        "{xml}"
+    );
+}
+
+fn aac_spec(track_id: u32) -> TrackSpec {
+    const AUDIO_SCALE: u32 = 44_100;
+    TrackSpec::new(
+        TrackId::new(track_id),
+        broadcast_core::timescale::Timescale::try_new(AUDIO_SCALE).expect("timescale"),
+        CodecConfig::Aac {
+            esds: isobmff::mp4esds::EsdsBox::new(isobmff::mp4esds::ESDescriptor::new(
+                1,
+                0,
+                Some(isobmff::mp4esds::DecoderConfigDescriptor::new(
+                    0x40,
+                    0x05,
+                    false,
+                    0,
+                    0,
+                    0,
+                    Some(isobmff::mp4esds::DecoderSpecificInfo::new(vec![0x12, 0x10])),
+                )),
+                Some(isobmff::mp4esds::SLConfigDescriptor::predefined_two()),
+            )),
+            channel_count: 2,
+            sample_rate: AUDIO_SCALE,
+            sample_size: 16,
+        },
+    )
+}
+
+struct ServedByTrack(PeriodAnchor);
+
+impl DashServing for ServedByTrack {
+    fn retained_track_specs_at(&self, _: u64, _: SegmentSeq) -> Option<Vec<TrackSpec>> {
+        None
+    }
+
+    fn first_period(&self) -> PeriodAnchor {
+        self.0.clone()
+    }
+
+    fn current_init_generation(&self) -> Generation {
+        Generation::new(1)
+    }
+
+    fn serves_tracks(&self) -> bool {
+        true
+    }
+}
+
+/// Sound is stated by its own fragments: its segments last whole AAC frames,
+/// 5.0155 s and 4.9921 s against the video's 5 s, it starts 20 ms after the
+/// picture, and the Period's media time is the picture's.
+#[test]
+fn sound_states_its_own_times() {
+    const FRAME: u32 = 1024;
+    let secs = Duration::from_secs;
+    let video_start = secs(10);
+    let audio_start = 10 * 44_100 + 882;
+    let frames_of = |count: usize| vec![FRAME; count];
+    let build = |seq: u32, audio_at: u64, frames: usize| {
+        let position = secs(5) * (seq - 1);
+        let video_samples = [Sample::new(
+            vec![1u8; 8],
+            Some(ticks(video_start + position) as i64),
+            Some(ticks(video_start + position) as i64),
+            Some(u32::try_from(ticks(secs(5))).expect("fits")),
+            true,
+        )
+        .expect("sample")];
+        let mut at = audio_at as i64;
+        let audio_samples: Vec<Sample> = frames_of(frames)
+            .into_iter()
+            .map(|d| {
+                let sample =
+                    Sample::new(vec![2u8; 8], Some(at), Some(at), Some(d), true).expect("sample");
+                at += i64::from(d);
+                sample
+            })
+            .collect();
+        let bytes = build_media_segment(
+            seq,
+            &[
+                FragmentTrackData::new(
+                    TrackId::new(1),
+                    ticks(video_start + position),
+                    &video_samples,
+                ),
+                FragmentTrackData::new(TrackId::new(2), audio_at, &audio_samples),
+            ],
+        )
+        .expect("segment");
+        SegmentEntry::new(
+            bytes,
+            SegmentSeq::new(seq),
+            secs(5),
+            broadcast_core::stage::Instant::from_nanos(position.as_nanos() as u64),
+            false,
+        )
+    };
+    let first = build(1, audio_start, 216);
+    let second = build(2, audio_start + 216 * u64::from(FRAME), 215);
+    let third = build(3, audio_start + 431 * u64::from(FRAME), 216);
+    let state = state(8);
+    state.set_track_specs(vec![video_spec(1), aac_spec(2)]);
+    drain(
+        &state,
+        [first, second, third]
+            .into_iter()
+            .map(SegmentCursorItem::Segment)
+            .collect(),
+    );
+    let serving = ServedByTrack(state.first_period(Generation::new(1)));
+    let xml = render_mpd_at(
+        "cam",
+        &state,
+        &state.window_segments(),
+        origin(),
+        TARGET,
+        PART,
+        Duration::from_secs(2),
+        DashFlavour::Standard,
+        Some(&serving),
+        &test_harness::limits::dash(),
+    )
+    .expect("renders")
+    .expect("an MPD");
+    let mpd = mpd_of(&xml);
+    let sets = &mpd.periods[0].adaptation_sets;
+    assert_eq!(sets.len(), 2, "{xml}");
+    let video = template_of(&sets[0].representations[0]);
+    let audio = template_of(&sets[1].representations[0]);
+    let picture = ticks(secs(5));
+    let rate = u64::from(FRAME);
+    assert_eq!(
+        stated(video),
+        [
+            (ticks(video_start), picture),
+            (ticks(video_start + secs(5)), picture),
+            (ticks(video_start + secs(10)), picture)
+        ],
+        "{xml}"
+    );
+    assert_eq!(
+        stated(audio),
+        [
+            (audio_start, 216 * rate),
+            (audio_start + 216 * rate, 215 * rate),
+            (audio_start + 431 * rate, 216 * rate),
+        ],
+        "{xml}"
+    );
+    assert_eq!(
+        video.multi.base.presentation_time_offset,
+        Some(ticks(video_start))
+    );
+    assert_eq!(audio.multi.base.presentation_time_offset, Some(10 * 44_100));
 }

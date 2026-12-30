@@ -3,6 +3,14 @@
 All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
+### Changed
+
+- `server`: the MPD of a window states each segment as it is: a `SegmentTimeline` (`S@t` the segment's own `tfdt`, `S@d` its length) addressed by `$Number$`, `startNumber` the oldest segment of the Period, `timeShiftBufferDepth` the span of the window, `Period@start` the first segment's place on the presentation. The nominal grid (`@duration`, the pinned first number, the first segment's number times the target) is gone, and with it `PeriodCursor`'s `late` and `without_media` bookkeeping and `PeriodDocument`'s `has_segments`. `DashState::drain` takes the `isobmff::Limits` it reads the segments with and measures their tracks itself; `PeriodAnchor` holds the first segment's `SegmentPlace`; `assemble_mpd` takes the `timeShiftBufferDepth`. A document with no segment yet keeps `@duration`, as there is nothing to state. `PresentationEpoch::successor` starts the successor's timeline where `previous` stands (its start, or the end of its last segment once `continued` to it) plus one target for each number skipped, not at the nominal grid (`EpochError::NumberingRegressed::first_number` is now the first number the predecessor leaves free).
+
+### Fixed
+
+- `server`: the MPD of a stream whose key frames are not exactly at the target duration lists the segments the origin serves, at their own times (it stated the target duration for each, so players stalled or asked for segments that did not exist).
+
 ### Documentation
 
 - The reference pages moved from the README into one page per subject under `docs/` (`CLIENT.md`, `MUTATION-TABLES.md`, with `COVERAGE.md`), shown in the rustdoc through `pages`; the README is now a short guide with a compiling quick start (#5269).

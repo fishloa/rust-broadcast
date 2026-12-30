@@ -565,42 +565,25 @@ async fn an_mpd_has_the_numbers_and_times_of_the_segments_over_a_gap() {
             let mpd =
                 broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash());
             let mpd = mpd.expect("the MPD parses");
-            assert_eq!(mpd.periods.len() > 1, video > 0, "{video} {audio}:\n{xml}");
             let mut end_s = 0.0;
             for period in &mpd.periods {
                 let start_s = seconds(period.start);
-                assert!(
-                    (start_s - end_s).abs() < 0.001,
-                    "a hole between Periods:\n{xml}"
-                );
-                let template = period.adaptation_sets[0].representations[0]
-                    .segment
-                    .template
-                    .as_ref();
-                let multi = &template.expect("a template").multi;
+                assert!(start_s >= end_s - 0.001, "Periods overlap:\n{xml}");
+                let template = test_harness::dash::timeline::template_of(period);
+                let multi = &template.multi;
                 let scale = f64::from(multi.base.effective_timescale().get());
-                let lasts_s = multi.duration.expect("a duration") as f64 / scale;
                 let offset_s = multi.base.presentation_time_offset.unwrap_or(0) as f64 / scale;
-                let first = multi.start_number.unwrap_or(1);
-                let until = match period.duration {
-                    Some(lasts) => start_s + lasts.as_secs_f64(),
-                    None => f64::INFINITY,
-                };
-                for (number, media_s) in starts.range(first..) {
-                    let shown_s = start_s + media_s - offset_s;
-                    if shown_s >= until - 0.001 {
-                        break;
-                    }
-                    let stated_s = start_s + (number - first) as f64 * lasts_s;
-                    assert!(
-                        (shown_s - stated_s).abs() < 0.05,
-                        "{number}: {shown_s} {stated_s}\n{xml}"
-                    );
-                    end_s = if number == last {
-                        stated_s + lasts_s
-                    } else {
-                        until
+                for segment in test_harness::dash::timeline::listed_segments(template) {
+                    let stated_s = start_s + (segment.t as f64 / scale - offset_s);
+                    end_s = stated_s + segment.d as f64 / scale;
+                    let Some(media_s) = starts.get(&segment.number) else {
+                        continue;
                     };
+                    assert!(
+                        (media_s - segment.t as f64 / scale).abs() < 0.001,
+                        "{}: S@t is not the segment's own time\n{xml}",
+                        segment.number
+                    );
                 }
             }
             let shown_s = starts[last] + CHUNK_S as f64;

@@ -7,7 +7,6 @@ use std::time::Duration;
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use broadcast_core::units::NANOS_PER_SEC;
-use broadcast_dash::Mpd;
 use isobmff::Limits;
 use isobmff::track_select::segment_track_sizes;
 
@@ -48,10 +47,8 @@ impl TrackRates {
     }
 
     /// Takes the tracks of one closed segment into account, reading its
-    /// fragments under `limits`. The host calls it for every segment it hands
-    /// to [`DashState::drain`](super::DashState::drain) of a program whose
-    /// tracks it serves one by one.
-    pub fn measure_tracks(&self, segment: &[u8], duration: Duration, limits: &Limits) {
+    /// fragments under `limits`.
+    pub(super) fn measure_tracks(&self, segment: &[u8], duration: Duration, limits: &Limits) {
         lock(&self.0).closed.add_tracks(segment, duration, limits);
     }
 
@@ -128,25 +125,6 @@ fn rate(bytes: u64, duration: Duration) -> u64 {
 pub(super) fn bytes_over(bits_per_second: u64, ticks: u64, timescale: Timescale) -> u64 {
     let bits = u128::from(bits_per_second) * u128::from(ticks);
     u64::try_from(bits.div_ceil(8 * u128::from(timescale.get()))).unwrap_or(u64::MAX)
-}
-
-/// `xml` with `bits_per_second` as the `@bandwidth` of its `Representation`s.
-pub(super) fn state_bandwidth(
-    xml: &str,
-    bits_per_second: u64,
-    limits: &broadcast_dash::limits::Limits,
-) -> Option<String> {
-    use broadcast_core::ParseWith;
-    let mut mpd = Mpd::parse_with(xml.as_bytes(), limits).ok()?;
-    for representation in mpd
-        .periods
-        .iter_mut()
-        .flat_map(|period| &mut period.adaptation_sets)
-        .flat_map(|set| &mut set.representations)
-    {
-        representation.bandwidth = bits_per_second.max(1);
-    }
-    mpd.to_xml().ok()
 }
 
 #[cfg(test)]

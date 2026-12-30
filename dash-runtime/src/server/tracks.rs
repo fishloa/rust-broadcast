@@ -7,8 +7,9 @@ use broadcast_dash::{AdaptationSet, Mpd};
 use transmux::TrackSpec;
 
 use super::{
-    DEFAULT_REPRESENTATION_TRACK, DashWindowSegment, Described, DurationError, PeriodDocument,
-    TrackRates, render_representation, select_representable_track, track_is_representable,
+    DEFAULT_REPRESENTATION_TRACK, DashWindowSegment, Described, DurationError, PeriodAnchor,
+    PeriodDocument, TrackRates, render_representation, select_representable_track,
+    track_is_representable,
 };
 
 const REPRESENTATION_ID: &str = "$RepresentationID$";
@@ -24,9 +25,10 @@ const MULTIPLEXED_TRACK: &str = "1";
 const PREFERRED: u32 = 2;
 
 pub(super) fn render_period(
-    window: &[DashWindowSegment],
+    run: &[DashWindowSegment],
     specs: &[TrackSpec],
     rates: &TrackRates,
+    anchor: &PeriodAnchor,
     period: PeriodDocument,
     limits: &broadcast_dash::limits::Limits,
 ) -> Result<Option<String>, DurationError> {
@@ -39,25 +41,32 @@ pub(super) fn render_period(
         let Some(mut spec) = select_representable_track(specs) else {
             return Ok(None);
         };
+        let source_track = spec.track_id;
+        let presentation_time_offset = presentation_time_offsets(anchor, &[&spec])[0];
         spec.track_id = TrackId::new(DEFAULT_REPRESENTATION_TRACK);
         let described = Described {
             spec,
+            source_track,
             prefix: "",
             file_track: REPRESENTATION_ID,
             bits_per_second: rates.whole(),
+            presentation_time_offset,
         };
-        return render_representation(window, &described, period, limits);
+        return render_representation(run, &described, period, limits);
     };
-    let render = |spec: &TrackSpec| {
+    let offsets = presentation_time_offsets(anchor, &separate);
+    let render = |spec: &TrackSpec, presentation_time_offset: Option<u64>| {
         let described = Described {
             spec: spec.clone(),
+            source_track: spec.track_id,
             prefix: TRACK_PREFIX,
             file_track: MULTIPLEXED_TRACK,
             bits_per_second: rates.track(spec.track_id),
+            presentation_time_offset,
         };
-        render_representation(window, &described, period, limits)
+        render_representation(run, &described, period, limits)
     };
-    let Some(xml) = render(first)? else {
+    let Some(xml) = render(first, offsets[0])? else {
         return Ok(None);
     };
     let Ok(mut mpd) = Mpd::parse_with(xml.as_bytes(), limits) else {
@@ -66,8 +75,8 @@ pub(super) fn render_period(
     let Some(all) = mpd.periods.first_mut() else {
         return Ok(None);
     };
-    for spec in others {
-        let Some(xml) = render(spec)? else {
+    for (spec, offset) in others.iter().zip(&offsets[1..]) {
+        let Some(xml) = render(spec, *offset)? else {
             continue;
         };
         let Ok(one) = Mpd::parse_with(xml.as_bytes(), limits) else {
@@ -81,6 +90,38 @@ pub(super) fn render_period(
     }
     prefer_the_first_of_each_kind(&mut all.adaptation_sets);
     Ok(mpd.to_xml().ok())
+}
+
+/// `@presentationTimeOffset` of each of `specs`, in its own timescale: the
+/// earliest media time any of them started at in the Period's first segment,
+/// so that a track that started later presents later than the Period start
+/// (§5.3.9.4.4). `None` when no track has a sample there.
+fn presentation_time_offsets(anchor: &PeriodAnchor, specs: &[&TrackSpec]) -> Vec<Option<u64>> {
+    let starts: Vec<Option<(u64, u32)>> = specs
+        .iter()
+        .map(|spec| {
+            anchor
+                .first
+                .tracks
+                .iter()
+                .find(|(track, _)| *track == spec.track_id)
+                .map(|(_, span)| (span.start, spec.timescale.get()))
+        })
+        .collect();
+    let earliest = starts
+        .iter()
+        .flatten()
+        .min_by(|(a, a_scale), (b, b_scale)| {
+            (u128::from(*a) * u128::from(*b_scale)).cmp(&(u128::from(*b) * u128::from(*a_scale)))
+        });
+    specs
+        .iter()
+        .map(|spec| {
+            let (start, scale) = earliest?;
+            let ticks = u128::from(*start) * u128::from(spec.timescale.get()) / u128::from(*scale);
+            u64::try_from(ticks).ok()
+        })
+        .collect()
 }
 
 /// A player that has to choose among several audio (or video) tracks takes the

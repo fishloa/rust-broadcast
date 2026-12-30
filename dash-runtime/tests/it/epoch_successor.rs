@@ -69,3 +69,12 @@ fn overflow_is_a_typed_error_not_a_clamp() {
         Some(EpochError::MediaStartOverflow)
     );
 }
+
+#[test]
+fn a_successor_starts_where_the_last_segment_of_its_predecessor_ended() {
+    let first = PresentationEpoch::successor(None, 0, TARGET, origin()).expect("first");
+    let reached = first.continued(7, 7 * 6_000_000_000);
+    let next = PresentationEpoch::successor(Some(reached), 9, TARGET, later()).expect("next");
+    assert_eq!(next.media_start_ns, 7 * 6_000_000_000 + 2 * 4_000_000_000);
+    assert_eq!(next.first_number, first.first_number);
+}

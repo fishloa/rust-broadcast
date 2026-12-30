@@ -103,7 +103,13 @@ mod tests {
     }
 
     fn seg(seq: u32, duration: Duration) -> transmux::ll_hls::SegmentInfo {
-        transmux::ll_hls::SegmentInfo::new(vec![seq as u8; 8], duration, seq).with_part_count(2)
+        let start = duration * (seq - 1);
+        transmux::ll_hls::SegmentInfo::new(
+            crate::testutil::video_segment(seq, start, duration),
+            duration,
+            seq,
+        )
+        .with_part_count(2)
     }
 
     /// Every `initialization="..."` template in `mpd`, in document order.
@@ -322,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn render_ll_dash_mpd_start_number_is_fixed_at_first_segment() {
+    fn render_ll_dash_mpd_lists_the_segments_the_window_holds() {
         let route = RouteHandle::new(
             RouteConfig::default()
                 .with_target_duration(std::time::Duration::from_secs(4))
@@ -354,12 +360,19 @@ mod tests {
             .expect("add_segment"); // evicts seq 1 (window_segments == 2)
 
         let mpd = render_ll_dash_mpd(&route).unwrap();
-        assert!(
-            mpd.contains("startNumber=\"1\""),
-            "startNumber must stay at the stream's first segment (1) after seq 1 left \
-             the window; a sliding startNumber (2) made players 404 (issue #1058): {mpd}"
+        let parsed = <broadcast_dash::Mpd as broadcast_core::ParseWith>::parse_with(
+            mpd.as_bytes(),
+            &test_harness::limits::dash(),
+        )
+        .expect("parses");
+        let listed = test_harness::dash::timeline::listed_segments(
+            test_harness::dash::timeline::template_of(&parsed.periods[0]),
         );
-        assert!(!mpd.contains("startNumber=\"2\""), "{mpd}");
+        assert_eq!(
+            listed.iter().map(|s| (s.number, s.t)).collect::<Vec<_>>(),
+            [(2, 360_000), (3, 720_000)],
+            "the timeline starts at the oldest segment the window holds, with its own time: {mpd}"
+        );
     }
 
     #[test]

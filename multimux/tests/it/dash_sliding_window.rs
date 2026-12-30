@@ -1,20 +1,16 @@
-//! DASH / LL-DASH MPDs stay valid while the live window slides (issue #1058,
-//! audit r07-C9).
+//! DASH / LL-DASH MPDs stay valid while the live window slides (issue #1058, audit r07-C9).
 //!
-//! Before the fix `SegmentTemplate@startNumber` followed the window's OLDEST
-//! segment while `MPD@availabilityStartTime` stayed fixed. ISO/IEC 23009-1
-//! §5.3.9.5.3 defines the live edge of a `$Number$` + `@duration` template from
-//! exactly those two attributes (segment N is available at
-//! `AST + (N - startNumber + 1) * duration`), so once the window slid a player
-//! computed segment numbers that were never published and got 404s.
+//! `SegmentTemplate@startNumber` once followed the window's oldest segment while
+//! `MPD@availabilityStartTime` stayed fixed, and a player that derived segment numbers from
+//! `@duration` asked for segments that were never published. The MPD now lists the segments the
+//! window holds, each at its own time (`SegmentTimeline`), so what a player may ask for is read
+//! off the MPD, not derived.
 //!
-//! Here real H.264 access units (the committed `h264-aac-40s.ts` fixture) are
-//! cut by the real `LlHlsSegmenter` into far more segments than the window
-//! holds. After each new segment the MPD is fetched through the real router,
-//! the segment numbers a DASH client derives from it AT THAT MOMENT (live edge
-//! down to the time-shift-buffer start) are requested from the origin, and
-//! every one must be served; the MPD must also pass `media-doctor`'s DASH
-//! validator and keep `startNumber`/`@duration` constant as it refreshes.
+//! Here real H.264 access units (the committed `h264-aac-40s.ts` fixture) are cut by the real
+//! `LlHlsSegmenter` into far more segments than the window holds. After each new segment the
+//! MPD is fetched through the real router and must pass `media-doctor`'s DASH validator; the
+//! segments it lists are exactly the ones the window holds, the newest is the newest published,
+//! each is served, and `S@t` of each is the `tfdt` it is served with.
 
 use broadcast_core::ids::TrackId;
 use multimux::route::RouteConfig;
@@ -41,52 +37,17 @@ const WINDOW: usize = 3;
 /// How many segments to publish: well past several slides.
 const PUBLISHED: u32 = 12;
 
-/// What a DASH client reads from one MPD fetch.
-struct Edge {
-    start_number: u64,
-    /// `@duration` in seconds.
-    seg_secs: f64,
-    /// `@timeShiftBufferDepth` in seconds.
-    tsbd_secs: f64,
-    media: String,
-}
-
-fn read_mpd(xml: &str) -> Edge {
+/// The segments `xml` lists as `(number, S@t)`, and the media template.
+fn listed(xml: &str) -> (Vec<(u64, u64)>, String) {
     let mpd = Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
         .unwrap_or_else(|e| panic!("MPD parse: {e:?}\n{xml}"));
-    let period = &mpd.periods[0];
-    let set = &period.adaptation_sets[0];
-    let t = set
-        .segment
-        .template
-        .as_ref()
-        .or(set.representations[0].segment.template.as_ref())
-        .expect("SegmentTemplate");
-    let info =
-        match broadcast_dash::inherit::resolve_segment_info(period, set, &set.representations[0])
-            .expect("resolve")
-        {
-            broadcast_dash::inherit::SegmentInfo::Template(info) => info,
-            _ => panic!("expected a SegmentTemplate chain"),
-        };
-    Edge {
-        start_number: info.multi.start_number,
-        seg_secs: t.multi.duration.expect("@duration") as f64 / info.multi.timescale.get() as f64,
-        tsbd_secs: mpd
-            .time_shift_buffer_depth
-            .expect("timeShiftBufferDepth")
-            .as_secs_f64(),
-        media: info.media.expect("media template"),
-    }
-}
-
-/// The segment numbers a client derives at `elapsed` seconds after
-/// `availabilityStartTime` (ISO/IEC 23009-1 §5.3.9.5.3): from the start of the
-/// time-shift buffer up to the newest fully available segment.
-fn derivable(e: &Edge, elapsed: f64) -> std::ops::RangeInclusive<u64> {
-    let newest = e.start_number + (elapsed / e.seg_secs).floor() as u64 - 1;
-    let oldest_rel = ((elapsed - e.tsbd_secs) / e.seg_secs).ceil().max(0.0) as u64;
-    (e.start_number + oldest_rel)..=newest
+    assert_eq!(mpd.periods.len(), 1, "{xml}");
+    let template = test_harness::dash::timeline::template_of(&mpd.periods[0]);
+    let segments = test_harness::dash::timeline::listed_segments(template)
+        .into_iter()
+        .map(|segment| (segment.number, segment.t))
+        .collect();
+    (segments, template.media.clone().expect("media template"))
 }
 
 /// Run one output (`manifest_path`) through the sliding-window scenario.
@@ -129,7 +90,6 @@ async fn slide(output: Arc<dyn Output>, manifest_path: &str) {
 
     let mut samples = track.samples.into_iter();
     let mut published = 0u32;
-    let mut first: Option<Edge> = None;
     while published < PUBLISHED {
         let s = samples
             .next()
@@ -156,30 +116,22 @@ async fn slide(output: Arc<dyn Output>, manifest_path: &str) {
                 report.findings()
             );
 
-            let edge = read_mpd(&xml);
-            let base = first.get_or_insert_with(|| Edge {
-                start_number: edge.start_number,
-                seg_secs: edge.seg_secs,
-                tsbd_secs: 0.0,
-                media: edge.media.clone(),
-            });
+            let (segments, media) = listed(&xml);
+            let held = u64::from(published).min(WINDOW as u64);
+            let first_held = u64::from(published) - held + 1;
             assert_eq!(
-                edge.start_number, base.start_number,
-                "startNumber moved after {published} segments (window slid): {xml}"
+                segments
+                    .iter()
+                    .map(|(number, _)| *number)
+                    .collect::<Vec<_>>(),
+                (first_held..=u64::from(published)).collect::<Vec<_>>(),
+                "the MPD lists the segments the window holds: {xml}"
             );
-            assert_eq!(edge.seg_secs, base.seg_secs, "@duration changed: {xml}");
-
-            let elapsed = f64::from(published) * edge.seg_secs;
-            let range = derivable(&edge, elapsed);
-            assert!(
-                !range.is_empty(),
-                "client derives no segments at {elapsed}s: {xml}"
-            );
-            for n in range.clone() {
-                let uri = edge
-                    .media
+            let init = store.init_bytes(program).expect("init");
+            for (number, t) in &segments {
+                let uri = media
                     .replace("$RepresentationID$", "1")
-                    .replace("$Number$", &n.to_string());
+                    .replace("$Number$", &number.to_string());
                 let resp = app
                     .clone()
                     .oneshot(get(&format!("/cam/{uri}")))
@@ -188,16 +140,26 @@ async fn slide(output: Arc<dyn Output>, manifest_path: &str) {
                 assert_eq!(
                     resp.status(),
                     StatusCode::OK,
-                    "{uri} derived from the MPD after {published} segments \
-                     (client range {range:?}) is not served:\n{xml}"
+                    "{uri} listed by the MPD after {published} segments is not served:\n{xml}"
+                );
+                let segment = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                    .await
+                    .expect("body");
+                let media = test_harness::collect::media_from_mp4(
+                    &[init.to_vec(), segment.to_vec()].concat(),
+                    test_harness::collect::CollectMode::Seekable,
+                )
+                .expect("demux");
+                let dts = media.tracks[0].samples[0]
+                    .timing
+                    .and_then(|timing| timing.dts())
+                    .expect("dts");
+                assert_eq!(
+                    i64::try_from(*t).expect("fits"),
+                    dts,
+                    "S@t of segment {number} is not its tfdt:\n{xml}"
                 );
             }
-            // The newest derivable number is the newest published one.
-            assert_eq!(
-                *range.end(),
-                edge.start_number + u64::from(published) - 1,
-                "live edge disagrees with what was published"
-            );
         }
     }
     assert!(

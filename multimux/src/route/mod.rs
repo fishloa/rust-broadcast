@@ -1299,15 +1299,10 @@ impl ProgramServing {
         {
             let mut cursor = self.dash_cursor.lock();
             let limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server);
-            let mut items = std::iter::from_fn(|| cursor.poll()).inspect(|item| {
-                if let media_plane::trunk::SegmentCursorItem::Segment(entry) = item {
-                    self.dash
-                        .rates()
-                        .measure_tracks(&entry.bytes, entry.duration, &limits);
-                }
-            });
             self.dash
-                .drain(&mut items, |seq| self.ll_hls.init_generation_for(seq));
+                .drain(&mut std::iter::from_fn(|| cursor.poll()), &limits, |seq| {
+                    self.ll_hls.init_generation_for(seq)
+                });
         }
         self.release_expired();
         let mut window = self.dash.window_segments();
@@ -1420,11 +1415,15 @@ impl ProgramServing {
             kept: Some(Arc::clone(self)),
             until: tokio::time::Instant::now().checked_add(self.retention(&window)),
         });
+        let epoch = window.last().map_or_else(
+            || self.epoch(),
+            |last| self.epoch().continued(last.public_seq, last.end_ns()),
+        );
         ProgramContinuation {
             window,
             servings,
             tail: hls_runtime::server::OriginTail::of(&self.ll_hls),
-            epoch: self.epoch(),
+            epoch,
             init: self.init_bytes(),
             period: self.dash.period_cursor(),
         }
