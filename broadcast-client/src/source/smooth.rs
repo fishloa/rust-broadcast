@@ -1,7 +1,6 @@
 //! Smooth Streaming (MS-SSTR) pull source: the HTTP, auth and event plumbing around
 //! the shared [`smooth_runtime::SmoothClient`] engine.
 
-use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::time::Duration;
 
@@ -106,6 +105,8 @@ fn fatal_error_kind(error: &SmoothError) -> (ErrorKind, bool) {
 }
 
 pub(crate) struct SmoothSource {
+    read: Option<Said>,
+    told: crate::source::api::Told,
     client: SmoothClient,
     read_paused: bool,
     held: Vec<(RequestId, Url)>,
@@ -135,6 +136,8 @@ impl SmoothSource {
         settings.body_limits.segment = config.smooth.max_fragment_bytes;
         settings.announce_establishing = false;
         let mut source = Self {
+            read: None,
+            told: crate::source::api::Told::default(),
             client: SmoothClient::new(engine_config(url, config)?),
             read_paused: false,
             held: Vec::new(),
@@ -152,18 +155,6 @@ impl SmoothSource {
         let mut auth = AuthState::new(url.clone(), Vec::new(), config.auth_limits);
         source.pump(&mut auth, Instant::ZERO);
         Ok(source)
-    }
-
-    pub(crate) fn take_actions(&mut self) -> VecDeque<HostAction> {
-        core::mem::take(&mut self.requests.actions)
-    }
-
-    pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
-        core::mem::take(&mut self.requests.events)
-    }
-
-    pub(crate) fn is_ended(&self) -> bool {
-        self.client.is_ended()
     }
 
     pub(crate) fn playout_source(&self) -> Source {
@@ -426,15 +417,6 @@ impl SmoothSource {
         }
     }
 
-    pub(crate) fn select_audio(
-        &mut self,
-        _choice: Option<usize>,
-        _now: Instant,
-        _auth: &mut AuthState,
-    ) -> Result<(), Error> {
-        Err(Error::NotHls)
-    }
-
     pub(crate) fn reconnect(&mut self, _now: Instant, _auth: &mut AuthState) {}
 
     /// Hold or release new fragment fetches for the read-ahead gate. A fragment already requested
@@ -459,13 +441,76 @@ impl SmoothSource {
         }
         self.pump(auth, now);
     }
+}
 
-    pub(crate) fn set_wall_clock(&mut self, _now: Instant, _unix_us: u64) {}
+use crate::source::api::{Cx, Said, Source as Pulled};
+
+impl Pulled for SmoothSource {
+    fn on_response(
+        &mut self,
+        conn: ConnId,
+        status: StatusCode,
+        headers: &HeaderMap,
+        cx: &mut Cx<'_>,
+    ) {
+        SmoothSource::on_response(self, conn, status, headers, cx.now, cx.wall, cx.auth);
+    }
+
+    fn on_data(&mut self, conn: ConnId, bytes: &[u8], cx: &mut Cx<'_>) {
+        self.read = Some(Said::Bytes {
+            payload: bytes.len(),
+            media: 0,
+        });
+        SmoothSource::on_data(self, conn, bytes, cx.now, cx.auth);
+    }
+
+    fn on_closed(&mut self, conn: ConnId, error: Option<&TransportError>, cx: &mut Cx<'_>) {
+        SmoothSource::on_closed(self, conn, error, cx.now, cx.auth);
+    }
+
+    fn on_deadline(&mut self, cx: &mut Cx<'_>) {
+        self.poll(cx.now, cx.auth);
+    }
+
+    fn on_credentials(&mut self, cx: &mut Cx<'_>) {
+        if self.requests.waits() {
+            self.resume(cx.now, cx.auth);
+        }
+    }
+
+    fn reconnect(&mut self, cx: &mut Cx<'_>) {
+        SmoothSource::reconnect(self, cx.now, cx.auth);
+    }
+
+    fn set_read_paused(&mut self, paused: bool, cx: &mut Cx<'_>) {
+        SmoothSource::set_read_paused(self, paused);
+        if !paused {
+            self.poll(cx.now, cx.auth);
+        }
+    }
+
+    fn next(&mut self, _cx: &mut Cx<'_>) -> Option<Said> {
+        if let Some(read) = self.read.take() {
+            return Some(read);
+        }
+        let (playout, in_flight) = (self.playout_source(), self.media_bytes_in_flight());
+        self.told.next(
+            playout,
+            in_flight,
+            &mut self.requests.actions,
+            &mut self.requests.events,
+        )
+    }
+
+    fn select_variant(&mut self, index: usize, cx: &mut Cx<'_>) -> Result<(), Error> {
+        SmoothSource::select_variant(self, index, cx.now, cx.auth)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::collections::VecDeque;
     use broadcast_net::backoff::BackoffSteps;
 
     fn requests(actions: &VecDeque<HostAction>) -> Vec<ConnId> {
@@ -495,7 +540,7 @@ mod tests {
         );
         let mut source = SmoothSource::new(&url, &config, ConnAlloc::new(), 0).expect("source");
         source.poll(Instant::ZERO, &mut auth);
-        let first = requests(&source.take_actions());
+        let first = requests(&core::mem::take(&mut source.requests.actions));
         assert_eq!(first.len(), 1, "the manifest request");
         source.on_closed(
             first[0],
@@ -505,7 +550,7 @@ mod tests {
             Instant::ZERO,
             &mut auth,
         );
-        let after = source.take_actions();
+        let after = core::mem::take(&mut source.requests.actions);
         assert_eq!(
             requests(&after).len(),
             1,

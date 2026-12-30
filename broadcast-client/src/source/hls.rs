@@ -230,6 +230,10 @@ impl HlsSource {
         }
     }
 
+    pub(crate) fn waits(&self) -> bool {
+        self.requests.waits()
+    }
+
     pub(crate) fn resume(&mut self, now: Instant, auth: &mut AuthState) {
         if self.session.is_fatal() {
             return;

@@ -56,6 +56,8 @@ pub(crate) struct HlsSession {
     discontinuity_seen: Option<DiscontinuitySeen>,
     actions: VecDeque<Action>,
     events: VecDeque<Event>,
+    read: Option<Said>,
+    told: crate::source::api::Told,
 }
 
 impl HlsSession {
@@ -88,6 +90,8 @@ impl HlsSession {
             discontinuity_seen: None,
             actions: VecDeque::new(),
             events: VecDeque::new(),
+            read: None,
+            told: crate::source::api::Told::default(),
         })
     }
 
@@ -99,14 +103,6 @@ impl HlsSession {
                 target_duration_secs: self.main.target_duration_secs(),
             }
         }
-    }
-
-    pub(crate) fn take_actions(&mut self) -> VecDeque<Action> {
-        core::mem::take(&mut self.actions)
-    }
-
-    pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
-        core::mem::take(&mut self.events)
     }
 
     pub(crate) fn poll(&mut self, now: Instant, auth: &mut AuthState) {
@@ -475,6 +471,73 @@ fn is_fatal_error(event: &Event) -> bool {
     matches!(event, Event::Error { fatal: true, .. })
 }
 
+use crate::source::api::{Cx, Said, Source as Pulled};
+
+impl Pulled for HlsSession {
+    fn on_response(
+        &mut self,
+        conn: ConnId,
+        status: StatusCode,
+        headers: &HeaderMap,
+        cx: &mut Cx<'_>,
+    ) {
+        HlsSession::on_response(self, conn, status, headers, cx.now, cx.wall, cx.auth);
+    }
+
+    fn on_data(&mut self, conn: ConnId, bytes: &[u8], cx: &mut Cx<'_>) {
+        self.read = Some(Said::Bytes {
+            payload: bytes.len(),
+            media: 0,
+        });
+        HlsSession::on_data(self, conn, bytes, cx.now, cx.auth);
+    }
+
+    fn on_closed(&mut self, conn: ConnId, error: Option<&TransportError>, cx: &mut Cx<'_>) {
+        HlsSession::on_closed(self, conn, error, cx.now, cx.auth);
+    }
+
+    fn on_deadline(&mut self, cx: &mut Cx<'_>) {
+        self.poll(cx.now, cx.auth);
+    }
+
+    fn on_credentials(&mut self, cx: &mut Cx<'_>) {
+        if self.main.waits() || self.audio.as_ref().is_some_and(|a| a.source.waits()) {
+            self.resume(cx.now, cx.auth);
+        }
+    }
+
+    fn reconnect(&mut self, cx: &mut Cx<'_>) {
+        HlsSession::reconnect(self, cx.now, cx.auth);
+    }
+
+    fn set_read_paused(&mut self, paused: bool, cx: &mut Cx<'_>) {
+        HlsSession::set_read_paused(self, paused);
+        if !paused {
+            self.poll(cx.now, cx.auth);
+        }
+    }
+
+    fn next(&mut self, _cx: &mut Cx<'_>) -> Option<Said> {
+        if let Some(read) = self.read.take() {
+            return Some(read);
+        }
+        let (playout, in_flight) = (self.playout_source(), self.media_bytes_in_flight());
+        self.told
+            .next(playout, in_flight, &mut self.actions, &mut self.events)
+    }
+
+    fn select_variant(&mut self, index: usize, cx: &mut Cx<'_>) -> Result<(), Error> {
+        let restarts = !self.is_ended();
+        HlsSession::select_variant(self, index, cx.now, cx.auth)?;
+        self.read = restarts.then_some(Said::Restarted);
+        Ok(())
+    }
+
+    fn select_audio(&mut self, choice: Option<usize>, cx: &mut Cx<'_>) -> Result<(), Error> {
+        HlsSession::select_audio(self, choice, cx.now, cx.auth)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,7 +562,7 @@ mod tests {
         session.poll(at(0), &mut auth);
         let mut segments = Vec::new();
         loop {
-            let actions = session.take_actions();
+            let actions = core::mem::take(&mut session.actions);
             if actions.is_empty() {
                 return (session, auth, segments);
             }

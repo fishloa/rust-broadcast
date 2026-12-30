@@ -215,10 +215,6 @@ impl Playout {
         self.out.clear();
     }
 
-    pub(crate) fn set_source(&mut self, source: Source) {
-        self.source = source;
-    }
-
     pub(crate) fn on_tracks(&mut self, specs: &[TrackSpec]) {
         if !self.engaged {
             return;

@@ -178,6 +178,8 @@ struct Known {
 }
 
 pub(crate) struct DashSource {
+    read: Option<Said>,
+    told: crate::source::api::Told,
     client: DashClient,
     mpd_url: Url,
     dash_config: dash_runtime::client::DashConfig,
@@ -270,6 +272,8 @@ impl DashSource {
             .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
         let settings = Settings::from_config(config);
         let mut source = Self {
+            read: None,
+            told: crate::source::api::Told::default(),
             client,
             mpd_url: url.clone(),
             dash_config: config.dash,
@@ -316,18 +320,6 @@ impl DashSource {
         };
         source.drain_outputs();
         Ok(source)
-    }
-
-    pub(crate) fn take_actions(&mut self) -> VecDeque<Action> {
-        core::mem::take(&mut self.requests.actions)
-    }
-
-    pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
-        core::mem::take(&mut self.requests.events)
-    }
-
-    pub(crate) fn is_ended(&self) -> bool {
-        self.ended
     }
 
     pub(crate) fn playout_source(&self) -> Source {
@@ -1398,6 +1390,74 @@ fn is_credential_header(name: &str) -> bool {
     ["authorization", "proxy-authorization", "cookie"]
         .iter()
         .any(|credential| name.eq_ignore_ascii_case(credential))
+}
+
+use crate::source::api::{Cx, Said, Source as Pulled};
+
+impl Pulled for DashSource {
+    fn on_response(
+        &mut self,
+        conn: ConnId,
+        status: StatusCode,
+        headers: &HeaderMap,
+        cx: &mut Cx<'_>,
+    ) {
+        DashSource::on_response(self, conn, status, headers, cx.now, cx.wall, cx.auth);
+    }
+
+    fn on_data(&mut self, conn: ConnId, bytes: &[u8], cx: &mut Cx<'_>) {
+        self.read = Some(Said::Bytes {
+            payload: bytes.len(),
+            media: 0,
+        });
+        DashSource::on_data(self, conn, bytes, cx.now, cx.auth);
+    }
+
+    fn on_closed(&mut self, conn: ConnId, error: Option<&TransportError>, cx: &mut Cx<'_>) {
+        DashSource::on_closed(self, conn, error, cx.now, cx.auth);
+    }
+
+    fn on_deadline(&mut self, cx: &mut Cx<'_>) {
+        self.poll(cx.now, cx.auth);
+    }
+
+    fn on_credentials(&mut self, cx: &mut Cx<'_>) {
+        if self.requests.waits() {
+            self.resume(cx.now, cx.auth);
+        }
+    }
+
+    fn reconnect(&mut self, cx: &mut Cx<'_>) {
+        DashSource::reconnect(self, cx.now, cx.auth);
+    }
+
+    fn set_read_paused(&mut self, paused: bool, cx: &mut Cx<'_>) {
+        DashSource::set_read_paused(self, paused);
+        if !paused {
+            self.poll(cx.now, cx.auth);
+        }
+    }
+
+    fn next(&mut self, _cx: &mut Cx<'_>) -> Option<Said> {
+        if let Some(read) = self.read.take() {
+            return Some(read);
+        }
+        let (playout, in_flight) = (self.playout_source(), self.media_bytes_in_flight());
+        self.told.next(
+            playout,
+            in_flight,
+            &mut self.requests.actions,
+            &mut self.requests.events,
+        )
+    }
+
+    fn select_variant(&mut self, index: usize, cx: &mut Cx<'_>) -> Result<(), Error> {
+        DashSource::select_variant(self, index, cx.now, cx.auth)
+    }
+
+    fn select_audio(&mut self, choice: Option<usize>, cx: &mut Cx<'_>) -> Result<(), Error> {
+        DashSource::select_audio(self, choice, cx.now, cx.auth)
+    }
 }
 
 #[cfg(test)]

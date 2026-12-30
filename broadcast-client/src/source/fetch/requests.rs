@@ -169,6 +169,10 @@ impl<P: PurposeKind<Facts = X> + PartialEq, X> Requests<P, X> {
         self.parked.retain(|req| keep(&req.purpose));
     }
 
+    pub(crate) fn waits(&self) -> bool {
+        !self.parked.is_empty()
+    }
+
     pub(crate) fn take_parked(&mut self) -> Vec<Req<P, X>> {
         core::mem::take(&mut self.parked)
     }

@@ -17,7 +17,6 @@ use crate::playout::{Playout, Source as PlayoutSource};
 use crate::queue::EventQueue;
 use crate::read_ahead::{Pull, ReadAheadTracker};
 use crate::redirect;
-use crate::source::adaptive::Adaptive;
 use crate::source::api::{Cx, Said, Source};
 use crate::source::dash::DashSource;
 use crate::source::datagram::Datagram;
@@ -96,8 +95,9 @@ enum Src {
         datagram: Box<Datagram>,
         ts: TsHttpSource,
     },
-    /// HLS, DASH or Smooth.
-    Adaptive(Adaptive),
+    Hls(Box<HlsSession>),
+    Dash(Box<DashSource>),
+    Smooth(Box<SmoothSource>),
     /// RTSP over TCP.
     Rtsp(Box<RtspSource>),
     /// RTMP play.
@@ -107,9 +107,12 @@ enum Src {
 impl Src {
     fn source(&mut self) -> Option<&mut dyn Source> {
         match self {
+            Self::Hls(source) => Some(&mut **source),
+            Self::Dash(source) => Some(&mut **source),
+            Self::Smooth(source) => Some(&mut **source),
             Self::Rtsp(source) => Some(&mut **source),
             Self::Rtmp(source) => Some(&mut **source),
-            _ => None,
+            Self::TsHttp(_) | Self::Datagram { .. } => None,
         }
     }
 }
@@ -220,19 +223,19 @@ fn build_source(
                 ts: ts()?,
             }
         }
-        Kind::Hls => Src::Adaptive(Adaptive::Hls(Box::new(HlsSession::new(url, config, seed)?))),
-        Kind::Dash => Src::Adaptive(Adaptive::Dash(Box::new(DashSource::new(
+        Kind::Hls => Src::Hls(Box::new(HlsSession::new(url, config, seed)?)),
+        Kind::Dash => Src::Dash(Box::new(DashSource::new(
             url,
             config,
             ConnAlloc::new(),
             seed,
-        )?))),
-        Kind::Smooth => Src::Adaptive(Adaptive::Smooth(Box::new(SmoothSource::new(
+        )?)),
+        Kind::Smooth => Src::Smooth(Box::new(SmoothSource::new(
             url,
             config,
             ConnAlloc::new(),
             seed,
-        )?))),
+        )?)),
         Kind::Rtmp => Src::Rtmp(Box::new(RtmpSource::new(
             url,
             &config.ts_http,
@@ -351,7 +354,7 @@ impl Session {
         let event_byte_budget = config.max_queued_bytes;
         let record_inputs = config.record_buffer_inputs;
         let record_cap = config.max_recorded_buffer_inputs;
-        let mut playout = Playout::new(config.playout);
+        let playout = Playout::new(config.playout);
         let mut buffer = crate::buffer::Feeder::new(
             buffer_cfg,
             seed,
@@ -374,12 +377,6 @@ impl Session {
         // behave identically and a caller's replay is reproducible.
         let jitter_seed = now.as_micros();
         let source = build_source(kind, &url, &config, now, jitter_seed, &auth)?;
-        if kind.is_adaptive() {
-            playout.engage(PlayoutSource::Live {
-                target_duration_secs: None,
-            });
-            buffer.set_finite();
-        }
         Ok(Self {
             closed: false,
             now,
@@ -423,21 +420,6 @@ impl Session {
         if !self.closed {
             self.now = now;
             match &mut self.source {
-                Src::Rtsp(_) | Src::Rtmp(_) => self.feed(now, |source, cx| source.on_deadline(cx)),
-                Src::Adaptive(h) => {
-                    h.poll(now, &mut self.auth);
-                    let held = self.read_ahead.is_paused();
-                    self.flush_adaptive();
-                    // This poll released the gate: the requests it held go out now, there may be no
-                    // other call before they are answered.
-                    if held
-                        && !self.read_ahead.is_paused()
-                        && let Src::Adaptive(h) = &mut self.source
-                    {
-                        h.poll(now, &mut self.auth);
-                        self.flush_adaptive();
-                    }
-                }
                 Src::TsHttp(_) | Src::Datagram { .. } => {
                     if let Src::Datagram { datagram, .. } = &mut self.source {
                         let released = datagram.poll(now);
@@ -451,9 +433,10 @@ impl Session {
                         }
                     }
                     self.drain_source();
+                    self.settle_buffer();
                 }
+                _ => self.feed(now, |source, cx| source.on_deadline(cx)),
             }
-            self.settle_buffer();
         }
         while let Some(mut action) = self.actions.pop_front() {
             if matches!(action, Action::WakeAt(at) if at <= now) {
@@ -508,12 +491,7 @@ impl Session {
         headers: &HeaderMap,
         now: Instant,
     ) {
-        if self.closed
-            || matches!(
-                self.source,
-                Src::Rtsp(_) | Src::Datagram { .. } | Src::Rtmp(_)
-            )
-        {
+        if self.closed || matches!(self.source, Src::Datagram { .. }) {
             return;
         }
         self.now = now;
@@ -533,16 +511,10 @@ impl Session {
             );
             return;
         }
-        if let Src::Adaptive(h) = &mut self.source {
-            h.on_response(
-                conn,
-                status,
-                headers,
-                self.now,
-                self.wall.as_ref(),
-                &mut self.auth,
-            );
-            self.flush_adaptive();
+        if self.source.source().is_some() {
+            self.feed(now, |source, cx| {
+                source.on_response(conn, status, headers, cx);
+            });
             return;
         }
         let Some(req_url) = self.known_conns.get(&conn).cloned() else {
@@ -745,15 +717,6 @@ impl Session {
             return;
         }
         match &mut self.source {
-            Src::Rtsp(_) | Src::Rtmp(_) => {
-                self.feed(now, |source, cx| source.on_data(conn, bytes, cx))
-            }
-            Src::Adaptive(h) => {
-                self.now = now;
-                self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
-                h.on_data(conn, bytes, now, &mut self.auth);
-                self.flush_adaptive();
-            }
             Src::Datagram { datagram, .. } => {
                 if !self.known_conns.contains_key(&conn) {
                     return;
@@ -794,6 +757,7 @@ impl Session {
                     }
                 }
             }
+            _ => self.feed(now, |source, cx| source.on_data(conn, bytes, cx)),
         }
     }
 
@@ -805,14 +769,6 @@ impl Session {
         self.release_sniffed(conn, now);
         self.open.remove(&conn);
         match &mut self.source {
-            Src::Rtsp(_) | Src::Rtmp(_) => {
-                self.feed(now, |source, cx| source.on_closed(conn, error.as_ref(), cx));
-            }
-            Src::Adaptive(h) => {
-                self.now = now;
-                h.on_closed(conn, error.as_ref(), now, &mut self.auth);
-                self.flush_adaptive();
-            }
             Src::TsHttp(_) | Src::Datagram { .. } => {
                 if self.refused_conns.remove(&conn) {
                     self.now = now;
@@ -846,6 +802,7 @@ impl Session {
                 self.drain_source();
                 self.settle_buffer();
             }
+            _ => self.feed(now, |source, cx| source.on_closed(conn, error.as_ref(), cx)),
         }
     }
 
@@ -857,9 +814,6 @@ impl Session {
             return;
         }
         match &mut self.source {
-            Src::Rtsp(_) | Src::Rtmp(_) => {
-                self.feed(self.now, |source, cx| source.on_connected(conn, cx));
-            }
             Src::Datagram { .. } => {
                 if self.known_conns.contains_key(&conn) {
                     self.live_conn = Some(conn);
@@ -884,7 +838,8 @@ impl Session {
                     }
                 }
             }
-            Src::Adaptive(_) | Src::TsHttp(_) => {}
+            Src::TsHttp(_) => {}
+            _ => self.feed(self.now, |source, cx| source.on_connected(conn, cx)),
         }
     }
 
@@ -921,7 +876,7 @@ impl Session {
     /// host reading the connection the media arrives on.
     fn read_gate(&self) -> ReadGate {
         match &self.source {
-            Src::Adaptive(_) => ReadGate::Fetch,
+            Src::Hls(_) | Src::Dash(_) | Src::Smooth(_) => ReadGate::Fetch,
             Src::Rtsp(rtsp) => rtsp.conn().map_or(ReadGate::Idle, ReadGate::Conn),
             Src::TsHttp(_) => self.live_conn.map_or(ReadGate::Idle, ReadGate::Conn),
             Src::Datagram { .. } | Src::Rtmp(_) => ReadGate::Idle,
@@ -969,32 +924,32 @@ impl Session {
         }
     }
 
-    fn refresh_read_ahead(&mut self, now: Instant) {
+    fn refresh_read_ahead(&mut self, now: Instant) -> bool {
         if !self.read_ahead_applies() {
-            return;
+            return false;
         }
         let gate = self.read_gate();
         if matches!(gate, ReadGate::Idle) {
             self.clear_read_ahead(now);
-            return;
+            return false;
         }
         if let ReadGate::Conn(conn) = gate
             && self.paused_conn.is_some_and(|paused| paused != conn)
         {
             self.clear_read_ahead(now);
         }
-        if self.read_ahead.pause_due(now) {
-            self.read_ahead.set_paused(true);
-            self.set_read_gate(gate, true, now);
-        } else if self.read_ahead.is_paused() && self.read_ahead.resume_due(now) {
-            self.read_ahead.set_paused(false);
-            self.set_read_gate(gate, false, now);
+        let pause = self.read_ahead.pause_due(now);
+        let turned = pause || (self.read_ahead.is_paused() && self.read_ahead.resume_due(now));
+        if turned {
+            self.read_ahead.set_paused(pause);
+            self.set_read_gate(gate, pause, now);
         }
         let wake = self.read_ahead.next_deadline(now);
         if wake != self.read_ahead_wake {
             self.read_ahead_wake = wake;
             self.act_all(wake.map(Action::WakeAt));
         }
+        turned
     }
 
     /// Close or open `gate`: emit the action a host acts on and tell the source,
@@ -1004,8 +959,13 @@ impl Session {
         match gate {
             ReadGate::Idle => {}
             ReadGate::Fetch => {
-                if let Src::Adaptive(h) = &mut self.source {
-                    h.set_read_paused(paused);
+                let cx = &mut Cx {
+                    now,
+                    auth: &mut self.auth,
+                    wall: self.wall.as_ref(),
+                };
+                if let Some(source) = self.source.source() {
+                    source.set_read_paused(paused, cx);
                 }
             }
             ReadGate::Conn(conn) => {
@@ -1032,8 +992,7 @@ impl Session {
             Src::Rtsp(rtsp) => rtsp.set_read_paused(false, now),
             Src::TsHttp(ts) => ts.set_read_paused(false, now),
             Src::Datagram { ts, .. } => ts.set_read_paused(false, now),
-            Src::Adaptive(h) => h.set_read_paused(false),
-            Src::Rtmp(_) => {}
+            Src::Hls(_) | Src::Dash(_) | Src::Smooth(_) | Src::Rtmp(_) => {}
         }
         self.read_ahead.reset();
         self.track_timescales.clear();
@@ -1232,21 +1191,12 @@ impl Session {
         if self.config.preemptive_basic {
             self.auth.preauthorize_basic();
         }
-        if let Src::Rtsp(_) = &mut self.source {
+        if self.source.source().is_some() {
             self.feed(now, |source, cx| source.on_credentials(cx));
-            return Ok(());
-        }
-        // Every source resumes from the instant this call is given, not from the last one the
-        // session saw: a host that idled would otherwise schedule its next request in the past.
-        self.now = now;
-        if was_waiting && let Src::Adaptive(h) = &mut self.source {
-            h.resume(self.now, &mut self.auth);
-            self.flush_adaptive();
-            return Ok(());
-        }
-        if was_waiting {
+        } else if was_waiting {
+            self.now = now;
             if let Src::TsHttp(ts) | Src::Datagram { ts, .. } = &mut self.source {
-                ts.reconnect(self.now);
+                ts.reconnect(now);
             }
             self.drain_source();
         }
@@ -1276,9 +1226,9 @@ impl Session {
         if self.closed {
             return;
         }
-        if let Src::Adaptive(a) = &mut self.source {
-            a.set_wall_clock(now, unix);
-            self.flush_adaptive();
+        if let Src::Dash(dash) = &mut self.source {
+            dash.set_wall_clock(now, unix);
+            self.listen();
         }
     }
 
@@ -1286,8 +1236,8 @@ impl Session {
     /// host generated for this playback session, used when the MPD names
     /// none (ISO/IEC 23009-1:2026 Table K.8). Other sources ignore it.
     pub fn set_cmcd_session(&mut self, session_id: String) {
-        if let Src::Adaptive(a) = &mut self.source {
-            a.set_cmcd(Some(session_id), None);
+        if let Src::Dash(dash) = &mut self.source {
+            dash.set_cmcd(Some(session_id), None);
         }
     }
 
@@ -1295,8 +1245,8 @@ impl Session {
     /// state, ...) for the requests of a DASH source; see
     /// [`dash_runtime::client::DashClient::set_cmcd_values`].
     pub fn set_cmcd_values(&mut self, values: dash_runtime::cmcd::CmcdPayload) {
-        if let Src::Adaptive(a) = &mut self.source {
-            a.set_cmcd(None, Some(values));
+        if let Src::Dash(dash) = &mut self.source {
+            dash.set_cmcd(None, Some(values));
         }
     }
 
@@ -1316,16 +1266,12 @@ impl Session {
         }
         self.now = now;
         match &mut self.source {
-            Src::Rtsp(_) | Src::Rtmp(_) => self.feed(now, |source, cx| source.reconnect(cx)),
-            Src::Adaptive(h) => {
-                h.reconnect(now, &mut self.auth);
-                self.flush_adaptive();
-            }
             Src::TsHttp(ts) | Src::Datagram { ts, .. } => {
                 ts.reconnect(now);
                 self.drain_source();
                 self.settle_buffer();
             }
+            _ => self.feed(now, |source, cx| source.reconnect(cx)),
         }
     }
 
@@ -1339,20 +1285,12 @@ impl Session {
     /// [`Error::NotHls`] for a session that is neither HLS nor DASH, [`Error::NoSuchVariant`] for an
     /// unknown index.
     pub fn select_variant(&mut self, index: usize, now: Instant) -> Result<(), Error> {
-        self.now = now;
-        let Src::Adaptive(h) = &mut self.source else {
+        let mut done = Ok(());
+        if self.refuses_selection() {
             return Err(Error::NotHls);
-        };
-        if self.closed {
-            return Ok(());
         }
-        let ended = h.is_ended();
-        h.select_variant(index, self.now, &mut self.auth)?;
-        if !ended && h.variant_switch_restarts_playout() {
-            self.playout.reset();
-        }
-        self.flush_adaptive();
-        Ok(())
+        self.feed(now, |source, cx| done = source.select_variant(index, cx));
+        done
     }
 
     /// Select the separate audio rendition, or `None` for no separate audio.
@@ -1374,16 +1312,17 @@ impl Session {
         index: Option<usize>,
         now: Instant,
     ) -> Result<(), Error> {
-        self.now = now;
-        let Src::Adaptive(h) = &mut self.source else {
+        let mut done = Ok(());
+        if self.refuses_selection() {
             return Err(Error::NotHls);
-        };
-        if self.closed {
-            return Ok(());
         }
-        h.select_audio(index, self.now, &mut self.auth)?;
-        self.flush_adaptive();
-        Ok(())
+        self.feed(now, |source, cx| done = source.select_audio(index, cx));
+        done
+    }
+
+    fn refuses_selection(&mut self) -> bool {
+        let pulls = matches!(self.source, Src::Hls(_) | Src::Dash(_) | Src::Smooth(_));
+        !pulls && (self.closed || self.source.source().is_none())
     }
 
     /// Playback position update: the player's current presentation time on
@@ -1402,7 +1341,7 @@ impl Session {
         }
         self.playout.on_position(pts);
         self.drain_playout();
-        self.refresh_read_ahead(now);
+        self.listen();
     }
 
     /// Set rendered tracks. `now` is the host clock at the call, as for every other input; it
@@ -1420,7 +1359,7 @@ impl Session {
             return;
         }
         self.now = now;
-        if matches!(self.source, Src::Adaptive(_) | Src::Rtsp(_) | Src::Rtmp(_)) {
+        if self.source.source().is_some() {
             self.buffer.set_rendered(self.now, Some(tracks));
             self.jump.set_rendered(Some(tracks));
             self.playout.set_rendered(Some(tracks));
@@ -1627,6 +1566,7 @@ impl Session {
         let cx = &mut Cx {
             now,
             auth: &mut self.auth,
+            wall: self.wall.as_ref(),
         };
         let Some(source) = self.source.source() else {
             return;
@@ -1642,15 +1582,18 @@ impl Session {
             let cx = &mut Cx {
                 now: self.now,
                 auth: &mut self.auth,
+                wall: self.wall.as_ref(),
             };
-            let Some(said) = self.source.source().and_then(|source| source.next(cx)) else {
-                break;
-            };
-            self.on_said(said);
+            if let Some(said) = self.source.source().and_then(|source| source.next(cx)) {
+                self.on_said(said);
+                continue;
+            }
+            self.settle_buffer();
+            self.read_ahead.settle();
+            if !self.refresh_read_ahead(self.now) {
+                return;
+            }
         }
-        self.settle_buffer();
-        self.read_ahead.settle();
-        self.refresh_read_ahead(self.now);
     }
 
     fn on_said(&mut self, said: Said) {
@@ -1663,6 +1606,12 @@ impl Session {
                 self.clear_read_ahead(self.now);
                 self.hear(Event::Status(Status::Establishing));
             }
+            Said::Playout(source) => {
+                self.buffer.set_finite();
+                self.playout.engage(source);
+            }
+            Said::InFlight(bytes) => self.read_ahead.set_in_flight(bytes),
+            Said::Restarted => self.playout.reset(),
             Said::Bytes { payload, media } => {
                 self.payload_bytes = self.payload_bytes.saturating_add(payload as u64);
                 self.read_ahead.on_bytes(media);
@@ -1770,28 +1719,6 @@ impl Session {
         Some(join)
     }
 
-    fn flush_adaptive(&mut self) {
-        if let Src::Adaptive(h) = &self.source {
-            self.read_ahead.set_in_flight(h.media_bytes_in_flight());
-        }
-        self.drain_adaptive();
-        self.read_ahead.settle();
-        self.refresh_read_ahead(self.now);
-    }
-
-    fn drain_adaptive(&mut self) {
-        let Src::Adaptive(h) = &mut self.source else {
-            return;
-        };
-        let actions = h.take_actions();
-        self.playout.set_source(h.playout_source());
-        let events = h.take_events();
-        self.act_all(actions);
-        for e in events {
-            self.hear(e);
-        }
-    }
-
     fn emit(&mut self, e: Event) {
         if self.closed {
             return;
@@ -1824,7 +1751,7 @@ impl Session {
             _ => {}
         }
         let announced = match &e {
-            Event::Tracks(specs) if !matches!(self.source, Src::Adaptive(_)) => Some(specs.clone()),
+            Event::Tracks(specs) => Some(specs.clone()),
             _ => None,
         };
         self.events.push_back(e);
@@ -2258,7 +2185,7 @@ mod tests {
             Instant::ZERO,
         )
         .unwrap();
-        assert!(matches!(session.source, Src::Adaptive(_)));
+        assert!(matches!(session.source, Src::Hls(_)));
         session.set_rendered_tracks(&[TrackId::new(7)], Instant::from_micros(1));
         assert!(
             session.buffer.rendered_explicit(),
