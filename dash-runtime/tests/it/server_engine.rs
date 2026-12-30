@@ -1013,3 +1013,58 @@ fn the_time_without_media_moves_the_periods_after_it() {
     assert_eq!((later.ordinal, later.connected_to), (1, Some(0)));
     assert_eq!(later.without_media_ns, 10_000_000_000);
 }
+
+/// Time the source did not deliver is a stretch between Periods: every run of
+/// segments with media is a Period that starts at its first segment's own
+/// position and numbers its segments from its first segment, and no Period
+/// lists a segment without media, so no request gets an empty body.
+#[test]
+fn segments_without_media_leave_their_time_between_the_periods() {
+    let patterns: [&[bool]; 6] = [
+        &[false, true, false],
+        &[false, true, true, false],
+        &[true, false, false],
+        &[false, false, true],
+        &[true, true, false, true, true],
+        &[false, true, true, false, true],
+    ];
+    for flavour in [DashFlavour::Standard, DashFlavour::LowLatency] {
+        for pattern in patterns {
+            let state = state(8);
+            state.set_track_specs(vec![video_spec(1)]);
+            let items = (1u32..)
+                .zip(pattern)
+                .map(|(seq, empty)| if *empty { gap(seq) } else { media(seq) })
+                .collect();
+            drain(&state, items);
+            let xml = render(&state, flavour).expect("an MPD");
+            let mpd =
+                broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
+                    .expect("the MPD parses");
+            let got: Vec<_> = mpd
+                .periods
+                .iter()
+                .map(|p| {
+                    let set = &p.adaptation_sets[0].representations[0].segment;
+                    let multi = &set.template.as_ref().expect("a template").multi;
+                    (p.start, p.duration, multi.start_number)
+                })
+                .collect();
+            let mut expected = Vec::new();
+            let mut seq = 0u32;
+            for run in pattern.chunk_by(|a, b| a == b) {
+                let length = u32::try_from(run.len()).expect("short");
+                if !run[0] {
+                    let live_edge = usize::try_from(seq + length).expect("short") == pattern.len();
+                    expected.push((
+                        Some(TARGET * seq),
+                        (!live_edge).then_some(TARGET * length),
+                        Some(u64::from(seq) + 1),
+                    ));
+                }
+                seq += length;
+            }
+            assert_eq!(got, expected, "{flavour:?} {pattern:?}\n{xml}");
+        }
+    }
+}
