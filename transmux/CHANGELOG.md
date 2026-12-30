@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `CmafMuxStage` states each fragment's duration from the anchor track's one clock, so on a stream without durations the first sample of a fragment adds its `dts` delta, as every other sample does; the stated durations used to fall short by one frame per fragment, and the cut came one frame late.
 - `StreamingTsHlsSegmenter` counts a gap left on a track (`leave_gap`, or a track joining late) once on a track whose samples carry no durations: the gap used to be added to the track's decode time and again by the next sample's `dts` delta, so later segments started too late (and the lengthened last sample's duration replaced its own `dts` delta).
 - `StreamingTsHlsSegmenter`: a track that takes over as the anchor measures its progress from the last `dts` it was given, also when its last buffered sample carries none; it used to measure from the last buffered sample's `dts` only.
 - `LlSegmenter` no longer cuts a chunk that holds only a leading sample without a duration: it rides with the next sample, as in `LlHlsSegmenter` (#5347).
