@@ -1972,10 +1972,6 @@ impl LlHlsSegmenter {
                 .segment_span()
                 .saturating_sub(if first { unparted } else { 0 });
             let room = self.target_ticks.saturating_sub(parted);
-            if room == 0 && self.next_part_index > 0 {
-                self.close_led_segment()?;
-                continue;
-            }
             let step = match room {
                 0 => self.part_target_ticks,
                 room => self.part_target_ticks.min(room).max(unparted),
@@ -1983,6 +1979,10 @@ impl LlHlsSegmenter {
             let next = stated_end.saturating_add(step);
             if next < pushed_end || ticks_to_i64(next) > reach {
                 return Ok(());
+            }
+            if room == 0 && self.next_part_index > 0 {
+                self.close_led_segment()?;
+                continue;
             }
             let scale = t.spec.timescale;
             let take_ends = self.ends_before(next);
