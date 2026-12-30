@@ -2,7 +2,7 @@
 
 _Released 2026-12-30._
 
-For every program that embeds the client: two API changes (see below), an RTSP source that can play RTSP 2.0 (off by default), H.265 over RTSP and RTP, compression-safe HTTP pulls, and a large set of playback fixes: HLS playlists that rename faster than they arrive, DASH timelines without `@startNumber`, RTMP stalls hidden by pings, bursty low bit rate streams, UDP RTP sources with several SSRCs, and RTSP 2.0 keepalive while the host pauses reading.
+For every program that embeds the client: two API changes (see below), an RTSP source that picks its version itself (RTSP 2.0 when the server answers in 2.0, 1.0 otherwise, both built in; `Config::for_profile` asks, `Config::new` stays on 1.0), a new `Event::ConnectionLost` that says why a connection ended, H.265 over RTSP and RTP, compression-safe HTTP pulls, and a large set of playback fixes: HLS playlists that rename faster than they arrive, DASH timelines without `@startNumber`, RTMP stalls hidden by pings, bursty low bit rate streams, UDP RTP sources with several SSRCs, and RTSP 2.0 keepalive while the host pauses reading.
 
 ## Breaking changes
 
@@ -30,18 +30,18 @@ For every program that embeds the client: two API changes (see below), an RTSP s
 
 ## Behaviour changes
 
-- **RTSP 2.0 is available and off by default.** Set `Config::rtsp_version` (`Config::with_rtsp_version`) to one of `RtspVersionPolicy::Rtsp1Only` (the default), `Rtsp2Preferred` or `Rtsp2Only`. With `Rtsp1Only` nothing changes on the wire. `Event::RtspVersion` reports the version chosen, the reason and whether it is a downgrade; `Event::RtspNotice` reports end of stream, media property and scale changes, a `REDIRECT` (never followed) and a server `TEARDOWN`. New errors: `ErrorKind::{RtspVersionUnavailable, RtspCredentialsWithheld, RtspRedirected}`.
+- **The RTSP version is chosen by the client.** `Config::for_profile` sets `RtspVersionPolicy::Rtsp2Preferred` with `Rtsp2Settings::preset(profile)`. An RTSP pull asks the server with an unauthenticated RTSP 2.0 `OPTIONS` and plays 2.0 when the server answers in 2.0, 1.0 on the same connection when it answers in 1.x or 505, and 1.0 on one more connection when the probe gets no answer (closed, silent or unreadable). `Config::new` still sets `Rtsp1Only`, and `Rtsp2Only` stays the caller's choice. Change the policy with `Config::with_rtsp_version`. `Event::RtspVersion` reports the version chosen, the reason and whether it is a downgrade; `Event::RtspNotice` reports end of stream, media property and scale changes, a `REDIRECT` (never followed) and a server `TEARDOWN`. New errors: `ErrorKind::{RtspVersionUnavailable, RtspCredentialsWithheld, RtspRedirected}`.
+- **A server that ignores the 2.0 probe costs it once.** `Rtsp2Settings::probe_timeout` (`with_probe_timeout`, 2 s in every profile, never longer than `start_timeout`; zero is `Error::InvalidConfig(ConfigField::RtspProbeTimeout)`) bounds how long the probe waits before the pull goes on in 1.0 on a new connection. A 1.0 connection that followed an unanswered probe makes its server a 1.0 server for the rest of the session once it has produced a sample (`RtspVersionReason::Remembered`), so every reconnect sends 1.0 at once. A connection that fails before a sample forgets it; an answer in 1.x or 505 is remembered at once.
 
   ```rust
-  // before: RTSP 1.0 only (0.10.3)
-  let config = my_config;
-  // after: try RTSP 2.0, fall back to 1.0
-  let config = my_config.with_rtsp_version(RtspVersionPolicy::Rtsp2Preferred);
+  // stay on RTSP 1.0 with a configuration from for_profile
+  let config = Config::for_profile(profile).with_rtsp_version(RtspVersionPolicy::Rtsp1Only);
   ```
 
 - **HTTP pulls refuse encoded bodies.** Every HTTP pull (HLS, DASH, Smooth, TS over HTTP) sends `Accept-Encoding: identity` and refuses a 2xx answer whose body is really in another coding; a refused answer is closed and retried as a transport fault, not parsed (#5228). `ErrorKind::ContentEncoding { encoding }` names the coding. A host whose HTTP client decodes automatically is unaffected.
 - **A very sparse RTMP stream is now cut.** A gap between frames longer than `stall_reconnect` is a stall like any other (a heartbeat every 35 s against the 30 s default); raise `stall_reconnect` for such a stream (#5213).
 - **Strict damage policies see more.** RTSP lost and incomplete access units, sequence gaps and unplayable media sections are reported as `Damage`; under a strict policy a loss now ends the RTSP line. Set `DamagePolicy::with_kind(DamageKind::MediaUnitDropped, Disposition::Report)` to keep a lossy line playing.
+- **The Smooth pull has what HLS and DASH had** (#5343). A response over `SmoothTuning::manifest`'s `max_bytes` or `max_fragment_bytes` is refused at its head or as soon as the limit is passed (`ErrorKind::BodyTooLarge { field }` once, then retried). A refused 429 or 503 reports `Event::ServerRefused` with its wait. A stalled body resumes with a range request. A 401 in answer to a request that carried credentials (a wrong password) reports `Event::AuthRejected` and waits for new credentials instead of sending the same ones again.
 - **A byte limit on read-ahead now counts HLS, DASH and Smooth segment bytes as they arrive** and as each sample plays, not all at the first sample after them.
 - **RTP over UDP with an SDP** reports `Status::Live` with its first sample, `Status::Stalled` and reconnects when it stops, and `Starved` when packets give no samples (#5181).
 - **SDPs**: an RTSP DESCRIBE or UDP SDP over `Config::rtsp_limits.max_sdp_bytes` is refused with the fatal `ErrorKind::SdpTooLarge { limit, size }` (#5195). A skipped unsupported section is reported as one `TrackDropped` damage with its count instead of one per section (#5183).
@@ -52,11 +52,13 @@ For every program that embeds the client: two API changes (see below), an RTSP s
 
 ## What is new
 
-- **RTSP 2.0** as above (`rtsp_version`).
+- **`Event::ConnectionLost { cause: LossCause }`**, sent before the `Status::Reconnecting` of every lost connection of the RTSP, RTMP, TS-over-HTTP, UDP, RTP and SRT sources (#5338). `LossCause` (`#[non_exhaustive]`, with `name()` and `Display`) says what the source knew where it ended the connection: `Transport` (the host reported an error), `NoMedia` (ended or timed out before any media), `Stalled`, `Truncated` (a finite transfer ended short), `Refused` (a status) or `Ended`. `Status::Reconnecting` is unchanged. The retries of a single HLS, DASH or Smooth request are not a lost connection and report nothing.
+- **RTSP version choice** as above (`rtsp_version`); the policy types are in `broadcast_client::rtsp_version`.
 - **H.265 over RTP and RTSP** (RFC 7798) plays, with parameter sets from the SDP or in band.
 - **`UdpConfig::source` and `UdpReorderLimits::source`/`with_source`** (`rtp_packet::SourceLimits`): what the source does when a UDP RTP port carries several SSRCs (#5153).
 - **`ErrorKind::SdpTooLarge`**, **`ConfigField::UdpSdp`**, **`ErrorKind::UnsupportedRtpMode`**, **`Error::UnsupportedRtpMode`**, **`ErrorKind::ContentEncoding`**.
 - **RTSP 1.0 and RTMP sources** run on the shared engines; behaviour towards the host is unchanged (#5315).
+- RTP reception and SDP media sections (MPEG-TS over RTP, RTP with an out-of-band SDP), the HLS session, and the response handling of the HLS, DASH and Smooth pulls now come from `rtp-packet`, `transmux`, `hls-runtime` and one shared handler (#5338, #5343); RTSP version choice runs in `rtsp-runtime`'s `AutoClient`. What a host sees is unchanged.
 - Documentation moved to `docs/` (`SOURCES.md`, `HOST.md`, `CONTROL.md`, `MUTATION-TABLES.md`), visible on docs.rs as `pages`.
 
 ## Fixed
@@ -82,7 +84,8 @@ For every program that embeds the client: two API changes (see below), an RTSP s
 
 - Replace equality checks on `Event` with `matches!` (or compare `Debug`).
 - Move a `TsHttpConfig` damage policy to `Config::damage_policy`.
-- RTSP stays on 1.0 unless you set `Config::rtsp_version`.
+- A configuration from `Config::for_profile` now probes RTSP 2.0 first and falls back to 1.0; `Config::new` and `with_rtsp_version(RtspVersionPolicy::Rtsp1Only)` keep 1.0 only.
+- `Event` and `LossCause` are `#[non_exhaustive]`; handle `Event::ConnectionLost` or keep a wildcard arm.
 - Raise `stall_reconnect` for very sparse RTMP sources.
 - A strict `damage_policy` may now end a lossy RTSP line; see above.
 

@@ -2,7 +2,7 @@
 
 _Released 2026-12-30._
 
-For Smooth Streaming clients and origins. A live session now recovers after fragments fail for longer than the server's window, plays on after a timeline restart or a source that goes back onto listed times, honours the manifest's start time over a conflicting `tfxd`, and bounds the streams, chunks and fetches it holds.
+For Smooth Streaming clients and origins. A live session now recovers after fragments fail for longer than the server's window, plays on after a timeline restart or a source that goes back onto listed times, honours the manifest's start time over a conflicting `tfxd`, and bounds the streams, chunks and fetches it holds. The crate has no API break of its own; it takes a new minor version because the `server` feature now builds on `media-plane` 0.17.
 
 ## Behaviour changes
 
@@ -23,7 +23,7 @@ For Smooth Streaming clients and origins. A live session now recovers after frag
 
 ## Upgrading
 
-No API break. Real manifests fit the new profile limits; raise `max_streams` or `max_chunks` for unusually large ones.
+No API break of its own. With the `server` feature this version requires `media-plane` 0.17 (which requires `caption-convert` 0.12): move `media-plane` 0.17, `hls-runtime` 0.19, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 together. Real manifests fit the new profile limits; raise `max_streams` or `max_chunks` for unusually large ones.
 
 ## Known issues
 

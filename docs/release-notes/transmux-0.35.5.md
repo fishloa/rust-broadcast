@@ -24,8 +24,13 @@ For everyone who remuxes between containers or packages TS and fragmented MP4 fo
 - **`nominal_frame_rate`** reads the frame rate of a VVC track from its SPS HRD (#5283).
 - **A file input is read through `isobmff::driver::WindowReader`** (256 KiB), and the CLI's discovery pass over an MP4 or Matroska file ends once every declared track is announced (#5219). `Mp4Demux::declared_tracks` and `MatroskaDemux::declared_tracks` are new.
 - **`JumpDetector::watches`**.
+- **`rtp::TsRtpSender`** (`rtp::TsRtpSenderConfig`, `rtp::TsRtpPacket`, `rtp::NotTsAligned`, `rtp::RTCP_SENDER_REPORT_INTERVAL`; feature `rtp` with `std`): one sans-IO RTP sender for an MPEG-2 TS stream (RFC 2250 section 2). `plan` turns one message's TS packets into RTP packets (rows of up to seven TS packets, transmission-time stamped; sequence numbers are committed only by `sent`, so a retry stays gapless), and `report_due(now, wall)` gives the RTCP sender report (RFC 3550 section 6.4.1) when one is due, committed by `reported`. The RTP-over-UDP and RTSP push of `multimux` both run it.
+- **`rtp_sdp::media_sections`** (`MediaSections`, `ServedSection`, `SkippedSection`, `NotServed`): one reading of the media sections of a parsed SDP for the ports a receiver feeds, up to its track limit. A section on a port not received or in an RTP mode not read is itemised, one over the limit is counted, and a codec not played or an unparsable payload type is left out silently (#5338).
+- **`pending_avc_config`** is public (also `rtp_sdp::pending_avc_config`): the placeholder `avcC` of an H.264 track whose parameter sets arrive in-band.
+- `rtp::sdp_media` builds the H.264 `a=fmtp` `profile-level-id` and `sprop-parameter-sets` with `rtp-packet`'s helpers; the bytes are the same.
 
 ## Fixed
+- `LlSegmenter` no longer cuts a chunk that holds only a leading sample without a duration: it rides with the next sample, as in `LlHlsSegmenter` (#5347).
 - **CENC**: a VVC track under `cbcs`, `cenc` and `cens` leaves the slice header and non-VCL NAL units clear, as GPAC writes them (#5283).
 - **AC-4 in TS without an `ac4_dsi`**: the `dac4` from the table of contents is right for streams with dialogue enhancement or associated audio, 7.x.4, 9.x.4, 22.2 and shared substream groups (#5283).
 - **CENC decryption and FLV muxing allocate less** with byte-identical output (#5220): `CencDecryptStage` reads each sample's IV and subsample map in place; `FlvMuxStage` writes each frame tag once.
@@ -36,6 +41,8 @@ For everyone who remuxes between containers or packages TS and fragmented MP4 fo
 
 ## Behaviour changes
 
+- **The RTP packetiser leaves out a NAL unit without its header** (an empty AVC NAL, an HEVC NAL under two octets; RFC 6184 section 5.6, RFC 7798 section 4.4.1) and goes on with the access unit, the marker bit on the last packet sent. It used to send an empty or truncated single NAL unit packet. The error for an MTU too small to fragment names `FU` instead of `FU-A`.
+- **Segment targets are counted in exact integer ticks** in `Segmenter`, `LlSegmenter` and `LlHlsSegmenter`, as `TsHlsSegmenter` does: a 700 ms target at 90 kHz was 62999 ticks and is now 63000. `SmoothSegmenter` keeps the fraction of a second of its target (2.5 s was cut at 2 s, 0.5 s at 1 s) and follows a track's new timescale on `MuxInput::Track` (#5347).
 - `RtpStreamDepacketiser` may drop an intact field in field-coded H.264 after a gap; a picture emitted after a gap is a sync sample only when the sets its slices refer to are known (#5141).
 - An access unit that a stream of tiny NAL units used to reassemble past `max_au_bytes` now ends with `Error::BufferCapExceeded` (#5206).
 - The `transmux` command with `--decrypt` writes a progressive `.mp4` (#5277).

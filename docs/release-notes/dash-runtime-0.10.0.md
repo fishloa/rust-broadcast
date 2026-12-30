@@ -2,7 +2,7 @@
 
 _Released 2026-12-30._
 
-For anyone playing live DASH, and for origins and ingest servers built on this crate. The headline fix: a live `SegmentTimeline` without `@startNumber` (common with `$Time$`) no longer stops after about three segments (#5252), and live playback now recovers from clock steps, restarts inside a Period, duplicate Period `@id`s, a stream that fails at the live edge, and every other stall listed below. The origin (`server`) now serves a track per `AdaptationSet` so browsers play DASH with sound, and Interface 2 recovery after 401/403 and Interface 1 takeover are new.
+For anyone playing live DASH, and for origins and ingest servers built on this crate. The headline fix: a live `SegmentTimeline` without `@startNumber` (common with `$Time$`) no longer stops after about three segments (#5252), and live playback now recovers from clock steps, restarts inside a Period, duplicate Period `@id`s, a stream that fails at the live edge, and every other stall listed below. The origin (`server`) now serves a track per `AdaptationSet` so browsers play DASH with sound, and Interface 2 recovery after 401/403 and Interface 1 takeover are new. The crate has no API break of its own; it takes a new minor version because the `server` feature now builds on `media-plane` 0.17.
 
 ## Headline fixes
 
@@ -44,7 +44,7 @@ For anyone playing live DASH, and for origins and ingest servers built on this c
 
 ## Upgrading
 
-No API break. Existing `DashConfig` defaults add `max_doubt` (2 minutes) from the profile. Hosts that implement `DashServing` get the old single-AdaptationSet MPD unless they return `true` from `serves_tracks`.
+No API break of its own. With the `server` feature this version requires `media-plane` 0.17 (which requires `caption-convert` 0.12): move `media-plane` 0.17, `hls-runtime` 0.19, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 together. Existing `DashConfig` defaults add `max_doubt` (2 minutes) from the profile. Hosts that implement `DashServing` get the old single-AdaptationSet MPD unless they return `true` from `serves_tracks`.
 
 ---
 

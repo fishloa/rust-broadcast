@@ -2,7 +2,7 @@
 
 _Released 2026-12-30._
 
-For archives used by live DVR and catch-up: a catch-up request for an old segment no longer reads the whole archive (#5225), a catch-up playlist can be planned one period at a time so its memory does not follow the window (#5192), and a scan no longer clears the playlist cache of other readers.
+For archives used by live DVR and catch-up: a catch-up request for an old segment no longer reads the whole archive (#5225), a catch-up playlist can be planned one period at a time so its memory does not follow the window (#5192), and a scan no longer clears the playlist cache of other readers. The crate has no API break of its own; it takes a new minor version because it now builds on `media-plane` 0.17.
 
 ## What is new
 
@@ -22,7 +22,7 @@ For archives used by live DVR and catch-up: a catch-up request for an old segmen
 
 ## Upgrading
 
-No API break.
+No API break of its own. This version requires `media-plane` 0.17 (which requires `caption-convert` 0.12): move `media-plane` 0.17, `hls-runtime` 0.19, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 together.
 
 ---
 

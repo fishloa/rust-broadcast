@@ -2,7 +2,7 @@
 
 _Released 2026-12-30._
 
-For everyone who runs or embeds multimux. This release changes how the program is installed, refuses configurations with unknown keys, makes SRT passphrases encrypt, and fixes a token leak in logs. It adds playback of DASH routes with sound, H.265 over RTP, push output metrics, and many input and output fixes.
+For everyone who runs or embeds multimux. This release changes how the program is installed, refuses configurations with unknown keys, makes SRT passphrases encrypt, and fixes a token leak in logs. It adds playback of DASH routes with sound, an `rtsp` input that picks RTSP 1.0 or 2.0 by itself, one retry schedule for HLS, DASH and Smooth pulls, H.265 over RTP, push output metrics, and many input and output fixes.
 
 ## Security
 
@@ -32,6 +32,10 @@ Other security fixes in this release:
 - **Catch-up `vod/p{N}.m3u8` lists working addresses** (`../catchup/...`); before they were one level too shallow and always 404 (#5276).
 - A configuration that needs a missing feature (`whip`, `whep`, `tls`) is refused naming the feature (#5274).
 - `DispositionConfig` is serialized as `"report"` or `"fail"` (was `"Report"` or `"Fail"`); both old forms are still accepted when reading (#5243).
+- **An `rtsp` input chooses its RTSP version by itself.** The new key `rtsp_version` takes `"auto"` (the default), `"1.0"` or `"2.0"`; any other value is refused naming the key and `routes[i].input.rtsp_version`. `"auto"` asks the server with an unauthenticated RTSP 2.0 `OPTIONS` and plays 2.0 when it answers in 2.0, 1.0 on the same connection when it answers in 1.x or 505, and 1.0 on one more connection when the probe goes unanswered. A server that closes on the probe costs one probe and one more connection once, not at every reconnect. A party on the path can force 1.0 (see `multimux/docs/INPUTS.md`); use `"2.0"` or `rtsps://` where that matters. Set `"1.0"` to send RTSP 1.0 only and probe nothing. The version chosen, the reason and a downgrade are logged once per connection at info (no URL, credentials or path) and reported in the route status as `rtsp_version` (`version`, `reason`, `downgrade`; `null` for other inputs and before the first choice). RTSP push stays 1.0 only (RFC 7826 has no ANNOUNCE or RECORD).
+- **HLS, DASH and Smooth pulls share one retry schedule**: 0.5, 1, 2, 4 and 8 s, then every 10 s. DASH and Smooth used to wait 2 s before the first retry, and HLS up to 30 s before a later one, so a pull goes on sooner after an outage. How long a missing segment is asked for before it is given up stays as it was: about 15 s for DASH, about a minute for HLS and Smooth.
+- **`max_http_body_bytes` also bounds the MPD of a DASH pull and `max_inflight_fetches` also applies to a Smooth pull**; both were ignored there. The Smooth default is unchanged (4 segments).
+- **The reason shown for a lost connection** of a pull input is the one `broadcast-client` states (`Event::ConnectionLost`). What an operator reads is unchanged.
 - **DASH routes play with sound in browsers**: a `dash` or `ll_dash` route now serves each track as its own `AdaptationSet`; browsers play the audio with the video (#5276).
 - **A WHIP publisher is asked for keyframes** when video arrives without one, after a lost picture, and when none arrived for `target_duration_secs` (#5332). A browser sends one by itself only every few thousand frames, so a viewer of such a route could wait minutes for the first picture (149 s measured); the wait is now about one segment at most. A WHEP viewer starts at a keyframe, and its own requests do not reach the publisher.
 - A refused SRT caller input logs the peer's reason (`REJ_BADSECRET`, `REJ_UNSECURE`) (#5248).
@@ -51,6 +55,12 @@ Other security fixes in this release:
 
 ## Fixed
 
+- **Sound and picture are in step from the first second and stay so** (#5339, in `media-plane`). A broadcast whose sound runs behind its picture, as most do, was served out of step by that much for as long as the route ran: 0.5 to 1.2 s on real recordings, in fMP4 and TS-HLS. In fMP4 the sound from before the first picture is not served; in TS-HLS it comes before the picture.
+- **A WHEP answer refused by a limit** (`413` body too large, `408` timeout, `503` over the concurrency cap) carries the `Access-Control-*` headers, as the WHIP one does, so a cross-origin browser player can read it.
+- **Encrypted connections use rustls 0.23.49**, still with *ring* (#5317). rustls prefers P-384 for the key exchange since 0.23.48, so the first connection to a server that takes only X25519 or P-256 costs one more round trip.
+- **The audio, subtitle and I-frame playlists count the time a request waited for the route** against their blocking-reload wait, as the media playlist does (a request held for most of the wait was answered after nearly twice the bound) (#5347).
+- **A WebRTC session no longer ends on the first datagram that fails handling before the DTLS handshake** (WHIP publisher or WHEP viewer): an unauthenticated stray is logged and skipped, and the establish timeout ends a session that never handshakes (WHIP already did; WHEP ended at once).
+- **A `DELETE` or a trickle that lands just as a WebRTC session goes to wait is no longer lost**; a `DELETE` ends the session at once.
 - **DASH `emsg` timing**: the boxes of a segment carry the event's time on the served timeline, not the source PTS (#5314).
 - **Audio and video come back together after a source gave nothing of one for a while** (#5260). After five lost video chunks of an HLS pull the audio was 22 s late for the rest of the route. The two are together again about 2 s after the gap; gaps under 0.4 s are left as they were.
 - **A session a reconnect replaced is freed** (#5246). Before, every old session stayed in memory in a chain: about 8 MB for each reconnect of a 4 Mbit/s stream.
@@ -63,6 +73,12 @@ Other security fixes in this release:
 - **Smooth, RTP, WHIP, WHEP and DASH-IF ingest fixes**: a Smooth pull plays again after fragments fail; an RTP input plays past the start timeout; WHEP sends media to the selected ICE pair; WHIP and WHEP end a session at once when the peer closes DTLS. See the CHANGELOG for each.
 - **Damage reports are logged with a limit** (#5173): one line per interval instead of one warning per report; `multimux_source_damage_total` still counts every report.
 - **A patched looped Matroska file no longer fails at the end of every pass** (#5191).
+
+## Inside
+
+- WHIP and WHEP run on one session driver, `webrtc_runtime::session_driver::run_session`, in place of two hand-written loops.
+- The UDP RTP and RTSP push transports share one RTP-over-TS sender, `transmux::rtp::TsRtpSender`.
+- `webrtc_session` no longer has its own control queue, ICE-apply and Content-Type helpers; `ParsedOffer` and `ParsedWhepOffer` are the runtime's `offer::ParsedOffer`, and the WHEP answer's H.264 `a=fmtp` comes from `rtp_packet::payload::h264::fmtp_compact`. The placeholder `avcC` of WHIP is `transmux::pending_avc_config`, the file reader's range-read test is `media_plane::file_stream::StreamContainer::reads_by_range`, and the WebRTC datagram bound is one `source::MAX_UDP_DATAGRAM`.
 
 ## Documentation
 
@@ -95,7 +111,8 @@ The two long README files are now nine short pages under `docs/`, one subject ea
 3. Rotate any token that stood in a `ts_http` URL.
 4. Give both ends of every encrypted SRT stream the same `passphrase`.
 5. For `rtsps://` or `rtmps://` pushes, make sure the certificate verifies or add `ca_certificate_pem_file`.
-6. Embedders: move to `metrics` 0.25 if you install your own recorder, and set `default-features` explicitly.
+6. Operators of `rtsp` inputs: a server now first sees an RTSP 2.0 `OPTIONS`; set `"rtsp_version": "1.0"` on an input that must not be probed.
+7. Embedders: move to `metrics` 0.25 if you install your own recorder, and set `default-features` explicitly.
 
 ---
 

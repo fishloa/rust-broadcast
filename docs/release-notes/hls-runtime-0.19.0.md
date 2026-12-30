@@ -2,7 +2,7 @@
 
 _Released 2026-12-30._
 
-For live HLS with and without low latency, and for origins that serve live HLS. The client no longer repeats segments from an older copy of a playlist, stops for good after an origin restart or when deltas return HTML, or requests an `EXT-X-GAP` segment; the origin now lists the right date ranges and marks the open segment correctly. In-band SCTE-35 events land at the right time on the served timeline.
+For live HLS with and without low latency, and for origins that serve live HLS. The client no longer repeats segments from an older copy of a playlist, stops for good after an origin restart or when deltas return HTML, or requests an `EXT-X-GAP` segment; the origin now lists the right date ranges and marks the open segment correctly. In-band SCTE-35 events land at the right time on the served timeline. A delta request that has nothing to skip is now answered with the whole playlist, so Apple's players no longer refuse a short live playlist. The crate has no API break of its own; it takes a new minor version because the `server` feature now builds on `media-plane` 0.17.
 
 ## Behaviour changes for client users
 
@@ -18,6 +18,7 @@ For live HLS with and without low latency, and for origins that serve live HLS. 
 
 ## Behaviour changes for origin users
 
+- **Apple's players no longer refuse a short live playlist** (#5355, #5367). A delta request (`_HLS_skip`) is answered with the whole playlist, without `EXT-X-SKIP`, when no segment lies beyond the Skip Boundary. It was `SKIPPED-SEGMENTS=0`, which Apple's players refuse with error -12642, "EXT-X-SKIP too close to live edge". A segment is omitted when its end, not its start, is further from the end of the last segment than the boundary, so a segment that reaches into the boundary stays (RFC 8216bis section 6.2.5.1).
 - `RECENTLY-REMOVED-DATERANGES` of an `_HLS_skip=v2` answer lists the date ranges that left the playlist within `CAN-SKIP-UNTIL` seconds (it listed the ones still in the playlist) (#5286).
 - A date range whose span reaches into the window stays listed after its segment leaves, until its range ends before the window start (#5294); a range with unknown duration never ends.
 - Inband SCTE-35 `emsg` boxes carry the event's time on the served timeline: the segment's earliest presentation time, read from the segment's own bytes, plus the event's distance from it (#5314). `segment_event_boxes_of` takes the segment bytes; a segment whose start is unknown gets no box.
@@ -27,6 +28,8 @@ For live HLS with and without low latency, and for origins that serve live HLS. 
 - `SUPPLEMENTAL-CODECS` with `cdm4` for AV1 HDR10+ (#5283).
 - `ClientBounds::max_copy_lag` (2 minutes), `ClientBounds::max_remembered_segments` (256 on Embedded and Device, 1024 on Server and Headend), `ClientBounds::max_older_list_targets` (2), `ClientBounds::max_delta_refusals` (2), each with a `with_*` setter (#5193, #5222).
 - `HlsClient::on_playlist_at(bytes, now)` and `HlsClient::awaits(id)` (#5222).
+- `client::HlsSession`, over `HlsClient`: the HLS half of a pull host. A host hands it a body or a failure per fetch and gets back the requests to make, the waits, and notices in the order things happened (error, retry, cancel, progress, output). It holds the in-flight window, delivery order, what follows a failed playlist, segment or key (retry, skip, give up, the AES-128 key 403 rule, init retry, the refused delta) and the bytes held for a resource whose turn has not come. `SessionLimits` (`for_profile`, `with_max_in_flight`, `with_max_failures`) bounds it. `HlsClient` keeps its API and drivers (#5338).
+- `client::AudioChoice` (`AudioMode`, `AudioRendition`): the choice of a separate audio rendition from a `MasterSelection` (automatic or the host's mode, preferred language, active rendition). `AudioChoice::choose` answers the rendition to play and its playlist URL when it has one of its own; `MasterSelection::audio_candidates()` and `chosen_variant()` answer the candidates and the variant. The choice moved here from `broadcast-client` (#5338).
 
 ## Fixed
 
@@ -36,7 +39,7 @@ For live HLS with and without low latency, and for origins that serve live HLS. 
 
 ## Upgrading
 
-No API break. The new `ClientBounds` fields take their values from the profile. `RECENTLY-REMOVED-DATERANGES` now names the ranges that left the playlist, as clients expect.
+No API break of its own. With the `server` feature this version requires `media-plane` 0.17 (which requires `caption-convert` 0.12); move `media-plane`, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 together. The new `ClientBounds` fields take their values from the profile. `RECENTLY-REMOVED-DATERANGES` now names the ranges that left the playlist, as clients expect.
 
 ## Known issues
 

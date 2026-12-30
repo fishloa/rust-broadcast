@@ -18,6 +18,9 @@ For WHIP and WHEP servers built on this crate (`multimux`): grants use bounds th
 - `MediaTransport::queue_rtcp`: encrypts a compound RTCP packet and queues it for `poll_transmit` ahead of ICE and DTLS traffic; the WHIP ingest sends keyframe requests through it.
 - `sdp::offer_allows_pli`: whether an offer's `a=rtcp-fb` lines offer `nack pli` for the chosen payload type or `*`.
 - `MediaTransport::selected_remote_addr`, `MediaTransport::announce_ssrcs`, `offer::ParsedOffer::announced_ssrcs`, `MediaTransportBounds::{max_remote_candidates_per_ip, max_ssrcs, max_dtls_handshake_message, max_dtls_handshake_datagrams}` with setters, `MediaEvent::SsrcRefused`, `ice_fragment::MAX_ICE_CREDENTIAL_CHARS`.
+- **`session_driver`** (feature `tokio`): one tokio driver for a `MediaTransport` session over a UDP socket. It runs resource control (`PATCH` trickle and ICE restart, `DELETE`), the transport's own next deadline and its floor, inbound and outbound datagrams, the establish and read-idle bounds, and the ways a session ends (DTLS close from the peer, a refused certificate curve, a fatal timer, a stray datagram skipped before and after the handshake, cancellation by one future). The protocol is a `SessionHandler` (one trait, default no-op methods); `DatagramIo` is the socket seam. WHIP ingest and WHEP egress both run it. `session_driver::EndReason::UnsupportedCertificateCurve` names the curve; `plan_restart` is new.
+- `offer::ParsedOffer` now carries `ssrcs`, `clock_rate` and `pli_negotiated` (read from `a=ssrc`, `a=rtpmap` and `a=rtcp-fb`).
+- `whip::content_type_is` and `whep::content_type_is`: the runtime's `Content-Type` check, public for hosts that gate `PATCH`.
 
 ## Fixed
 

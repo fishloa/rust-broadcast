@@ -2,7 +2,7 @@
 
 _Released 2026-12-30._
 
-For live origins built on this crate, and for the cursor and segmenter that feed HLS, DASH and TS outputs: a video track can be replaced mid-stream, audio and video come back together after a gap, a discontinuity is marked on every output once, a long-lived program tracker no longer grows without bound, and paced file playout no longer stalls after a fixed number of samples.
+For live origins built on this crate, and for the cursor and segmenter that feed HLS, DASH and TS outputs: a video track can be replaced mid-stream, audio and video come back together after a gap, a discontinuity is marked on every output once, a long-lived program tracker no longer grows without bound, and paced file playout no longer stalls after a fixed number of samples. Sound and picture of a programme now start as far apart as the source has them. The crate has no API break of its own; it takes a new minor version because it now builds on `caption-convert` 0.12 (see Upgrading).
 
 ## Headline fixes
 
@@ -11,6 +11,7 @@ For live origins built on this crate, and for the cursor and segmenter that feed
 - **A discontinuity is one mark per output** (#5239): `SessionEvent::Discontinuity`, `ProgramTracker::discontinuity`, `TrunkWriter::mark_discontinuity`, `SampleCursorItem::Discontinuity` and `PartEntry::discontinuous` carry it to every output, including separate audio and subtitle renditions. Two jumps in one `pump` are two marks; jumps found by both the cursor and the sample times are one.
 - **A programme's state is released with its last track** (#5188): `ProgramTracker` keeps only the `ProgramId`, so a TS that renumbers its programme 65 000 times costs 0.2 s instead of 23 to 27 s. `IngestDriver` at `max_programs` gives the place of the programme longest without tracks to a new one instead of refusing every new programme.
 - **Paced file playout**: a session no longer stops for good once `max_samples_per_drain` samples are due between two feeds (#5191); a pass releases no sample before its wall-clock start; a looped file whose pass has no length ends with a `Damage` instead of replaying without end.
+- **Sound and picture start in step** (#5339). `ProgramSegmenter` starts every track as far from the others as the source has it, in muxed fMP4, an audio rendition of its own, TS-HLS and DASH. Before, the first sample of every track was served at the same time, so a multiplex whose sound is behind its picture when the first key frame comes was out of step by that much for good. Sound that came before the opening picture and is timed after it is now kept. Sound timed before the first picture is served before it in a transport stream, whose first segment then holds as much sound as picture; in fMP4 it is not served and the picture stays at time zero. A programme whose tracks start together is served byte for byte as before.
 
 ## What is new
 
@@ -18,12 +19,14 @@ For live origins built on this crate, and for the cursor and segmenter that feed
 - `ProgramSegmenter` reports each segment's start as its earliest presentation time (the lowest PTS of the leading track); with B-frames the served event time was a composition offset off (#5314).
 - `SessionEvent::Discontinuity`, `ProgramTracker::discontinuity`, `TrunkWriter::mark_discontinuity`, `PartEntry::discontinuous` (`with_discontinuous`), `TsIngestSession::damage` (#5239, #5187).
 - `SegmentEntry::without_media`, `with_time_without_media` (#5260).
+- `file_stream::StreamContainer::reads_by_range`: whether the container's bytes are reached by absolute range (MP4 and Matroska). `multimux`'s file reader uses it.
 
 ## Behaviour changes
 
 - A displaced programme that returns has its old `ProgramId` and a new `Trunk`; compare `IngestDriver::trunk` with the value you hold (#5188).
 - `SessionEvent::TracksChanged` with no track is announced only just before the next `NewProgram`, so a PMT change or a PAT that omits a programme for one repeat changes nothing for a viewer.
 - A stream with a gap can produce one segment that lasts as long as the gap.
+- A programme whose sound starts before or after its picture is no longer served with both at the same time (#5339): in TS-HLS the first segment may hold sound from before the picture; in fMP4 that sound is dropped.
 
 ## Known issues
 
@@ -31,7 +34,7 @@ For live origins built on this crate, and for the cursor and segmenter that feed
 
 ## Upgrading
 
-No API break. Outputs that marked discontinuities differently may now mark them once per output instead of twice.
+No API break of its own. Raise `caption-convert` to 0.12 (and `ttml-subtitle` to 0.12 if you use it) in the same step, as this version requires `caption-convert` 0.12. `hls-runtime` 0.19, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 require this version; move them together. Outputs that marked discontinuities differently may now mark them once per output instead of twice.
 
 ---
 

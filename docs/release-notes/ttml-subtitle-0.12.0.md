@@ -2,7 +2,19 @@
 
 _Released 2026-12-30._
 
-For systems that read, edit and write TTML documents: writing a document back now keeps empty attributes, namespace a foreign attribute by its URI, refuses trees no reader would accept, and the reader is bounded against long namespace declarations.
+For systems that read, edit and write TTML documents. **Breaking:** the attributes that TTML2 lists together on an element now sit in four groups (`core`, `timing`, `binding`, `ttm`), so `x.xml_id` becomes `x.core.xml_id` and so on (table below). Writing a document back now keeps empty attributes, namespaces a foreign attribute by its URI and refuses trees no reader would accept, and the reader is bounded against long namespace declarations.
+
+## Breaking: attribute groups
+
+The attributes that the element syntax boxes of TTML2 list together are structs held by the elements whose box lists them: `CoreAttributes` (`xml:id`, `xml:lang`, `xml:space`, `xml:base`), `TimingAttributes` (`begin`, `dur`, `end`, `timeContainer`), `BindingAttributes` (`region`, `style`, `animate`, `condition`) and `TtmAttributes` (`ttm:role`, `ttm:roleSource`). One function reads each group and one writes it. The groups are `#[non_exhaustive]`, implement `Default` and have `with_*` setters. Convert by search and replace, `x` being the element:
+
+| Old field | New field | Elements |
+|---|---|---|
+| `x.xml_id`, `x.xml_lang`, `x.xml_space`, `x.xml_base` | `x.core.xml_id`, `x.core.xml_lang`, `x.core.xml_space`, `x.core.xml_base` | every element but `ChunkElement` (it keeps `xml_id` and `xml_base`) and the two EBU-TT-M elements (none) |
+| `x.begin`, `x.dur`, `x.end`, `x.time_container` | `x.timing.begin`, `x.timing.dur`, `x.timing.end`, `x.timing.time_container` | `BodyElement`, `DivElement`, `PElement`, `SpanElement`, `ImageElement`, `AudioElement`, `RegionElement` (`SetElement` keeps `begin`, `dur`, `end`: it has no `timeContainer`) |
+| `x.region`, `x.style`, `x.animate`, `x.condition` | `x.binding.region`, `x.binding.style`, `x.binding.animate`, `x.binding.condition` | `BodyElement`, `DivElement`, `PElement`, `SpanElement`, `ImageElement`, `AudioElement` (`RegionElement`, `BrElement`, `SetElement`, `StyleElement` and the others keep the ones their box lists) |
+| `x.ttm_role`, `x.ttm_role_source` | `x.ttm.role`, `x.ttm.role_source` | `BrElement`, `SetElement`, `ImageElement`, `AudioElement`, `RegionElement`, `DataElement`, `FontElement`, `SourceElement` |
+| `image.tts_extent` | `image.style_attributes.tts_extent` | `ImageElement` (the parser used to fill both; there is one place now) |
 
 ## Security
 
@@ -13,6 +25,7 @@ For systems that read, edit and write TTML documents: writing a document back no
 - `Document::to_xml` writes a modelled attribute whose value is empty (`style=""`, `tts:color=""`) instead of omitting it (#5254).
 - `Document::to_xml` no longer changes the namespace of a preserved attribute or element when one prefix is bound to another URI elsewhere (#5233).
 - `Document::to_xml` refuses with a `WriteRefusal` a hand-built tree that no reader would take: a preserved name that is not an XML name or is in the `xmlns` namespace, two attributes of one name on an element, or a character outside the XML 1.0 `Char` production (#5233).
+- `Document::to_xml` writes `xml:id` before `xml:lang` on `<tt>` (it wrote `xml:lang` first), and an `<image>`'s `tts:extent` with its other style attributes instead of before them. Attribute order is not significant in XML; what a document says, what `flatten` returns and what `Validator` finds are unchanged, and a document without both an `xml:id` and an `xml:lang` on `<tt>` or a `tts:extent` on an `<image>` is written byte for byte as before.
 - A preserved attribute or element is now written under its own namespace with a declared prefix (a document that read back correctly before is written byte for byte as before, except that namespaces used only below `<set>` in `<font>` are declared in another order) (#5233).
 
 ## Fixed
@@ -28,7 +41,7 @@ For systems that read, edit and write TTML documents: writing a document back no
 
 ## Upgrading
 
-No API break. A hand-built tree with an invalid name or duplicate attribute now gets a `WriteRefusal` when written.
+Rename the fields as in the table above; the compiler finds every place, and parsed documents and written bytes stay the same except for the attribute order noted above. `caption-convert` 0.12.0 builds on this version and moves with it. A hand-built tree with an invalid name or duplicate attribute now gets a `WriteRefusal` when written.
 
 ---
 
