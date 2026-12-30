@@ -1749,8 +1749,10 @@ impl Source for RtspSource {
         let Some(live) = self.live.as_mut().filter(|live| live.lease.id() == conn) else {
             return;
         };
-        live.conn.on_closed(now);
-        self.pump_with(conn, now, None, true);
+        if live.phase != Phase::Connecting {
+            live.conn.on_closed(now);
+            self.pump_with(conn, now, None, true);
+        }
         let discontinuity = if self.conn() != Some(conn) {
             self.discontinuity_pending
         } else if let Some(Phase::WaitingAuth(req)) = self.live.as_ref().map(|live| live.phase) {
@@ -1896,6 +1898,39 @@ mod tests {
             crate::rtsp_version::RtspVersionPolicy::Rtsp1Only,
         )
         .unwrap_or_else(|_| panic!("the default schedule is accepted"))
+    }
+
+    #[test]
+    fn a_connection_that_never_stood_says_nothing_about_the_rtsp_version() {
+        let url = Url::parse("rtsp://cam.test/live/").unwrap();
+        let mut source = RtspSource::new(
+            &url,
+            &crate::test_support::ts_http_config(),
+            0,
+            Instant::ZERO,
+            core::num::NonZeroUsize::MAX,
+            crate::test_support::DEFAULT_RTSP_LIMITS,
+            crate::test_support::DEFAULT_MAX_SDP_TRACKS,
+            broadcast_core::Profile::Headend,
+            crate::rtsp_version::RtspVersionPolicy::Rtsp2Preferred(
+                crate::rtsp_version::Rtsp2Settings::preset(broadcast_core::Profile::Headend),
+            ),
+        )
+        .unwrap_or_else(|_| panic!("the default schedule is accepted"));
+        core::mem::take(&mut source.out.actions);
+        let conn = source.conn().expect("a connecting socket");
+        let refused = TransportError::other("connection refused".into());
+        source.on_closed(conn, Some(&refused), &mut Probe::new().at(Instant::ZERO));
+        assert!(!source.version.is_switching());
+        assert!(
+            source
+                .out
+                .events
+                .iter()
+                .all(|e| !matches!(e, Event::RtspVersion(_))),
+            "{:?}",
+            source.out.events
+        );
     }
 
     /// A reconnect timer that would land past the end of the clock is no timer
