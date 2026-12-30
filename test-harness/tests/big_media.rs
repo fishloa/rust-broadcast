@@ -189,6 +189,7 @@ fn tracks_do_not_drift_apart_across_passes() {
 /// starts below the wrap so the passes cross it.
 #[test]
 fn big_ps_shifts_every_stamp_by_its_pass_on_one_wrapping_timeline() {
+    let _serial = PEAK_LOCK.lock().unwrap();
     use broadcast_common::clock33::{PCR_EXT_MODULUS, PCR_WRAP_27MHZ, WRAP_33BIT, add};
     use test_harness::big_media::{ps_pass_shift_90k, ps_pass_span_90k, write_ps_from};
 
