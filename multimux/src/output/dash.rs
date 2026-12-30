@@ -64,7 +64,7 @@ use broadcast_core::ids::TrackId;
 
 use axum::Router;
 use axum::extract::State;
-use axum::http::{StatusCode, header};
+use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use media_plane::egress::{AwaitPolicy, CachePolicy, EgressResponse, ServedEgress};
@@ -248,14 +248,6 @@ impl dash_runtime::server::DashServing for RouteDash<'_> {
             .map(|retained| retained.track_specs_at(segment))
     }
 
-    fn first_period(&self) -> dash_runtime::server::PeriodAnchor {
-        self.serving.first_period()
-    }
-
-    fn current_init_generation(&self) -> media_plane::ids::Generation {
-        self.serving.ll_hls().current_init_generation()
-    }
-
     fn open_segment(&self) -> Option<dash_runtime::server::OpenSegment> {
         self.serving.open_segment()
     }
@@ -268,6 +260,7 @@ impl dash_runtime::server::DashServing for RouteDash<'_> {
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
+    use axum::http::StatusCode;
     use broadcast_core::ParseWith;
 
     use crate::route::RouteConfig;

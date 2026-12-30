@@ -477,12 +477,7 @@ mod origin_tests {
         store
             .add_segment(
                 crate::route::SPTS_PROGRAM_ID,
-                transmux::ll_hls::SegmentInfo::new(
-                    crate::testutil::video_segment(1, Duration::ZERO, Duration::from_secs(4)),
-                    Duration::from_secs(4),
-                    1,
-                )
-                .with_part_count(1),
+                crate::testutil::first_segment(1),
             )
             .expect("add_segment");
 
@@ -569,7 +564,7 @@ mod origin_tests {
             assert_eq!(resp.status(), axum::http::StatusCode::OK, "{uri}");
             assert_eq!(
                 body_bytes(resp).await,
-                crate::testutil::video_segment(1, Duration::ZERO, Duration::from_secs(4)),
+                crate::testutil::first_segment_bytes(),
                 "{uri}"
             );
         }
@@ -602,12 +597,7 @@ mod origin_tests {
         store
             .add_segment(
                 crate::route::SPTS_PROGRAM_ID,
-                transmux::ll_hls::SegmentInfo::new(
-                    crate::testutil::video_segment(1, Duration::ZERO, Duration::from_secs(4)),
-                    Duration::from_secs(4),
-                    1,
-                )
-                .with_part_count(1),
+                crate::testutil::first_segment(1),
             )
             .expect("add_segment");
         let mut streams = HashMap::new();
@@ -665,12 +655,7 @@ mod origin_tests {
         store
             .add_segment(
                 crate::route::SPTS_PROGRAM_ID,
-                transmux::ll_hls::SegmentInfo::new(
-                    crate::testutil::video_segment(1, Duration::ZERO, Duration::from_secs(4)),
-                    Duration::from_secs(4),
-                    1,
-                )
-                .with_part_count(2),
+                crate::testutil::first_segment(2),
             )
             .expect("add_segment");
         // Live parts of the in-progress segment (seq 2) -- not yet closed.
@@ -830,12 +815,7 @@ mod origin_tests {
         store
             .add_segment(
                 crate::route::SPTS_PROGRAM_ID,
-                transmux::ll_hls::SegmentInfo::new(
-                    crate::testutil::video_segment(1, Duration::ZERO, Duration::from_secs(4)),
-                    Duration::from_secs(4),
-                    1,
-                )
-                .with_part_count(1),
+                crate::testutil::first_segment(1),
             )
             .expect("add_segment");
         let mut streams = HashMap::new();
@@ -926,12 +906,7 @@ mod origin_tests {
         store
             .add_segment(
                 crate::route::SPTS_PROGRAM_ID,
-                transmux::ll_hls::SegmentInfo::new(
-                    crate::testutil::video_segment(1, Duration::ZERO, Duration::from_secs(4)),
-                    Duration::from_secs(4),
-                    1,
-                )
-                .with_part_count(1),
+                crate::testutil::first_segment(1),
             )
             .expect("add_segment");
         // Probe a real instance-named init resource (`init-{track}-{instance}-

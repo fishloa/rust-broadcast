@@ -323,7 +323,6 @@ fn a_target_duration_below_one_tick_is_refused() {
     let state = state_with(&entries_lasting(&[TARGET]), 1);
     let open = open_for(&state, Duration::from_nanos(1), Generation::new(1), false);
     let serving = Cutting {
-        anchor: state.first_period(Generation::new(1)),
         open,
         tracks: false,
     };
@@ -350,7 +349,7 @@ fn a_target_duration_below_one_tick_is_refused() {
 /// The typed duration error reaches a caller that renders through `render_mpd_at`.
 #[test]
 fn render_mpd_at_reports_a_zero_target_duration_to_the_caller() {
-    let state = state(1);
+    let state = state_with(&entries_lasting(&[TARGET]), 1);
     let error = render_mpd_at(
         "zero",
         &state,
@@ -561,14 +560,6 @@ fn a_retained_program_keeps_its_period_listed() {
             _segment: SegmentSeq,
         ) -> Option<Vec<TrackSpec>> {
             (instance == 9).then(|| vec![video_spec(1)])
-        }
-
-        fn first_period(&self) -> PeriodAnchor {
-            first_period(1)
-        }
-
-        fn current_init_generation(&self) -> Generation {
-            Generation::new(1)
         }
     }
 
@@ -1195,19 +1186,11 @@ fn aac_spec(track_id: u32) -> TrackSpec {
     )
 }
 
-struct ServedByTrack(PeriodAnchor);
+struct ServedByTrack;
 
 impl DashServing for ServedByTrack {
     fn retained_track_specs_at(&self, _: u64, _: SegmentSeq) -> Option<Vec<TrackSpec>> {
         None
-    }
-
-    fn first_period(&self) -> PeriodAnchor {
-        self.0.clone()
-    }
-
-    fn current_init_generation(&self) -> Generation {
-        Generation::new(1)
     }
 
     fn serves_tracks(&self) -> bool {
@@ -1277,7 +1260,7 @@ fn sound_states_its_own_times() {
             .map(SegmentCursorItem::Segment)
             .collect(),
     );
-    let serving = ServedByTrack(state.first_period(Generation::new(1)));
+    let serving = ServedByTrack;
     let xml = render_mpd_at(
         "cam",
         &state,
@@ -1326,7 +1309,6 @@ fn sound_states_its_own_times() {
 }
 
 struct Cutting {
-    anchor: PeriodAnchor,
     open: OpenSegment,
     tracks: bool,
 }
@@ -1334,14 +1316,6 @@ struct Cutting {
 impl DashServing for Cutting {
     fn retained_track_specs_at(&self, _: u64, _: SegmentSeq) -> Option<Vec<TrackSpec>> {
         None
-    }
-
-    fn first_period(&self) -> PeriodAnchor {
-        self.anchor.clone()
-    }
-
-    fn current_init_generation(&self) -> Generation {
-        Generation::new(1)
     }
 
     fn open_segment(&self) -> Option<OpenSegment> {
@@ -1367,7 +1341,7 @@ fn open_for(
     let spans =
         isobmff::track_select::segment_track_spans(&entry_at(seq, at, at, held).bytes, &limits())
             .expect("spans");
-    OpenSegment::new(held, generation, discontinuous, spans)
+    OpenSegment::new(generation, discontinuous, spans)
 }
 
 fn render_cutting(state: &DashState, flavour: DashFlavour, held: Duration) -> String {
@@ -1381,11 +1355,7 @@ fn render_cutting_open(
     open: OpenSegment,
     tracks: bool,
 ) -> Option<String> {
-    let serving = Cutting {
-        anchor: state.first_period(Generation::new(1)),
-        open,
-        tracks,
-    };
+    let serving = Cutting { open, tracks };
     render_mpd_at(
         "cam",
         state,
@@ -1619,7 +1589,7 @@ fn no_mpd_states_a_period_without_a_closed_segment() {
 fn a_track_without_a_sample_in_the_period_is_left_out() {
     let entries = [1, 2, 3].map(|seq| two_track_segment(seq, 4 * u64::from(seq - 1), false));
     let state = two_track_state(&entries);
-    let serving = ServedByTrack(state.first_period(Generation::new(1)));
+    let serving = ServedByTrack;
     let xml = render_mpd_at(
         "cam",
         &state,
@@ -1656,7 +1626,7 @@ fn the_open_segment_is_numbered_after_the_newest_closed_one_in_every_track() {
         &limits(),
     )
     .expect("spans");
-    let open = OpenSegment::new(Duration::from_millis(500), Generation::new(1), false, spans);
+    let open = OpenSegment::new(Generation::new(1), false, spans);
     let xml = render_cutting_open(&state, DashFlavour::LowLatency, open, true).expect("an MPD");
     let numbers: Vec<u64> = representations(&xml)
         .iter()
@@ -1794,7 +1764,7 @@ fn a_tick_of_overlap_in_a_track_keeps_its_older_segments() {
     let entries = [(1, 0), (2, 0), (3, -273_i64), (4, 0)]
         .map(|(seq, shift)| two_track_segment_shifted(seq, 4 * u64::from(seq - 1), Some(shift)));
     let state = two_track_state(&entries);
-    let serving = ServedByTrack(state.first_period(Generation::new(1)));
+    let serving = ServedByTrack;
     let xml = render_mpd_at(
         "cam",
         &state,
@@ -1814,4 +1784,30 @@ fn a_tick_of_overlap_in_a_track_keeps_its_older_segments() {
         assert_eq!(set.first().map(|(number, ..)| *number), Some(1), "{xml}");
         assert_eq!(set.len(), 4, "{xml}");
     }
+}
+
+/// The segment under way is stated for each track as long as that track's own samples in it, not
+/// as the whole segment holds: a track that came late states the target, not the other's time.
+#[test]
+fn the_segment_under_way_is_stated_for_each_track_by_what_it_holds_of_it() {
+    let entries = [
+        two_track_segment(1, 0, true),
+        two_track_segment(2, 4, true),
+        two_track_segment(3, 8, true),
+    ];
+    let state = two_track_state(&entries);
+    let mut spans = isobmff::track_select::segment_track_spans(
+        &two_track_segment(4, 12, true).bytes,
+        &limits(),
+    )
+    .expect("spans");
+    spans[0].1.duration = 9 * u64::from(TIMESCALE);
+    spans[1].1.duration = 44_100;
+    let open = OpenSegment::new(Generation::new(1), false, spans);
+    let xml = render_cutting_open(&state, DashFlavour::LowLatency, open, true).expect("an MPD");
+    let open_of = |listed: &Vec<(u64, u64, u64)>| listed.last().expect("listed").2;
+    let [video, sound]: [Vec<(u64, u64, u64)>; 2] =
+        representations(&xml).try_into().expect("two tracks");
+    assert!(open_of(&video) >= 9 * u64::from(TIMESCALE), "{xml}");
+    assert_eq!(open_of(&sound), 4 * 44_100, "{xml}");
 }

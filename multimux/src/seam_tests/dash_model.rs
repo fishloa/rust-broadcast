@@ -79,7 +79,7 @@ impl Rule {
             Self::PeriodsInOrder => "Periods and the segments in them do not overlap",
             Self::Depth => "timeShiftBufferDepth covers the segments listed",
             Self::Clock => "the presentation runs with the clock from availabilityStartTime on",
-            Self::Published => "another MPD has another publishTime",
+            Self::Published => "another MPD has a later publishTime",
             Self::Nominal => "@duration names no segment that is not there",
             Self::OldNominalBeforeFirst => {
                 "old: @duration names none that is not there before the first segment closes"
@@ -536,10 +536,13 @@ impl Run {
         self.judge_media(&view, &window, &mut note).await;
         let told = &mut self.told[usize::from(low_latency)];
         if let Some((published, before)) = &told.last
-            && *published == view.published
+            && view.published <= *published
             && *before != xml
         {
-            note(Rule::Published, format!("still {published:?}"));
+            note(
+                Rule::Published,
+                format!("{:?} after {published:?}", view.published),
+            );
         }
         told.last = Some((view.published, xml.clone()));
     }

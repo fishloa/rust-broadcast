@@ -635,12 +635,6 @@ pub trait DashServing {
     fn retained_track_specs_at(&self, instance: u64, segment: SegmentSeq)
     -> Option<Vec<TrackSpec>>;
 
-    /// The Period this program's first segment will open or join.
-    fn first_period(&self) -> PeriodAnchor;
-
-    /// The init generation the program's current init segment is.
-    fn current_init_generation(&self) -> Generation;
-
     /// Whether the origin answers for one track of a multiplexed segment: the
     /// names `track-{track_id}-{name}`, where `{name}` is an ordinary init or
     /// segment name, serve that resource with the one track in it.
@@ -664,8 +658,6 @@ pub trait DashServing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OpenSegment {
-    /// The media its parts hold so far.
-    pub held: Duration,
     /// The init generation it is cut under.
     pub generation: Generation,
     /// It opens a new media timeline.
@@ -675,15 +667,13 @@ pub struct OpenSegment {
 }
 
 impl OpenSegment {
-    /// A segment cut under `generation` that holds `held` of media, `tracks` of it.
+    /// A segment cut under `generation` that holds `tracks`.
     pub fn new(
-        held: Duration,
         generation: Generation,
         discontinuous: bool,
         tracks: impl Into<Arc<[(TrackId, TrackSpan)]>>,
     ) -> Self {
         OpenSegment {
-            held,
             generation,
             discontinuous,
             tracks: tracks.into(),
@@ -899,20 +889,6 @@ impl DashState {
     /// The Period cursor after every segment published so far.
     pub fn period_cursor(&self) -> PeriodCursor {
         lock(&self.period).clone()
-    }
-
-    /// The Period this program's first segment will open or join: a continued program's next
-    /// number and media start are its epoch's.
-    pub fn first_period(&self, generation: Generation) -> PeriodAnchor {
-        lock(&self.period).anchor_for(generation, &self.program_start(), false)
-    }
-
-    /// This program's first segment: its public number and its media start.
-    pub fn program_start(&self) -> SegmentPlace {
-        SegmentPlace::at(
-            self.epoch.seq_offset.saturating_add(1),
-            self.epoch.media_start_ns,
-        )
     }
 
     /// The MPD `flavour` rendered from the state `stamp` was read from,
@@ -1205,30 +1181,6 @@ pub fn period_plans(
             end_ns: run.ended_by.map(|_| last.end_ns()),
         });
     }
-    let own_segments = window.iter().any(|s| s.instance == state.instance);
-    if !own_segments {
-        let anchor = match serving {
-            Some(s) => s.first_period(),
-            None => first.clone(),
-        };
-        if plans.last().is_none_or(|last| last.anchor != anchor) {
-            if let Some(previous) = plans.last_mut()
-                && let Some(last) = runs.last().and_then(|run| run.segments.last())
-            {
-                previous.end_ns = Some(last.end_ns());
-            }
-            plans.push(PeriodPlan {
-                anchor,
-                instance: state.instance,
-                init_generation: serving
-                    .map_or_else(|| FIRST_INIT_GENERATION, |s| s.current_init_generation()),
-                open: None,
-                specs: state.track_specs(),
-                segments: Vec::new(),
-                end_ns: None,
-            });
-        }
-    }
     plans
 }
 
@@ -1489,8 +1441,8 @@ struct Described {
     presentation_time_offset: Option<u64>,
 }
 
-/// How long the segment under way is stated: the target, or what it holds rounded up to a
-/// whole number of parts and one more.
+/// How long the segment under way is stated for a track: the target, or what the track holds of
+/// it rounded up to a whole number of parts and one more.
 fn lasting_of_open_segment(held: Duration, target: Duration, part: Duration) -> Duration {
     let parts = held.as_nanos().div_ceil(part.as_nanos().max(1)) + 1;
     let covered =
@@ -1640,14 +1592,17 @@ fn render_representation(
     let Some(&(start, lasted)) = parts.last() else {
         return Ok(None);
     };
-    let under_way = open.filter(|_| to_the_newest).and_then(|open| {
-        Some((
-            open,
-            open.tracks.iter().find(|(id, _)| id == source_track)?.1,
-        ))
-    });
-    if let Some((open, span)) = under_way {
-        let lasting = lasting_of_open_segment(open.held, target_duration, part_target);
+    let under_way = open
+        .filter(|_| to_the_newest)
+        .and_then(|open| Some(open.tracks.iter().find(|(id, _)| id == source_track)?.1));
+    if let Some(span) = under_way {
+        let held = Duration::from_nanos(
+            u64::try_from(
+                u128::from(span.duration) * u128::from(NANOS_PER_SEC) / u128::from(timescale.get()),
+            )
+            .unwrap_or(u64::MAX),
+        );
+        let lasting = lasting_of_open_segment(held, target_duration, part_target);
         let end = start.saturating_add(lasted);
         parts.push((span.shown.max(end), ticks_of(lasting, timescale)?));
     }

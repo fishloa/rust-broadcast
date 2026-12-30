@@ -318,8 +318,6 @@ pub(crate) enum ProgramResolution {
 }
 
 use dash_runtime::server::DashWindowSegment;
-/// Re-exported from `dash_runtime::server`: the identity of one DASH Period.
-pub(crate) use dash_runtime::server::PeriodAnchor;
 
 /// The MPEG-2 `program_number` `trunk`'s tracks were declared under, if any.
 fn program_number_of(trunk: &Trunk) -> Option<u16> {
@@ -1392,13 +1390,6 @@ impl ProgramServing {
         }
     }
 
-    /// The DASH Period an MPD rendered before this program's first segment lists: the one the
-    /// first segment will open or join under the current init.
-    pub(crate) fn first_period(&self) -> PeriodAnchor {
-        self.dash
-            .first_period(self.ll_hls.current_init_generation())
-    }
-
     fn presentation_origin(&self) -> jiff::Timestamp {
         self.dash.presentation_origin()
     }
@@ -1417,13 +1408,22 @@ impl ProgramServing {
         if first.part_index.value() > 0 {
             return None;
         }
-        let held = parts.iter().map(|part| part.duration).sum::<Duration>();
-        let bytes: Vec<u8> = parts.iter().flat_map(|part| part.bytes.to_vec()).collect();
         let limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server);
-        let tracks =
-            isobmff::track_select::segment_track_spans(&bytes, &limits).unwrap_or_default();
+        let mut tracks: Vec<(TrackId, isobmff::track_select::TrackSpan)> = Vec::new();
+        for part in &parts {
+            let spans = isobmff::track_select::segment_track_spans(&part.bytes, &limits)
+                .unwrap_or_default();
+            for (track, span) in spans {
+                match tracks.iter_mut().find(|(id, _)| *id == track) {
+                    Some((_, held)) => {
+                        held.duration = held.duration.saturating_add(span.duration);
+                        held.bytes = held.bytes.saturating_add(span.bytes);
+                    }
+                    None => tracks.push((track, span)),
+                }
+            }
+        }
         Some(dash_runtime::server::OpenSegment::new(
-            held,
             self.ll_hls.init_generation_for(segment),
             first.discontinuous,
             tracks,

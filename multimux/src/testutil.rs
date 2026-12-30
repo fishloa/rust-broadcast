@@ -229,6 +229,20 @@ pub(crate) fn video_segment(
     segment_of_track(broadcast_core::ids::TrackId::new(1), seq, start, duration)
 }
 
+/// How long the segment [`first_segment`] is.
+const FIRST_SEGMENT_DURATION: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// The bytes of the first segment of a route: one video fragment from zero.
+pub(crate) fn first_segment_bytes() -> Vec<u8> {
+    video_segment(1, std::time::Duration::ZERO, FIRST_SEGMENT_DURATION)
+}
+
+/// The first segment of a route, cut in `parts` parts.
+pub(crate) fn first_segment(parts: u32) -> transmux::ll_hls::SegmentInfo {
+    transmux::ll_hls::SegmentInfo::new(first_segment_bytes(), FIRST_SEGMENT_DURATION, 1)
+        .with_part_count(parts)
+}
+
 /// [`video_segment`] of the track `track`.
 pub(crate) fn segment_of_track(
     track: broadcast_core::ids::TrackId,
