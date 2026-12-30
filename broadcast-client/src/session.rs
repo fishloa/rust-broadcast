@@ -326,7 +326,7 @@ impl Session {
         // behave identically and a caller's replay is reproducible.
         let jitter_seed = now.as_micros();
         let source = build_source(kind, &url, &config, now, jitter_seed, &mut auth)?;
-        Ok(Self {
+        let mut session = Self {
             closed: false,
             now,
             config,
@@ -352,7 +352,13 @@ impl Session {
             read_ahead_wake: None,
             paused_conn: None,
             track_timescales: alloc::collections::BTreeMap::new(),
-        })
+        };
+        if pull == Pull::Segments {
+            session.on_said(Said::Playout(crate::playout::Source::Live {
+                target_duration_secs: None,
+            }));
+        }
+        Ok(session)
     }
 
     /// Poll next action.

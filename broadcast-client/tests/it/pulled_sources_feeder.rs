@@ -50,3 +50,17 @@ fn a_host_hint_gives_a_pull_no_controller_to_feed() {
         "the hint reached a controller"
     );
 }
+
+#[test]
+fn a_host_hint_before_the_first_poll_gives_a_pull_no_controller_either() {
+    let mut config = hls_host::hls_config();
+    config.record_buffer_inputs = true;
+    let mut host = hls_host(config);
+    host.session
+        .hint(Hint::SourceError, Instant::from_micros(host.now));
+    assert_eq!(
+        host.session.drain_buffer_inputs().count(),
+        0,
+        "the hint reached a controller"
+    );
+}
