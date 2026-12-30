@@ -5,6 +5,10 @@ All notable changes to `rtsp-runtime` are documented here. The format follows
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+
+- **Breaking:** `AsyncRtspClient::queue_interleaved_paced` and `pump_interleaved_paced` take a `RtpSendPacer<P>` without the clock-rate const generic (`buffering-runtime`): before `pacer: &mut RtpSendPacer<P, 90_000>` with `fn f<const HZ: u32>`, now `pacer: &mut RtpSendPacer<P>`; the rate is given to `RtpSendPacer::new`.
+
 ### Fixed
 
 - The platform certificate check of `rtsps://` (`TlsRoots::Platform`) no longer stalls the other tasks of a multi-thread runtime: it runs through `tokio::task::block_in_place`. A current-thread runtime still waits for it (#5370).

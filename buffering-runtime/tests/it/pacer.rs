@@ -639,7 +639,7 @@ fn a_reanchored_packet_past_the_threshold_still_counts_as_behind() {
 }
 
 #[test]
-fn a_backward_step_after_renormalisation_reports_the_exact_lag() {
+fn a_backward_step_after_a_long_run_reports_the_exact_lag() {
     let config = cfg().with_drift_rebase_interval(ms(500)).unwrap();
     let mut pacer = PcrPacer::new(config).unwrap();
     let wall = Instant::from_millis(10_000);

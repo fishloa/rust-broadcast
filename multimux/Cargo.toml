@@ -38,7 +38,7 @@ broadcast-smooth  = { path = "../broadcast-smooth", version = "0.5.1" }
 smooth-runtime    = { path = "../smooth-runtime", version = "0.6.2", features = ["server"] }
 # `tls` always: `tls_provider::crypto_provider` is the one rustls crypto provider, which the
 # `reqwest` pulls use too.
-rtsp-runtime      = { path = "../rtsp-runtime",  version = "0.16.1", features = ["tokio", "tls"] }
+rtsp-runtime      = { path = "../rtsp-runtime",  version = "0.17.0", features = ["tokio", "tls"] }
 # RTMP push ingest (`source::rtmp`, issue #738): the `tokio` feature pulls
 # `rtmp_runtime::io::AsyncRtmpServer`/`RtmpConnection`, the real-socket
 # adapter over the sans-IO `ServerSession`.
@@ -195,7 +195,7 @@ dvr-runtime       = { path = "../dvr-runtime", version = "0.3.2", features = ["f
 dvb-si            = { path = "../dvb-si", version = "17.5.0", default-features = false, features = ["std", "ts", "jiff", "legacy-charsets"] }
 # PCR pacer of the TS push targets (issue #5018): `pacer::PcrPacer` placed
 # between the muxer and the socket.
-buffering-runtime = { path = "../buffering-runtime", version = "0.7.1" }
+buffering-runtime = { path = "../buffering-runtime", version = "0.8.0" }
 # TS packet framing: the datagram and packet sizes the push transports and the
 # TS-carrying sources chunk by.
 mpeg-ts           = { path = "../mpeg-ts", version = "0.12.2" }
