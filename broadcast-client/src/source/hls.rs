@@ -721,6 +721,33 @@ mod tests {
     }
 
     #[test]
+    fn credentials_resume_a_restart_that_dropped_the_parked_request() {
+        let (mut source, mut auth, url) = source_with_auth();
+        source.send(
+            Req::new(FetchId::Playlist, url, None, MAX_TEST_BODY, Role::Main),
+            &mut auth,
+            at(0),
+        );
+        let conn = source.requests.flight.reqs.keys().next().copied().unwrap();
+        let mut challenge = HeaderMap::new();
+        challenge.insert(
+            http::header::WWW_AUTHENTICATE,
+            http::HeaderValue::from_static("Basic realm=\"r\""),
+        );
+        source.on_response(
+            conn,
+            StatusCode::UNAUTHORIZED,
+            &challenge,
+            at(0),
+            None,
+            &mut auth,
+        );
+        assert!(source.waits());
+        source.reconnect(at(1), &mut auth);
+        assert!(source.waits());
+    }
+
+    #[test]
     fn expire_fails_only_the_overdue_live_request() {
         let (mut source, mut auth, url) = source_with_auth();
         let timeout = source.requests.flight.timeouts.manifest;

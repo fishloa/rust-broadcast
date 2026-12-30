@@ -1,7 +1,6 @@
 //! TS over HTTP: one request at a time, its redirects and challenges, and the TS it carries.
 
 use alloc::collections::{BTreeSet, VecDeque};
-use alloc::vec::Vec;
 use core::time::Duration;
 
 use http::{HeaderMap, StatusCode};
@@ -229,14 +228,13 @@ impl Source for TsHttpPull {
                 actions: &mut actions,
                 events: &mut events,
             },
-            &mut Vec::new(),
         );
         self.said.extend(actions.into_iter().map(Said::Do));
         self.said.extend(events.into_iter().map(Said::Event));
         match route {
             HeadRoute::Send(request) => self.send(request, cx),
             HeadRoute::RedirectsExhausted(_) => self.failed(cx),
-            HeadRoute::Parked => {
+            HeadRoute::Parked(_) => {
                 self.waits_for_credentials = true;
                 self.feed.wake = WakeSlot::default();
             }

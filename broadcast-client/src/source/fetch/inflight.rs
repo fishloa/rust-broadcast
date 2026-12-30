@@ -3,7 +3,6 @@
 
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::ToString;
-use alloc::vec::Vec;
 use std::collections::HashMap;
 use std::time::Duration;
 use url::Url;
@@ -344,7 +343,7 @@ impl<P, X> Routed for Req<P, X> {
 pub(crate) enum HeadRoute<R> {
     Send(R),
     RedirectsExhausted(R),
-    Parked,
+    Parked(R),
     Other(R),
 }
 
@@ -366,7 +365,6 @@ pub(crate) fn route_head<R: Routed>(
     max_redirects: u32,
     auth: &mut AuthState,
     out: Outbox<'_>,
-    parked: &mut Vec<R>,
 ) -> HeadRoute<R> {
     let ResponseHead {
         conn,
@@ -396,8 +394,7 @@ pub(crate) fn route_head<R: Routed>(
             }
             AuthDecision::Wait(wait) => {
                 events.extend(wait.into_iter().map(Event::from));
-                parked.push(req);
-                HeadRoute::Parked
+                HeadRoute::Parked(req)
             }
             _ => HeadRoute::Other(req),
         };
