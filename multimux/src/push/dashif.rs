@@ -18,7 +18,7 @@ use dash_runtime::ingest::interface2::sender::{
     DashManifest, DeletePolicy, ObjectKind, OutboundRequest, OutgoingSegment, ResponseHead, Sender,
     SenderConfig, SenderEvent, SenderLimits, SenderTimings, TransportFailure,
 };
-use media_plane::trunk::{SegmentCursorItem, Trunk};
+use media_plane::trunk::{SegmentCursorItem, SegmentEntry, Trunk};
 use tokio_util::sync::CancellationToken;
 
 use crate::clock::{HostClock, SystemHostClock};
@@ -181,12 +181,7 @@ pub(crate) async fn drive_dashif_push<I>(
         while let Some(item) = cursor.poll() {
             match item {
                 SegmentCursorItem::Segment(entry) => {
-                    if let Some(bytes) = init() {
-                        sender.on_init(bytes, now());
-                    }
-                    let segment = OutgoingSegment::new(entry.bytes.clone(), entry.duration)
-                        .with_discontinuous(entry.discontinuous);
-                    sender.on_segment(segment, now());
+                    hand_segment(&mut sender, &entry, init(), now());
                 }
                 SegmentCursorItem::Terminated => {
                     finish(client, &mut sender, &now, status).await;
@@ -235,6 +230,27 @@ pub(crate) async fn drive_dashif_push<I>(
             } => {}
         }
     }
+}
+
+/// Hand one closed segment to the sender. A segment without bytes is time the
+/// source did not deliver: nothing is uploaded for it and the next segment
+/// carries the break, as for segments lost before they reached the sender.
+fn hand_segment(
+    sender: &mut Sender,
+    entry: &SegmentEntry,
+    init: Option<Bytes>,
+    now: broadcast_core::stage::Instant,
+) {
+    if entry.bytes.is_empty() {
+        sender.on_lost();
+        return;
+    }
+    if let Some(bytes) = init {
+        sender.on_init(bytes, now);
+    }
+    let segment = OutgoingSegment::new(entry.bytes.clone(), entry.duration)
+        .with_discontinuous(entry.discontinuous);
+    sender.on_segment(segment, now);
 }
 
 /// End the stream and send what is left, for at most [`END_DRAIN`].
@@ -532,5 +548,54 @@ mod tests {
         });
         assert!(logs.contains("GaveUp"), "{logs}");
         crate::testutil::assert_no_push_secret(&logs);
+    }
+
+    #[test]
+    fn segments_without_bytes_are_not_uploaded_and_break_the_timeline() {
+        let spec = DashifPushSpec::new("https://cdn.example/app/STREAMKEY123");
+        let config = sender_config(&spec, jiff::Timestamp::UNIX_EPOCH).expect("config");
+        let mut sender = Sender::new(config);
+        let now = broadcast_core::stage::Instant::ZERO;
+        let secs = std::time::Duration::from_secs(2);
+        let pattern = [false, true, true, false, true];
+        let mut bodies: Vec<(String, Bytes)> = Vec::new();
+        for (seq, empty) in (1u32..).zip(pattern) {
+            let bytes = if empty {
+                Bytes::new()
+            } else {
+                Bytes::from(vec![7u8; 16])
+            };
+            let entry = SegmentEntry::new(
+                bytes,
+                media_plane::ids::SegmentSeq::new(seq),
+                secs,
+                now,
+                false,
+            );
+            hand_segment(&mut sender, &entry, Some(Bytes::from_static(b"init")), now);
+            while let Some(request) = sender.poll(now) {
+                bodies.push((request.url.path().to_owned(), request.body.clone()));
+                let ok = ResponseHead::new(http::StatusCode::OK);
+                sender.on_response(request.id, &ok, now);
+            }
+        }
+        let segments: Vec<_> = bodies
+            .iter()
+            .filter(|(p, _)| p.contains("segment"))
+            .collect();
+        assert_eq!(segments.len(), 2, "{bodies:?}");
+        assert!(
+            segments.iter().all(|(_, body)| !body.is_empty()),
+            "{bodies:?}"
+        );
+        let (_, playlist) = bodies
+            .iter()
+            .rev()
+            .find(|(p, _)| p.ends_with(".m3u8"))
+            .expect("a playlist");
+        let playlist = String::from_utf8_lossy(playlist);
+        assert_eq!(playlist.matches("#EXTINF").count(), 2, "{playlist}");
+        let discontinuities = playlist.matches("#EXT-X-DISCONTINUITY\n").count();
+        assert_eq!(discontinuities, 1, "{playlist}");
     }
 }
