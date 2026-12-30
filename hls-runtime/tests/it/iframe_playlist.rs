@@ -453,6 +453,66 @@ fn iframe_segment_without_pictures_after_entry_is_a_gap() {
     assert_eq!(ranges, [true, false, false, true], "{text}");
 }
 
+/// Segments without bytes in a row, first or last in the window: the
+/// I-frame playlist keeps every segment after its first entry, marks the
+/// same ones `EXT-X-GAP` as the media playlist, keeps each segment's own
+/// sequence number (leading empty segments are dropped, as leading segments
+/// without an I-frame are), and offers no byte range for them.
+#[test]
+fn iframe_playlist_keeps_every_empty_segment_as_a_gap() {
+    let patterns: [&[bool]; 4] = [
+        &[false, true, false],
+        &[false, true, true, false],
+        &[true, false, false],
+        &[false, false, true, true],
+    ];
+    for pattern in patterns {
+        let (_trunk, origin, writer) = origin_fmp4();
+        for (seq, empty) in (1u32..).zip(pattern) {
+            let bytes = if *empty {
+                Vec::new()
+            } else {
+                fixture_bytes("index0.m4s")
+            };
+            writer
+                .publish_segment(SegmentEntry::new(
+                    Bytes::from(bytes),
+                    SegmentSeq::new(seq),
+                    Duration::from_secs(1),
+                    Instant::from_nanos(0),
+                    false,
+                ))
+                .expect("publish");
+        }
+        let EgressResponse::Ready {
+            body: hls_runtime::server::HlsBody::Playlist(text),
+            ..
+        } = iframe_playlist_text(&origin)
+        else {
+            panic!("the I-frame playlist is gone for {pattern:?}");
+        };
+        let parsed = MediaPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse");
+        let media = MediaPlaylist::parse(&playlist_text(&origin), &test_harness::limits::hls())
+            .expect("parse");
+        let leading = pattern.iter().take_while(|empty| **empty).count();
+        let gaps: Vec<bool> = parsed.segments.iter().map(|s| s.gap).collect();
+        assert_eq!(gaps, pattern[leading..], "{text}");
+        assert_eq!(
+            parsed.msn.value(),
+            media.msn.value() + leading as u64,
+            "{text}"
+        );
+        for ((offset, segment), empty) in
+            parsed.segments.iter().enumerate().zip(&pattern[leading..])
+        {
+            let number = parsed.msn.value() + offset as u64;
+            assert!(segment.uri.contains(&format!("-{number}.")), "{text}");
+            assert_eq!(segment.byte_range.is_none(), *empty, "{text}");
+            assert_eq!(segment.duration.get(), 1.0, "{text}");
+        }
+    }
+}
+
 #[test]
 fn iframe_nonsync_first_video_leading_skipped() {
     let Some(data) = test_fixtures::require_bytes("ts/h264-aac.ts", "iframe") else {

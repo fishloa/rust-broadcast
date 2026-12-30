@@ -641,7 +641,9 @@ impl Window {
         });
     }
 
-    /// The bytes of segment `sequence_number`. The window holds consecutive
+    /// The bytes of segment `sequence_number`; none for a gap placeholder,
+    /// whose request RFC 8216bis §4.4.4.7 forbids and which has no body to
+    /// serve. The window holds consecutive
     /// sequence numbers (see [`Self::push`]), so the number identifies at
     /// most one entry; it is addressed by offset from the front and the
     /// entry's own number is re-checked.
@@ -649,7 +651,8 @@ impl Window {
         let front = self.segments.front()?.sequence_number;
         let index = usize::try_from(sequence_number.checked_distance_from(front)?).ok()?;
         let segment = self.segments.get(index)?;
-        (segment.sequence_number == sequence_number).then(|| segment.bytes.clone())
+        (segment.sequence_number == sequence_number && !segment.bytes.is_empty())
+            .then(|| segment.bytes.clone())
     }
 }
 
@@ -3872,7 +3875,7 @@ impl HlsOrigin {
         };
         let mut closed_parts: Vec<Vec<PartSpec>> = Vec::with_capacity(window.segments.len());
         for s in window.segments.iter().rev() {
-            let keep = low_latency_enabled && behind_secs <= retention_secs;
+            let keep = low_latency_enabled && behind_secs <= retention_secs && !s.bytes.is_empty();
             closed_parts.push(if keep {
                 self.resident_part_specs(track_id, s.sequence_number, ext)
             } else {

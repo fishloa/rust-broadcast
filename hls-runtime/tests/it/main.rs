@@ -19,6 +19,9 @@ mod continuation;
 mod damage_report;
 #[path = "support/dummy_avc_config.rs"]
 mod dummy_avc_config;
+#[cfg(feature = "std")]
+#[cfg(feature = "server")]
+mod empty_segments;
 mod engine_limits;
 mod engine_state;
 mod failure_verdict;
