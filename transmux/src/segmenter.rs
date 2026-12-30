@@ -394,7 +394,7 @@ pub(crate) struct PendingBuf {
 
 #[cfg_attr(
     not(any(test, feature = "hls")),
-    expect(dead_code, reason = "the LL-HLS segmenter is the first on it")
+    expect(dead_code, reason = "the HLS segmenters are the first on it")
 )]
 impl PendingBuf {
     pub(crate) fn new() -> Self {
@@ -515,6 +515,15 @@ impl PendingBuf {
         true
     }
 
+    /// [`lengthen`](Self::lengthen) the last sample; `false` when there is none.
+    #[cfg(feature = "hls")]
+    pub(crate) fn lengthen_last(&mut self, ticks: u64) -> bool {
+        self.samples
+            .len()
+            .checked_sub(1)
+            .is_some_and(|last| self.lengthen(last, ticks))
+    }
+
     /// Move the whole timeline on by `gap` ticks, for a gap no sample can
     /// state.
     #[cfg(feature = "hls")]
@@ -586,20 +595,15 @@ struct TrackState {
     /// A sample has been pushed: the decode clock is running.
     started: bool,
     spec: TrackSpec,
-    /// Samples buffered for the current (not-yet-cut) segment, in decode order.
+    /// Samples buffered for the current (not-yet-cut) segment, in decode
+    /// order. Its `start` is the `base_media_decode_time` (`tfdt`) of the next
+    /// segment for this track.
     pending: PendingBuf,
-    /// Decode time of the first *pending* sample = the clock's position at the
-    /// last cut (media-timescale ticks). This is the `base_media_decode_time`
-    /// (`tfdt`) of the next segment for this track.
-    base_decode: u64,
-    /// Walks every sample pushed on this track; the pending span is its
-    /// position minus `base_decode`.
-    clock: MediaClock,
 }
 
 impl TrackState {
     fn pending_ticks(&self) -> u64 {
-        self.clock.position().saturating_sub(self.base_decode)
+        self.pending.span(self.pending.len())
     }
 }
 
@@ -728,8 +732,6 @@ impl Segmenter {
                 spec,
                 started: false,
                 pending: PendingBuf::new(),
-                base_decode: 0,
-                clock: MediaClock::new(),
             })
             .collect();
 
@@ -763,8 +765,7 @@ impl Segmenter {
         if t.started {
             return Err(Error::TrackAlreadyStarted { track: track_id });
         }
-        t.base_decode = base;
-        t.clock.advance(base);
+        t.pending.start_at(base);
         Ok(())
     }
 
@@ -827,7 +828,6 @@ impl Segmenter {
             ));
         }
 
-        self.tracks[idx].clock.tick(&sample);
         self.tracks[idx].pending.push(sample);
         cut_result
     }
@@ -844,7 +844,7 @@ impl Segmenter {
     }
 
     /// Cut the buffered samples across all tracks into one media segment, advance
-    /// each track's `base_decode`, and clear the buffers.
+    /// each track's start, and clear the buffers.
     fn cut_segment(&mut self) -> Result<()> {
         let seg = {
             let frags: Vec<FragmentTrackData<'_>> = self
@@ -853,7 +853,7 @@ impl Segmenter {
                 .filter(|t| !t.pending.is_empty())
                 .map(|t| FragmentTrackData {
                     track_id: t.spec.track_id,
-                    base_media_decode_time: t.base_decode,
+                    base_media_decode_time: t.pending.start(),
                     samples: &t.pending,
                 })
                 .collect();
@@ -880,7 +880,7 @@ impl Segmenter {
             .filter(|t| !t.pending.is_empty())
             .map(|t| crate::mux_stage::TrackPart {
                 track: t.spec.track_id,
-                start: t.base_decode,
+                start: t.pending.start(),
                 duration: t.pending_ticks(),
                 timescale: t.spec.timescale.get(),
                 bytes: t.pending.iter().map(|s| s.data.len() as u64).sum(),
@@ -901,7 +901,7 @@ impl Segmenter {
         let stating = &self.tracks[stating_track(Some(self.anchor), &spans).unwrap_or(self.anchor)];
         let track = stating.spec.track_id;
         let timescale = stating.spec.timescale.get();
-        let start = stating.base_decode;
+        let start = stating.pending.start();
         let anchor_duration = tracks
             .iter()
             .find(|part| part.track == track)
@@ -910,7 +910,6 @@ impl Segmenter {
 
         self.next_seq += 1;
         for t in &mut self.tracks {
-            t.base_decode = t.clock.position();
             t.pending.clear();
         }
         self.ready.push_back(SegmentOut {
@@ -1314,18 +1313,6 @@ mod pending_buf_tests {
     }
 
     #[test]
-    fn a_gap_before_a_sample_measured_by_its_dts_counts_once() {
-        let mut buf = PendingBuf::new();
-        buf.push(lasting(0, None));
-        buf.push(lasting(100, None));
-        buf.push(lasting(1100, None));
-        assert!(buf.lengthen(1, 900));
-        assert_eq!(buf.end(), 1100);
-        buf.push(lasting(1200, None));
-        assert_eq!(buf.end(), 1200);
-    }
-
-    #[test]
     fn a_sample_that_cannot_be_lengthened_leaves_everything() {
         let mut buf = PendingBuf::new();
         assert!(!buf.lengthen(0, 5));
@@ -1395,6 +1382,18 @@ mod pending_buf_tests {
         buf.push(lasting(100, Some(10)));
         buf.push(Sample::from_raw(vec![0], None, None, Some(10)).expect("valid timing"));
         assert_eq!(buf.end_dts(), Some(120));
+    }
+
+    #[test]
+    fn a_gap_before_a_sample_measured_by_its_dts_counts_once() {
+        let mut buf = PendingBuf::new();
+        buf.push(lasting(0, None));
+        buf.push(lasting(100, None));
+        buf.push(lasting(1100, None));
+        assert!(buf.lengthen(1, 900));
+        assert_eq!(buf.end(), 1100);
+        buf.push(lasting(1200, None));
+        assert_eq!(buf.end(), 1200);
     }
 
     #[test]
