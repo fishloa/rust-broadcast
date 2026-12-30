@@ -1594,6 +1594,14 @@ mod rtsp_version_tests {
                 break;
             }
         }
+        wait_until("1.0 PLAY", || {
+            server.lines().iter().any(|l| l.starts_with("PLAY "))
+        })
+        .await;
+        assert!(
+            !task.is_finished(),
+            "the probe's connection ending is not the end of the attempt"
+        );
         assert_eq!(server.connections(), 2, "{:?}", server.lines());
         assert_eq!(server.options(), 1, "{:?}", server.lines());
         assert!(
@@ -1605,6 +1613,70 @@ mod rtsp_version_tests {
             server.lines()[1].starts_with("DESCRIBE ") && server.lines()[1].ends_with("RTSP/1.0"),
             "{:?}",
             server.lines()
+        );
+        cancel.cancel();
+        let _ = task.await;
+    }
+
+    #[tokio::test]
+    async fn auto_plays_1_0_when_the_server_answers_the_probe_with_505() {
+        let server = Server::start(
+            Arc::new(|_, cseq, _| {
+                Some(format!(
+                    "RTSP/1.0 505 RTSP Version Not Supported\r\nCSeq: {cseq}\r\n\r\n"
+                ))
+            }),
+            false,
+            Arc::new(|m, c, _| Some(reply("RTSP/1.0", c, m))),
+        )
+        .await;
+        let (_handle, cancel, task) = open(
+            &format!("rtsp://{}/live", server.address),
+            RtspInputVersion::Auto,
+        )
+        .await;
+        wait_until("1.0 PLAY", || {
+            server.lines().iter().any(|l| l.starts_with("PLAY "))
+        })
+        .await;
+        assert!(!task.is_finished());
+        cancel.cancel();
+        let _ = task.await;
+    }
+
+    #[tokio::test]
+    async fn auto_plays_1_0_one_probe_timeout_after_a_server_that_says_nothing() {
+        let server = Server::start(
+            Arc::new(|_, _, _| Some(String::new())),
+            false,
+            Arc::new(|m, c, _| Some(reply("RTSP/1.0", c, m))),
+        )
+        .await;
+        let asked = tokio::time::Instant::now();
+        let (handle, cancel, task) = open(
+            &format!("rtsp://{}/live", server.address),
+            RtspInputVersion::Auto,
+        )
+        .await;
+        wait_until("1.0 PLAY", || {
+            server.lines().iter().any(|l| l.starts_with("PLAY "))
+        })
+        .await;
+        assert!(
+            asked.elapsed() < Duration::from_secs(4),
+            "{:?}",
+            asked.elapsed()
+        );
+        assert!(!task.is_finished());
+        assert_eq!(server.options(), 1, "{:?}", server.lines());
+        assert_eq!(server.connections(), 2, "{:?}", server.lines());
+        assert_eq!(
+            handle.rtsp_version(),
+            Some(chosen(
+                "RTSP/1.0",
+                "the server did not answer the probe",
+                true
+            ))
         );
         cancel.cancel();
         let _ = task.await;

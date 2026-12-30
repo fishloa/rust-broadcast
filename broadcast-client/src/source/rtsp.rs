@@ -722,9 +722,6 @@ impl RtspSource {
                 if let Some(reason) = again {
                     self.drop_connection(false, now);
                     self.version.switch = Some(reason);
-                    self.out.events.push_back(Event::ConnectionLost {
-                        cause: LossCause::NoMedia,
-                    });
                     self.out
                         .events
                         .push_back(Event::Status(Status::Reconnecting { attempt: 0 }));
