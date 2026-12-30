@@ -526,8 +526,13 @@ fn render_playlist_for(route: &RouteHandle, program: ProgramId) -> String {
 
 /// Resolve one dynamic resource (a served `.ts` segment, by URI) against
 /// `program`'s `HlsOrigin` — the same `ServedEgress::resolve` call
-/// `crate::origin::resource::dynamic_file` drives in production.
-fn resolve_resource(route: &RouteHandle, program: ProgramId, name: &str) -> bytes::Bytes {
+/// `crate::origin::resource::dynamic_file` drives in production. `None` when
+/// the origin has nothing under that name (a gap placeholder has no body).
+fn try_resolve_resource(
+    route: &RouteHandle,
+    program: ProgramId,
+    name: &str,
+) -> Option<bytes::Bytes> {
     let ll_hls = route
         .ll_hls(program)
         .unwrap_or_else(|| panic!("{program:?} must be published before resolving"));
@@ -541,9 +546,17 @@ fn resolve_resource(route: &RouteHandle, program: ProgramId, name: &str) -> byte
         EgressResponse::Ready {
             body: HlsBody::Resource(bytes),
             ..
-        } => bytes,
-        other => panic!("expected Ready(Resource) for {name:?} ({program:?}), got {other:?}"),
+        } => Some(bytes),
+        EgressResponse::NotFound => None,
+        other => {
+            panic!("expected a resource or NotFound for {name:?} ({program:?}), got {other:?}")
+        }
     }
+}
+
+fn resolve_resource(route: &RouteHandle, program: ProgramId, name: &str) -> bytes::Bytes {
+    try_resolve_resource(route, program, name)
+        .unwrap_or_else(|| panic!("expected Ready(Resource) for {name:?} ({program:?})"))
 }
 
 /// The AAC track spec of the public `h264-aac.ts` capture, renumbered.
@@ -852,8 +865,8 @@ fn new_tracks_media_appears_in_output_after_mid_stream_addition() {
         );
         seqs.iter().filter(|&&seq| seq > last_pre_seq).any(|seq| {
             let uri = format!("seg-1-{seq}.m4s");
-            let bytes = resolve_resource(route, ProgramId::new(0), &uri);
-            tfhd_track_ids(&bytes).contains(&9)
+            try_resolve_resource(route, ProgramId::new(0), &uri)
+                .is_some_and(|bytes| tfhd_track_ids(&bytes).contains(&9))
         })
     };
     let mut found_track_9 = false;
