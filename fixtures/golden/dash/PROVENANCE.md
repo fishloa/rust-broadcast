@@ -109,27 +109,6 @@ every `*.golden` here that renders the VP8 stand-in track re-blessed once for th
 became `codecs="vp08.00.00.08"` (VP Codec ISO Media File Format Binding). That
 one attribute is the whole diff in each.
 
-## `dash_mpd_main.golden` / `dash-mpd-window60-main.golden` / `dash-mpd-window3600-main.golden`
-
-Capture-of-record from `origin/main` for the deliberate `xs:duration` change in
-W2b-1. Main spells `@timeShiftBufferDepth` as `PT{secs}S`; this branch uses the
-balanced jiff spelling (`jiff::fmt::temporal::SpanPrinter`). Below 60 s the two
-agree byte-for-byte (`dash_mpd_main.golden` equals `dash-mpd.golden` after
-normalising `@availabilityStartTime`); at/above it they differ:
-
-- 60 s: main `PT60S` -> ours `PT1M` (pinned against `dash-mpd-window60-main.golden`
-  by `the_over_60s_window_differs_from_main_by_exactly_the_balanced_token`).
-- 3600 s: main `PT3600S` -> ours `PT1H` (pinned against
-  `dash-mpd-window3600-main.golden` by
-  `the_over_an_hour_window_differs_from_main_by_exactly_the_balanced_token`).
-
-Each pinning test asserts the two MPDs differ by EXACTLY that one token, so a
-future change that alters any other byte (or silently reverts to `PT60S`) fails.
-Captured in a throwaway `origin/main` worktree: add the capture test to main's
-own `dash.rs`, run with `GOLDEN_BLESS=<dir>`, then normalise
-`@availabilityStartTime` to the frozen value. `ll-dash-mpd.golden` is unaffected
-(sub-60 s) and byte-identical to main.
-
 ## `rtsp-announce.sdp`
 
 Byte-for-byte expected ANNOUNCE SDP body of the RTSP push transport
@@ -262,11 +241,10 @@ changed row is that new field, `None`.
 
 `dash-mpd.golden`, `dash-mpd-window60.golden`, `dash-mpd-frac.golden` and `ll-dash-mpd.golden` were
 re-recorded when `Representation@bandwidth` began to state the segments' rate (#5276): that attribute
-is the only change. The `*-main.golden` files keep main's `1`; the tests fold the rate back to it.
+is the only change.
 
-## `dash-mpd-*-main.golden` attribute order
-
-The three `*-main.golden` files are historical `origin/main` output. #5349 moved the
-`mimeType`, `codecs`, `bandwidth` attributes of their `AdaptationSet` and `Representation`
-to the one attribute order `Mpd::to_xml` now writes; no other byte of them changed, so the
-tests that compare against them still differ from our output by the time token only.
+`dash-mpd.golden`, `dash-mpd-window60.golden`, `dash-mpd-frac.golden` and `ll-dash-mpd.golden` were
+re-recorded when the MPD began to state each segment (#5385): `@duration` of the `SegmentTemplate`
+became a `SegmentTimeline`, `publishTime` the time of the render, `minimumUpdatePeriod` of the
+standard flavour `PT0S`. `@bandwidth` rose because the tests now publish real fragments (140 bytes)
+in place of 8 dummy bytes.

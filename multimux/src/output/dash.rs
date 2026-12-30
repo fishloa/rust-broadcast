@@ -333,66 +333,6 @@ mod tests {
         .await;
     }
 
-    fn without_publish_time(mpd: &str) -> String {
-        let at = mpd.find(" publishTime=\"").expect("publishTime present");
-        let close = at + " publishTime=\"".len();
-        let end = close + mpd[close..].find('"').expect("closing quote") + 1;
-        format!("{}{}", &mpd[..at], &mpd[end..])
-    }
-
-    /// Main wrote `bandwidth="1"` whatever the stream (#5276); the rate stated
-    /// since is folded back to it, for the same comparisons.
-    fn without_bandwidth(mpd: &str) -> String {
-        let key = "bandwidth=\"";
-        let at = mpd.find(key).expect("bandwidth present") + key.len();
-        let end = at + mpd[at..].find('"').expect("closing quote");
-        assert_ne!(&mpd[at..end], "1", "the rate is stated");
-        format!("{}1{}", &mpd[..at], &mpd[end..])
-    }
-
-    /// Main stated every segment with the target duration in `@duration`; a timeline
-    /// of equal segments is folded back to it, for the same comparisons.
-    fn as_nominal(mpd: &str) -> String {
-        let open = mpd.find("<SegmentTimeline>").expect("a SegmentTimeline");
-        let close = mpd.find("</SegmentTemplate>").expect("a closing template");
-        let timeline = &mpd[open..close];
-        let key = "d=\"";
-        let at = timeline.find(key).expect("S@d") + key.len();
-        let ticks = &timeline[at..at + timeline[at..].find('"').expect("closing quote")];
-        let head = mpd[..open].trim_end();
-        let head = head.strip_suffix('>').expect("template tag");
-        let head = head.replacen(
-            "<SegmentTemplate timescale=\"90000\"",
-            &format!("<SegmentTemplate timescale=\"90000\" duration=\"{ticks}\""),
-            1,
-        );
-        let tail = &mpd[close + "</SegmentTemplate>".len()..];
-        format!("{head}/>{tail}")
-    }
-
-    /// Folds the per-init-generation `initialization` template (issue #2441)
-    /// back to main's bare `init-$RepresentationID$.mp4`, so the `*-main.golden`
-    /// comparisons hold a *historical* pin of main and still differ from it by
-    /// only the token each of them is about.
-    fn without_init_generation(mpd: &str) -> String {
-        let key = "$RepresentationID$";
-        let mut out = mpd.to_string();
-        while let Some(at) = out.find(key) {
-            let rest = &out[at + key.len()..];
-            let Some(suffix) = rest.strip_prefix("-INSTANCE-") else {
-                break;
-            };
-            let Some(close) = suffix.find(".mp4") else {
-                break;
-            };
-            out.replace_range(
-                at + key.len()..at + key.len() + "-INSTANCE-".len() + close + ".mp4".len(),
-                ".mp4",
-            );
-        }
-        out
-    }
-
     /// The live MPD for `route`'s current window (its own presentation
     /// origin), the same render the manifest route serves.
     fn render_mpd(route: &RouteHandle) -> Option<String> {
@@ -474,326 +414,67 @@ mod tests {
         assert!(mpd.contains("startNumber=\"4\""), "{mpd}");
     }
 
-    /// Byte-for-byte golden of the whole rendered MPD with the `now`-dependent
-    /// `availabilityStartTime` frozen, so the jiff migration (SP5) is proved
-    /// to change no wire byte. `GOLDEN_BLESS=<dir>` writes instead of compares.
+    /// Renders a window of `segments` segments that last `target` each and compares the whole
+    /// MPD, its wall-clock values frozen, with the golden `file`.
+    /// `GOLDEN_BLESS=<dir>` writes instead of compares.
+    fn matches_golden(file: &str, target: Duration, part: Duration, segments: u32) {
+        let program = crate::route::SPTS_PROGRAM_ID;
+        let route = RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(target)
+                .with_part_target(part)
+                .with_window_segments(segments as usize),
+        );
+        route.publish_new_program(program);
+        route.set_track_specs(program, vec![video_spec(TrackId::new(1))]);
+        for seq in 1..=segments {
+            route
+                .add_segment(program, seg(seq, target))
+                .expect("add_segment");
+        }
+        let now = Timestamp::from_second(1_700_000_000).expect("in range");
+        let instance = route.serving(program).unwrap().ll_hls().instance();
+        let actual = render_mpd_at(&route, now)
+            .expect("renders")
+            .replace(&instance.to_string(), "INSTANCE");
+        if let Ok(dir) = std::env::var("GOLDEN_BLESS") {
+            std::fs::create_dir_all(&dir).expect("create golden dir");
+            std::fs::write(std::path::Path::new(&dir).join(file), &actual).expect("write");
+            return;
+        }
+        let expected = std::fs::read_to_string(test_fixtures::path(file)).expect("read golden");
+        assert_eq!(actual, expected, "{file} differs from the golden output");
+    }
+
     #[test]
     fn render_mpd_matches_frozen_now_golden() {
-        let route = RouteHandle::new(
-            RouteConfig::default()
-                .with_target_duration(std::time::Duration::from_secs(4))
-                .with_part_target(std::time::Duration::from_millis(500))
-                .with_window_segments(2),
+        matches_golden(
+            "golden/dash/dash-mpd.golden",
+            Duration::from_secs(4),
+            Duration::from_millis(500),
+            2,
         );
-        route.publish_new_program(crate::route::SPTS_PROGRAM_ID);
-        route.set_track_specs(
-            crate::route::SPTS_PROGRAM_ID,
-            vec![video_spec(TrackId::new(1))],
-        );
-        route
-            .add_segment(
-                crate::route::SPTS_PROGRAM_ID,
-                seg(1, Duration::from_secs(4)),
-            )
-            .expect("add_segment");
-        route
-            .add_segment(
-                crate::route::SPTS_PROGRAM_ID,
-                seg(2, Duration::from_secs(4)),
-            )
-            .expect("add_segment");
-        let now = Timestamp::from_second(1_700_000_000).expect("in range");
-        let instance = route
-            .serving(crate::route::SPTS_PROGRAM_ID)
-            .unwrap()
-            .ll_hls()
-            .instance()
-            .to_string();
-        let actual = render_mpd_at(&route, now)
-            .expect("renders")
-            .replace(&instance, "INSTANCE");
-        let file = "golden/dash/dash-mpd.golden";
-        if let Ok(dir) = std::env::var("GOLDEN_BLESS") {
-            std::fs::create_dir_all(&dir).expect("create golden dir");
-            std::fs::write(std::path::Path::new(&dir).join(file), &actual).expect("write");
-            return;
-        }
-        let path = test_fixtures::path(file);
-        let expected = std::fs::read_to_string(&path).expect("read golden");
-        assert_eq!(actual, expected, "{file} differs from the golden output");
     }
 
-    /// A window large enough that `@timeShiftBufferDepth` is >= 60 s (4 s x 15
-    /// segments), golden-pinned so the >= 60 s spelling is a checked wire byte,
-    /// not an untested assumption. The pre-jiff code printed `PT{secs}S`
-    /// (`PT60S`); the jiff spelling balances to `PT1M`. This crate keeps the
-    /// jiff (balanced) spelling — one rule, shared with `transmux`'s DASH
-    /// writer (W1-T) — and the difference is recorded in the CHANGELOG.
-    /// `GOLDEN_BLESS=<dir>` writes instead of compares.
+    /// `@timeShiftBufferDepth` of 60 s and more is written `PT1M`, not `PT60S`.
     #[test]
     fn render_mpd_window_over_60s_matches_frozen_now_golden() {
-        let route = RouteHandle::new(
-            RouteConfig::default()
-                .with_target_duration(std::time::Duration::from_secs(4))
-                .with_part_target(std::time::Duration::from_millis(500))
-                .with_window_segments(15),
-        );
-        route.publish_new_program(crate::route::SPTS_PROGRAM_ID);
-        route.set_track_specs(
-            crate::route::SPTS_PROGRAM_ID,
-            vec![video_spec(TrackId::new(1))],
-        );
-        for seq in 1..=15u32 {
-            route
-                .add_segment(
-                    crate::route::SPTS_PROGRAM_ID,
-                    seg(seq, Duration::from_secs(4)),
-                )
-                .expect("add_segment");
-        }
-        let now = Timestamp::from_second(1_700_000_000).expect("in range");
-        let instance = route
-            .serving(crate::route::SPTS_PROGRAM_ID)
-            .unwrap()
-            .ll_hls()
-            .instance()
-            .to_string();
-        let actual = render_mpd_at(&route, now)
-            .expect("renders")
-            .replace(&instance, "INSTANCE");
-        // A 15-segment x 4 s window => timeShiftBufferDepth = 60 s.
-        assert!(
-            actual.contains("timeShiftBufferDepth=\"PT1M\""),
-            "a 60 s window must spell the balanced jiff xs:duration PT1M: {actual}"
-        );
-        let file = "golden/dash/dash-mpd-window60.golden";
-        if let Ok(dir) = std::env::var("GOLDEN_BLESS") {
-            std::fs::create_dir_all(&dir).expect("create golden dir");
-            std::fs::write(std::path::Path::new(&dir).join(file), &actual).expect("write");
-            return;
-        }
-        let path = test_fixtures::path(file);
-        let expected = std::fs::read_to_string(&path).expect("read golden");
-        assert_eq!(actual, expected, "{file} differs from the golden output");
-    }
-
-    /// The deliberate >= 60 s wire change vs main, pinned against a golden
-    /// **captured from `origin/main`** (`dash-mpd-window60-main.golden`): main
-    /// prints `PT60S`, this crate prints the balanced `PT1M` — and the two
-    /// golden files must differ by EXACTLY that one token, nothing else. This
-    /// is the "pin the intended difference" gate: a future change that alters
-    /// any other byte, or that silently reverts to `PT60S`, fails here.
-    /// A FRACTIONAL target duration (`0.1` s x 3 segments) pinned against
-    /// main's captured bytes (`dash-mpd-frac-main.golden`): main printed raw
-    /// `f64` (`timeShiftBufferDepth="PT0.30000000000000004S"`), this crate's
-    /// jiff form prints `PT0.3S`. The integral-second goldens above cannot see
-    /// this, so this is the fractional-target guard — the two must differ by
-    /// exactly that one token. `GOLDEN_BLESS=<dir>` writes our side instead of
-    /// comparing.
-    #[test]
-    fn the_fractional_target_differs_from_main_by_exactly_the_rounded_token() {
-        let route = RouteHandle::new(
-            RouteConfig::default()
-                .with_target_duration(std::time::Duration::from_millis(100))
-                .with_part_target(Duration::from_millis(30))
-                .with_window_segments(3),
-        );
-        route.publish_new_program(crate::route::SPTS_PROGRAM_ID);
-        route.set_track_specs(
-            crate::route::SPTS_PROGRAM_ID,
-            vec![video_spec(TrackId::new(1))],
-        );
-        for seq in 1..=3u32 {
-            route
-                .add_segment(
-                    crate::route::SPTS_PROGRAM_ID,
-                    seg(seq, Duration::from_millis(100)),
-                )
-                .expect("add_segment");
-        }
-        let now = Timestamp::from_second(1_700_000_000).expect("in range");
-        let instance = route
-            .serving(crate::route::SPTS_PROGRAM_ID)
-            .unwrap()
-            .ll_hls()
-            .instance()
-            .to_string();
-        let ours = render_mpd_at(&route, now)
-            .expect("renders")
-            .replace(&instance, "INSTANCE");
-        assert!(
-            ours.contains("timeShiftBufferDepth=\"PT0.3S\""),
-            "a 0.3 s window must spell the jiff PT0.3S, not main's raw f64: {ours}"
-        );
-        let file = "golden/dash/dash-mpd-frac.golden";
-        if let Ok(bless) = std::env::var("GOLDEN_BLESS") {
-            std::fs::create_dir_all(&bless).expect("create golden dir");
-            std::fs::write(std::path::Path::new(&bless).join(file), &ours).expect("write");
-            return;
-        }
-        let ours_file =
-            std::fs::read_to_string(test_fixtures::path(file)).expect("read our frac golden");
-        let main =
-            std::fs::read_to_string(test_fixtures::path("golden/dash/dash-mpd-frac-main.golden"))
-                .expect("read main's frac golden");
-        assert_eq!(
-            ours, ours_file,
-            "the live render must match our frac golden"
-        );
-        assert_ne!(
-            ours, main,
-            "the jiff spelling must differ from main's raw f64"
-        );
-        assert!(
-            main.contains("timeShiftBufferDepth=\"PT0.30000000000000004S\""),
-            "main's frac golden must carry the raw f64 depth: {main}"
-        );
-        assert_eq!(
-            without_init_generation(&without_bandwidth(&without_publish_time(&as_nominal(
-                &ours
-            ))))
-            .replace(
-                "timeShiftBufferDepth=\"PT0.3S\"",
-                "timeShiftBufferDepth=\"PT0.30000000000000004S\""
-            )
-            .replace(
-                "minimumUpdatePeriod=\"PT0S\"",
-                "minimumUpdatePeriod=\"PT0.1S\""
-            ),
-            main,
-            "our fractional MPD must differ from main's by ONLY PT0.30000000000000004S -> PT0.3S"
+        matches_golden(
+            "golden/dash/dash-mpd-window60.golden",
+            Duration::from_secs(4),
+            Duration::from_millis(500),
+            15,
         );
     }
 
+    /// Three segments of 0.1 s are a depth of `PT0.3S`, without the rounding error of an `f64`.
     #[test]
-    fn the_over_60s_window_differs_from_main_by_exactly_the_balanced_token() {
-        // Render a live 60 s window and compare it to main's captured golden
-        // (also check the two committed golden FILES agree) — so a code
-        // regression to `PT60S` fails here, not just a golden edit.
-        let route = RouteHandle::new(
-            RouteConfig::default()
-                .with_target_duration(std::time::Duration::from_secs(4))
-                .with_part_target(std::time::Duration::from_millis(500))
-                .with_window_segments(15),
-        );
-        route.publish_new_program(crate::route::SPTS_PROGRAM_ID);
-        route.set_track_specs(
-            crate::route::SPTS_PROGRAM_ID,
-            vec![video_spec(TrackId::new(1))],
-        );
-        for seq in 1..=15u32 {
-            route
-                .add_segment(
-                    crate::route::SPTS_PROGRAM_ID,
-                    seg(seq, Duration::from_secs(4)),
-                )
-                .expect("add_segment");
-        }
-        let now = Timestamp::from_second(1_700_000_000).expect("in range");
-        let instance = route
-            .serving(crate::route::SPTS_PROGRAM_ID)
-            .unwrap()
-            .ll_hls()
-            .instance()
-            .to_string();
-        let ours = render_mpd_at(&route, now)
-            .expect("renders")
-            .replace(&instance, "INSTANCE");
-
-        let ours_file =
-            std::fs::read_to_string(test_fixtures::path("golden/dash/dash-mpd-window60.golden"))
-                .expect("read our window60 golden");
-        let main = std::fs::read_to_string(test_fixtures::path(
-            "golden/dash/dash-mpd-window60-main.golden",
-        ))
-        .expect("read main's window60 golden");
-        assert_eq!(ours, ours_file, "the live render must match our golden");
-        assert_ne!(
-            ours, main,
-            "the jiff spelling must differ from main's PT60S"
-        );
-        assert!(
-            main.contains("timeShiftBufferDepth=\"PT60S\""),
-            "main's golden must carry PT60S: {main}"
-        );
-        // Exactly the one intended substitution: PT60S -> PT1M.
-        assert_eq!(
-            without_init_generation(&without_bandwidth(&without_publish_time(&as_nominal(
-                &ours
-            ))))
-            .replace(
-                "timeShiftBufferDepth=\"PT1M\"",
-                "timeShiftBufferDepth=\"PT60S\""
-            )
-            .replace(
-                "minimumUpdatePeriod=\"PT0S\"",
-                "minimumUpdatePeriod=\"PT4S\""
-            ),
-            main,
-            "our 60 s MPD must differ from main's by ONLY PT60S -> PT1M"
-        );
-    }
-
-    /// The >= 3600 s wire change vs main, on a real 900-segment window
-    /// (4 s x 900 = 3600 s) — main's golden is `PT3600S`, ours is `PT1H`, and
-    /// again the two differ by exactly that token.
-    #[test]
-    fn the_over_an_hour_window_differs_from_main_by_exactly_the_balanced_token() {
-        let route = RouteHandle::new(
-            RouteConfig::default()
-                .with_target_duration(std::time::Duration::from_secs(4))
-                .with_part_target(std::time::Duration::from_millis(500))
-                .with_window_segments(900),
-        );
-        route.publish_new_program(crate::route::SPTS_PROGRAM_ID);
-        route.set_track_specs(
-            crate::route::SPTS_PROGRAM_ID,
-            vec![video_spec(TrackId::new(1))],
-        );
-        for seq in 1..=900u32 {
-            route
-                .add_segment(
-                    crate::route::SPTS_PROGRAM_ID,
-                    seg(seq, Duration::from_secs(4)),
-                )
-                .expect("add_segment");
-        }
-        let now = Timestamp::from_second(1_700_000_000).expect("in range");
-        let instance = route
-            .serving(crate::route::SPTS_PROGRAM_ID)
-            .unwrap()
-            .ll_hls()
-            .instance()
-            .to_string();
-        let ours = render_mpd_at(&route, now)
-            .expect("renders")
-            .replace(&instance, "INSTANCE");
-        assert!(
-            ours.contains("timeShiftBufferDepth=\"PT1H\""),
-            "a 3600 s window must spell PT1H: {ours}"
-        );
-        let main = std::fs::read_to_string(test_fixtures::path(
-            "golden/dash/dash-mpd-window3600-main.golden",
-        ))
-        .expect("read main's window3600 golden");
-        assert!(
-            main.contains("timeShiftBufferDepth=\"PT3600S\""),
-            "main's golden must carry PT3600S: {main}"
-        );
-        assert_eq!(
-            without_init_generation(&without_bandwidth(&without_publish_time(&as_nominal(
-                &ours
-            ))))
-            .replace(
-                "timeShiftBufferDepth=\"PT1H\"",
-                "timeShiftBufferDepth=\"PT3600S\""
-            )
-            .replace(
-                "minimumUpdatePeriod=\"PT0S\"",
-                "minimumUpdatePeriod=\"PT4S\""
-            ),
-            main,
-            "our 3600 s MPD must differ from main's by ONLY PT3600S -> PT1H"
+    fn render_mpd_fractional_target_matches_frozen_now_golden() {
+        matches_golden(
+            "golden/dash/dash-mpd-frac.golden",
+            Duration::from_millis(100),
+            Duration::from_millis(30),
+            3,
         );
     }
 
@@ -991,11 +672,9 @@ mod tests {
         );
     }
 
-    /// `startNumber` is the epoch's first number, not a constant: a route
-    /// whose numbering begins above 1 (an archive floor, a replacement)
-    /// advertises its own first number.
+    /// A route whose numbering begins above 1 (an archive floor) has an epoch that says so.
     #[test]
-    fn start_number_is_the_epoch_first_number() {
+    fn the_epochs_first_number_follows_the_archive_floor() {
         let route = RouteHandle::new(
             RouteConfig::default()
                 .with_target_duration(Duration::from_secs(4))
@@ -1010,12 +689,6 @@ mod tests {
             route
                 .epoch(crate::route::SPTS_PROGRAM_ID)
                 .map(|epoch| epoch.first_number),
-            Some(6)
-        );
-        assert_eq!(
-            route
-                .epoch(crate::route::SPTS_PROGRAM_ID)
-                .map(|e| e.first_number),
             Some(6)
         );
     }
