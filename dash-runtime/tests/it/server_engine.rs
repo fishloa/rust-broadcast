@@ -1501,6 +1501,11 @@ fn presented(xml: &str) -> Vec<(u64, f64)> {
 }
 
 fn two_track_segment(seq: u32, video_secs: u64, audio: bool) -> SegmentEntry {
+    two_track_segment_shifted(seq, video_secs, audio.then_some(0))
+}
+
+/// [`two_track_segment`] whose sound starts `audio_shift` ticks from where its time says, when it has any.
+fn two_track_segment_shifted(seq: u32, video_secs: u64, audio: Option<i64>) -> SegmentEntry {
     const FRAME: u32 = 1024;
     const AUDIO_SCALE: u64 = 44_100;
     let video_samples = [Sample::new(
@@ -1511,7 +1516,7 @@ fn two_track_segment(seq: u32, video_secs: u64, audio: bool) -> SegmentEntry {
         true,
     )
     .expect("sample")];
-    let audio_start = video_secs * AUDIO_SCALE;
+    let audio_start = (video_secs * AUDIO_SCALE).saturating_add_signed(audio.unwrap_or(0));
     let mut at = audio_start as i64;
     let audio_samples: Vec<Sample> = (0..172)
         .map(|_| {
@@ -1527,7 +1532,7 @@ fn two_track_segment(seq: u32, video_secs: u64, audio: bool) -> SegmentEntry {
         &video_samples,
     );
     let sound = FragmentTrackData::new(TrackId::new(2), audio_start, &audio_samples);
-    let bytes = if audio {
+    let bytes = if audio.is_some() {
         build_media_segment(seq, &[video, sound])
     } else {
         build_media_segment(seq, &[video])
@@ -1781,4 +1786,32 @@ fn publish_time_is_the_callers() {
     .expect("renderable")
     .expect("an MPD");
     assert_eq!(publish_time_of(&xml), "2023-11-14T22:13:27Z", "{xml}");
+}
+
+/// One tick of overlap between two segments of a track costs none of the older segments.
+#[test]
+fn a_tick_of_overlap_in_a_track_keeps_its_older_segments() {
+    let entries = [(1, 0), (2, 0), (3, -273_i64), (4, 0)]
+        .map(|(seq, shift)| two_track_segment_shifted(seq, 4 * u64::from(seq - 1), Some(shift)));
+    let state = two_track_state(&entries);
+    let serving = ServedByTrack(state.first_period(Generation::new(1)));
+    let xml = render_mpd_at(
+        "cam",
+        &state,
+        &state.window_segments(),
+        origin(),
+        origin(),
+        TARGET,
+        PART,
+        Duration::from_secs(2),
+        DashFlavour::Standard,
+        Some(&serving),
+        &test_harness::limits::dash(),
+    )
+    .expect("renderable")
+    .expect("an MPD");
+    for set in representations(&xml) {
+        assert_eq!(set.first().map(|(number, ..)| *number), Some(1), "{xml}");
+        assert_eq!(set.len(), 4, "{xml}");
+    }
 }

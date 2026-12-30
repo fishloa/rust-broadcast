@@ -1527,7 +1527,7 @@ struct Timeline {
 /// The segments of `run` as `track` states them. A segment holds
 /// its own duration; a segment without the track keeps its number and lasts as the segment
 /// does, and time without media shows as the step to the next start. A segment that lasts
-/// nothing, or starts before the one before it ends, cannot be stated: the list begins after
+/// nothing, or decodes before the one before it, cannot be stated: the list begins after
 /// it, and after the oldest segments when it holds more than `max_entries`.
 fn track_timeline(
     run: &[DashWindowSegment],
@@ -1537,7 +1537,7 @@ fn track_timeline(
 ) -> Timeline {
     let mut skipped = 0;
     let mut parts: Vec<(u64, u64)> = Vec::new();
-    let (mut end, mut decoded_end) = (0, 0);
+    let (mut end, mut decoded_before) = (0, 0);
     let mut stated = 0;
     for (slot, segment) in run.iter().enumerate() {
         let span = segment
@@ -1555,19 +1555,19 @@ fn track_timeline(
                 let lasting =
                     Duration::try_from_secs_f64(segment.duration_secs).unwrap_or_default();
                 let lasting = ticks_of(lasting, timescale).map_or(1, |ticks| ticks.max(1));
-                (end, decoded_end, lasting)
+                (end, decoded_before, lasting)
             }
         };
-        if lasting == 0 || (decoded < decoded_end && !parts.is_empty()) {
+        if lasting == 0 || (decoded < decoded_before && !parts.is_empty()) {
             parts.clear();
-            (end, decoded_end, stated) = (0, 0, 0);
+            (end, decoded_before, stated) = (0, 0, 0);
             skipped = slot + usize::from(lasting == 0);
         }
         if lasting > 0 {
             let start = start.max(end);
             parts.push((start, lasting));
             end = start.saturating_add(lasting);
-            decoded_end = decoded.saturating_add(lasting);
+            decoded_before = decoded;
             if span.is_some() {
                 stated = parts.len();
             }
