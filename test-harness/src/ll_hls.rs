@@ -12,12 +12,19 @@ use std::collections::BTreeMap;
 
 use transmux::ll_hls::{PartInfo, SegmentInfo};
 
+/// A non-final, non-independent part lasts at least this percentage of the
+/// Part Target Duration (RFC 8216bis section 4.4.4.9).
+const PART_MIN_PERCENT: u128 = 85;
+
+const PERCENT_SCALE: u128 = 100;
+
 /// Seconds a rendered duration may differ from the sum of rendered part
 /// durations, per part: the decimal text of each one is rounded.
 const RENDERED_SLACK_PER_PART_SECS: f64 = 1e-6;
 
 /// Assert the segmenter's own parts and segments obey the invariants: every
-/// part lasts at most `part_target`, the parts of each segment add up to its
+/// part lasts at most `part_target`, and at least 85% of it unless it is
+/// independent or the last of its segment, the parts of each segment add up to its
 /// duration (each part is rounded to the nanosecond separately, so the sum may
 /// differ by one nanosecond per part), the segment lists as many parts as it
 /// has, and its bytes are their exact concatenation.
@@ -32,6 +39,20 @@ pub fn assert_parts_fit(
         assert!(
             part.duration <= part_target,
             "{what}: part {}.{} lasts {:?}, over the part target {part_target:?}",
+            part.segment_seq,
+            part.part_index.value(),
+            part.duration
+        );
+        let last_of_segment = segments.iter().any(|segment| {
+            segment.segment_seq == part.segment_seq
+                && segment.part_count == part.part_index.value() + 1
+        });
+        assert!(
+            part.independent
+                || last_of_segment
+                || part.duration.as_nanos() * PERCENT_SCALE
+                    >= part_target.as_nanos() * PART_MIN_PERCENT,
+            "{what}: part {}.{} lasts {:?}, under 85% of the part target {part_target:?}",
             part.segment_seq,
             part.part_index.value(),
             part.duration

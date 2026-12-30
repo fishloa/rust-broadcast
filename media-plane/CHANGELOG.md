@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Changed
+
+- The parts a program segmenter serves last 85% to 100% of the part target for a stream with reordered pictures, cut inside a reorder group where no closed boundary gives that (transmux, #5355).
+
 ### Added
 
 - `file_stream::StreamContainer::reads_by_range`: whether the container's bytes are reached by absolute range (MP4 and Matroska); the one owner of that predicate, used by the file reader in `multimux`.

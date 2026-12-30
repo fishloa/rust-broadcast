@@ -185,13 +185,6 @@ async fn ffprobe_reports_hdr10plus_side_data_on_every_frame_of_our_output() {
 
 const PART_FLOOR_FINDING: &str = "at least 85% of PART-TARGET";
 
-/// A part of a reordering stream is cut on a reorder-closed boundary and states its true
-/// duration (#4651), so it can exceed the part target or fall under its 85% floor; the
-/// validator rates both as advisory and the stage reports the part as `PART_TARGET_UNFIT`.
-fn is_reordered_part_bound(finding: &str) -> bool {
-    finding.contains("exceeds PART-TARGET") || finding.contains("85% of PART-TARGET")
-}
-
 const ISSUE_1602_FINDINGS: [&str; 2] = [
     "Playlist vs segment duration mismatch",
     "Playlist vs partial segment duration mismatch",
@@ -244,10 +237,9 @@ async fn mediastreamvalidator_reports_no_hdr10plus_specific_finding() {
     for c in &comments {
         eprintln!("VALIDATOR hdr10plus: {c}");
     }
-    let reordered = has_b_frame_reordering(HDR10PLUS);
     for c in baseline.iter().chain(&comments) {
         assert!(
-            reordered || !c.contains(PART_FLOOR_FINDING),
+            !c.contains(PART_FLOOR_FINDING),
             "validator reports the 85% part floor: {c}"
         );
     }
@@ -256,7 +248,6 @@ async fn mediastreamvalidator_reports_no_hdr10plus_specific_finding() {
         .iter()
         .filter(|c| !baseline.contains(c))
         .filter(|c| !(issue_1602 && ISSUE_1602_FINDINGS.contains(&c.as_str())))
-        .filter(|c| !(issue_1602 && is_reordered_part_bound(c)))
         .collect();
     assert!(
         only.is_empty(),
@@ -304,20 +295,13 @@ async fn parts_at_23_976_fps_sit_on_the_frame_grid() {
             segments.push(Vec::new());
         }
     }
-    // A part of a reordering stream is cut on a reorder-closed boundary and states its true
-    // duration (#4651): it can exceed the part target or fall under its 85% floor, which
-    // the stage reports as `PART_TARGET_UNFIT`. A stream without reordering keeps both bounds.
-    let reordered = has_b_frame_reordering(HDR10PLUS);
     let mut checked = 0;
     for parts in &segments {
         for (i, (duration, exempt)) in parts.iter().enumerate() {
-            assert!(
-                reordered || *duration <= target + 1e-9,
-                "{duration} > {target}"
-            );
+            assert!(*duration <= target + 1e-9, "{duration} > {target}");
             if i + 1 < parts.len() && !exempt {
                 assert!(
-                    reordered || *duration >= 0.85 * target - 1e-9,
+                    *duration >= 0.85 * target - 1e-9,
                     "{duration} < 85% of {target}"
                 );
                 checked += 1;
