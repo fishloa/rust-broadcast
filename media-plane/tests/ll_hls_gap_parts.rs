@@ -244,6 +244,7 @@ struct SeenSegment {
     starts: Duration,
     duration: Duration,
     discontinuous: bool,
+    without_media: Duration,
     video: Vec<Vec<u8>>,
     audio: Vec<Vec<u8>>,
 }
@@ -333,6 +334,7 @@ fn serve_arrivals(
                 starts: Duration::from_nanos(entry.timeline_position.as_nanos()),
                 duration: entry.duration,
                 discontinuous: entry.discontinuous,
+                without_media: entry.without_media,
                 video,
                 audio,
             });
@@ -371,6 +373,7 @@ fn serve_arrivals(
                 starts: Duration::from_nanos(entry.timeline_position.as_nanos()),
                 duration: entry.duration,
                 discontinuous: entry.discontinuous,
+                without_media: entry.without_media,
                 video: Vec::new(),
                 audio: payloads(&entry.bytes, audio_init.as_deref().unwrap_or(&[])).1,
             })
@@ -945,6 +948,12 @@ fn the_timeline_goes_on_after_a_hole_as_much_later_as_it_lasted() {
         for (what, source, arrivals) in with_a_hole(&media, lost_s) {
             for output in OUTPUTS {
                 let served = serve_arrivals(output, &source, 0.0, arrivals.clone());
+                let before = breaks(&served.segments).first().map(|(before, _)| *before);
+                let stated = before.map(|before| before.without_media.as_secs_f64());
+                assert!(
+                    stated.is_some_and(|stated| (stated - lost_s).abs() < 0.1),
+                    "{output:?} {what}: the segment before the break states {stated:?} s without media"
+                );
                 for segments in [&served.segments, &served.rendition] {
                     let Some((before, after)) = breaks(segments).first().copied() else {
                         assert!(segments.is_empty(), "{output:?} {what}: no break");
@@ -1054,30 +1063,98 @@ fn a_source_fetched_in_pieces_states_each_outage_to_within_one_piece() {
     }
 }
 
-/// A programme of one track has no other track to tell a jump of the clock
-/// from an outage by: the jump rule does, by the time the step took to
-/// arrive. A jump is a break and takes no time; an outage is none.
+/// A programme of one track breaks at a step of its times as one of more
+/// tracks does: after an outage the time that passed is the hole, at a jump
+/// of the clock there is none. A picture that lasts for seconds is no step.
 #[test]
-fn the_jump_rule_decides_for_one_track_alone() {
+fn one_track_alone_breaks_at_a_step_and_not_at_a_long_picture() {
     const STEP_S: f64 = 6.0;
     let mut media = source(LENGTH_S);
     media.tracks.truncate(1);
+    let spec = media.tracks[VIDEO].spec.clone();
+    let ticks = |s: f64| (s * f64::from(spec.timescale.get())) as i64;
     let after_an_outage = arrivals(&without(&media, HOLE_FROM_S, STEP_S), 0.0);
     let step = |(at, index, sample): (f64, usize, Sample)| {
-        let spec = &media.tracks[index].spec;
-        if seconds(&sample, spec) < HOLE_FROM_S {
+        if seconds(&sample, &spec) < HOLE_FROM_S {
             return (at, index, sample);
         }
-        let ticks = (STEP_S * f64::from(spec.timescale.get())) as i64;
-        (at, index, moved(sample, ticks))
+        (at, index, moved(sample, ticks(STEP_S)))
     };
     let at_once: Arrivals = arrivals(&media, 0.0).into_iter().map(step).collect();
+    for (what, all, hole_s) in [
+        ("a jump", at_once, 0.0),
+        ("an outage", after_an_outage, STEP_S),
+    ] {
+        let served = serve_arrivals(Output::Fmp4, &media, 0.0, all);
+        let found = breaks(&served.segments);
+        assert_eq!(found.len(), 1, "{what}: {} breaks", found.len());
+        let stated = hole_between(found[0].0, found[0].1);
+        assert!(
+            (stated - hole_s).abs() < 0.1,
+            "{what}: a hole of {stated} s"
+        );
+    }
 
-    let served = serve_arrivals(Output::Fmp4, &media, 0.0, at_once);
-    let found = breaks(&served.segments);
-    assert_eq!(found.len(), 1, "a jump: {} breaks", found.len());
-    assert_eq!(hole_between(found[0].0, found[0].1), 0.0, "a jump");
+    for every_s in [1.0, 5.0] {
+        let mut stills = media.clone();
+        let samples = &mut stills.tracks[VIDEO].samples;
+        let mut next = 0;
+        samples.retain(|s| {
+            let kept = s.flags.is_sync && dts(s) >= next;
+            if kept {
+                next = dts(s) + ticks(every_s);
+            }
+            kept
+        });
+        let starts: Vec<i64> = samples.iter().map(dts).collect();
+        for (still, until) in samples.iter_mut().zip(&starts[1..]) {
+            let lasts = u32::try_from(until - dts(still)).ok();
+            let timing = Sample::new(vec![0u8], Some(dts(still)), Some(dts(still)), lasts, true);
+            still.timing = timing.expect("timing").timing;
+        }
+        samples.pop();
+        let served = serve_arrivals(
+            Output::Fmp4,
+            &stills,
+            0.0,
+            one_behind(arrivals(&stills, 0.0)),
+        );
+        assert!(
+            served.segments.len() > 3,
+            "a still every {every_s} s is served"
+        );
+        let found = breaks(&served.segments).len();
+        assert_eq!(found, 0, "a still every {every_s} s: {found} breaks");
+    }
+}
 
-    let served = serve_arrivals(Output::Fmp4, &media, 0.0, after_an_outage);
-    assert_eq!(breaks(&served.segments).len(), 0, "an outage");
+/// Losses shorter than a part target are no breaks: the playlist states the
+/// source's time, for a track alone and for both together.
+#[test]
+fn losses_shorter_than_a_part_are_no_breaks() {
+    const LOST_S: f64 = 0.12;
+    let both = source(LENGTH_S);
+    let mut sound = both.clone();
+    sound.tracks.remove(VIDEO);
+    for (what, mut media) in [("sound alone", sound), ("both", both)] {
+        let spec = media.tracks[0].spec.clone();
+        let first = seconds(&media.tracks[0].samples[0], &spec);
+        let last = media.tracks[0].samples.last().expect("a sample");
+        let span = seconds(last, &spec) - first;
+        for from_s in [10.0, 20.0, 30.0, 40.0, 50.0] {
+            media = without(&media, from_s, LOST_S);
+        }
+        let served = serve_arrivals(Output::Fmp4, &media, 0.0, arrivals(&media, 0.0));
+        let stated: f64 = served
+            .segments
+            .iter()
+            .map(|s| s.duration.as_secs_f64())
+            .sum();
+        let found = breaks(&served.segments).len();
+        assert_eq!(found, 0, "{what}: {found} breaks");
+        assert!(
+            (stated - span).abs() < 0.05,
+            "{what}: {stated} s for {span} s"
+        );
+    }
 }

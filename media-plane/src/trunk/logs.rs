@@ -145,8 +145,9 @@ pub struct SegmentEntry {
     /// The discontinuity bit from the segmenter itself — a media-timeline
     /// break before this segment (RFC 8216 §4.3.2.3).
     pub discontinuous: bool,
-    /// The part of [`Self::duration`] for which the source had no media: the
-    /// segment is longer than its media by that much.
+    /// The time for which the source had no media: in this segment, which is
+    /// then longer than its media by that much, or after it, before a
+    /// segment that is [`Self::discontinuous`].
     pub without_media: Duration,
 }
 

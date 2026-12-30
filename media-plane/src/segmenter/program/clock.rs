@@ -386,15 +386,16 @@ impl ProgramClock {
         self.began.retain(|epoch, _| stays(epoch));
     }
 
-    /// Where `sample` of `id` goes. `None` for a track that has no place of its own. `jump` is
-    /// what the programme's jump rule says of the sample, which decides for a track that has no
-    /// other to be compared with.
+    /// Where `sample` of `id` goes. `None` for a track that has no place of its own. A track that
+    /// has no other to be compared with leaves a step of up to `short_us` out as lost media,
+    /// unless the programme's jump rule says of the sample that the source jumped (`jump`).
     pub(super) fn before(
         &mut self,
         id: TrackId,
         sample: &Sample,
         held: u32,
         jump: bool,
+        short_us: i128,
     ) -> Option<Placed> {
         let mut track = self.tracks.get(&id)?.clone();
         let mut gap = None;
@@ -424,7 +425,8 @@ impl ProgramClock {
                     track.off = track.off.saturating_add(lost);
                     gap = self.settle(&mut track, whole, other);
                 } else {
-                    let alone = other.is_none() && step > 0 && !jump && !track.reported;
+                    let short = (1..=short_us).contains(&track.us(step));
+                    let alone = other.is_none() && short && !jump && !track.reported;
                     let was = (track.plain_us(end), track.us(step));
                     if alone {
                         track.off = track.off.saturating_add(step);
@@ -661,6 +663,8 @@ mod tests {
 
     const VIDEO: u32 = 1;
     const AUDIO: u32 = 2;
+    /// The longest step that a track alone leaves out as lost media.
+    const SHORT_US: i128 = 5_000_000;
 
     struct Rig {
         clock: ProgramClock,
@@ -711,7 +715,7 @@ mod tests {
             let sample = Sample::new(vec![0], Some(dts), Some(dts), lasts, true).expect("timing");
             let placed = self
                 .clock
-                .before(TrackId::new(id), &sample, 0, self.jump)
+                .before(TrackId::new(id), &sample, 0, self.jump, SHORT_US)
                 .expect("a place");
             assert!(!(placed.stepped && placed.gap.is_some()));
             self.placed.insert(id, (dts - placed.shift) * 1_000 / scale);

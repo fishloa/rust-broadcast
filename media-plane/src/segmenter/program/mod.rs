@@ -2130,7 +2130,8 @@ impl ProgramSegmenter {
         let jump = self.leads(track_id)
             && (self.timeline).is_jump(track_id, &sample, None, self.since_origin_us());
         let held = self.held_beyond_a_part(track_id, &sample);
-        let placed = self.clock.before(track_id, &sample, held, jump);
+        let short_us = i128::try_from(self.config.part_target.as_micros()).unwrap_or(0);
+        let placed = self.clock.before(track_id, &sample, held, jump, short_us);
         let mut waiting = Waiting {
             track_id,
             sample,
@@ -2416,6 +2417,12 @@ impl ProgramSegmenter {
         {
             tracing::warn!(error = %e, %track_id, "segmenter refused a gap in a track");
         }
+        let jumped = gap.is_none()
+            && self.leads(track_id)
+            && (self.timeline).is_jump(track_id, &sample, None, self.since_origin_us());
+        let broke = broke
+            .filter(|hole| !hole.is_zero())
+            .or(jumped.then_some(Duration::ZERO));
         self.ingest_placed(track_id, sample, shift, holds, broke);
     }
 
@@ -2718,6 +2725,10 @@ impl ProgramSegmenter {
     /// render the mark on the segment *after* the break from their own input,
     /// so nothing is also stamped on the segment that closes at the seam.
     fn record_break(&mut self, hole: Duration) {
+        *self
+            .without_media
+            .entry(self.seg.open_segment())
+            .or_default() += hole;
         if let Err(e) = self.seg.discontinuity() {
             tracing::warn!(error = %e, "segmenter refused the timeline discontinuity");
         }
@@ -3215,13 +3226,16 @@ impl ProgramSegmenter {
 
     /// The time for which the source had nothing before the sample that came
     /// last: how much further behind its arrival the timeline is than it was
-    /// at the start. Less than the clock takes for a step is none.
+    /// at the start. Less than a part target is none: so short a hole is no
+    /// break.
     fn hole_before_break(&self) -> Duration {
         let more_us = self
             .lag_us()
             .zip(self.usual_lag_us)
             .map(|(lag, usual)| lag - usual);
-        let more_us = more_us.filter(|more_us| *more_us > clock::STEP_US);
+        let short = self.config.part_target;
+        let more_us =
+            more_us.filter(|more_us| *more_us > i128::try_from(short.as_micros()).unwrap_or(0));
         Duration::from_micros(more_us.and_then(|us| u64::try_from(us).ok()).unwrap_or(0))
     }
 

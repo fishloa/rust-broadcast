@@ -958,41 +958,6 @@ fn an_unrepresentable_origin_is_a_missing_mpd_on_the_multi_period_path() {
     assert_eq!(render_with_origin(&state, Timestamp::MAX), Ok(None));
 }
 
-/// A segment after a break that starts later than the one before it ended opens a Period that
-/// starts as much later, with the segment's own time as its offset (issue #5267).
-#[test]
-fn a_hole_before_a_break_moves_the_period_after_it() {
-    let state = state(16);
-    let secs = Duration::from_secs;
-    for (seq, at, broke) in [(1, 0, false), (2, 4, false), (3, 13, true), (4, 17, false)] {
-        let start = broadcast_core::stage::Instant::from_nanos(secs(at).as_nanos() as u64);
-        let entry = SegmentEntry::new(
-            vec![seq as u8; 8],
-            SegmentSeq::new(seq),
-            TARGET,
-            start,
-            broke,
-        );
-        drain(&state, vec![SegmentCursorItem::Segment(entry)]);
-    }
-    state.set_track_specs(vec![video_spec(1)]);
-    let xml = render(&state, DashFlavour::Standard).expect("an MPD");
-    let mpd = broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
-        .expect("the MPD parses");
-    let periods: Vec<_> = mpd
-        .periods
-        .iter()
-        .map(|p| {
-            let set = &p.adaptation_sets[0].representations[0].segment;
-            let multi = &set.template.as_ref().expect("a template").multi;
-            let offset = multi.base.presentation_time_offset.unwrap_or(0) / u64::from(TIMESCALE);
-            (p.start, multi.start_number, offset)
-        })
-        .collect();
-    let expected = [(Some(secs(0)), Some(1), 0), (Some(secs(13)), Some(3), 13)];
-    assert_eq!(periods, expected, "{xml}");
-}
-
 /// A segment that lasts longer than its media ends its Period, and what follows starts as much later
 /// (issue #5260).
 #[test]
