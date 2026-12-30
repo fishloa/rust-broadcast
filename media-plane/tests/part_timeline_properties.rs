@@ -577,8 +577,8 @@ fn a_playlist_states_what_it_serves_whatever_the_source_does() {
                 );
                 if let Some(rendition) = &served.rendition {
                     check(rendition, &waiting, &mut found);
-                    let holds = tracks(rendition).map(|t| t.ends - t.starts).sum();
-                    check_time(rendition, holds..=spans(rendition), &mut found);
+                    let spans_rendition = spans(rendition);
+                    check_time(rendition, spans_rendition..=spans_rendition, &mut found);
                 }
                 check_samples(&served, arrivals.len(), &mut found);
                 runs += 1;

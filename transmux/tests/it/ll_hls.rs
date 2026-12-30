@@ -3208,6 +3208,87 @@ fn a_follower_part_after_a_silent_segment_does_not_span_the_silence() {
     }
 }
 
+/// A follower that loses 1.05 s of sound inside a leader segment lists a part
+/// without media for each leader part it has no sample in (RFC 8216bis
+/// section 4.4.4.9, `GAP`): its parts are numbered without a hole and add up
+/// to each segment, and the segments state the time from the first sample to
+/// the last. The lost time was in the segment and in no part (#5310).
+#[test]
+fn a_follower_that_loses_sound_inside_a_segment_lists_parts_without_media() {
+    const LEADER_HZ: i64 = 90_000;
+    const PART_TICKS: i64 = 18_000;
+    const AAC_FRAME: i64 = 1024;
+    const LOST: core::ops::Range<i64> = 62 * AAC_FRAME..111 * AAC_FRAME;
+    let leader = Timescale::try_new(90_000).unwrap();
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![audio_track()],
+        timescale(1000),
+        Duration::from_secs(1),
+        Duration::from_millis(200),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    seg.set_timeline_origin(0, leader);
+    let mut next_frame = 0i64;
+    for segment in 1..=4u64 {
+        let start = (segment as i64 - 1) * LEADER_HZ;
+        for part in 0..5u32 {
+            seg.follow_part(
+                broadcast_hls::MediaSequence::new(segment),
+                broadcast_hls::PartIndex::new(part),
+                start + i64::from(part) * PART_TICKS,
+                leader,
+            )
+            .unwrap();
+        }
+        while next_frame * AAC_FRAME < segment as i64 * 48_000 {
+            let dts = next_frame * AAC_FRAME;
+            next_frame += 1;
+            if LOST.contains(&dts) {
+                continue;
+            }
+            if dts == LOST.end {
+                seg.leave_gap(TrackId::new(2), (LOST.end - LOST.start) as u64)
+                    .unwrap();
+            }
+            let sample =
+                Sample::new(vec![1; 8], Some(dts), Some(dts), Some(1024), true).expect("timing");
+            seg.push(TrackId::new(2), sample).unwrap();
+        }
+    }
+    seg.flush().unwrap();
+    let (parts, segments) = (seg.take_ready_parts(), seg.take_ready_segments());
+    test_harness::ll_hls::assert_parts_fit(
+        "sound lost inside a segment",
+        &parts,
+        &segments,
+        Duration::from_micros(213_334),
+    );
+    for segment in &segments {
+        let indexes = parts
+            .iter()
+            .filter(|p| p.segment_seq == segment.segment_seq)
+            .map(|p| p.part_index.value());
+        assert!(indexes.eq(0..segment.part_count), "numbered from 0");
+    }
+    let without_media: Duration = parts
+        .iter()
+        .filter(|p| p.bytes.is_empty())
+        .map(|p| p.duration)
+        .sum();
+    assert_eq!(
+        without_media,
+        Duration::from_millis(968),
+        "from the leader's cut at 1.4 s to the first sample after the loss"
+    );
+    let stated: Duration = segments.iter().map(|s| s.duration).sum();
+    assert_eq!(
+        stated,
+        Duration::from_nanos(4_010_666_667),
+        "from the first sample to the end of the 188th frame"
+    );
+}
+
 /// Every reorder group (six 30 fps frames, 200 ms) is longer than the
 /// configured 100 ms part target: the part target stays and every part is the
 /// three frames that fit it, cut inside the group.

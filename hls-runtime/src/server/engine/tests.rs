@@ -1256,6 +1256,62 @@ fn just_closed_segment_final_part_still_serves() {
     );
 }
 
+/// A part without bytes is time without media: the playlist lists it with
+/// `GAP=YES` (RFC 8216bis §4.4.4.9), in a closed segment and in the open
+/// one, and a request for it is not found (#5310).
+#[test]
+fn a_part_without_bytes_is_listed_as_a_gap_and_not_served() {
+    let (_trunk, origin, writer) = make_origin();
+    let without_media = |seg_no: u32, idx: u32| {
+        writer.publish_part(PartEntry::new(
+            Bytes::new(),
+            SegmentSeq::new(seg_no),
+            PartIndex::new(idx),
+            Duration::from_millis(500),
+            false,
+        ));
+    };
+    part(&writer, 1, 0, true);
+    without_media(1, 1);
+    seg(&writer, 1, Duration::from_secs(1), false);
+    without_media(2, 0);
+    part(&writer, 2, 1, true);
+
+    let body = match resolve_now(
+        &origin,
+        HlsRequest::Playlist {
+            track_id: DEFAULT_TRACK_ID,
+            query: BlockingQuery::default(),
+        },
+    ) {
+        EgressResponse::Ready {
+            body: HlsBody::Playlist(m),
+            ..
+        } => m,
+        other => panic!("expected Ready(Playlist), got {other:?}"),
+    };
+    let parts: Vec<&str> = body
+        .lines()
+        .filter(|line| line.starts_with("#EXT-X-PART:"))
+        .collect();
+    assert_eq!(
+        parts,
+        vec![
+            "#EXT-X-PART:DURATION=0.5,URI=\"part-1-7-1.0.m4s\",INDEPENDENT=YES",
+            "#EXT-X-PART:DURATION=0.5,URI=\"part-1-7-1.1.m4s\",GAP=YES",
+            "#EXT-X-PART:DURATION=0.5,URI=\"part-1-7-2.0.m4s\",GAP=YES",
+            "#EXT-X-PART:DURATION=0.5,URI=\"part-1-7-2.1.m4s\",INDEPENDENT=YES",
+        ],
+        "{body}"
+    );
+    for name in ["part-1-7-1.1.m4s", "part-1-7-2.0.m4s"] {
+        let request = HlsRequest::Resource {
+            name: name.to_string(),
+        };
+        assert_eq!(resolve_now(&origin, request), EgressResponse::NotFound);
+    }
+}
+
 // --- 4. MEDIA-SEQUENCE / DISCONTINUITY-SEQUENCE advance as the window
 //        rolls -----------------------------------------------------
 

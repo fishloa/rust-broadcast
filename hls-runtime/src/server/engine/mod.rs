@@ -3641,14 +3641,19 @@ impl HlsOrigin {
         }
         by_index
             .values()
-            .map(|p| {
-                PartSpec::new(
-                    self.part_uri(track_id, p.segment_number, p.part_index, ext),
-                    DecimalSeconds::from_duration(p.duration),
-                )
-                .with_independent(p.independent)
-            })
+            .map(|p| self.part_spec(track_id, p, ext))
             .collect()
+    }
+
+    /// The `EXT-X-PART` of `part`; one without bytes is time without media
+    /// (`GAP=YES`, RFC 8216bis §4.4.4.9).
+    fn part_spec(&self, track_id: TrackId, part: &PartEntry, ext: &str) -> PartSpec {
+        PartSpec::new(
+            self.part_uri(track_id, part.segment_number, part.part_index, ext),
+            DecimalSeconds::from_duration(part.duration),
+        )
+        .with_independent(part.independent)
+        .with_gap(part.bytes.is_empty())
     }
 
     /// This origin's own `EXT-X-TARGETDURATION` before sibling renditions are
@@ -4117,13 +4122,7 @@ impl HlsOrigin {
             let mut open = OpenSegment::new(
                 open_parts
                     .iter()
-                    .map(|p| {
-                        PartSpec::new(
-                            self.part_uri(track_id, p.segment_number, p.part_index, ext),
-                            DecimalSeconds::from_duration(p.duration),
-                        )
-                        .with_independent(p.independent)
-                    })
+                    .map(|p| self.part_spec(track_id, p, ext))
                     .collect(),
             );
             open.discontinuous = open_parts.first().is_some_and(|p| p.discontinuous);
@@ -4519,6 +4518,9 @@ impl HlsOrigin {
             return EgressResponse::NotFound;
         };
         if let Some(bytes) = self.trunk.part_bytes(seq, idx) {
+            if bytes.is_empty() {
+                return EgressResponse::NotFound;
+            }
             return EgressResponse::Ready {
                 body: HlsBody::Resource(bytes),
                 cache: if epoch.is_some() {

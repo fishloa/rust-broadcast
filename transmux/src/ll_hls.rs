@@ -494,6 +494,14 @@ pub struct LlHlsSegmenter {
     inc_next_part: usize,
     /// Parts actually emitted for the open incremental segment.
     inc_part_count: u32,
+    /// Up to where a follower's parts stated time, on its decode line in the
+    /// anchor's ticks: `None` before its first sample.
+    follower_stated: Option<u64>,
+    /// Where the open follower segment's parts began to state time.
+    follower_segment_from: Option<u64>,
+    /// The open follower segment's parts without media that no part with
+    /// media follows yet: a segment of nothing else lists no part.
+    gap_parts: Vec<PartInfo>,
     /// Parts emitted for the segment currently being built, concatenated.
     /// The full segment is these exact bytes (owner decision 2026-12-16,
     /// #4970), so a part and its segment can never disagree and no second mux
@@ -657,6 +665,9 @@ impl LlHlsSegmenter {
             incremental: false,
             inc_next_part: 0,
             inc_part_count: 0,
+            follower_stated: None,
+            follower_segment_from: None,
+            gap_parts: Vec::new(),
             part_deferred: false,
             segment_part_bytes: Vec::new(),
             pending_discontinuity: false,
@@ -974,24 +985,22 @@ impl LlHlsSegmenter {
     /// does not follow one.
     #[must_use]
     pub fn follower_offset(&self, track_id: TrackId, dts: i64) -> Option<i64> {
-        let (origin, origin_ts) = self.timeline_origin.filter(|_| self.external_cuts)?;
+        if !self.external_cuts {
+            return None;
+        }
         let t = self.tracks.iter().find(|t| t.spec.track_id == track_id)?;
         let scale = t.spec.timescale;
-        let origin = rescale_i64(origin, origin_ts, scale, Rounding::Floor);
-        let start = ticks_to_i64(self.start_time_ns);
-        let start = rescale_i64(start, Timescale::NANOS, scale, Rounding::Floor);
-        let place = |dts: i64| dts.saturating_sub(origin).saturating_add(start);
         let placed = t.origin_applied && !t.gap_pending;
         let base = if placed {
             ticks_to_i64(t.seg_base_decode())
         } else {
-            place(t.pending.first().map_or(dts, follower_dts))
+            self.placed(scale, t.pending.first().map_or(dts, follower_dts))?
         };
         let gaps = t.gaps.iter().filter(|&&(index, _)| placed || index > 0);
         let gaps: u64 = gaps.map(|&(_, ticks)| ticks).sum();
         let held = t.pending.span(t.pending.len()).saturating_add(gaps);
         let next = base.saturating_add(ticks_to_i64(held));
-        Some(next.saturating_sub(place(dts)))
+        Some(next.saturating_sub(self.placed(scale, dts)?))
     }
 
     /// Start (or continue) **follower mode**: this segmenter stops cutting on its
@@ -1216,9 +1225,11 @@ impl LlHlsSegmenter {
             .zip(&take_ends)
             .map(|(t, &e)| e > t.part_start)
             .collect();
-        if !active.contains(&true) {
-            return Ok(false);
-        }
+        let Some(first_ti) = active.iter().position(|&a| a) else {
+            let silence = self.state_follower_silence(end);
+            self.hold_part_without_media(silence, segment_seq);
+            return Ok(!silence.is_zero());
+        };
         for (t, &e) in self.tracks.iter_mut().zip(&take_ends) {
             t.take_gaps(e);
         }
@@ -1246,18 +1257,18 @@ impl LlHlsSegmenter {
             .first()
             .is_some_and(|f| f.samples.iter().any(|s| s.flags.is_sync));
         self.record_part_bytes(&bytes);
-        let first_ti = active.iter().position(|&a| a).ok_or(Error::NoTracks)?;
-        let duration = span_duration(
-            &self.tracks[first_ti],
-            self.tracks[first_ti].part_start,
-            take_ends[first_ti],
-        );
+        let lead = &self.tracks[first_ti].pending;
+        let media = lead.end_of(self.tracks[first_ti].part_start)..lead.end_of(take_ends[first_ti]);
+        let (in_front, duration) = self.state_follower_media(first_ti, media, end);
+        self.hold_part_without_media(in_front, segment_seq);
 
         for (t, &e) in self.tracks.iter_mut().zip(&take_ends) {
             t.part_start = e;
         }
         let part_index = broadcast_hls::PartIndex::new(self.inc_part_count);
         self.inc_part_count += 1;
+        self.ready
+            .extend(self.gap_parts.drain(..).map(LlHlsStageOutput::Part));
         self.ready.push_back(LlHlsStageOutput::Part(PartInfo {
             bytes,
             duration,
@@ -1267,6 +1278,92 @@ impl LlHlsSegmenter {
             finding: None,
         }));
         Ok(true)
+    }
+
+    /// Hold a part of the open follower segment that stands for `duration`
+    /// of time without media, until a part with media follows it or the
+    /// segment closes with media in it. None for no time.
+    fn hold_part_without_media(&mut self, duration: Duration, segment_seq: u32) {
+        if duration.is_zero() {
+            return;
+        }
+        self.gap_parts.push(PartInfo {
+            bytes: Vec::new(),
+            duration,
+            independent: false,
+            segment_seq,
+            part_index: broadcast_hls::PartIndex::new(self.inc_part_count),
+            finding: None,
+        });
+        self.inc_part_count += 1;
+    }
+
+    /// What a follower's part over `media` (where its samples begin and end
+    /// on the decode line of `track`) states: the time without media in front
+    /// of it, and the part itself, which lasts to the leader's `cut` where
+    /// its media ends before it. Time the parts before it left unstated
+    /// goes into the part while it stays within the part target, and into a
+    /// part without media in front of it otherwise (RFC 8216bis section
+    /// 4.4.4.9).
+    fn state_follower_media(
+        &mut self,
+        track: usize,
+        media: core::ops::Range<u64>,
+        cut: Option<(i64, Timescale)>,
+    ) -> (Duration, Duration) {
+        let scale = self.tracks[self.anchor].spec.timescale;
+        let from_scale = self.tracks[track].spec.timescale;
+        let anchored = |at: u64| {
+            broadcast_core::timescale::rescale_u64(at, from_scale, scale, Rounding::Floor)
+        };
+        let from = self.follower_stated.unwrap_or(anchored(media.start));
+        let cut = cut.and_then(|cut| self.placed_cut(cut));
+        let until = anchored(media.end).max(cut.unwrap_or(0)).max(from);
+        self.follower_stated = Some(until);
+        self.follower_segment_from.get_or_insert(from);
+        let whole = until - from;
+        let over_target = whole > self.part_target_in(scale);
+        let in_front = anchored(media.start).saturating_sub(from);
+        let in_front = if over_target { in_front.min(whole) } else { 0 };
+        (
+            ticks_duration(in_front, scale),
+            ticks_duration(whole - in_front, scale),
+        )
+    }
+
+    /// What a part of a follower without media states: the time up to the
+    /// leader's `cut` that its parts have not stated. Nothing before the
+    /// follower's first sample, or where no origin places the cut.
+    fn state_follower_silence(&mut self, cut: Option<(i64, Timescale)>) -> Duration {
+        let scale = self.tracks[self.anchor].spec.timescale;
+        let placed = cut.and_then(|cut| self.placed_cut(cut));
+        let (Some(from), Some(until)) = (self.follower_stated, placed) else {
+            return Duration::ZERO;
+        };
+        if until <= from {
+            return Duration::ZERO;
+        }
+        self.follower_stated = Some(until);
+        self.follower_segment_from.get_or_insert(from);
+        ticks_duration(until - from, scale)
+    }
+
+    /// Where the leader's cut lies on a follower's decode line, in the
+    /// anchor's ticks.
+    fn placed_cut(&self, (at, ts): (i64, Timescale)) -> Option<u64> {
+        let scale = self.tracks[self.anchor].spec.timescale;
+        let at = self.placed(scale, rescale_i64(at, ts, scale, Rounding::Ceil))?;
+        u64::try_from(at).ok()
+    }
+
+    /// Where a sample of a track in `scale` that decodes at `dts` lies on a
+    /// follower's decode line; `None` without a timeline origin.
+    fn placed(&self, scale: Timescale, dts: i64) -> Option<i64> {
+        let (origin, origin_ts) = self.timeline_origin?;
+        let origin = rescale_i64(origin, origin_ts, scale, Rounding::Floor);
+        let start = ticks_to_i64(self.start_time_ns);
+        let start = rescale_i64(start, Timescale::NANOS, scale, Rounding::Floor);
+        Some(dts.saturating_sub(origin).saturating_add(start))
     }
 
     /// Where a follower's last part, which no leader boundary ends (the stream
@@ -1440,8 +1537,9 @@ impl LlHlsSegmenter {
         }
 
         let seg_seq = plan.segment_seq;
-        let mut emitted_parts: u32 = 0;
-        for (k, &(part_index, _, _)) in part_starts.iter().enumerate() {
+        self.inc_part_count = 0;
+        for k in 0..nparts {
+            let cut = part_starts.get(k + 1).map(|&(_, at, ts)| (at, ts)).or(end);
             let frags: Vec<FragmentTrackData<'_>> = self
                 .tracks
                 .iter()
@@ -1454,6 +1552,8 @@ impl LlHlsSegmenter {
                 })
                 .collect();
             let Some(first) = frags.first() else {
+                let silence = self.state_follower_silence(cut);
+                self.hold_part_without_media(silence, seg_seq);
                 continue;
             };
             let bytes = build_chunk(
@@ -1471,25 +1571,27 @@ impl LlHlsSegmenter {
                     track: first.track_id,
                 })?;
             let independent = first.samples.iter().any(|s| s.flags.is_sync);
-            let duration = span_duration(
-                &self.tracks[first_ti],
-                bounds[first_ti][k],
-                bounds[first_ti][k + 1],
-            );
+            let lead = &self.tracks[first_ti].pending;
+            let media = lead.end_of(bounds[first_ti][k])..lead.end_of(bounds[first_ti][k + 1]);
+            let (in_front, duration) = self.state_follower_media(first_ti, media, cut);
+            self.hold_part_without_media(in_front, seg_seq);
             self.record_part_bytes(&bytes);
-            emitted_parts += 1;
+            self.ready
+                .extend(self.gap_parts.drain(..).map(LlHlsStageOutput::Part));
             self.ready.push_back(LlHlsStageOutput::Part(PartInfo {
                 bytes,
                 duration,
                 independent,
                 segment_seq: seg_seq,
-                part_index,
+                part_index: broadcast_hls::PartIndex::new(self.inc_part_count),
                 finding: None,
             }));
+            self.inc_part_count += 1;
         }
 
         let splits: Vec<usize> = bounds.iter().map(|b| b[nparts]).collect();
-        self.finish_follower_segment(seg_seq, &splits, emitted_parts)
+        let part_count = core::mem::take(&mut self.inc_part_count);
+        self.finish_follower_segment(seg_seq, &splits, part_count)
     }
 
     /// Anchor each active track's first follower segment to the shared
@@ -1535,9 +1637,18 @@ impl LlHlsSegmenter {
                 t.pending.restart_at_front();
             }
         }
-        let Some(first_ti) = splits.iter().position(|&b| b > 0) else {
+        let from = self.follower_segment_from.take();
+        if splits.iter().all(|&b| b == 0) {
+            self.gap_parts.clear();
             return Ok(());
-        };
+        }
+        let stated = self.follower_stated.zip(from);
+        let duration = ticks_duration(
+            stated.map_or(0, |(until, from)| until.saturating_sub(from)),
+            self.tracks[self.anchor].spec.timescale,
+        );
+        self.ready
+            .extend(self.gap_parts.drain(..).map(LlHlsStageOutput::Part));
         let mut bytes = self.take_segment_bytes();
         if bytes.is_empty() {
             let seg_frags: Vec<FragmentTrackData<'_>> = self
@@ -1554,7 +1665,6 @@ impl LlHlsSegmenter {
             bytes = crate::pipeline::build_media_segment(self.next_seq, &seg_frags)?;
             self.next_seq += 1;
         }
-        let duration = span_duration(&self.tracks[first_ti], 0, splits[first_ti]);
         self.ready.push_back(LlHlsStageOutput::Segment(SegmentInfo {
             bytes,
             duration,
@@ -3086,11 +3196,6 @@ fn lasting_longer(sample: &Sample, ticks: u64) -> Option<Sample> {
     let mut longer = sample.clone();
     longer.timing = Some(timing.with_duration(lasts));
     Some(longer)
-}
-
-fn span_duration(track: &TrackState, from: usize, to: usize) -> Duration {
-    let ticks = track.span(from..to);
-    ticks_duration(ticks, track.spec.timescale)
 }
 
 #[cfg(test)]
