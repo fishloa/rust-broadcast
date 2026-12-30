@@ -1716,7 +1716,7 @@ impl LlHlsSegmenter {
             if split == 0 {
                 continue;
             }
-            t.pending.drain(..split);
+            t.pending.drain(0..split);
             t.forget_gaps_before(split);
             t.part_start = 0;
         }
@@ -2216,6 +2216,28 @@ impl LlHlsSegmenter {
         Ok(())
     }
 
+    /// Take out the anchor's samples that no part has yet and whose time the
+    /// parts cut without it ([`Self::lead_without_anchor`]) stated already;
+    /// how many. For the caller that knows that the anchor's media goes on
+    /// after a hole: the pictures before the hole that come only now, as a
+    /// demuxer hands them on, would lie in a part of a later time. Call
+    /// before [`Self::lead_until_anchor`].
+    pub fn leave_out_late(&mut self) -> usize {
+        if self.external_cuts || self.led() == 0 {
+            return 0;
+        }
+        let stated = self.stated_end;
+        let t = &mut self.tracks[self.anchor];
+        let late = (t.part_start..t.pending.len())
+            .take_while(|&index| t.pending.end_of(index + 1) <= stated)
+            .count();
+        t.pending.drain(t.part_start..t.part_start + late);
+        if t.part_start == t.pending.len() {
+            self.held = 0;
+        }
+        late
+    }
+
     /// Whether a segment that lasts `more` ticks of the anchor beyond the target
     /// rounds to the same whole seconds as the target does (RFC 8216bis section
     /// 4.4.3.1: `EXTINF`, rounded, is no more than the target duration).
@@ -2300,7 +2322,7 @@ impl LlHlsSegmenter {
         }
         for t in &mut self.tracks {
             let taken = t.part_start;
-            t.pending.drain(..taken);
+            t.pending.drain(0..taken);
             t.forget_gaps_before(taken);
             t.part_start = 0;
         }
@@ -2326,7 +2348,8 @@ impl LlHlsSegmenter {
             return self.finish_segment();
         }
         let at_the_stated_end = unparted == self.led();
-        if at_the_stated_end || anchor.part_start == anchor.pending.len() {
+        let parted = self.opened != Opened::Led && anchor.part_start == anchor.pending.len();
+        if at_the_stated_end || parted {
             if self.next_part_index > 0 {
                 self.close_led_segment()?;
             }

@@ -531,7 +531,13 @@ fn check_same_parts(
     }
 }
 
-fn check_samples(served: &Served, arrivals: usize, found: &mut Vec<(&'static str, String)>) {
+/// Every sample is served once, but for `left_out` of them, which are not.
+fn check_samples(
+    served: &Served,
+    arrivals: usize,
+    left_out: usize,
+    found: &mut Vec<(&'static str, String)>,
+) {
     let mut times: BTreeMap<u32, usize> = BTreeMap::new();
     let playlists = [Some(&served.main), served.rendition.as_ref()];
     for playlist in playlists.into_iter().flatten() {
@@ -541,13 +547,12 @@ fn check_samples(served: &Served, arrivals: usize, found: &mut Vec<(&'static str
             *times.entry(*id).or_default() += 1;
         }
     }
-    let wrong = (0..arrivals as u32)
-        .filter(|id| times.get(id) != Some(&1))
-        .count();
-    if wrong > 0 {
+    let twice = times.values().filter(|times| **times > 1).count();
+    let lost = arrivals - times.len();
+    if twice > 0 || lost > left_out {
         found.push((
             EVERY_SAMPLE,
-            format!("{wrong} of {arrivals} lost or served twice"),
+            format!("of {arrivals} {lost} lost and {twice} served twice"),
         ));
     }
 }
@@ -555,13 +560,20 @@ fn check_samples(served: &Served, arrivals: usize, found: &mut Vec<(&'static str
 /// The pictures as an MPEG-TS demultiplexer hands them on: each one when the
 /// next has come, lasting until that one.
 fn one_behind(source: &[Arrival]) -> Vec<Arrival> {
+    behind(source, 1)
+}
+
+/// [`one_behind`] where `more` pictures must have come before one is handed
+/// on, as where they are reordered.
+fn behind(source: &[Arrival], more: usize) -> Vec<Arrival> {
     let mut out = source.to_vec();
     let pictures: Vec<usize> = (0..out.len()).filter(|&i| out[i].video).collect();
-    for pair in pictures.windows(2) {
-        let next = out[pair[1]].clone();
-        let picture = &mut out[pair[0]];
-        picture.duration = (next.dts - picture.dts) as u32;
-        picture.at_ms = next.at_ms;
+    let last = pictures.last().map_or(0, |&i| out[i].at_ms);
+    for (n, &picture) in pictures.iter().enumerate() {
+        if let Some(&next) = pictures.get(n + 1) {
+            out[picture].duration = (out[next].dts - out[picture].dts) as u32;
+        }
+        out[picture].at_ms = pictures.get(n + more).map_or(last, |&i| source[i].at_ms);
     }
     out.sort_by_key(|a| a.at_ms);
     out
@@ -598,6 +610,12 @@ impl Fault {
             Fault::EndsWhileLate => Duration::from_millis(PICTURE_MS as u64),
             _ => Duration::ZERO,
         }
+    }
+
+    /// The picture that lasts through the hole comes at its end, for time
+    /// that was served without pictures: it is left out.
+    fn left_out(self) -> usize {
+        usize::from(matches!(self, Fault::VideoLostInTs))
     }
 
     /// How much the time that a break states may differ from what one of the
@@ -717,7 +735,7 @@ fn a_playlist_states_what_it_serves_whatever_the_source_does() {
                     );
                     check_same_parts(&served.main, rendition, &mut found);
                 }
-                check_samples(&served, arrivals.len(), &mut found);
+                check_samples(&served, arrivals.len(), fault.left_out(), &mut found);
                 if !split {
                     let empty = served.main.segments.iter().filter(|s| s.bytes.is_empty());
                     found.extend(empty.map(|segment| {
@@ -1259,4 +1277,77 @@ fn a_part_states_the_time_its_pictures_take() {
     }
     let broken: Vec<String> = broken.into_iter().collect();
     assert!(broken.is_empty(), "{}", broken.join("\n"));
+}
+
+/// A loss of the pictures beside sound that goes on, through MPEG-TS, where
+/// the last pictures before it come only with the first one after it: every
+/// part and segment holds media of the time that the playlist gives it, and
+/// the time without pictures is one run of parts, or of segments without
+/// media where the pictures have a playlist of their own. Pictures that come
+/// for a time already served are left out, and no others.
+#[test]
+fn a_hole_in_the_pictures_is_one_and_holds_no_media_of_another_time() {
+    let mut broken = Vec::new();
+    for lost_ms in [1000, 3000, 5000] {
+        for (more, sound_lag_ms) in [(1, 0), (2, 0), (3, 300)] {
+            for (from_ms, split) in (0..25).flat_map(|n| [(n, false), (n, true)]) {
+                let from_ms = FIRST_LOSS_MS + from_ms * PICTURE_MS;
+                let back_ms = from_ms + lost_ms;
+                let whole = source(LENGTH_MS, 25, sound_lag_ms);
+                let arrivals = behind(&lose(&whole, true, from_ms, back_ms), more);
+                let served = serve(split, &arrivals);
+                let case = format!(
+                    "{lost_ms} ms lost at {from_ms} ms, {more} behind, sound {sound_lag_ms} ms late, split {split}"
+                );
+                for playlist in [Some(&served.main), served.rendition.as_ref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    let leads = tracks(playlist).any(|t| t.video);
+                    let mut pictures = Vec::new();
+                    for segment in &playlist.segments {
+                        if segment.bytes.is_empty() {
+                            pictures.push(false);
+                        }
+                        let mut in_segment = segment.starts.as_secs_f64();
+                        for part in &segment.parts {
+                            pictures.push(part.tracks.iter().any(|t| t.video));
+                            for track in part.tracks.iter().filter(|t| t.video == leads) {
+                                let early = in_segment - track.starts;
+                                if early > PICTURE_MS as f64 / 1000.0 + 0.001 {
+                                    broken.push(format!(
+                                        "{case}: segment {} at {in_segment:.3} s holds media of {:.3} s",
+                                        segment.number, track.starts
+                                    ));
+                                }
+                            }
+                            in_segment += part.duration.as_secs_f64();
+                        }
+                    }
+                    let holes = pictures.windows(2).filter(|p| p[0] && !p[1]).count();
+                    if leads && holes != 1 {
+                        broken.push(format!("{case}: {holes} runs without pictures"));
+                    }
+                }
+                let playlists = [Some(&served.main), served.rendition.as_ref()];
+                let served: BTreeSet<u32> = playlists
+                    .into_iter()
+                    .flatten()
+                    .flat_map(tracks)
+                    .flat_map(|t| t.samples.iter().copied())
+                    .collect();
+                for (id, arrival) in arrivals.iter().enumerate() {
+                    let at_ms = (arrival.dts - VIDEO_SCALE) * 1000 / VIDEO_SCALE;
+                    let held_back = arrival.video
+                        && (from_ms - more as i64 * PICTURE_MS..from_ms).contains(&at_ms);
+                    if !served.contains(&(id as u32)) && !held_back {
+                        broken.push(format!("{case}: the sample at {at_ms} ms is not served"));
+                    }
+                }
+            }
+        }
+    }
+    let count = broken.len();
+    broken.truncate(12);
+    assert!(broken.is_empty(), "{count}\n{}", broken.join("\n"));
 }

@@ -541,12 +541,20 @@ impl PendingBuf {
         self.end_dts = self.end_dts.map(|end| end.saturating_add(shift));
     }
 
-    pub(crate) fn drain(&mut self, range: core::ops::RangeTo<usize>) {
-        let dropped: usize = self.samples[range].iter().map(|s| s.data.len()).sum();
+    /// Take the samples in `range` out; the others keep their positions.
+    pub(crate) fn drain(&mut self, range: core::ops::Range<usize>) {
+        let end = self.end_of(range.end);
+        let dropped: usize = self.samples[range.clone()]
+            .iter()
+            .map(|s| s.data.len())
+            .sum();
         self.bytes = self.bytes.saturating_sub(dropped);
-        self.start = self.end_of(range.end);
-        self.ends.drain(range);
-        self.samples.drain(range);
+        self.samples.drain(range.clone());
+        self.ends.drain(range.clone());
+        match range.start.checked_sub(1) {
+            Some(before) => self.ends[before] = end,
+            None => self.start = end,
+        }
     }
 
     pub(crate) fn clear(&mut self) {
@@ -1274,7 +1282,7 @@ mod pending_buf_tests {
     #[test]
     fn drain_moves_the_start_and_never_walks_again() {
         let mut buf = filled();
-        buf.drain(..3);
+        buf.drain(0..3);
         assert_eq!((buf.start(), buf.end(), buf.span(1)), (30, 40, 10));
         assert_eq!(buf.len(), 1);
         assert_eq!(buf.len_bytes(), 3);
@@ -1356,7 +1364,7 @@ mod pending_buf_tests {
     #[test]
     fn end_dts_survives_drain_and_clear() {
         let mut buf = filled();
-        buf.drain(..4);
+        buf.drain(0..4);
         assert_eq!(buf.end_dts(), Some(40));
         buf.push(lasting(40, Some(10)));
         buf.clear();
@@ -1397,11 +1405,24 @@ mod pending_buf_tests {
     }
 
     #[test]
+    fn samples_taken_out_leave_their_time() {
+        let mut buf = PendingBuf::new();
+        for dts in [0, 100, 200, 300] {
+            buf.push(lasting(dts, Some(100)));
+        }
+        buf.drain(1..3);
+        assert_eq!((buf.len(), buf.end_of(1), buf.end()), (2, 300, 400));
+        buf.drain(0..1);
+        assert_eq!((buf.len(), buf.start(), buf.end()), (1, 300, 400));
+        assert_eq!(buf.len_bytes(), 3);
+    }
+
+    #[test]
     fn a_restart_at_the_front_takes_the_silence_out_of_the_first_sample() {
         let mut buf = PendingBuf::new();
         buf.push(lasting(0, None));
         buf.push(lasting(100, None));
-        buf.drain(..2);
+        buf.drain(0..2);
         buf.push(lasting(5100, None));
         buf.push(lasting(5200, None));
         assert_eq!((buf.start(), buf.end()), (100, 5200));

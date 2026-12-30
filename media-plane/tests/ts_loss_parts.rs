@@ -336,7 +336,7 @@ fn whole() -> Vec<u8> {
     test_fixtures::read("ts/h264-aac-40s.ts")
 }
 
-fn assert_parts_fit(served: &Served, healthy: &Served, what: &str) {
+fn assert_parts_fit(served: &Served, healthy: &Served, what: &str, left_out: usize) {
     assert!(
         served.longest_part() <= PART_TARGET,
         "{what}: a part states {:?}, the part target is {PART_TARGET:?}",
@@ -369,7 +369,7 @@ fn assert_parts_fit(served: &Served, healthy: &Served, what: &str) {
     );
     let served_video: usize = served.segments.iter().map(|s| s.video_samples).sum();
     assert!(
-        served.video_fed - served_video <= 1,
+        served.video_fed - served_video <= left_out,
         "{what}: {served_video} of the {} pictures the session handed over are served",
         served.video_fed
     );
@@ -379,7 +379,7 @@ fn assert_parts_fit(served: &Served, healthy: &Served, what: &str) {
 fn a_file_that_lost_video_has_no_part_longer_than_the_part_target() {
     let healthy = serve(&whole(), false);
     let lossy = serve(&without_video(&whole(), LOST_FROM_S, LOST_TO_S), false);
-    assert_parts_fit(&lossy, &healthy, "file");
+    assert_parts_fit(&lossy, &healthy, "file", 1);
     let held = lossy.segments.iter().map(|s| s.longest_picture).max();
     let lost = Duration::from_secs_f64(LOST_TO_S - LOST_FROM_S);
     assert!(
@@ -392,7 +392,9 @@ fn a_file_that_lost_video_has_no_part_longer_than_the_part_target() {
 fn a_live_stream_that_loses_video_goes_on_in_parts_of_sound() {
     let healthy = serve(&whole(), true);
     let lossy = serve(&without_video(&whole(), LOST_FROM_S, LOST_TO_S), true);
-    assert_parts_fit(&lossy, &healthy, "live");
+    // The demuxer hands the last pictures before the loss on when the next one
+    // comes, for time that was served without them.
+    assert_parts_fit(&lossy, &healthy, "live", 2);
     let wait = ANCHOR_WAIT.as_secs_f64();
     let meanwhile = lossy
         .parts()

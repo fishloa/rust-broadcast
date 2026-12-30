@@ -706,6 +706,15 @@ impl AnySegmenter {
         }
     }
 
+    /// The samples of the track that the segments are cut by that come only
+    /// after their time was stated without them are taken out; how many.
+    fn leave_out_late(&mut self) -> usize {
+        match self {
+            AnySegmenter::Fmp4(seg) => seg.leave_out_late(),
+            AnySegmenter::Ts(_) => 0,
+        }
+    }
+
     /// The track that the segments are cut by has media again at `resumes`
     /// on the clock of its samples.
     fn lead_until_anchor(&mut self, resumes: i64) -> transmux::Result<()> {
@@ -2571,6 +2580,18 @@ impl ProgramSegmenter {
             let scale = lead.timescale;
             let moved = rescale_i64(gap.past_anchor, scale, PTS_TIMESCALE, Rounding::Nearest);
             if let Some(resumes) = resumes.map(declared) {
+                let late = self.seg.leave_out_late();
+                if late > 0 {
+                    self.segment_earliest_pts.remove(&self.seg.open_segment());
+                    self.extra_damage
+                        .lock()
+                        .push(broadcast_core::damage::Damage::new(
+                            broadcast_core::damage::DamageKind::MediaUnitDropped,
+                            broadcast_core::damage::Severity::Degraded,
+                            "samples that came after their time was served without them",
+                        ));
+                    tracing::warn!(%track_id, late, "samples came after their time was served");
+                }
                 match self.seg.lead_until_anchor(resumes) {
                     Err(transmux::Error::LimitExceeded(e)) => {
                         tracing::warn!(error = %e, %track_id, "gap not led in parts");

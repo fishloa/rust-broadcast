@@ -1723,7 +1723,7 @@ impl StreamingTsHlsSegmenter {
                     samples: u32::try_from(n).unwrap_or(u32::MAX),
                 });
             }
-            t.pending.drain(..n);
+            t.pending.drain(0..n);
         }
         if deferred.is_none() {
             self.set_segment_progress(0);
