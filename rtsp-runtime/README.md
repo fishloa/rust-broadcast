@@ -9,10 +9,10 @@ The [crate-root guide](https://docs.rs/rtsp-runtime) has the quickstart, the `Ho
 
 ```toml
 [dependencies]
-rtsp-runtime = "0.16"                                                           # sans-IO core, RTSP 1.0 and 2.0
-rtsp-runtime = { version = "0.16", features = ["tokio"] }                       # + real sockets
-rtsp-runtime = { version = "0.16", features = ["tls"] }                         # + rtsps:// (TLS)
-rtsp-runtime = { version = "0.16", default-features = false }                   # RTSP 1.0 only, without `rtsp2`
+rtsp-runtime = "0.17"                                                           # sans-IO core, RTSP 1.0 and 2.0
+rtsp-runtime = { version = "0.17", features = ["tokio"] }                       # + real sockets
+rtsp-runtime = { version = "0.17", features = ["tls"] }                         # + rtsps:// (TLS)
+rtsp-runtime = { version = "0.17", default-features = false }                   # RTSP 1.0 only, without `rtsp2`
 ```
 
 ## Engines on the engine contract

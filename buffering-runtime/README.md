@@ -74,7 +74,7 @@ All in `JitterConfig::for_profile(Profile::Server)` and `PolicyConfig::for_profi
 
 ```toml
 [dependencies]
-buffering-runtime = "0.7"
+buffering-runtime = "0.8"
 ```
 
 ```rust
