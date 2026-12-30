@@ -38,6 +38,7 @@ const PICTURE_MS: i64 = 40;
 const AUDIO_FRAME: i64 = 1024;
 const LENGTH_MS: i64 = 16_000;
 const FIRST_LOSS_MS: i64 = 8000;
+const SOON_AFTER_MS: i64 = 520;
 const VIDEO: TrackId = TrackId::new(1);
 const SOUND: TrackId = TrackId::new(2);
 
@@ -478,6 +479,8 @@ fn check_samples(served: &Served, arrivals: usize, found: &mut Vec<(&'static str
 /// What the source does from `at_ms` on, for `length_ms`.
 #[derive(Clone, Copy, Debug)]
 enum Fault {
+    /// The source is whole.
+    None,
     VideoLost,
     SoundLost,
     BothLost,
@@ -485,26 +488,29 @@ enum Fault {
     VideoLate,
     /// The video is late and the source ends before it has caught up.
     EndsWhileLate,
+    /// The video is late and the source ends soon after it has come.
+    EndsAfterLate,
 }
 
-fn faulty(fault: Fault, gop: i64, at_ms: i64, length_ms: i64) -> Vec<Arrival> {
+fn faulty(fault: Fault, gop: i64, sound_lag_ms: i64, at_ms: i64, length_ms: i64) -> Vec<Arrival> {
     let to_ms = at_ms + length_ms;
-    let whole = source(LENGTH_MS, gop, 0);
+    let whole = source(LENGTH_MS, gop, sound_lag_ms);
     match fault {
+        Fault::None => whole,
         Fault::VideoLost => lose(&whole, true, at_ms, to_ms),
         Fault::SoundLost => lose(&whole, false, at_ms, to_ms),
         Fault::BothLost => lose(&lose(&whole, true, at_ms, to_ms), false, at_ms, to_ms),
         Fault::PictureHeld => hold_picture(&whole, at_ms, to_ms),
         Fault::VideoLate => delay_video(&whole, at_ms, to_ms),
+        Fault::EndsAfterLate => {
+            let short = source(to_ms + SOON_AFTER_MS, gop, sound_lag_ms);
+            delay_video(&short, at_ms, to_ms)
+        }
         Fault::EndsWhileLate => {
-            let short = source(at_ms + length_ms, gop, 76);
-            delay_video(&short, at_ms, i64::MAX)
-                .into_iter()
-                .map(|a| Arrival {
-                    at_ms: a.at_ms.min(to_ms + 100),
-                    ..a
-                })
-                .collect()
+            let sound_lag_ms = sound_lag_ms.max(76);
+            let short = source(to_ms, gop, sound_lag_ms);
+            let after_the_last_sound = to_ms + sound_lag_ms + 24;
+            delay_video(&short, at_ms, after_the_last_sound)
         }
     }
 }
@@ -512,25 +518,35 @@ fn faulty(fault: Fault, gop: i64, at_ms: i64, length_ms: i64) -> Vec<Arrival> {
 #[test]
 fn a_playlist_states_what_it_serves_whatever_the_source_does() {
     let cases = [
-        (Fault::VideoLost, 25, 440),
-        (Fault::VideoLost, 5, 440),
-        (Fault::VideoLost, 25, 1480),
-        (Fault::VideoLost, 25, 5000),
-        (Fault::SoundLost, 25, 1480),
-        (Fault::BothLost, 25, 1480),
-        (Fault::PictureHeld, 5, 600),
-        (Fault::PictureHeld, 25, 1480),
-        (Fault::VideoLate, 25, 2000),
-        (Fault::EndsWhileLate, 25, 3000),
+        (Fault::None, 25, 0, 0),
+        (Fault::None, 25, 300, 0),
+        (Fault::VideoLost, 25, 0, 440),
+        (Fault::VideoLost, 5, 0, 440),
+        (Fault::VideoLost, 25, 0, 1480),
+        (Fault::VideoLost, 25, 300, 1480),
+        (Fault::VideoLost, 25, 0, 5000),
+        (Fault::SoundLost, 25, 0, 1480),
+        (Fault::BothLost, 25, 0, 1480),
+        (Fault::PictureHeld, 5, 0, 600),
+        (Fault::PictureHeld, 25, 0, 1480),
+        (Fault::VideoLate, 25, 0, 120),
+        (Fault::VideoLate, 25, 0, 960),
+        (Fault::VideoLate, 25, 0, 2000),
+        (Fault::VideoLate, 25, 300, 2000),
+        (Fault::VideoLate, 25, 0, 2880),
+        (Fault::EndsWhileLate, 25, 0, 3000),
+        (Fault::EndsWhileLate, 25, 300, 2440),
+        (Fault::EndsAfterLate, 25, 300, 1200),
+        (Fault::EndsAfterLate, 25, 300, 2400),
     ];
     let pictures_in_a_segment = TARGET.as_millis() as i64 / PICTURE_MS;
     let mut broken: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
     let mut runs = 0;
-    for (fault, gop, length_ms) in cases {
+    for (fault, gop, sound_lag_ms, length_ms) in cases {
         for split in [false, true] {
             for picture in 0..pictures_in_a_segment {
                 let at_ms = FIRST_LOSS_MS + picture * PICTURE_MS;
-                let arrivals = faulty(fault, gop, at_ms, length_ms);
+                let arrivals = faulty(fault, gop, sound_lag_ms, at_ms, length_ms);
                 let served = serve(split, &arrivals);
                 let mut found = Vec::new();
                 let waiting = waiting_for_a_key_frame(&served.main, &arrivals);
@@ -546,7 +562,7 @@ fn a_playlist_states_what_it_serves_whatever_the_source_does() {
                 for (property, detail) in found {
                     let case = format!(
                         "{fault:?} of {length_ms} ms at {at_ms} ms, key frame every {gop}, \
-                         separate audio {split}: {detail}"
+                         sound {sound_lag_ms} ms late, separate audio {split}: {detail}"
                     );
                     broken.entry(property).or_default().push(case);
                 }

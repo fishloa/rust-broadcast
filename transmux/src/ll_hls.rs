@@ -1633,18 +1633,21 @@ impl LlHlsSegmenter {
     /// segmenter's tracks; [`Error::TrackAlreadyStarted`] once the track has
     /// taken a sample.
     pub fn set_start_decode_time(&mut self, track_id: TrackId, base: u64) -> Result<()> {
-        let track = self
+        let index = self
             .tracks
-            .iter_mut()
-            .find(|t| t.spec.track_id == track_id)
+            .iter()
+            .position(|t| t.spec.track_id == track_id)
             .ok_or(Error::UnannouncedTrack { track: track_id })?;
+        let track = &mut self.tracks[index];
         if track.started {
             return Err(Error::TrackAlreadyStarted { track: track_id });
         }
         track.seg_base_decode = base;
         track.part_base_decode = base;
-        self.stated_end = self.tracks[self.anchor].part_base_decode;
-        self.segment_from = self.stated_end;
+        if index == self.anchor {
+            self.stated_end = base;
+            self.segment_from = base;
+        }
         Ok(())
     }
 
@@ -2167,7 +2170,9 @@ impl LlHlsSegmenter {
 
     /// A key frame of the anchor arrives in a segment that did not start at
     /// one: the segment ends here when the samples it still has to put in a
-    /// part state time, or it has none of the anchor's left.
+    /// part state time, or it has none of the anchor's left. A key frame for
+    /// time that the parts already stated starts no segment on the timeline:
+    /// the next one ends at the first key frame that adds time.
     fn end_off_key_segment(&mut self) -> Result<()> {
         let unparted = self.anchor_unparted();
         let anchor = &self.tracks[self.anchor];
@@ -2179,7 +2184,7 @@ impl LlHlsSegmenter {
                 self.close_led_segment()?;
             }
             self.led_segment = false;
-            self.off_key = false;
+            self.off_key = self.led() > 0;
         }
         Ok(())
     }
