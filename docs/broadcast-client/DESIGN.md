@@ -525,8 +525,7 @@ None of these is a user-visible change in a supported flow, so the story proceed
 The HLS source used to emit every sample with `join: None`, so a stream whose first segment starts
 mid-GOP (a live join that is not PAT/IDR-aligned) delivered a non-sync first video sample and the host had
 to find the random-access point itself. The session now keeps one `transmux::LiveJoin` per video track of an
-HLS source (`source/hls_join.rs`, `LiveJoin::for_config` over `Event::Tracks`, the same helper the
-TS-over-HTTP path drives from `buffer.rs`). Every video sample is judged in delivery order before the
+HLS source (the buffer feeder's `VideoJoin`, over `Event::Tracks`, the one path every source takes). Every video sample is judged in delivery order before the
 timeline-jump check and the playout gate see it: the first random-access point is `Some(JoinPoint(_))`,
 everything before it (and the leading pictures the policy rejects) is `Some(Drop(_))`, later samples are
 `Some(Keep)`. As everywhere in this crate the session still emits `Drop` samples (it never drops samples);

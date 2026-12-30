@@ -143,8 +143,9 @@ impl ReadAheadTracker {
         self.time_bound.is_some() || self.byte_bound.is_some()
     }
 
-    pub(crate) fn is_paused(&self) -> bool {
-        self.paused
+    /// One connection carries the media, and its end is the end of what was measured.
+    pub(crate) fn is_on_connection(&self) -> bool {
+        self.pull == Pull::Connection
     }
 
     pub(crate) fn set_paused(&mut self, paused: bool) {

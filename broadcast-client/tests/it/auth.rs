@@ -894,3 +894,63 @@ fn set_credentials_refuses_a_bearer_token_with_control_characters() {
         .set_credentials(Credentials::bearer("plain-token"), ts(0))
         .unwrap();
 }
+
+fn assert_one_event_one_request_no_loop(url: &str) {
+    let mut session = Session::open(
+        Url::parse(url).unwrap(),
+        test_harness::client::config(),
+        ts(0),
+    )
+    .unwrap();
+    session
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
+        .unwrap();
+    let mut requests = 0;
+    let mut events = Vec::new();
+    let mut answered = false;
+    for round in 0..8 {
+        let now = ts(round * 1_000_000);
+        while let Some(action) = session.poll(now) {
+            if let Action::HttpRequest { conn, .. } = action {
+                requests += 1;
+                session.on_response(
+                    conn,
+                    crate::support::status(401),
+                    &www_authenticate("Digest realm=\"r\", nonce=\"n\", algorithm=UNKNOWN"),
+                    now,
+                );
+                answered = true;
+            }
+        }
+        while let Some(e) = session.next_event() {
+            events.push(e);
+        }
+    }
+    assert!(answered);
+    assert_eq!(requests, 1, "{url}");
+    let rejected = events
+        .iter()
+        .filter(|e| matches!(e, Event::AuthRejected { .. }))
+        .count();
+    assert_eq!(rejected, 1, "{url}: {events:?}");
+    session
+        .set_credentials(Credentials::new("user", "pass"), ts(9_000_000))
+        .unwrap();
+    assert!(
+        std::iter::from_fn(|| session.poll(ts(9_000_000)))
+            .take(POLL_BOUND)
+            .any(|a| matches!(a, Action::HttpRequest { .. })),
+        "{url}: no request after set_credentials"
+    );
+}
+
+#[test]
+fn a_challenge_the_credentials_cannot_answer_is_one_event_and_one_request_for_every_http_source() {
+    for url in [
+        "http://example/live.ts",
+        "http://example/live.m3u8",
+        "http://example/live.mpd",
+    ] {
+        assert_one_event_one_request_no_loop(url);
+    }
+}
