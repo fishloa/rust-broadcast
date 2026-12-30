@@ -197,7 +197,7 @@ fn build_source(
             now,
         )?)),
         Kind::Rtsp => {
-            let rtsp = Box::new(RtspSource::new(
+            let mut rtsp = Box::new(RtspSource::new(
                 url,
                 &config.ts_http,
                 config.max_redirects,
@@ -208,15 +208,12 @@ fn build_source(
                 config.profile,
                 config.rtsp_version,
             )?);
-            let mut source = Src::Rtsp(rtsp);
-            if let Src::Rtsp(r) = &mut source {
-                r.on_credentials(&mut Cx {
-                    now,
-                    auth,
-                    wall: None,
-                });
-            }
-            source
+            rtsp.on_credentials(&mut Cx {
+                now,
+                auth,
+                wall: None,
+            });
+            Src::Rtsp(rtsp)
         }
     })
 }
@@ -633,40 +630,42 @@ impl Session {
         }
     }
 
+    fn rtsp(&self) -> Option<&RtspSource> {
+        match &self.source {
+            Src::Rtsp(rtsp) => Some(rtsp),
+            _ => None,
+        }
+    }
+
+    fn dash(&mut self) -> Option<&mut DashSource> {
+        match &mut self.source {
+            Src::Dash(dash) => Some(dash),
+            _ => None,
+        }
+    }
+
     /// RTP packets the RTSP depayloader reported as lost or damaged so far (sequence gaps and
     /// unrecoverable access units); the stream continues past them.
     pub fn rtp_loss_count(&self) -> u64 {
-        match &self.source {
-            Src::Rtsp(r) => r.loss_events(),
-            _ => 0,
-        }
+        self.rtsp().map_or(0, RtspSource::loss_events)
     }
 
     /// Interleaved RTP frames the RTSP depayloader rejected as malformed so far; each costs only
     /// itself.
     pub fn rtp_malformed_count(&self) -> u64 {
-        match &self.source {
-            Src::Rtsp(r) => r.malformed_frames(),
-            _ => 0,
-        }
+        self.rtsp().map_or(0, RtspSource::malformed_frames)
     }
 
     /// Interleaved RTCP frames routed to the RTSP depayloader so far (sender reports etc.).
     pub fn rtcp_packet_count(&self) -> u64 {
-        match &self.source {
-            Src::Rtsp(r) => r.rtcp_frames(),
-            _ => 0,
-        }
+        self.rtsp().map_or(0, RtspSource::rtcp_frames)
     }
 
     /// Sender Reports the RTSP source could not use in this session: those carrying NTP time zero
     /// (an unsynchronised sender) plus each fresh set refused because the tracks' NTP clocks were
     /// more than an hour apart. Either leaves audio and video on their provisional placement.
     pub fn rtcp_rejected_count(&self) -> u64 {
-        match &self.source {
-            Src::Rtsp(r) => r.rtcp_rejected(),
-            _ => 0,
-        }
+        self.rtsp().map_or(0, RtspSource::rtcp_rejected)
     }
 
     /// Set credentials. `now` is the host clock at the call, as for every other input: the
@@ -716,7 +715,7 @@ impl Session {
         if self.closed {
             return;
         }
-        if let Src::Dash(dash) = &mut self.source {
+        if let Some(dash) = self.dash() {
             dash.set_wall_clock(now, unix);
             self.listen();
         }
@@ -726,7 +725,7 @@ impl Session {
     /// host generated for this playback session, used when the MPD names
     /// none (ISO/IEC 23009-1:2026 Table K.8). Other sources ignore it.
     pub fn set_cmcd_session(&mut self, session_id: String) {
-        if let Src::Dash(dash) = &mut self.source {
+        if let Some(dash) = self.dash() {
             dash.set_cmcd(Some(session_id), None);
         }
     }
@@ -735,7 +734,7 @@ impl Session {
     /// state, ...) for the requests of a DASH source; see
     /// [`dash_runtime::client::DashClient::set_cmcd_values`].
     pub fn set_cmcd_values(&mut self, values: dash_runtime::cmcd::CmcdPayload) {
-        if let Src::Dash(dash) = &mut self.source {
+        if let Some(dash) = self.dash() {
             dash.set_cmcd(None, Some(values));
         }
     }
