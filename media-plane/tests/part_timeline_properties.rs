@@ -39,6 +39,7 @@ const AUDIO_FRAME: i64 = 1024;
 const LENGTH_MS: i64 = 16_000;
 const FIRST_LOSS_MS: i64 = 8000;
 const SOON_AFTER_MS: i64 = 520;
+const SOUND_FIRST: Duration = Duration::from_millis(20);
 const VIDEO: TrackId = TrackId::new(1);
 const SOUND: TrackId = TrackId::new(2);
 
@@ -576,6 +577,10 @@ enum Fault {
     VideoLostInTs,
     SoundLost,
     BothLost,
+    /// Both are lost and the sound returns [`SOUND_FIRST`] before the video.
+    BothLostSoundFirst,
+    /// The same in a source that comes through MPEG-TS.
+    BothLostSoundFirstInTs,
     PictureHeld,
     VideoLate,
     /// The video is late and the source ends before it has caught up.
@@ -594,6 +599,17 @@ impl Fault {
             _ => Duration::ZERO,
         }
     }
+
+    /// How much the time that a break states may differ from what one of the
+    /// tracks lost: the two are lost for times that differ by less than a
+    /// step of the clock, and through MPEG-TS a picture comes one behind.
+    fn holes_differ(self) -> Duration {
+        match self {
+            Fault::BothLostSoundFirst => SOUND_FIRST,
+            Fault::BothLostSoundFirstInTs => SOUND_FIRST + Duration::from_millis(PICTURE_MS as u64),
+            _ => Duration::ZERO,
+        }
+    }
 }
 
 fn faulty(fault: Fault, gop: i64, sound_lag_ms: i64, at_ms: i64, length_ms: i64) -> Vec<Arrival> {
@@ -605,6 +621,22 @@ fn faulty(fault: Fault, gop: i64, sound_lag_ms: i64, at_ms: i64, length_ms: i64)
         Fault::VideoLostInTs => one_behind(&lose(&whole, true, at_ms, to_ms)),
         Fault::SoundLost => lose(&whole, false, at_ms, to_ms),
         Fault::BothLost => lose(&lose(&whole, true, at_ms, to_ms), false, at_ms, to_ms),
+        Fault::BothLostSoundFirst => {
+            let sound_only = lose(&whole, true, at_ms, to_ms);
+            lose(
+                &sound_only,
+                false,
+                at_ms,
+                to_ms - SOUND_FIRST.as_millis() as i64,
+            )
+        }
+        Fault::BothLostSoundFirstInTs => one_behind(&faulty(
+            Fault::BothLostSoundFirst,
+            gop,
+            sound_lag_ms,
+            at_ms,
+            length_ms,
+        )),
         Fault::PictureHeld => hold_picture(&whole, at_ms, to_ms),
         Fault::VideoLate => delay_video(&whole, at_ms, to_ms),
         Fault::EndsAfterLate => {
@@ -643,6 +675,8 @@ fn a_playlist_states_what_it_serves_whatever_the_source_does() {
         (Fault::VideoLostInTs, 25, 300, 6200),
         (Fault::BothLost, 50, 0, 5000),
         (Fault::BothLost, 25, 300, 2000),
+        (Fault::BothLostSoundFirst, 25, 0, 5000),
+        (Fault::BothLostSoundFirstInTs, 25, 0, 5000),
         (Fault::VideoLate, 25, 0, 120),
         (Fault::VideoLate, 25, 0, 960),
         (Fault::VideoLate, 25, 0, 2000),
@@ -666,10 +700,11 @@ fn a_playlist_states_what_it_serves_whatever_the_source_does() {
                 let waiting = waiting_for_a_key_frame(&served.main, &arrivals);
                 check(&served.main, &waiting, &mut found);
                 let spans_main = spans(&served.main);
-                let stated_twice = fault.stated_twice().as_secs_f64();
+                let less = fault.holes_differ().as_secs_f64();
+                let more = less + fault.stated_twice().as_secs_f64();
                 check_time(
                     &served.main,
-                    spans_main..=spans_main + stated_twice,
+                    spans_main - less..=spans_main + more,
                     &mut found,
                 );
                 if let Some(rendition) = &served.rendition {
@@ -677,7 +712,7 @@ fn a_playlist_states_what_it_serves_whatever_the_source_does() {
                     let spans_rendition = spans(rendition);
                     check_time(
                         rendition,
-                        spans_rendition..=spans_rendition + stated_twice,
+                        spans_rendition - less..=spans_rendition + more,
                         &mut found,
                     );
                     check_same_parts(&served.main, rendition, &mut found);

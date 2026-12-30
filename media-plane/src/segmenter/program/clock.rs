@@ -230,7 +230,7 @@ impl Track {
 
 /// The track that another one is compared with, as it is when that one's sample arrives.
 #[derive(Clone, Copy)]
-struct Other {
+pub(super) struct Other {
     id: TrackId,
     epoch: u32,
     end_us: i128,
@@ -366,7 +366,7 @@ impl ProgramClock {
 
     /// The track that `id` is compared with: one of the other kind, else of its own; among them
     /// the one that had a sample last.
-    fn other(&self, id: TrackId) -> Option<Other> {
+    pub(super) fn other(&self, id: TrackId) -> Option<Other> {
         let own = self.tracks.get(&id)?;
         let others = self.tracks.iter().filter(|(other, _)| **other != id);
         let started = others.filter_map(|(other, t)| Some((*other, t, t.end?)));

@@ -2399,7 +2399,7 @@ impl ProgramSegmenter {
     /// The ticks of `sample`, in its own timescale, that are time without its
     /// track's media: those beyond a part, while another track has a place.
     fn held_beyond_a_part(&self, track_id: TrackId, sample: &Sample) -> u32 {
-        if self.clock.beside_us(track_id).is_none() {
+        if self.clock.other(track_id).is_none() {
             return 0;
         }
         let declared = in_declared_timescale(&self.timescale_moves, track_id, sample.clone());
