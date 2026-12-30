@@ -2449,6 +2449,51 @@ mod tests {
             (Duration::from_secs(1), 1)
         );
     }
+
+    fn dts_only(dts: Option<i64>) -> Sample {
+        Sample::new(vec![0u8; 4], dts, dts, None, true).expect("valid timing")
+    }
+
+    fn one_second_segmenter(tracks: Vec<TrackSpec>) -> StreamingTsHlsSegmenter {
+        StreamingTsHlsSegmenter::new(
+            tracks,
+            Duration::from_secs(1),
+            8,
+            crate::segmenter::test_pending_limits(),
+            test_timings(),
+        )
+        .expect("segmenter")
+    }
+
+    #[test]
+    fn a_gap_on_a_track_without_durations_counts_once() {
+        let track = TrackId::new(1);
+        let mut seg = one_second_segmenter(vec![aac_track(track, 1000)]);
+        feed_sample(&mut seg, track, dts_only(Some(0)));
+        feed_sample(&mut seg, track, dts_only(Some(100)));
+        seg.leave_gap(track, 900).expect("gap");
+        feed_sample(&mut seg, track, dts_only(Some(1100)));
+        feed_sample(&mut seg, track, dts_only(Some(1200)));
+        Stage::finish(&mut seg).expect("finish");
+        let spans: Vec<(u64, u64)> = drain_segments(&mut seg)
+            .iter()
+            .map(|s| (s.summary.start, s.summary.duration))
+            .collect();
+        assert_eq!(spans, [(0, 1000), (1000, 200)]);
+    }
+
+    #[test]
+    fn the_new_anchor_measures_from_the_last_dts_it_was_given() {
+        let (gone, stays) = (TrackId::new(1), TrackId::new(2));
+        let mut seg = one_second_segmenter(vec![aac_track(gone, 1000), aac_track(stays, 1000)]);
+        feed_sample(&mut seg, gone, dts_only(Some(0)));
+        feed_sample(&mut seg, stays, dts_only(Some(0)));
+        feed_sample(&mut seg, stays, dts_only(None));
+        seg.remove_track(gone).expect("remove");
+        feed_sample(&mut seg, stays, dts_only(Some(1000)));
+        feed_sample(&mut seg, stays, dts_only(Some(1500)));
+        assert_eq!(drain_segments(&mut seg).len(), 1);
+    }
 }
 
 /// Every profile fills a PCR gap up to 10 s (about 47 kB of PCR-only packets).
