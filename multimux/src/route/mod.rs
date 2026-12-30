@@ -1409,7 +1409,10 @@ impl ProgramServing {
             return None;
         }
         let limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server);
-        let mut tracks: Vec<(TrackId, isobmff::track_select::TrackSpan)> = Vec::new();
+        let mut tracks: Vec<(
+            broadcast_core::ids::TrackId,
+            isobmff::track_select::TrackSpan,
+        )> = Vec::new();
         for part in &parts {
             let spans = isobmff::track_select::segment_track_spans(&part.bytes, &limits)
                 .unwrap_or_default();
