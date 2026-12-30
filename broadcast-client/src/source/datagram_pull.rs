@@ -33,8 +33,6 @@ pub(crate) struct DatagramPull {
     conns: ConnAlloc,
     conn: Option<ConnLease>,
     connected: bool,
-    /// Something moved the timers since the wake was last armed.
-    rearm: bool,
     steps: VecDeque<Step>,
     said: VecDeque<Said>,
 }
@@ -47,7 +45,6 @@ impl DatagramPull {
             conns: ConnAlloc::new(),
             conn: None,
             connected: false,
-            rearm: true,
             steps: VecDeque::new(),
             said: VecDeque::new(),
         }
@@ -86,7 +83,6 @@ impl DatagramPull {
         match step {
             Step::Say(event) => self.said.push_back(Said::Event(event)),
             Step::Feed(payload) => {
-                self.rearm = true;
                 self.said.push_back(Said::Bytes {
                     payload: payload.len(),
                     media: payload.len(),
@@ -103,7 +99,6 @@ impl DatagramPull {
                     self.said.extend(events.into_iter().map(Said::Event));
                     self.feed.ts.on_media(0, true, cx.now);
                 }
-                self.rearm = true;
                 self.feed.ts.on_deadline(cx.now);
             }
         }
@@ -151,7 +146,6 @@ impl DatagramPull {
         self.said
             .push_back(Said::Do(Action::Close { conn: lease.id() }));
         self.said.push_back(Said::ended(error));
-        self.rearm = true;
         self.feed.ts.on_closed(error, cx.now);
     }
 }
@@ -162,7 +156,6 @@ impl Source for DatagramPull {
             return;
         }
         self.connected = true;
-        self.rearm = true;
         self.feed
             .ts
             .on_response(StatusCode::OK, &HeaderMap::new(), cx.now);
@@ -192,7 +185,6 @@ impl Source for DatagramPull {
     }
 
     fn reconnect(&mut self, cx: &mut Cx<'_>) {
-        self.rearm = true;
         self.feed.ts.reconnect(cx.now);
     }
 
@@ -241,9 +233,6 @@ impl Source for DatagramPull {
                 return Some(said);
             }
             let Some(step) = self.steps.pop_front() else {
-                if !core::mem::take(&mut self.rearm) {
-                    return None;
-                }
                 let link_due = self.datagram.next_deadline(cx.now);
                 return self.feed.arm(link_due, cx.now);
             };

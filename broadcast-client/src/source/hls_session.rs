@@ -384,14 +384,12 @@ impl Source for HlsSession {
     }
 
     fn on_credentials(&mut self, cx: &mut Cx<'_>) {
-        if self.main.waits() || self.audio.as_ref().is_some_and(|a| a.source.waits()) {
-            let (now, auth) = (cx.now, &mut *cx.auth);
-            self.main.resume(now, auth);
-            if let Some(a) = self.audio.as_mut() {
-                a.source.resume(now, auth);
-            }
-            self.collect(now, auth);
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        self.main.resume(now, auth);
+        if let Some(a) = self.audio.as_mut() {
+            a.source.resume(now, auth);
         }
+        self.collect(now, auth);
     }
 
     fn reconnect(&mut self, cx: &mut Cx<'_>) {

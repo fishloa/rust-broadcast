@@ -83,7 +83,6 @@ pub(crate) struct Requests<P: PurposeKind<Facts = X> + PartialEq, X> {
     pub(crate) flight: InFlight<P, X>,
     stash: Stash<P>,
     parked: Vec<Req<P, X>>,
-    waiting: bool,
     refused_captures: BTreeMap<ConnId, RefusedCapture>,
     oversize_reported: BTreeSet<&'static str>,
     max_redirects: u32,
@@ -113,7 +112,6 @@ impl<P: PurposeKind<Facts = X> + PartialEq, X> Requests<P, X> {
                 settings.max_parked_prefixes,
             ),
             parked: Vec::new(),
-            waiting: false,
             refused_captures: BTreeMap::new(),
             oversize_reported: BTreeSet::new(),
             max_redirects: settings.max_redirects,
@@ -171,14 +169,7 @@ impl<P: PurposeKind<Facts = X> + PartialEq, X> Requests<P, X> {
         self.parked.retain(|req| keep(&req.purpose));
     }
 
-    /// True from the first parked request until the credentials take them, whatever a restart
-    /// dropped meanwhile.
-    pub(crate) fn waits(&self) -> bool {
-        self.waiting
-    }
-
     pub(crate) fn take_parked(&mut self) -> Vec<Req<P, X>> {
-        self.waiting = false;
         core::mem::take(&mut self.parked)
     }
 
@@ -270,7 +261,6 @@ impl<P: PurposeKind<Facts = X> + PartialEq, X> Requests<P, X> {
             }),
             HeadRoute::Parked => {
                 self.parked.push(req);
-                self.waiting = true;
                 Reply::Waiting
             }
             HeadRoute::Other => self.on_head(req, head, now, wall),

@@ -1294,17 +1294,14 @@ impl Source for DashSource {
     }
 
     fn on_credentials(&mut self, cx: &mut Cx<'_>) {
-        if self.requests.waits() {
-            let (now, auth) = (cx.now, &mut *cx.auth);
-            if self.fatal {
-                return;
-            }
-            let parked = self.requests.take_parked();
-            for req in parked {
-                self.send(req, auth, now);
-            }
-            self.advance(now, auth);
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        if self.fatal {
+            return;
         }
+        for req in self.requests.take_parked() {
+            self.send(req, auth, now);
+        }
+        self.advance(now, auth);
     }
 
     fn reconnect(&mut self, cx: &mut Cx<'_>) {
