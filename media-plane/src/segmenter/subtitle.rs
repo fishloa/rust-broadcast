@@ -639,14 +639,16 @@ impl SubtitleFollower {
                     let at = self.playlist.close(seq, segment.duration);
                     let discontinuous =
                         at.after_break.is_some() | std::mem::take(&mut self.first_discontinuous);
-                    self.pending
-                        .push_back(PendingPublish::Segment(SegmentEntry::new(
-                            segment.body.into_bytes(),
-                            SegmentSeq::new(seq),
-                            segment.duration,
-                            at.starts,
-                            discontinuous,
-                        )));
+                    let entry = SegmentEntry::new(
+                        segment.body.into_bytes(),
+                        SegmentSeq::new(seq),
+                        segment.duration,
+                        at.starts,
+                        discontinuous,
+                    );
+                    self.pending.push_back(PendingPublish::Segment(
+                        entry.with_break_after(at.break_after),
+                    ));
                 }
             }
         }
@@ -1306,6 +1308,11 @@ mod tests {
         assert_eq!(entries[0].timeline_position.as_nanos(), 2_000_000_000);
         assert!(entries[0].discontinuous);
         assert!(entries[1].discontinuous, "the leader's mark on segment 2");
+        assert_eq!(
+            entries[0].break_after,
+            Some(Duration::ZERO),
+            "the segment before the mark says so when it closes"
+        );
         assert_eq!(
             entries[1].timeline_position.as_nanos(),
             4_000_000_000,
