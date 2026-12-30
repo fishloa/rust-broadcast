@@ -34,6 +34,8 @@ const PCR_FILL_SECS: u64 = 1;
 const CATCH_UP_SECS: u64 = 2;
 const HISTORY: usize = 8;
 const FEED_CHUNK_PACKETS: usize = 64;
+const JUMP_BACK_SECS: u64 = 1;
+const JUMP_FORWARD_SECS: u64 = 5;
 const FEED_TICK: u64 = 1;
 const SAMPLE_BATCH: usize = 16;
 
@@ -128,6 +130,11 @@ fn config() -> SegmenterConfig {
             targets: IDR_TARGETS,
             floor: Duration::from_secs(IDR_FLOOR_SECS),
         }),
+        timeline_jump: Some(
+            transmux::TimelineJumpConfig::for_profile(broadcast_core::Profile::Headend)
+                .with_backward(Duration::from_secs(JUMP_BACK_SECS))
+                .with_forward_slack(Duration::from_secs(JUMP_FORWARD_SECS)),
+        ),
     };
     SegmenterConfig::new(limits, targets).with_container(transmux::Container::MpegTs)
 }

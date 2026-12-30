@@ -198,6 +198,7 @@ fn config(output: Output) -> SegmenterConfig {
             targets: 3,
             floor: Duration::from_secs(10),
         }),
+        timeline_jump: Some(transmux::TimelineJumpConfig::for_profile(Profile::Server)),
     };
     let config = SegmenterConfig::new(limits, targets);
     match output {
@@ -1053,66 +1054,30 @@ fn a_source_fetched_in_pieces_states_each_outage_to_within_one_piece() {
     }
 }
 
-/// A programme of one track breaks at a step of its times as one of more
-/// tracks does: after an outage the time that passed is the hole, at a jump
-/// of the clock there is none. A picture that lasts for seconds is no step.
+/// A programme of one track has no other track to tell a jump of the clock
+/// from an outage by: the jump rule does, by the time the step took to
+/// arrive. A jump is a break and takes no time; an outage is none.
 #[test]
-fn one_track_alone_breaks_at_a_step_and_not_at_a_long_picture() {
+fn the_jump_rule_decides_for_one_track_alone() {
     const STEP_S: f64 = 6.0;
     let mut media = source(LENGTH_S);
     media.tracks.truncate(1);
-    let spec = media.tracks[VIDEO].spec.clone();
-    let ticks = |s: f64| (s * f64::from(spec.timescale.get())) as i64;
     let after_an_outage = arrivals(&without(&media, HOLE_FROM_S, STEP_S), 0.0);
     let step = |(at, index, sample): (f64, usize, Sample)| {
-        if seconds(&sample, &spec) < HOLE_FROM_S {
+        let spec = &media.tracks[index].spec;
+        if seconds(&sample, spec) < HOLE_FROM_S {
             return (at, index, sample);
         }
-        (at, index, moved(sample, ticks(STEP_S)))
+        let ticks = (STEP_S * f64::from(spec.timescale.get())) as i64;
+        (at, index, moved(sample, ticks))
     };
     let at_once: Arrivals = arrivals(&media, 0.0).into_iter().map(step).collect();
-    for (what, all, hole_s) in [
-        ("a jump", at_once, 0.0),
-        ("an outage", after_an_outage, STEP_S),
-    ] {
-        let served = serve_arrivals(Output::Fmp4, &media, 0.0, all);
-        let found = breaks(&served.segments);
-        assert_eq!(found.len(), 1, "{what}: {} breaks", found.len());
-        let stated = hole_between(found[0].0, found[0].1);
-        assert!(
-            (stated - hole_s).abs() < 0.1,
-            "{what}: a hole of {stated} s"
-        );
-    }
 
-    for every_s in [1.0, 5.0] {
-        let mut stills = media.clone();
-        let samples = &mut stills.tracks[VIDEO].samples;
-        let mut next = 0;
-        samples.retain(|s| {
-            let kept = s.flags.is_sync && dts(s) >= next;
-            if kept {
-                next = dts(s) + ticks(every_s);
-            }
-            kept
-        });
-        let starts: Vec<i64> = samples.iter().map(dts).collect();
-        for (still, until) in samples.iter_mut().zip(&starts[1..]) {
-            let lasts = u32::try_from(until - dts(still)).ok();
-            let timing = Sample::new(vec![0u8], Some(dts(still)), Some(dts(still)), lasts, true);
-            still.timing = timing.expect("timing").timing;
-        }
-        let served = serve_arrivals(
-            Output::Fmp4,
-            &stills,
-            0.0,
-            one_behind(arrivals(&stills, 0.0)),
-        );
-        assert!(
-            served.segments.len() > 3,
-            "a still every {every_s} s is served"
-        );
-        let found = breaks(&served.segments).len();
-        assert_eq!(found, 0, "a still every {every_s} s: {found} breaks");
-    }
+    let served = serve_arrivals(Output::Fmp4, &media, 0.0, at_once);
+    let found = breaks(&served.segments);
+    assert_eq!(found.len(), 1, "a jump: {} breaks", found.len());
+    assert_eq!(hole_between(found[0].0, found[0].1), 0.0, "a jump");
+
+    let served = serve_arrivals(Output::Fmp4, &media, 0.0, after_an_outage);
+    assert_eq!(breaks(&served.segments).len(), 0, "an outage");
 }

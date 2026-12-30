@@ -159,6 +159,7 @@ fn segmenter_config() -> media_plane::segmenter::SegmenterConfig {
             targets: 3,
             floor: std::time::Duration::from_secs(6),
         }),
+        timeline_jump: Some(transmux::TimelineJumpConfig::for_profile(Profile::Embedded)),
     };
     media_plane::segmenter::SegmenterConfig::new(
         SegmenterLimits::for_profile(Profile::Embedded),

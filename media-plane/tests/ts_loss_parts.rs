@@ -156,6 +156,7 @@ fn config(live: bool, part_target: Duration) -> SegmenterConfig {
             targets: 3,
             floor: Duration::from_secs(10),
         }),
+        timeline_jump: Some(transmux::TimelineJumpConfig::for_profile(Profile::Server)),
     };
     SegmenterConfig::new(limits, targets).with_live_multiplex(live)
 }
