@@ -309,6 +309,7 @@ impl Source for TsHttpPull {
     }
 
     fn on_deadline(&mut self, cx: &mut Cx<'_>) {
+        self.feed.ts.settle(cx.now);
         if !cx.auth.is_waiting() {
             self.feed.ts.on_deadline(cx.now);
         }
