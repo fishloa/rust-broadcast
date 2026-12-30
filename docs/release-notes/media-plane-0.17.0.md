@@ -31,6 +31,8 @@ For live origins built on this crate, and for the cursor and segmenter that feed
 - A stream with a gap can produce one segment that lasts as long as the gap.
 - A programme whose sound starts before or after its picture is no longer served with both at the same time (#5339): in TS-HLS the first segment may hold sound from before the picture; in fMP4 that sound is dropped.
 
+<!-- TODO(ll-hls): LL-HLS outages (media-plane): headline and behaviour change, once the branch is merged -->
+
 ## Upgrading
 
 No API break of its own. Raise `caption-convert` to 0.12 (and `ttml-subtitle` to 0.12 if you use it) in the same step, as this version requires `caption-convert` 0.12. `hls-runtime` 0.19, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 require this version; move them together. Outputs that marked discontinuities differently may now mark them once per output instead of twice.

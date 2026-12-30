@@ -80,6 +80,8 @@ For every program that embeds the client: two API changes (see below), an RTSP s
 - An RTP source with an SDP that states no parameter sets no longer announces an empty `avcC` for the whole session.
 - RTSP 2.0: a session whose host does not read for a long time is no longer dropped for unanswered requests (#5136).
 
+<!-- TODO(inputs): broadcast-client simplification (#5389) and RTSP/UDP inputs (#5391): headline and behaviour change, once the branches are merged -->
+
 ## Upgrading
 
 - Replace equality checks on `Event` with `matches!` (or compare `Debug`).

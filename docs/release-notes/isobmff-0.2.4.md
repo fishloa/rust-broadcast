@@ -31,6 +31,8 @@ For readers and rewriters of MP4, fragmented MP4 and HEIF: `timecode_from_sample
 
 - Code tables are declared once with `broadcast_core::spec_enum!`, one row per code; `name()` and the code conversions of these enums are now `const fn`.
 
+<!-- TODO(dash): DASH segment times (isobmff): headline and behaviour change, once the branch is merged -->
+
 ## Upgrading
 
 No API break, but the value `timecode_from_sample` returns for a `tmcd` track changes where the old one was wrong: check code that stored or compared start timecodes read with 0.2.3 or earlier. A document with more boxes in one structure than the profile allows is now cut at the limit and reported; adjust `Limits::with_max_structure_boxes` when a legitimate file needs more.

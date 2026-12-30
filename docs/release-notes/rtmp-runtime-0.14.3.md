@@ -12,7 +12,7 @@ For servers and clients that serve RTMP to this workspace (`broadcast-client`, `
 - A `Metadata` (`colorInfo`) frame of a video track other than the first is sent as a one-track `Multitrack` message naming the track (#5283).
 
 - `engine::Client` and `engine::Server` queue their sends and events in `broadcast_net::connection::Outbox`, which `rtsp-runtime` shares; no public item changes (#5348).
-- Code tables are declared once, one row per code; `name()` of these enums is now a `const fn`.
+- Code tables are declared once, one row per code; `name()` of these enums is now a `const fn`. `flv::CodecId` and `flv::SoundFormat` are two of them: names, codes, labels and `Display` are unchanged, and `Reserved` is now declared last, which only matters to a serde format that stores a variant's position.
 
 ## What is new
 

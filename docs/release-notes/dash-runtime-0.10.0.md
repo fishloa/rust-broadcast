@@ -42,6 +42,8 @@ For anyone playing live DASH, and for origins and ingest servers built on this c
 - A clock reading that jumped and was corrected is followed; a late server, a smaller drift and the end of the presentation are not jumps (#5193).
 - CMCD `nor` and the missing-last-segment test use the current MPD (#5252).
 
+<!-- TODO(dash): DASH segment times (dash-runtime): headline and behaviour change, once the branch is merged -->
+
 ## Upgrading
 
 No API break of its own. With the `server` feature this version requires `media-plane` 0.17 (which requires `caption-convert` 0.12): move `media-plane` 0.17, `hls-runtime` 0.19, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 together. Existing `DashConfig` defaults add `max_doubt` (2 minutes) from the profile. Hosts that implement `DashServing` get the old single-AdaptationSet MPD unless they return `true` from `serves_tracks`.

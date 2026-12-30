@@ -20,6 +20,8 @@ For archives used by live DVR and catch-up: a catch-up request for an old segmen
 
 - A period that the archive already knows is not looked at again for a number above the one it starts at; damage to it later in place is found when one of its own numbers, or a playlist that lists it, is asked for (#5225).
 
+<!-- TODO(ll-hls): LL-HLS outages (dvr-runtime): headline and behaviour change, once the branch is merged -->
+
 ## Upgrading
 
 No API break of its own. This version requires `media-plane` 0.17 (which requires `caption-convert` 0.12): move `media-plane` 0.17, `hls-runtime` 0.19, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 together.

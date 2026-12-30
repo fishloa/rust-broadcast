@@ -57,6 +57,7 @@ Other security fixes in this release:
 ## Fixed
 
 - **Sound and picture are in step from the first second and stay so** (#5339, in `media-plane`). A broadcast whose sound runs behind its picture, as most do, was served out of step by that much for as long as the route ran: 0.5 to 1.2 s on real recordings, in fMP4 and TS-HLS. In fMP4 the sound from before the first picture is not served; in TS-HLS it comes before the picture.
+- **The first TLS connection to a server outside the configured roots no longer blocks other work** (HTTP pulls and pushes, `rtsps://` inputs, #5370): the operating system's certificate check ran on a thread of the runtime, and one admin request waited 5.6 s behind it on macOS. The same certificates are accepted and refused.
 - **A WHEP answer refused by a limit** (`413` body too large, `408` timeout, `503` over the concurrency cap) carries the `Access-Control-*` headers, as the WHIP one does, so a cross-origin browser player can read it.
 - **Encrypted connections use rustls 0.23.49**, still with *ring* (#5317). rustls prefers P-384 for the key exchange since 0.23.48, so the first connection to a server that takes only X25519 or P-256 costs one more round trip.
 - **The audio, subtitle and I-frame playlists count the time a request waited for the route** against their blocking-reload wait, as the media playlist does (a request held for most of the wait was answered after nearly twice the bound) (#5347).
@@ -102,7 +103,10 @@ The two long README files are now nine short pages under `docs/`, one subject ea
 
 ## Known issues
 
-- A gap in the video is published as one LL-HLS part longer than PART-TARGET (#5267). This exists in earlier versions.
+<!-- TODO(ll-hls): LL-HLS outages (multimux): headline and behaviour change, once the branch is merged -->
+<!-- TODO(dash): DASH segment times (multimux): headline and behaviour change, once the branch is merged -->
+<!-- TODO(inputs): multimux, RTSP/UDP inputs (#5391): headline and behaviour change, once the branches are merged -->
+
 - With sound in its own rendition, a video track that disappears and comes back as a new track can leave picture and sound apart (#5368). This exists in earlier versions.
 - A broadcast stream without IDR pictures may not start in Apple's player over `llhls`. `ts_hls` plays the one we tested; see [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md#llhls).
 

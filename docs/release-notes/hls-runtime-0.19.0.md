@@ -41,9 +41,7 @@ For live HLS with and without low latency, and for origins that serve live HLS. 
 
 No API break of its own. With the `server` feature this version requires `media-plane` 0.17 (which requires `caption-convert` 0.12); move `media-plane`, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 together. The new `ClientBounds` fields take their values from the profile. `RECENTLY-REMOVED-DATERANGES` now names the ranges that left the playlist, as clients expect.
 
-## Known issues
-
-- A gap in the video is published as one LL-HLS part longer than PART-TARGET (#5267). This exists in earlier versions.
+<!-- TODO(ll-hls): LL-HLS outages (hls-runtime): headline and behaviour change, once the branch is merged -->
 
 ---
 

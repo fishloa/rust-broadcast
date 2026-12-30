@@ -32,6 +32,7 @@ For everyone who remuxes between containers or packages TS and fragmented MP4 fo
 - `rtp::sdp_media` builds the H.264 `a=fmtp` `profile-level-id` and `sprop-parameter-sets` with `rtp-packet`'s helpers; the bytes are the same.
 
 ## Fixed
+- On streams whose samples carry no durations, `StreamingTsHlsSegmenter` no longer counts a gap left on a track twice: later segments started too late by the length of the gap. `CmafMuxStage` left the first sample of each fragment out of the stated duration (one frame per fragment) and cut one frame late. Streams with durations are unchanged.
 - `LlSegmenter` no longer cuts a chunk that holds only a leading sample without a duration: it rides with the next sample, as in `LlHlsSegmenter` (#5347).
 - **CENC**: a VVC track under `cbcs`, `cenc` and `cens` leaves the slice header and non-VCL NAL units clear, as GPAC writes them (#5283).
 - **AC-4 in TS without an `ac4_dsi`**: the `dac4` from the table of contents is right for streams with dialogue enhancement or associated audio, 7.x.4, 9.x.4, 22.2 and shared substream groups (#5283).
@@ -55,9 +56,7 @@ For everyone who remuxes between containers or packages TS and fragmented MP4 fo
 
 No API break. `SegmentCutPolicy::AnyRap` users see the discontinuity on the new segment as documented. Operators of `transmux --decrypt` get a progressive MP4 and a new `--encrypt`.
 
-## Known issues
-
-- A gap in the video is published as one LL-HLS part longer than PART-TARGET (#5267). This exists in earlier versions.
+<!-- TODO(ll-hls): LL-HLS outages (transmux): headline and behaviour change, once the branch is merged -->
 
 ---
 

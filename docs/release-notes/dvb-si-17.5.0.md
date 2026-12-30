@@ -26,7 +26,7 @@ The old readers keep their current behaviour until removal.
 
 ## Other changes
 
-- Code tables are declared once with `broadcast_core::spec_enum!`, one row per code; `name()` of these enums is now a `const fn`. No other change for users.
+- Code tables are declared once with `broadcast_core::spec_enum!`, one row per code; `name()` of these enums is now a `const fn`. `UpdateMethod` is one of them: names, codes, labels and `Display` are unchanged, and `Reserved` is now declared after `PrivateUse`, which only matters to a serde format that stores a variant's position.
 - Documentation: the notes on `IOD_descriptor`, `ODUpdate_descriptor`, the M4Mux descriptors, `MPEG-4_audio_extension_descriptor` and the ISO/IEC 14496 sections no longer call 14496-1 and 14496-3 unavailable and say what keeps the rest as bytes. Coverage counts: 118 auto-dispatched descriptors; the 0x16-0x1A allocation row is split per tag. The README states what the crate reads or writes from each standard (#5269).
 
 ## Upgrading
