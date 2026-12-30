@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- LL-HLS: a part of a reordering stream lasts 85% to 100% of the part target, as Apple's players require (they refuse a playlist whose non-final, non-independent, non-gap part is shorter, or any part over the target). The part is cut at the last reorder-closed boundary that leaves it 85% of the target; when none does, it is cut inside the reorder group after the last sample that fits. It states the sum of its samples' durations, so the parts still add up to `EXTINF`. The part target is no longer raised to fit the first reorder groups (a group longer than the target is cut inside), and `PART_TARGET_UNFIT` now reports only a sample that outlasts the target, or samples that cannot add up to 85% of it (#5355).
 - The transcoding (`codec` feature) and command-line packager sections moved from the README into `docs/CODEC.md` and `docs/CLI.md`, shown in the rustdoc through `pages` (#5269).
 - Dependencies: `quick-xml` 0.43; DASH, LL-DASH, Smooth and DRM output is byte-identical and the goldens unchanged.
 - Tests only: the `hls-iv.txt` golden and its test now expect the `IV` of an `EXT-X-KEY` in uppercase hex digits, as `broadcast-hls` writes it (RFC 8216bis §4.2) (#5294).

@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The parts a program segmenter serves last 85% to 100% of the part target for a stream with reordered pictures, cut inside a reorder group where no closed boundary gives that (transmux, #5355).
 - Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ### Fixed

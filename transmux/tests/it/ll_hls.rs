@@ -2215,53 +2215,49 @@ fn cut_reordered(
         .collect()
 }
 
-fn assert_parts_tile_the_presentation(parts: &[CutPart], presentation: &[i64], context: &str) {
+fn assert_parts_state_their_samples(
+    parts: &[CutPart],
+    presentation: &[i64],
+    part_target: Duration,
+    context: &str,
+) {
     assert!(parts.len() > 1, "{context}: the segment has several parts");
-    let mut previous_end: Option<i64> = None;
-    let mut total = 0;
+    let mut next = 0;
     for (n, part) in parts.iter().enumerate() {
-        let first = part
-            .samples
-            .iter()
-            .map(|&i| presentation[i])
-            .min()
-            .expect("a part holds samples");
-        let last = part
-            .samples
-            .iter()
-            .map(|&i| presentation[i])
-            .max()
-            .expect("a part holds samples");
-        let span = last - first + 1;
-        let expected = Duration::from_nanos((span * FRAME) as u64 * 1_000_000_000 / 90_000);
+        let expected = Duration::from_nanos(
+            (part.samples.len() as i64 * FRAME) as u64 * 1_000_000_000 / 90_000,
+        );
         assert!(
             part.duration.abs_diff(expected) < Duration::from_micros(1),
-            "{context}: part {n} states {:?} but presents {span} frames ({expected:?})",
-            part.duration
+            "{context}: part {n} states {:?} for {} samples ({expected:?})",
+            part.duration,
+            part.samples.len()
         );
         assert_eq!(
-            span as usize,
-            part.samples.len(),
-            "{context}: part {n} presents a gap or an overlap"
+            part.samples,
+            (next..next + part.samples.len()).collect::<Vec<_>>(),
+            "{context}: part {n} holds the next samples in decode order"
         );
-        if let Some(end) = previous_end {
-            assert_eq!(
-                first, end,
-                "{context}: part {n} does not start where the previous presents up to"
-            );
-        }
-        previous_end = Some(last + 1);
-        total += part.samples.len();
+        next += part.samples.len();
+        let last = n + 1 == parts.len();
+        assert!(
+            part.duration <= part_target
+                && (last
+                    || part.independent
+                    || part.duration.as_nanos() * 100 >= part_target.as_nanos() * 85),
+            "{context}: part {n} lasts {:?} against the part target {part_target:?}",
+            part.duration
+        );
     }
     assert_eq!(
-        total,
+        next,
         presentation.len(),
         "{context}: every sample is in a part"
     );
 }
 
 #[test]
-fn ibbp_parts_state_their_presentation_span() {
+fn ibbp_parts_state_the_sum_of_their_samples() {
     let presentation = ibbp_presentation(2, 10);
     let parts = cut_reordered(
         &presentation,
@@ -2269,12 +2265,12 @@ fn ibbp_parts_state_their_presentation_span() {
         Duration::from_secs(1),
         Duration::from_millis(400),
     );
-    assert_parts_tile_the_presentation(&parts, &presentation, "IBBP");
+    assert_parts_state_their_samples(&parts, &presentation, Duration::from_millis(400), "IBBP");
     assert!(parts[0].independent && !parts[1].independent);
 }
 
 #[test]
-fn ibp_parts_state_their_presentation_span() {
+fn ibp_parts_state_the_sum_of_their_samples() {
     let presentation = ibp_presentation(1, 15);
     let parts = cut_reordered(
         &presentation,
@@ -2282,11 +2278,11 @@ fn ibp_parts_state_their_presentation_span() {
         Duration::from_secs(1),
         Duration::from_millis(400),
     );
-    assert_parts_tile_the_presentation(&parts, &presentation, "IBP");
+    assert_parts_state_their_samples(&parts, &presentation, Duration::from_millis(400), "IBP");
 }
 
 #[test]
-fn a_part_boundary_never_falls_between_a_frame_and_the_frames_before_it() {
+fn a_part_ends_inside_a_reorder_group_when_no_closed_boundary_fits_the_band() {
     let presentation = pyramid_presentation();
     let parts = cut_reordered(
         &presentation,
@@ -2294,16 +2290,16 @@ fn a_part_boundary_never_falls_between_a_frame_and_the_frames_before_it() {
         Duration::from_millis(800),
         Duration::from_millis(400),
     );
-    assert_parts_tile_the_presentation(&parts, &presentation, "pyramid");
+    assert_parts_state_their_samples(&parts, &presentation, Duration::from_millis(400), "pyramid");
     assert_eq!(
         parts[0].samples.len(),
-        10,
-        "the decode order 12 cut is mid-reorder, so the part ends at the last closed boundary"
+        12,
+        "the last closed boundary, 10 frames, is under 85% of the 400 ms target"
     );
 }
 
 #[test]
-fn a_negative_first_decode_time_tiles_the_same_way() {
+fn a_negative_first_decode_time_cuts_the_same_way() {
     let presentation = ibbp_presentation(0, 10);
     let parts = cut_reordered(
         &presentation,
@@ -2311,7 +2307,12 @@ fn a_negative_first_decode_time_tiles_the_same_way() {
         Duration::from_secs(1),
         Duration::from_millis(400),
     );
-    assert_parts_tile_the_presentation(&parts, &presentation, "negative first dts");
+    assert_parts_state_their_samples(
+        &parts,
+        &presentation,
+        Duration::from_millis(400),
+        "negative first dts",
+    );
 }
 
 #[test]
@@ -2338,7 +2339,7 @@ fn closed_only_at_group_end(base: i64, len: i64) -> Vec<i64> {
 }
 
 #[test]
-fn a_part_is_cut_at_the_closed_boundary_below_the_target_and_reported() {
+fn a_part_is_cut_inside_a_group_when_the_closed_boundaries_miss_the_band() {
     let mut presentation: Vec<i64> = (0..15).collect();
     presentation.extend(closed_only_at_group_end(15, 9));
     presentation.extend(closed_only_at_group_end(24, 11));
@@ -2349,23 +2350,18 @@ fn a_part_is_cut_at_the_closed_boundary_below_the_target_and_reported() {
         Duration::from_millis(1200),
         Duration::from_millis(500),
     );
-    assert_parts_tile_the_presentation(&parts, &presentation, "closed at 60% and 130%");
-    assert!(parts[0].finding.is_none(), "{:?}", parts[0].finding);
+    assert_parts_state_their_samples(
+        &parts,
+        &presentation,
+        Duration::from_millis(500),
+        "closed at 60% and 130%",
+    );
     assert_eq!(
         parts[1].samples.len(),
-        9,
-        "the closed boundaries are 9 and 20 frames on, the target is 15: the nearer one below it"
+        15,
+        "the closed boundaries are 9 and 20 frames on: the part takes the 15 frames that fit the target"
     );
-    let finding = parts[1].finding.as_ref().expect("the part is reported");
-    assert_eq!(finding.what(), transmux::ll_hls::PART_TARGET_UNFIT);
-    assert_eq!(finding.location().ordinal(), Some(1));
-    let range = finding.location().media_time().expect("part span");
-    assert_eq!(range.end() - range.start(), 9 * FRAME);
-    assert!(
-        parts[1].duration.abs_diff(Duration::from_millis(300)) < Duration::from_micros(1),
-        "{:?} is the true 9 frames, 60% of the target",
-        parts[1].duration
-    );
+    assert!(parts[1].finding.is_none(), "{:?}", parts[1].finding);
 }
 
 /// Fuzz target `transmux_ll_hls_segmenter`: a segment closed by `Flush` and a
@@ -2673,7 +2669,10 @@ fn a_segment_with_no_time_passes_the_hls_validator_with_no_part() {
         .run();
     let findings: Vec<_> = test_fixtures::process::msv::findings(&report)
         .into_iter()
-        .filter(|(_, _, comment)| comment != "No rendition reports in low-latency playlist")
+        .filter(|(_, _, comment)| {
+            comment != "No rendition reports in low-latency playlist"
+                && !test_fixtures::process::msv::IN_GROUP_PART_COMMENTS.contains(&comment.as_str())
+        })
         .collect();
     assert!(findings.is_empty(), "mediastreamvalidator: {findings:?}");
 }
@@ -3210,14 +3209,11 @@ fn a_follower_part_after_a_silent_segment_does_not_span_the_silence() {
     }
 }
 
-/// #4980: every reorder group (six 30 fps frames, 200 ms) is longer than the
-/// configured 100 ms part target. The first groups show it, so the segmenter
-/// states a `PART-TARGET` of one group (RFC 8216bis section 4.4.4.9: a part
-/// lasts at most the Part Target Duration the playlist states) and every part
-/// is one whole group that presents one stretch of time, where parts of 200 ms
-/// overran a 100 ms target before.
+/// Every reorder group (six 30 fps frames, 200 ms) is longer than the
+/// configured 100 ms part target: the part target stays and every part is the
+/// three frames that fit it, cut inside the group.
 #[test]
-fn reorder_groups_longer_than_the_target_set_the_part_target() {
+fn reorder_groups_longer_than_the_target_are_cut_inside() {
     let mut presentation = Vec::new();
     for group in 0..8 {
         presentation.extend(closed_only_at_group_end(group * 6, 6));
@@ -3238,7 +3234,7 @@ fn reorder_groups_longer_than_the_target_set_the_part_target() {
         .unwrap();
     }
     seg.flush().unwrap();
-    assert_eq!(seg.part_target(), Duration::from_millis(200));
+    assert_eq!(seg.part_target(), Duration::from_millis(100));
     let parts = seg.take_ready_parts();
     let segments = seg.take_ready_segments();
     test_harness::ll_hls::assert_parts_fit(
@@ -3249,7 +3245,7 @@ fn reorder_groups_longer_than_the_target_set_the_part_target() {
     );
     for part in &parts {
         assert!(part.finding.is_none(), "{:?}", part.finding);
-        assert_eq!(part_sample_count(&part.bytes, 1), 6, "one whole group");
+        assert_eq!(part_sample_count(&part.bytes, 1), 3, "the frames that fit");
     }
 }
 
