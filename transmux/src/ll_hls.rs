@@ -2031,7 +2031,9 @@ impl LlHlsSegmenter {
     /// # Errors
     /// A part or segment build failure.
     pub fn lead_until_anchor(&mut self, resumes: i64, gap: u64) -> Result<()> {
-        if self.anchor_end_dts.is_none() && !self.tracks[self.anchor].started {
+        let started_without_it =
+            !self.tracks[self.anchor].started && self.tracks.iter().any(|t| t.started);
+        if self.anchor_end_dts.is_none() && started_without_it {
             self.anchor_end_dts = Some(resumes.saturating_sub(ticks_to_i64(gap)));
         }
         self.lead_towards(resumes)?;
@@ -3439,6 +3441,25 @@ mod discontinuity_tests {
             "a segment states {longest:?}: {segments:?}"
         );
         assert_eq!(segments.iter().sum::<Duration>(), Duration::from_secs(7));
+    }
+
+    #[test]
+    fn a_gap_before_any_media_states_no_time_without_media() {
+        let mut seg = two_track_segmenter();
+        let (video, sound) = (TrackId::new(1), TrackId::new(2));
+        seg.lead_until_anchor(600, 600).expect("lead");
+        seg.leave_gap(video, 600).expect("gap");
+        for dts in (600..2600).step_by(100) {
+            seg.push(video, lasting(dts, 100, dts % 1000 == 600))
+                .expect("push");
+            seg.push(sound, lasting(dts, 100, true)).expect("push");
+        }
+        seg.flush().expect("flush");
+        let segments = segments(&mut seg);
+        let without_media = segments.iter().filter(|s| s.bytes.is_empty()).count();
+        assert_eq!(without_media, 0, "no track had started");
+        let stated: Duration = segments.iter().map(|s| s.duration).sum();
+        assert_eq!(stated, Duration::from_millis(2600), "the gap counts");
     }
 
     #[test]
