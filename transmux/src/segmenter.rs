@@ -484,6 +484,15 @@ impl PendingBuf {
         true
     }
 
+    /// [`lengthen`](Self::lengthen) the last sample; `false` when there is none.
+    #[cfg(feature = "hls")]
+    pub(crate) fn lengthen_last(&mut self, ticks: u64) -> bool {
+        self.samples
+            .len()
+            .checked_sub(1)
+            .is_some_and(|last| self.lengthen(last, ticks))
+    }
+
     /// Move the whole timeline on by `gap` ticks, for a gap no sample can
     /// state.
     #[cfg(feature = "hls")]

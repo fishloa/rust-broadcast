@@ -292,7 +292,7 @@ impl LlSegmenter {
     /// as a final chunk) *before* this sample is buffered, so the new keyframe
     /// opens the next segment's first chunk on a random-access point.
     ///
-    /// Anchor progress comes from [`MediaClock`]: each anchor sample's own
+    /// Anchor progress comes from [`MediaClock`](crate::segmenter::MediaClock): each anchor sample's own
     /// `duration` when that is a real, non-zero span, else the `dts` delta from
     /// the previous anchor sample — `duration` alone stalls on the `Some(0)`
     /// durations live input legitimately produces.

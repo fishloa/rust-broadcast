@@ -101,7 +101,7 @@ use crate::mux_stage::{MuxInput, MuxOutput, SegmentOut, SegmentSummary, TrackPar
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::segment_cut::SegmentCutPolicy;
 use crate::segmenter::{
-    MediaClock, MediaPreference, PendingBuf, PendingLimits, choose_anchor, is_anchor_capable,
+    MediaPreference, PendingBuf, PendingLimits, choose_anchor, is_anchor_capable,
     no_sync_sample_error, stating_track,
 };
 use crate::ts_mux::{
@@ -150,7 +150,7 @@ const AWAITED_VIDEO_TARGETS: u64 = 2;
 /// decide which segment that sample belongs to.
 ///
 /// Normally the running per-track accumulator `acc_ticks` (advanced by
-/// [`MediaClock`]). A sample carrying **no `duration` of its own but an
+/// [`MediaClock`](crate::segmenter::MediaClock)). A sample carrying **no `duration` of its own but an
 /// absolute `dts`** is instead placed by that `dts`, relative to
 /// `origin_secs` (the anchor's first sample's decode time in seconds): that is
 /// exactly a section-carried sample (ISO/IEC 13818-1 §2.4.4 — an SCTE-35
@@ -286,16 +286,9 @@ struct StreamTrackState {
     source: Option<(f64, f64)>,
     spec: TrackSpec,
     /// Samples buffered so far that have not yet been flushed into a
-    /// segment, in decode order.
+    /// segment, in decode order. Its `start` is the decode time of
+    /// `pending[0]`, in this track's media timescale ticks.
     pending: PendingBuf,
-    /// Decode time of `pending[0]`, in this track's media timescale ticks —
-    /// the clock's position at the last flush. Mirrors
-    /// `TrackState::base_decode` in [`Segmenter`](crate::segmenter::Segmenter).
-    base_decode: u64,
-    /// Walks every sample pushed on this track and every gap left on it.
-    clock: MediaClock,
-    /// The clock's position after each pending sample.
-    ends: Vec<u64>,
 }
 
 impl StreamTrackState {
@@ -309,59 +302,7 @@ impl StreamTrackState {
             source: None,
             spec,
             pending: PendingBuf::new(),
-            base_decode: 0,
-            clock: MediaClock::new(),
-            ends: Vec::new(),
         }
-    }
-
-    fn start_at(&mut self, base: u64) {
-        self.clock = MediaClock::new();
-        self.clock.advance(base);
-        self.base_decode = base;
-    }
-
-    fn push(&mut self, sample: Sample) {
-        self.clock.tick(&sample);
-        self.ends.push(self.clock.position());
-        self.pending.push(sample);
-    }
-
-    /// Ticks the first `n` pending samples span.
-    fn ticks_to(&self, n: usize) -> u64 {
-        n.checked_sub(1)
-            .map_or(0, |last| self.ends[last].saturating_sub(self.base_decode))
-    }
-
-    fn drain(&mut self, n: usize) {
-        if let Some(last) = n.checked_sub(1) {
-            self.base_decode = self.ends[last];
-        }
-        self.ends.drain(..n);
-        self.pending.drain(..n);
-    }
-
-    /// Let the last pending sample last `gap` ticks longer; `false` when it
-    /// cannot state it.
-    fn lengthen_last(&mut self, gap: u64) -> bool {
-        let Some(last) = self.pending.len().checked_sub(1) else {
-            return false;
-        };
-        if !self.pending.lengthen(last, gap) {
-            return false;
-        }
-        self.ends[last] = self.ends[last].saturating_add(gap);
-        self.clock.advance(gap);
-        true
-    }
-
-    /// Move the track's timeline on by `gap` ticks without media.
-    fn skip(&mut self, gap: u64) {
-        self.base_decode = self.base_decode.saturating_add(gap);
-        self.ends
-            .iter_mut()
-            .for_each(|end| *end = end.saturating_add(gap));
-        self.clock.advance(gap);
     }
 
     fn secs(&self, ticks: u64) -> f64 {
@@ -376,8 +317,8 @@ impl StreamTrackState {
     /// span.
     fn before(&self, at_secs: f64, origin_secs: f64) -> (usize, u64) {
         for (index, sample) in self.pending.iter().enumerate() {
-            let before = self.ticks_to(index);
-            let acc = self.base_decode + before;
+            let before = self.pending.span(index);
+            let acc = self.pending.start() + before;
             if placement_secs(sample, acc, self.spec.timescale, origin_secs) >= at_secs {
                 return (index, before);
             }
@@ -386,12 +327,12 @@ impl StreamTrackState {
     }
 
     fn pending_ticks(&self) -> u64 {
-        self.ticks_to(self.pending.len())
+        self.pending.span(self.pending.len())
     }
 
     /// Where the buffered media ends, in seconds on the segmentation timeline.
     fn end_secs(&self) -> f64 {
-        self.secs(self.base_decode.saturating_add(self.pending_ticks()))
+        self.secs(self.pending.end())
     }
 
     fn is_closing_video(&self) -> bool {
@@ -627,7 +568,7 @@ impl StreamingTsHlsSegmenter {
         if track.started {
             return Err(Error::TrackAlreadyStarted { track: track_id });
         }
-        track.start_at(base);
+        track.pending.start_at(base);
         track.joins = false;
         if index == anchor {
             self.set_segment_progress(0);
@@ -648,7 +589,7 @@ impl StreamingTsHlsSegmenter {
                 .as_nanos()
                 .saturating_mul(u128::from(t.spec.timescale.get()))
                 / u128::from(broadcast_core::units::NANOS_PER_SEC);
-            t.start_at(u64::try_from(ticks).unwrap_or(u64::MAX));
+            t.pending.start_at(u64::try_from(ticks).unwrap_or(u64::MAX));
         }
         self.set_segment_progress(0);
     }
@@ -890,7 +831,7 @@ impl StreamingTsHlsSegmenter {
     /// reproduces the segment boundaries and bytes a whole-input drive
     /// produces.
     ///
-    /// Anchor progress is measured by [`MediaClock`]: each anchor sample's own
+    /// Anchor progress is measured by [`MediaClock`](crate::segmenter::MediaClock): each anchor sample's own
     /// `duration` when that is a real, non-zero span, else the `dts` delta
     /// from the previous anchor sample. Requiring a real `duration` used to be
     /// enforced here with a hard error, which rejected a shipped path outright
@@ -983,7 +924,7 @@ impl StreamingTsHlsSegmenter {
             ));
         }
         self.note_source(idx, &sample);
-        self.tracks[idx].push(sample);
+        self.tracks[idx].pending.push(sample);
         self.try_complete_deferred()
     }
 
@@ -1126,8 +1067,8 @@ impl StreamingTsHlsSegmenter {
         }
         track.joins = false;
         let gap = at.saturating_sub(end);
-        if !track.lengthen_last(gap) {
-            track.skip(gap);
+        if !track.pending.lengthen_last(gap) {
+            track.pending.skip(gap);
         }
         if idx == self.anchor {
             self.segment_mark = self.segment_mark.saturating_add(gap);
@@ -1147,7 +1088,7 @@ impl StreamingTsHlsSegmenter {
             .ok_or(Error::UnannouncedTrack { track: track_id })?;
         let at = self.joining_secs(idx, sample);
         let closing = self.anchor;
-        let opened = self.tracks[closing].secs(self.tracks[closing].base_decode);
+        let opened = self.tracks[closing].secs(self.tracks[closing].pending.start());
         let holds = |t: &StreamTrackState| !t.waits && !t.pending.is_empty();
         let fresh = self.pending_discontinuity && !self.tracks.iter().any(|t| t.gone && holds(t));
         let anchor = &self.tracks[closing];
@@ -1158,7 +1099,7 @@ impl StreamingTsHlsSegmenter {
         };
         let closed_anchor_dur = anchor
             .ticks(at)
-            .saturating_sub(anchor.base_decode)
+            .saturating_sub(anchor.pending.start())
             .max(held);
 
         self.lead(idx, 0);
@@ -1196,15 +1137,15 @@ impl StreamingTsHlsSegmenter {
     /// The anchor media the open segment has gathered, in the anchor's ticks.
     fn segment_progress(&self) -> u64 {
         self.tracks[self.anchor]
-            .clock
-            .position()
+            .pending
+            .end()
             .saturating_sub(self.segment_mark)
     }
 
     fn set_segment_progress(&mut self, progress: u64) {
         self.segment_mark = self.tracks[self.anchor]
-            .clock
-            .position()
+            .pending
+            .end()
             .saturating_sub(progress);
     }
 
@@ -1263,12 +1204,12 @@ impl StreamingTsHlsSegmenter {
         let unannounced = Error::UnannouncedTrack { track: track_id };
         let idx = self.tracks.iter().position(live);
         let mut idx = idx.ok_or(unannounced.clone())?;
-        if !self.tracks[idx].lengthen_last(ticks) {
+        if !self.tracks[idx].pending.lengthen_last(ticks) {
             if !self.tracks[idx].pending.is_empty() {
                 self.flush_inner()?;
                 idx = self.tracks.iter().position(live).ok_or(unannounced)?;
             }
-            self.tracks[idx].skip(ticks);
+            self.tracks[idx].pending.skip(ticks);
         }
         Ok(())
     }
@@ -1286,7 +1227,7 @@ impl StreamingTsHlsSegmenter {
         self.break_at_rap = breaks;
         let anchor_scale = self.tracks[anchor].spec.timescale.get() as u64;
         let progress = self.segment_progress();
-        let next_start_ticks = self.tracks[anchor].base_decode + progress;
+        let next_start_ticks = self.tracks[anchor].pending.start() + progress;
         let next_start_secs = next_start_ticks as f64 / anchor_scale as f64;
         let cut = DeferredCut {
             anchor,
@@ -1340,7 +1281,7 @@ impl StreamingTsHlsSegmenter {
                 || t.gone
                 || t.waits
                 || t.spec.config.audio_sample_rate().is_none()
-                || (t.base_decode == 0 && t.pending.is_empty())
+                || (t.pending.start() == 0 && t.pending.is_empty())
             {
                 return false;
             }
@@ -1705,7 +1646,7 @@ impl StreamingTsHlsSegmenter {
         // The new segment's start time = this track's cumulative decode time
         // so far (already-flushed ticks + the pending anchor buffer) — the
         // The segment's start time: cumulative decode ticks so far.
-        let next_start_ticks = self.tracks[anchor].base_decode + closed_anchor_dur;
+        let next_start_ticks = self.tracks[anchor].pending.start() + closed_anchor_dur;
         let next_start_secs = match deferred {
             Some(cut) if opens.is_some() => cut.next_start_secs,
             _ => next_start_ticks as f64 / anchor_scale as f64,
@@ -1737,7 +1678,7 @@ impl StreamingTsHlsSegmenter {
         let carried = || self.tracks.iter().zip(&split_at).filter(|(t, _)| !t.waits);
         let mux_specs: Vec<TrackSpec> = carried().map(|(t, _)| t.spec.clone()).collect();
         let sample_slices: Vec<&[Sample]> = carried().map(|(t, &n)| &t.pending[..n]).collect();
-        let base_dts: Vec<u64> = carried().map(|(t, _)| t.base_decode).collect();
+        let base_dts: Vec<u64> = carried().map(|(t, _)| t.pending.start()).collect();
         let (bytes, breaks) = mux_tracks_at_continuing(
             &mux_specs,
             &sample_slices,
@@ -1765,15 +1706,15 @@ impl StreamingTsHlsSegmenter {
             None => core::mem::take(&mut self.break_at_rap),
         };
 
-        // Drop the flushed prefix of each track's pending buffer and advance
-        // its base_decode past it.
+        // Drop the flushed prefix of each track's pending buffer; its start
+        // moves past it.
         let mut parts = Vec::with_capacity(self.tracks.len());
         for (t, &n) in self.tracks.iter_mut().zip(&split_at) {
             if n > 0 {
                 parts.push(TrackPart {
                     track: t.spec.track_id,
-                    start: t.base_decode,
-                    duration: t.ticks_to(n),
+                    start: t.pending.start(),
+                    duration: t.pending.span(n),
                     timescale: t.spec.timescale.get(),
                     bytes: t.pending[..n]
                         .iter()
@@ -1782,7 +1723,7 @@ impl StreamingTsHlsSegmenter {
                     samples: u32::try_from(n).unwrap_or(u32::MAX),
                 });
             }
-            t.drain(n);
+            t.pending.drain(..n);
         }
         if deferred.is_none() {
             self.set_segment_progress(0);
