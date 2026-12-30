@@ -15,7 +15,7 @@ use buffering_runtime::pacer::{
 const CLOCK_RATE: u32 = 90_000;
 const RATE: Timescale = broadcast_core::timescale!(90_000);
 
-fn timescale(hz: u32) -> Timescale {
+fn rate_of(hz: u32) -> Timescale {
     Timescale::new(hz).unwrap()
 }
 const NS_PER_MS: i128 = 1_000_000;
@@ -1084,7 +1084,7 @@ fn perfect_six_hours<const HZ: u32>(frame_ticks: u32) -> (i128, u64, u64) {
     let mut pacer = RtpSendPacer::<u32>::new(
         cfg(),
         spread().with_initial_interval(frame_span).unwrap(),
-        timescale(HZ),
+        rate_of(HZ),
     )
     .unwrap();
     let start = instant(1_000 * NS_PER_MS);
@@ -1146,7 +1146,7 @@ fn a_reading_from_another_clock_is_a_typed_error() {
     );
     assert_eq!(rtp.observe(pcr_reading), Err(ClockError::ClockMismatch));
     assert_eq!(rtp.stats().paced, 0, "the core is unchanged on mismatch");
-    let wrong_rate = Reading::rtp(0, timescale(48_000), start);
+    let wrong_rate = Reading::rtp(0, rate_of(48_000), start);
     assert_eq!(rtp.observe(wrong_rate), Err(ClockError::ClockMismatch));
     // The right rate is accepted, and so is a reading with no clock.
     assert!(rtp.observe(Reading::rtp(0, RATE, start)).is_ok());
@@ -1742,19 +1742,19 @@ fn readings_across_several_wraps_in_a_row_stay_on_one_line() {
         .unwrap()
         .with_pcr_step_max(hours(4))
         .unwrap();
-    let clock = PacerClock::rtp(timescale(8_000));
+    let clock = PacerClock::rtp(rate_of(8_000));
     let mut core = PacerCore::new(config, clock).unwrap();
     let step_ticks = 4 * 3_600 * 8_000u64;
     let start = instant(1_000 * NS_PER_MS);
     let mut ts = u32::MAX - 100;
-    core.observe(Reading::rtp(ts, timescale(8_000), start))
+    core.observe(Reading::rtp(ts, rate_of(8_000), start))
         .unwrap();
     let mut wall = start;
     for _ in 0..20 {
         ts = ts.wrapping_add(u32::try_from(step_ticks).unwrap());
         wall = plus(wall, ns_of(hours(4)));
         let release = core
-            .observe(Reading::rtp(ts, timescale(8_000), wall))
+            .observe(Reading::rtp(ts, rate_of(8_000), wall))
             .unwrap();
         assert_eq!(release.at(), Some(wall));
         assert_eq!(release.event(), None);
