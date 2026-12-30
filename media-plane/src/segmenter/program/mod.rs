@@ -84,6 +84,7 @@ use std::time::Duration;
 use broadcast_core::stage;
 
 use broadcast_common::clock33::PTS_TIMESCALE;
+use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::{Rounding, Timescale, rescale, rescale_i64, rescale_u64};
 use broadcast_core::units::MILLIS_PER_SEC;
@@ -681,55 +682,10 @@ impl AnySegmenter {
         }
     }
 
-    /// Push a sample that may last longer than a part; the ticks it is held
-    /// beyond what the parts count for it.
-    fn push_held(&mut self, track_id: TrackId, sample: Sample) -> transmux::Result<u64> {
+    fn ll_hls(&mut self) -> Option<&mut LlHlsSegmenter> {
         match self {
-            AnySegmenter::Fmp4(seg) => seg.push_held(track_id, sample),
-            AnySegmenter::Ts(_) => self.push(track_id, sample).map(|()| 0),
-        }
-    }
-
-    fn held_ticks(&self, track_id: TrackId, lasts: u64) -> u64 {
-        match self {
-            AnySegmenter::Fmp4(seg) => seg.held_ticks(track_id, lasts),
-            AnySegmenter::Ts(_) => 0,
-        }
-    }
-
-    /// The programme has media up to `until` on the clock of the samples of
-    /// the track that the segments are cut by, and that track has none there.
-    fn lead_without_anchor(&mut self, until: i64) -> transmux::Result<()> {
-        match self {
-            AnySegmenter::Fmp4(seg) => seg.lead_without_anchor(until),
-            AnySegmenter::Ts(_) => Ok(()),
-        }
-    }
-
-    /// The samples of the track that the segments are cut by that come only
-    /// after their time was stated without them are taken out; how many.
-    fn leave_out_late(&mut self) -> usize {
-        match self {
-            AnySegmenter::Fmp4(seg) => seg.leave_out_late(),
-            AnySegmenter::Ts(_) => 0,
-        }
-    }
-
-    /// The track that the segments are cut by has media again at `resumes`
-    /// on the clock of its samples.
-    fn lead_until_anchor(&mut self, resumes: i64) -> transmux::Result<()> {
-        match self {
-            AnySegmenter::Fmp4(seg) => seg.lead_until_anchor(resumes),
-            AnySegmenter::Ts(_) => Ok(()),
-        }
-    }
-
-    /// The time that parts cut without the track that times the segments
-    /// state beyond its media, in its ticks.
-    fn led_ticks(&self) -> u64 {
-        match self {
-            AnySegmenter::Fmp4(seg) => seg.led_ticks(),
-            AnySegmenter::Ts(_) => 0,
+            AnySegmenter::Fmp4(seg) => Some(seg),
+            AnySegmenter::Ts(_) => None,
         }
     }
 
@@ -2072,7 +2028,9 @@ impl ProgramSegmenter {
             return;
         };
         let until = self.in_declared_ticks(track_id, until);
-        if let Err(e) = self.seg.lead_without_anchor(until) {
+        if let Some(seg) = self.seg.ll_hls()
+            && let Err(e) = seg.lead_without_anchor(until)
+        {
             tracing::warn!(error = %e, %track_id, "segmenter refused parts without a track");
         }
     }
@@ -2407,15 +2365,16 @@ impl ProgramSegmenter {
 
     /// The ticks of `sample`, in its own timescale, that are time without its
     /// track's media: those beyond a part, while another track has a place.
-    fn held_beyond_a_part(&self, track_id: TrackId, sample: &Sample) -> u32 {
+    fn held_beyond_a_part(&mut self, track_id: TrackId, sample: &Sample) -> u32 {
         if self.clock.other(track_id).is_none() {
             return 0;
         }
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
         let lasts = self.in_declared_ticks(track_id, i64::from(lasts));
-        let held = self
-            .seg
-            .held_ticks(track_id, u64::try_from(lasts).unwrap_or(0));
+        let Some(seg) = self.seg.ll_hls() else {
+            return 0;
+        };
+        let held = seg.held_ticks(track_id, u64::try_from(lasts).unwrap_or(0));
         let held = match self.timescale_moves.get(&track_id) {
             Some(&(from, to)) => rescale_u64(held, to, from, Rounding::Nearest),
             None => held,
@@ -2535,26 +2494,7 @@ impl ProgramSegmenter {
         if let Some(lead) = self.timed_by().filter(|t| t.track_id == track_id) {
             let scale = lead.timescale;
             let moved = rescale_i64(gap.past_anchor, scale, PTS_TIMESCALE, Rounding::Nearest);
-            if let Some(resumes) = resumes {
-                let late = self.seg.leave_out_late();
-                if late > 0 {
-                    self.segment_earliest_pts.remove(&self.seg.open_segment());
-                    self.extra_damage
-                        .lock()
-                        .push(broadcast_core::damage::Damage::new(
-                            broadcast_core::damage::DamageKind::MediaUnitDropped,
-                            broadcast_core::damage::Severity::Degraded,
-                            "samples that came after their time was served without them",
-                        ));
-                    tracing::warn!(%track_id, late, "samples came after their time was served");
-                }
-                match self.seg.lead_until_anchor(resumes) {
-                    Err(transmux::Error::LimitExceeded(e)) => {
-                        tracing::warn!(error = %e, %track_id, "gap not led in parts");
-                    }
-                    led => led?,
-                }
-            }
+            self.lead_to(track_id, resumes)?;
             *self
                 .anchor_moves
                 .entry(self.seg.open_segment())
@@ -2563,13 +2503,40 @@ impl ProgramSegmenter {
         self.pass_time(track_id, ticks, held)
     }
 
+    /// The track that times the segments has media again at `resumes`: the
+    /// parts cut without it go on up to there.
+    fn lead_to(&mut self, track_id: TrackId, resumes: Option<i64>) -> transmux::Result<()> {
+        let Some((seg, resumes)) = self.seg.ll_hls().zip(resumes) else {
+            return Ok(());
+        };
+        let late = seg.leave_out_late();
+        if late > 0 {
+            self.segment_earliest_pts
+                .remove(&seg.next_sequence_numbers().1);
+            tracing::warn!(%track_id, late, "samples came after their time was served");
+            self.extra_damage.lock().push(Damage::new(
+                DamageKind::MediaUnitDropped,
+                Severity::Degraded,
+                "samples that came after their time was served without them",
+            ));
+        }
+        match seg.lead_until_anchor(resumes) {
+            Err(transmux::Error::LimitExceeded(e)) => {
+                tracing::warn!(error = %e, %track_id, "gap not led in parts");
+                Ok(())
+            }
+            led => led,
+        }
+    }
+
     /// The track has no sample for `ticks` of its declared timescale, `held`
     /// of which its last sample lasts through.
     fn pass_time(&mut self, track_id: TrackId, ticks: u64, held: u64) -> transmux::Result<()> {
         if let Some(lead) = self.timed_by().filter(|t| t.track_id == track_id) {
             let moved = self.timescale_moves.get(&track_id);
             let scale = moved.map_or(lead.timescale, |(_, declared)| *declared);
-            let unstated = ticks.saturating_sub(self.seg.led_ticks().max(held));
+            let led = self.seg.ll_hls().map_or(0, |seg| seg.led_ticks());
+            let unstated = ticks.saturating_sub(led.max(held));
             let nanos = rescale_u64(unstated, scale, Timescale::NANOS, Rounding::Nearest);
             let open = self.seg.open_segment();
             let time = Duration::from_nanos(nanos);
@@ -2674,10 +2641,9 @@ impl ProgramSegmenter {
         let sample = on_programme_time(sample);
         let sample = in_declared_timescale(&self.timescale_moves, track_id, sample);
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
-        let pushed = if holds > 0 {
-            self.seg.push_held(track_id, sample)
-        } else {
-            self.seg.push(track_id, sample).map(|()| 0)
+        let pushed = match self.seg.ll_hls().filter(|_| holds > 0) {
+            Some(seg) => seg.push_held(track_id, sample),
+            None => self.seg.push(track_id, sample).map(|()| 0),
         };
         if let Ok(held) = pushed
             && held > 0
@@ -2732,7 +2698,7 @@ impl ProgramSegmenter {
         if let Some(zero_us) = &mut self.rebase.zero_us {
             *zero_us -= i128::try_from(hole.as_micros()).unwrap_or(i128::MAX);
         }
-        if let AnySegmenter::Fmp4(seg) = &mut self.seg {
+        if let Some(seg) = self.seg.ll_hls() {
             seg.start_later(hole);
             self.opened_by_break.insert(opened);
             self.mark_renditions(opened, hole);
