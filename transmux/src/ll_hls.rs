@@ -2447,11 +2447,12 @@ impl LlHlsSegmenter {
 
     /// Whether a part with `media` ticks of the anchor from its `part_start`
     /// may state time only up to its budget's end and leave the rest of its
-    /// media to the parts after it: the rest is no more than a part target.
-    /// The picture that crosses the budget's end then goes into the part.
-    fn overhangs(&self, media: u64) -> bool {
+    /// media to the parts after it: neither the rest nor the part's `last`
+    /// picture is longer than a part target. The picture that crosses the
+    /// budget's end then goes into the part.
+    fn overhangs(&self, media: u64, last: u64) -> bool {
         let over = media.saturating_sub(self.part_budget());
-        over > 0 && over <= self.part_target_ticks
+        over > 0 && over.max(last) <= self.part_target_ticks
     }
 
     /// Where the part that starts at the anchor's `part_start` ends (an index
@@ -2536,7 +2537,10 @@ impl LlHlsSegmenter {
             }
         }
         let in_band = last_fit.is_some_and(|(_, fits)| fits >= floor);
-        if let Some((end, _)) = crossing.filter(|&(_, lasts)| !in_band && self.overhangs(lasts)) {
+        let picture = |end: usize| t.span(t.part_start + end - 1..t.part_start + end);
+        if let Some((end, _)) =
+            crossing.filter(|&(end, lasts)| !in_band && self.overhangs(lasts, picture(end)))
+        {
             if end < window.len() {
                 return PartEnd::At(t.part_start + end);
             }
@@ -2759,9 +2763,13 @@ impl LlHlsSegmenter {
         // buffered span — the samples past the part target stay for the next
         // part, so `#EXT-X-PART:DURATION` must reflect what is really here.
         // See `part_target_secs` above for why `.max(1)` guards this division.
-        let anchor_media_ticks: u64 = {
+        let (anchor_media_ticks, last_picture) = {
             let t = &self.tracks[anchor];
-            t.span(t.part_start..take_ends[anchor])
+            let end = take_ends[anchor];
+            (
+                t.span(t.part_start..end),
+                t.span(end.saturating_sub(1).max(t.part_start)..end),
+            )
         };
         // Time that parts cut without the anchor already stated is not stated
         // again by the anchor's media for it.
@@ -2769,7 +2777,8 @@ impl LlHlsSegmenter {
         let stated_before = self.stated_end;
         let paid = anchor_media_ticks.min(self.led());
         let leaves_media = take_ends[anchor] < self.tracks[anchor].pending.len();
-        let budget_end = if !final_part && leaves_media && self.overhangs(anchor_media_ticks) {
+        let overhangs = self.overhangs(anchor_media_ticks, last_picture);
+        let budget_end = if !final_part && leaves_media && overhangs {
             stated_before.saturating_add(self.part_target_ticks)
         } else {
             u64::MAX
