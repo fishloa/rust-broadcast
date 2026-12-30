@@ -1,8 +1,8 @@
-# rtsp-runtime 0.16.2
+# rtsp-runtime 0.17.0
 
 _Released 2026-12-30._
 
-For servers and clients that build on the RTSP runtime, including `broadcast-client` and `multimux`. The RTSP 1.0 and 2.0 clients and servers now share one engine contract with a tokio driver, RTSP 2.0 headers gain typed values and conditional requests, a server now runs sessions to their timeout and sends requests itself, the 1.0 client answers server requests, and SDPs and requests are bounded. RTSP 2.0 is now built in by default, and a new `auto` client chooses between RTSP 1.0 and 2.0 for each connection.
+For servers and clients that build on the RTSP runtime, including `broadcast-client` and `multimux`. The RTSP 1.0 and 2.0 clients and servers now share one engine contract with a tokio driver, RTSP 2.0 headers gain typed values and conditional requests, a server now runs sessions to their timeout and sends requests itself, the 1.0 client answers server requests, and SDPs and requests are bounded. RTSP 2.0 is now built in by default, and a new `auto` client chooses between RTSP 1.0 and 2.0 for each connection. One signature changes: the two paced-send methods of `AsyncRtspClient` lose a const parameter, because `buffering-runtime` 0.8 no longer has a clock rate in the type of its RTP pacer.
 
 ## Headline changes
 
@@ -16,6 +16,20 @@ For servers and clients that build on the RTSP runtime, including `broadcast-cli
 
 ## Upgrading
 
+**Breaking: `AsyncRtspClient::queue_interleaved_paced` and `pump_interleaved_paced` take a `RtpSendPacer<P>` without the rate parameter.** The rate is now a value given to `RtpSendPacer::new` (see `buffering-runtime` 0.8). The calls read the same; what breaks is the pacer you pass (and any call that names the rate with `::<_, 90_000>`). Move `buffering-runtime` to 0.8 in the same step, since the pacer type is `buffering-runtime`'s.
+
+```rust
+// before
+let mut pacer = RtpSendPacer::<Vec<u8>, 90_000>::new(core, spread)?;
+client.queue_interleaved_paced(&mut pacer, packets, send_ts, now)?;
+client.pump_interleaved_paced(channel, &mut pacer, now).await?;
+
+// after
+let mut pacer = RtpSendPacer::<Vec<u8>>::new(core, spread, RTP_DEFAULT_CLOCK_RATE)?;
+client.queue_interleaved_paced(&mut pacer, packets, send_ts, now)?;
+client.pump_interleaved_paced(channel, &mut pacer, now).await?;
+```
+
 The `rtsp2` feature is on by default, so a build that took the defaults now compiles RTSP 2.0 (and `jiff`). To stay on 1.0 only, use `default-features = false`. Code that uses the tokio adapter keeps working. Code that drives `ClientSession` / `ServerSession` directly is unaffected. Code that used the `rtsp2` API from git sees the following signatures change (`rtsp2` is on by default now):
 
 - `v2::Client`: `Err` is only for a caller's mistake; what the server, network, time or damage policy does is one `Event::Disconnected(reason)` (`Disconnect::Unreadable`, `Disconnect::Damage`, `Disconnect::Limit`, `Disconnect::Closed`). `ClientError::Connection` is removed.
@@ -27,6 +41,7 @@ The `rtsp2` feature is on by default, so a build that took the defaults now comp
 ## Behaviour changes
 
 - **A lost connection leaves no second close** (#5348): `v1::Client`, `v1::Server` and `v2::Probe` queue their sends and events in `broadcast_net::connection::Outbox`, which `rtmp-runtime` shares. `v2::Probe::on_closed` after the probe gave up now cancels the `Action::Close` still to be polled, as the engine contract says and `v2::Client` and the 1.0 engines already did.
+- **The platform certificate check of `rtsps://` no longer holds up the other tasks** (#5370): `TlsRoots::Platform` asks the operating system while the handshake runs, which on a multi-thread tokio runtime now goes through `tokio::task::block_in_place`; one such check blocked an unrelated request for 5.6 s on macOS. The same certificates are accepted and refused. A current-thread runtime still waits for it.
 - **`rtsps://` uses rustls 0.23.49**, still with *ring* (#5317). rustls prefers P-384 for the key exchange since 0.23.48, so the first connection to a peer that takes only X25519 or P-256 costs one more round trip.
 - **The RTSP 2.0 client keeps a session through a `503` with a very long `Retry-After`** (#5347): the hold the server asked for ends a quarter of the session timeout before the session would expire, so the next keep-alive still arrives in time (RFC 7826 section 10.7, 17.5.4).
 - **A server's requests are answered** (#5286): `OPTIONS` and empty `GET_PARAMETER` / `SET_PARAMETER` get `200`, one asking for parameters gets `451`, other methods `501`. `AsyncRtspClient` writes the answer itself; a `ClientSession` driver writes the `response` of the new `ClientEvent::ServerRequest`.
@@ -53,4 +68,4 @@ The `rtsp2` feature is on by default, so a build that took the defaults now comp
 
 ---
 
-Published from tag `rtsp-runtime-v0.16.2`.
+Published from tag `rtsp-runtime-v0.17.0`.
