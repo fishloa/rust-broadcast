@@ -5,7 +5,7 @@ All notable changes to dash-runtime will be documented in this file.
 ## [Unreleased]
 ### Changed
 
-- `server`: the MPD of a window states each segment as it is: a `SegmentTimeline` (`S@t` the earliest presentation time, `S@d` the segment's own duration, a hole in the next `S@t`), `startNumber` the oldest segment of the Period. Breaking: `render_mpd_at` takes the `publishTime` as `published`, `assemble_mpd` takes `published` for the window; `PeriodAnchor`, `PeriodCursor`, `PeriodPlan` and `DashWindowSegment` changed for it; `start_number`, `publish_time`, `publish_timestamp` and `PeriodDocument::start_number` are gone; `TrackRates::measure` takes the spans of the segment.
+- `server`: the MPD of a window states each segment as it is: a `SegmentTimeline` (`S@t` the earliest presentation time, `S@d` the segment's own duration, a hole in the next `S@t`), `startNumber` the oldest segment of the Period. Breaking: `render_mpd_at` takes the `publishTime` as `published`, `assemble_mpd` takes `published` for the window; `PeriodAnchor`, `PeriodCursor`, `PeriodPlan` and `DashWindowSegment` changed for it; `start_number`, `publish_time` and `publish_timestamp` are gone; `TrackRates::measure` takes the spans of the segment.
 - `server`: a Period without a closed segment, and a track without a sample in it, state nothing (no `@duration` form); `DashServing::open_segment` and `OpenSegment` let a `DashFlavour::LowLatency` MPD list the segment being cut, last, when it belongs to the Period.
 
 ### Fixed

@@ -19,8 +19,8 @@
 //! `Period` element (ISO/IEC 23009-1 §5.3.2). A Period opens at the first
 //! segment after a gap placeholder and at the first segment of a new init
 //! generation; [`PeriodAnchor`] is fixed when it opens, so an MPD update never
-//! changes its `@id`, `@start`, `SegmentTemplate@startNumber` or
-//! `@presentationTimeOffset` (§5.4.1).
+//! changes its `@id`, `@start` or `@presentationTimeOffset` (§5.4.1).
+//! `SegmentTemplate@startNumber` is the oldest segment still listed and moves up as the window slides.
 
 use std::collections::HashMap;
 use std::collections::VecDeque;
