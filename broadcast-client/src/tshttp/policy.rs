@@ -28,6 +28,13 @@ fn since(to: Instant, from: Instant) -> Duration {
     to.saturating_duration_since(from)
 }
 
+/// What `flush` does to the host's demuxer.
+#[derive(Clone, Copy)]
+pub(crate) enum Flush {
+    Release,
+    Finish,
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Phase {
     Opening { open_at: Instant },
@@ -419,13 +426,14 @@ impl TsHttpPolicy {
                 && since(now, open_at) >= self.config.start_timeout)
     }
 
-    /// Advance timers, calling `flush` right before a terminal start/stall
-    /// decision (T6, T12). `flush` finishes the host's demuxer, appends its
-    /// events to the queue it is given and returns whether it produced a
-    /// sample.
+    /// Advance timers, calling `flush` right before a start/stall decision (T6, T12). `flush`
+    /// takes out what the host's demuxer holds, appends its events to the queue it is given and
+    /// returns whether it produced a sample. At the start timeout the connection goes on, so the
+    /// demuxer is only released ([`Flush::Release`]); a stall ends the connection and its demuxer
+    /// is finished ([`Flush::Finish`]).
     pub fn on_deadline_with<F>(&mut self, now: Instant, mut flush: F)
     where
-        F: FnMut(&mut VecDeque<Event>) -> bool,
+        F: FnMut(Flush, &mut VecDeque<Event>) -> bool,
     {
         if matches!(self.phase, Phase::Ended) {
             return;
@@ -445,7 +453,7 @@ impl TsHttpPolicy {
             return;
         }
         if self.start_due(now) {
-            self.flush_via(&mut flush, now);
+            self.flush_via(&mut flush, Flush::Release, now);
             if !matches!(self.phase, Phase::Playing) {
                 self.actions.push_back(Action::Abort);
                 self.fail_before_playing(now, LossCause::NoMedia);
@@ -469,7 +477,7 @@ impl TsHttpPolicy {
                 }
                 // stall_reconnect
                 if idle >= self.config.stall_reconnect {
-                    self.flush_via(&mut flush, now);
+                    self.flush_via(&mut flush, Flush::Finish, now);
                     self.actions.push_back(Action::Abort);
                     self.played_ended(now, LossCause::Stalled);
                 }
@@ -514,11 +522,11 @@ impl TsHttpPolicy {
         }
     }
 
-    fn flush_via<F>(&mut self, flush: &mut F, now: Instant)
+    fn flush_via<F>(&mut self, flush: &mut F, how: Flush, now: Instant)
     where
-        F: FnMut(&mut VecDeque<Event>) -> bool,
+        F: FnMut(Flush, &mut VecDeque<Event>) -> bool,
     {
-        if flush(&mut self.events) {
+        if flush(how, &mut self.events) {
             self.on_sample(now);
         }
     }

@@ -186,3 +186,71 @@ fn a_flush_at_the_start_timeout_that_yields_a_sample_has_started_the_source() {
         "{actions:?}"
     );
 }
+
+fn samples(events: &[Event]) -> usize {
+    events
+        .iter()
+        .filter(|e| matches!(e, Event::Demux(ev) if matches!(ev.as_ref(), transmux::DemuxEvent::Sample { .. })))
+        .count()
+}
+
+fn whole_fixture_samples() -> usize {
+    let mut d = transmux::StreamingTsDemux::new(test_harness::collect::ts_limits());
+    let _ = d.feed(&D);
+    let _ = d.finish();
+    std::iter::from_fn(|| d.poll_event())
+        .filter(|e| matches!(e, transmux::DemuxEvent::Sample { .. }))
+        .count()
+}
+
+#[test]
+fn a_source_that_started_at_the_start_timeout_goes_on_with_the_demuxer_it_has() {
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
+    let _ = c.poll();
+    c.on_response(200, &[], ts(0));
+    let held = held_prefix();
+    c.feed(held, ts(0));
+    c.on_deadline(ts(30_000));
+    let at_timeout = samples(&events(&mut c));
+    assert!(at_timeout >= 1);
+    c.feed(&D[held.len()..], ts(30_001));
+    c.on_eof(ts(30_002));
+    let after = samples(&events(&mut c));
+    assert!(
+        at_timeout + after + 1 >= whole_fixture_samples(),
+        "{at_timeout} + {after} samples of {}",
+        whole_fixture_samples()
+    );
+}
+
+#[test]
+fn a_finite_source_at_the_start_timeout_ends_once_with_all_its_samples_out() {
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
+    let _ = c.poll();
+    c.on_response(200, &hdr("Content-Length", &D.len().to_string()), ts(0));
+    let held = held_prefix();
+    c.feed(held, ts(0));
+    c.on_deadline(ts(30_000));
+    let mut all = events(&mut c);
+    c.feed(&D[held.len()..], ts(30_001));
+    c.on_eof(ts(30_002));
+    all.extend(events(&mut c));
+    let ended = all.iter().filter(|e| matches!(e, Event::Ended)).count();
+    assert_eq!(ended, 1, "{all:?}");
+    assert!(
+        samples(&all) + 1 >= whole_fixture_samples(),
+        "{} samples of {}",
+        samples(&all),
+        whole_fixture_samples()
+    );
+}
