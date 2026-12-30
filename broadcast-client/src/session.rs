@@ -3,7 +3,7 @@
 use alloc::collections::{BTreeSet, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use http::{HeaderMap, StatusCode};
 use url::Url;
@@ -11,17 +11,15 @@ use url::Url;
 use crate::ClientIdentityScope;
 use crate::ConnId;
 use crate::error::{Error, TransportError};
-use crate::events::{Action, Config, ErrorKind, Event, SourceKind, Status};
+use crate::events::{Action, Config, ErrorKind, Event, ReadAhead, SourceKind, Status};
 use crate::headers;
 use crate::playout::{Playout, Source as PlayoutSource};
 use crate::queue::EventQueue;
 use crate::read_ahead::{Pull, ReadAheadTracker};
-use crate::redirect;
 use crate::source::api::{Cx, Said, Source};
 use crate::source::dash::DashSource;
 use crate::source::datagram::Datagram;
 use crate::source::fetch::conn::ConnAlloc;
-use crate::source::fetch::inflight::{STATUS_PROXY_AUTH_REQUIRED, STATUS_UNAUTHORIZED};
 use crate::source::hls_session::HlsSession;
 use crate::source::rtmp::{RtmpSource, SCHEME_RTMP, SCHEME_RTMPS};
 use crate::source::rtsp::RtspSource;
@@ -29,6 +27,7 @@ use crate::source::smooth::SmoothSource;
 use crate::source::srt::Notice;
 use crate::source::ts_http::TsHttpSource;
 use crate::source::ts_http_hold::{HoldLimits, StreamKind};
+use crate::source::ts_http_pull::TsHttpPull;
 use broadcast_auth::AuthState;
 use broadcast_core::ids::TrackId;
 use broadcast_net::mono_utc::MonoUtc;
@@ -53,47 +52,15 @@ const SCHEME_SRT: &str = "srt";
 const RTSPS_DEFAULT_PORT: u16 = 322;
 const HTTPS_DEFAULT_PORT: u16 = 443;
 const FIRST_CONN_ID: u32 = 1;
-const STATUS_TOO_MANY_REQUESTS: StatusCode = StatusCode::TOO_MANY_REQUESTS;
-const STATUS_SERVICE_UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
-
-#[derive(Debug, Clone, Copy, Default)]
-struct ConnAuth {
-    authed: bool,
-    stale_replayed: bool,
-    replays: u32,
-}
-
-fn replay_allowed(
-    lineage: ConnAuth,
-    replay_is_authenticated: bool,
-    max_unauthenticated_replays: u32,
-) -> bool {
-    replay_is_authenticated || lineage.replays < max_unauthenticated_replays
-}
-
-/// Where the read-ahead gate lands for this session's source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReadGate {
-    /// Nothing to hold: a source that is not paced (RTMP, UDP, RTP, SRT) or a
-    /// connection not open yet.
-    Idle,
-    /// Hold the next segment or fragment fetch of a segment-pull source (HLS,
-    /// DASH, Smooth); the playback position is known here, the scheduling is
-    /// not.
-    Fetch,
-    /// Ask the host to stop reading this connection's socket (TS-over-HTTP,
-    /// RTSP over interleaved TCP).
-    Conn(ConnId),
-}
 
 /// The source a session plays, one of them.
 enum Src {
     /// TS over HTTP.
-    TsHttp(TsHttpSource),
+    TsHttp(Box<TsHttpPull>),
     /// A UDP, RTP or SRT socket, with the TS source it feeds.
     Datagram {
         datagram: Box<Datagram>,
-        ts: TsHttpSource,
+        ts: Box<TsHttpSource>,
     },
     Hls(Box<HlsSession>),
     Dash(Box<DashSource>),
@@ -107,12 +74,13 @@ enum Src {
 impl Src {
     fn source(&mut self) -> Option<&mut dyn Source> {
         match self {
+            Self::TsHttp(source) => Some(&mut **source),
             Self::Hls(source) => Some(&mut **source),
             Self::Dash(source) => Some(&mut **source),
             Self::Smooth(source) => Some(&mut **source),
             Self::Rtsp(source) => Some(&mut **source),
             Self::Rtmp(source) => Some(&mut **source),
-            Self::TsHttp(_) | Self::Datagram { .. } => None,
+            Self::Datagram { .. } => None,
         }
     }
 }
@@ -127,12 +95,6 @@ enum Kind {
     Smooth,
     Rtsp,
     Rtmp,
-}
-
-impl Kind {
-    fn is_adaptive(self) -> bool {
-        matches!(self, Self::Hls | Self::Dash | Self::Smooth)
-    }
 }
 
 fn source_kind(url: &Url, kind: SourceKind) -> Result<Kind, Error> {
@@ -204,7 +166,7 @@ fn build_source(
         )
     };
     Ok(match kind {
-        Kind::TsHttp => Src::TsHttp(ts()?),
+        Kind::TsHttp => Src::TsHttp(Box::new(TsHttpPull::new(ts()?, config))),
         Kind::Datagram => {
             let datagram = match url.scheme() {
                 SCHEME_SRT => Box::new(Datagram::srt(url, &config.srt, config.profile)?),
@@ -220,7 +182,7 @@ fn build_source(
             };
             Src::Datagram {
                 datagram,
-                ts: ts()?,
+                ts: Box::new(ts()?),
             }
         }
         Kind::Hls => Src::Hls(Box::new(HlsSession::new(url, config, seed)?)),
@@ -277,17 +239,15 @@ pub struct Session {
     auth: AuthState,
     source: Src,
     identity: Option<alloc::sync::Arc<crate::ClientIdentity>>,
-    redirect_count: u32,
     next_conn: u32,
     live_conn: Option<ConnId>,
     known_conns: HashMap<ConnId, Url>,
     open: BTreeSet<ConnId>,
+    undeclared: BTreeSet<StreamKind>,
     encoding_refused: bool,
     sniffing: HashMap<ConnId, Sniffing>,
     suspect_encoding: Option<String>,
     held_event: Option<Event>,
-    refused_conns: HashSet<ConnId>,
-    conn_auth: HashMap<ConnId, ConnAuth>,
     ts_wake: Option<Instant>,
     actions: VecDeque<Action>,
     events: EventQueue,
@@ -337,15 +297,16 @@ impl Session {
         let start_pending_wait = config.start_pending_track_wait;
         let start_pending_hard_cap = config.start_pending_track_hard_cap;
         let max_reorder_ahead = config.max_reorder_ahead;
+        let (pull, read_ahead) = match kind {
+            Kind::Hls | Kind::Dash | Kind::Smooth => (Pull::Segments, config.ts_http.read_ahead),
+            Kind::TsHttp | Kind::Rtsp => (Pull::Connection, config.ts_http.read_ahead),
+            Kind::Datagram | Kind::Rtmp => (Pull::Connection, ReadAhead::Unlimited),
+        };
         let read_ahead = ReadAheadTracker::new(
-            config.ts_http.read_ahead,
+            read_ahead,
             config.ts_http.read_ahead_slice,
             config.ts_http.max_read_ahead_slices,
-            if kind.is_adaptive() {
-                Pull::Segments
-            } else {
-                Pull::Connection
-            },
+            pull,
         );
         let config_silence_margin = config.track_silence_margin;
         let jump = JumpDetector::new(config.timeline_jump);
@@ -384,17 +345,15 @@ impl Session {
             auth,
             source,
             identity: config_identity,
-            redirect_count: 0,
             next_conn: FIRST_CONN_ID,
             live_conn: None,
             known_conns: HashMap::new(),
             open: BTreeSet::new(),
+            undeclared: BTreeSet::new(),
             encoding_refused: false,
             sniffing: HashMap::new(),
             suspect_encoding: None,
             held_event: None,
-            refused_conns: HashSet::new(),
-            conn_auth: HashMap::new(),
             ts_wake: None,
             actions: VecDeque::new(),
             events: EventQueue::new(event_cap, event_byte_budget, config_keep_lane_ceiling),
@@ -420,15 +379,13 @@ impl Session {
         if !self.closed {
             self.now = now;
             match &mut self.source {
-                Src::TsHttp(_) | Src::Datagram { .. } => {
-                    if let Src::Datagram { datagram, .. } = &mut self.source {
-                        let released = datagram.poll(now);
-                        self.feed_released(released, now);
-                        self.datagram_effects(now);
-                    }
+                Src::Datagram { datagram, .. } => {
+                    let released = datagram.poll(now);
+                    self.feed_released(released, now);
+                    self.datagram_effects(now);
                     if !self.auth.is_waiting() {
                         self.release_sdp_start(now);
-                        if let Src::TsHttp(ts) | Src::Datagram { ts, .. } = &mut self.source {
+                        if let Src::Datagram { ts, .. } = &mut self.source {
                             ts.on_deadline(now);
                         }
                     }
@@ -459,7 +416,7 @@ impl Session {
         if self.closed && self.events.is_empty() {
             return None;
         }
-        if !self.closed && matches!(self.source, Src::TsHttp(_) | Src::Datagram { .. }) {
+        if !self.closed && matches!(self.source, Src::Datagram { .. }) {
             self.drain_source();
             self.settle_buffer();
         }
@@ -497,7 +454,7 @@ impl Session {
         self.now = now;
         if status.is_success()
             && let Some(encoding) = crate::content_encoding::declared(headers)
-            && self.is_pull_conn(conn)
+            && self.open.contains(&conn)
         {
             self.sniffing.insert(
                 conn,
@@ -511,154 +468,9 @@ impl Session {
             );
             return;
         }
-        if self.source.source().is_some() {
-            self.feed(now, |source, cx| {
-                source.on_response(conn, status, headers, cx);
-            });
-            return;
-        }
-        let Some(req_url) = self.known_conns.get(&conn).cloned() else {
-            return;
-        };
-        self.auth.receive_cookies(&req_url, headers, self.now);
-        let lineage = self.conn_auth.get(&conn).copied().unwrap_or_default();
-
-        if crate::redirect::REDIRECT_STATUSES.contains(&status.as_u16()) {
-            if let Some(target) = redirect::resolve(
-                &req_url,
-                headers,
-                self.redirect_count,
-                self.config.max_redirects,
-            ) {
-                self.redirect_count = self.redirect_count.saturating_add(1);
-                self.known_conns.remove(&conn);
-                let lineage = self.conn_auth.remove(&conn).unwrap_or_default();
-                if self.live_conn == Some(conn) {
-                    self.live_conn = None;
-                    self.clear_read_ahead(self.now);
-                }
-                self.act(Action::Close { conn });
-                let new_conn = self.alloc_conn(target.clone());
-                let new_headers = self.auth.request_headers(&target, self.now);
-                let authed = has_authorization(&new_headers);
-                self.conn_auth.insert(
-                    new_conn,
-                    ConnAuth {
-                        authed,
-                        stale_replayed: lineage.stale_replayed,
-                        replays: lineage.replays,
-                    },
-                );
-                self.act(Action::HttpRequest {
-                    conn: new_conn,
-                    method: http::Method::GET,
-                    url: target.clone(),
-                    headers: crate::headers::to_header_map(&new_headers),
-                    byte_range: None,
-                    identity: None,
-                });
-            } else {
-                self.fail_connect(conn);
-            }
-            return;
-        }
-
-        if status == STATUS_UNAUTHORIZED || status == STATUS_PROXY_AUTH_REQUIRED {
-            if req_url.origin() != self.auth.origin().origin() {
-                self.fail_connect(conn);
-                return;
-            }
-            self.known_conns.remove(&conn);
-            self.conn_auth.remove(&conn);
-            if self.live_conn == Some(conn) {
-                self.live_conn = None;
-                self.clear_read_ahead(self.now);
-            }
-            self.act(Action::Close { conn });
-
-            let decision = self.auth.handle_unauthorized(
-                status,
-                headers,
-                lineage.authed,
-                lineage.stale_replayed,
-            );
-            match decision {
-                broadcast_auth::AuthDecision::Replay
-                | broadcast_auth::AuthDecision::ReplayStale => {
-                    let stale_replayed = lineage.stale_replayed
-                        || matches!(decision, broadcast_auth::AuthDecision::ReplayStale);
-                    let new_headers = self.auth.request_headers(&req_url, self.now);
-                    let authed = has_authorization(&new_headers);
-                    if !replay_allowed(lineage, authed, self.config.max_unauthenticated_replays) {
-                        self.signal_connect_failure();
-                        return;
-                    }
-                    let new_conn = self.alloc_conn(req_url.clone());
-                    self.conn_auth.insert(
-                        new_conn,
-                        ConnAuth {
-                            authed,
-                            stale_replayed,
-                            replays: lineage.replays.saturating_add(1),
-                        },
-                    );
-                    self.act(Action::HttpRequest {
-                        conn: new_conn,
-                        method: http::Method::GET,
-                        url: req_url.clone(),
-                        headers: crate::headers::to_header_map(&new_headers),
-                        byte_range: None,
-                        identity: None,
-                    });
-                }
-                broadcast_auth::AuthDecision::Wait(events) => {
-                    self.events.extend(events.into_iter().map(Event::from));
-                    self.actions.retain(|a| !matches!(a, Action::WakeAt(_)));
-                    self.ts_wake = None;
-                }
-                _ => {}
-            }
-            return;
-        }
-
-        if status == StatusCode::FORBIDDEN {
-            self.events.push_back(Event::Forbidden { status });
-            self.fail_connect(conn);
-            return;
-        }
-
-        if status.is_success() {
-            self.redirect_count = 0;
-            self.clear_read_ahead(self.now);
-            self.live_conn = Some(conn);
-        } else {
-            self.known_conns.remove(&conn);
-            self.conn_auth.remove(&conn);
-            if self.live_conn == Some(conn) {
-                self.live_conn = None;
-                self.clear_read_ahead(self.now);
-            }
-            if status != STATUS_TOO_MANY_REQUESTS && status != STATUS_SERVICE_UNAVAILABLE {
-                self.act(Action::Close { conn });
-            }
-        }
-        let Src::TsHttp(ts) = &mut self.source else {
-            return;
-        };
-        ts.on_response(status, headers, self.now);
-        if status == STATUS_TOO_MANY_REQUESTS || status == STATUS_SERVICE_UNAVAILABLE {
-            if ts.refused_wants_body() {
-                self.refused_conns.insert(conn);
-            } else {
-                ts.flush_refused();
-                self.act(Action::Close { conn });
-            }
-        }
-        self.drain_source();
-    }
-
-    fn is_pull_conn(&self, conn: ConnId) -> bool {
-        self.open.contains(&conn)
+        self.feed(now, |source, cx| {
+            source.on_response(conn, status, headers, cx);
+        });
     }
 
     fn sniff_chunk(&mut self, conn: ConnId, bytes: &[u8], now: Instant) {
@@ -726,37 +538,6 @@ impl Session {
                 self.feed_released(released, now);
                 self.datagram_effects(now);
             }
-            Src::TsHttp(ts) => {
-                if self.refused_conns.contains(&conn) {
-                    self.now = now;
-                    if ts.on_refused_body(bytes, now) {
-                        self.refused_conns.remove(&conn);
-                        ts.flush_refused();
-                        self.act(Action::Close { conn });
-                        self.drain_source();
-                    }
-                    return;
-                }
-                if !self.known_conns.contains_key(&conn) {
-                    return;
-                }
-                self.now = now;
-                self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
-                self.read_ahead.on_bytes(bytes.len());
-                ts.on_data(bytes, now);
-                self.drain_source();
-                if !bytes.is_empty() {
-                    let Src::TsHttp(ts) = &self.source else {
-                        return;
-                    };
-                    let pcrs = ts.pcrs();
-                    self.buffer.on_chunk(now, bytes.len(), pcrs);
-                    let evs = self.buffer.drain();
-                    for e in evs {
-                        self.events.push_back(e);
-                    }
-                }
-            }
             _ => self.feed(now, |source, cx| source.on_data(conn, bytes, cx)),
         }
     }
@@ -767,25 +548,15 @@ impl Session {
             return;
         }
         self.release_sniffed(conn, now);
-        self.open.remove(&conn);
+        self.gone(conn);
         match &mut self.source {
-            Src::TsHttp(_) | Src::Datagram { .. } => {
-                if self.refused_conns.remove(&conn) {
-                    self.now = now;
-                    if let Src::TsHttp(ts) | Src::Datagram { ts, .. } = &mut self.source {
-                        ts.flush_refused();
-                    }
-                    self.drain_source();
-                    return;
-                }
+            Src::Datagram { .. } => {
                 if !self.known_conns.contains_key(&conn) {
                     return;
                 }
                 self.known_conns.remove(&conn);
-                self.conn_auth.remove(&conn);
                 if self.live_conn == Some(conn) {
                     self.live_conn = None;
-                    self.clear_read_ahead(now);
                 }
                 self.now = now;
                 self.buffer.hint(
@@ -796,7 +567,7 @@ impl Session {
                         Hint::SourceEnded
                     },
                 );
-                if let Src::TsHttp(ts) | Src::Datagram { ts, .. } = &mut self.source {
+                if let Src::Datagram { ts, .. } = &mut self.source {
                     ts.on_closed(error.as_ref(), now);
                 }
                 self.drain_source();
@@ -867,27 +638,11 @@ impl Session {
         self.paused_conn == Some(conn)
     }
 
-    fn read_ahead_applies(&self) -> bool {
-        self.read_ahead.enabled() && !matches!(self.source, Src::Rtmp(_) | Src::Datagram { .. })
-    }
-
-    /// Where this source's read-ahead gate lands. A segment-pull source is held
-    /// before its next fetch is issued; a TS-over-HTTP or RTSP session stops the
-    /// host reading the connection the media arrives on.
-    fn read_gate(&self) -> ReadGate {
-        match &self.source {
-            Src::Hls(_) | Src::Dash(_) | Src::Smooth(_) => ReadGate::Fetch,
-            Src::Rtsp(rtsp) => rtsp.conn().map_or(ReadGate::Idle, ReadGate::Conn),
-            Src::TsHttp(_) => self.live_conn.map_or(ReadGate::Idle, ReadGate::Conn),
-            Src::Datagram { .. } | Src::Rtmp(_) => ReadGate::Idle,
-        }
-    }
-
     /// The read-ahead measure's view of one event: track timescales and sample
     /// ends feed the time and byte leads, and a discontinuity re-baselines the
     /// timeline the byte queue describes.
     fn note_read_ahead(&mut self, event: &Event) {
-        if !self.read_ahead_applies() {
+        if !self.read_ahead.enabled() {
             return;
         }
         match event {
@@ -924,25 +679,20 @@ impl Session {
         }
     }
 
-    fn refresh_read_ahead(&mut self, now: Instant) -> bool {
-        if !self.read_ahead_applies() {
-            return false;
-        }
-        let gate = self.read_gate();
-        if matches!(gate, ReadGate::Idle) {
-            self.clear_read_ahead(now);
-            return false;
-        }
-        if let ReadGate::Conn(conn) = gate
-            && self.paused_conn.is_some_and(|paused| paused != conn)
-        {
-            self.clear_read_ahead(now);
-        }
+    fn refresh_read_ahead(&mut self) -> bool {
+        let now = self.now;
         let pause = self.read_ahead.pause_due(now);
-        let turned = pause || (self.read_ahead.is_paused() && self.read_ahead.resume_due(now));
+        let turned = pause || self.read_ahead.resume_due(now);
         if turned {
             self.read_ahead.set_paused(pause);
-            self.set_read_gate(gate, pause, now);
+            let cx = &mut Cx {
+                now,
+                auth: &mut self.auth,
+                wall: self.wall.as_ref(),
+            };
+            if let Some(source) = self.source.source() {
+                source.set_read_paused(pause, cx);
+            }
         }
         let wake = self.read_ahead.next_deadline(now);
         if wake != self.read_ahead_wake {
@@ -950,52 +700,6 @@ impl Session {
             self.act_all(wake.map(Action::WakeAt));
         }
         turned
-    }
-
-    /// Close or open `gate`: emit the action a host acts on and tell the source,
-    /// so the TS-over-HTTP and RTSP timers stop counting a deliberate pause as a
-    /// stall and a segment-pull source stops issuing media fetches.
-    fn set_read_gate(&mut self, gate: ReadGate, paused: bool, now: Instant) {
-        match gate {
-            ReadGate::Idle => {}
-            ReadGate::Fetch => {
-                let cx = &mut Cx {
-                    now,
-                    auth: &mut self.auth,
-                    wall: self.wall.as_ref(),
-                };
-                if let Some(source) = self.source.source() {
-                    source.set_read_paused(paused, cx);
-                }
-            }
-            ReadGate::Conn(conn) => {
-                match &mut self.source {
-                    Src::Rtsp(rtsp) => rtsp.set_read_paused(paused, now),
-                    Src::TsHttp(ts) => ts.set_read_paused(paused, now),
-                    _ => {}
-                }
-                self.paused_conn = paused.then_some(conn);
-                self.act(if paused {
-                    Action::PauseRead { conn }
-                } else {
-                    Action::ResumeRead { conn }
-                });
-            }
-        }
-    }
-
-    /// Forget the read-ahead state without a `ResumeRead`: the connection it
-    /// named is gone (a close, a reconnect or a new connection).
-    fn clear_read_ahead(&mut self, now: Instant) {
-        self.paused_conn = None;
-        match &mut self.source {
-            Src::Rtsp(rtsp) => rtsp.set_read_paused(false, now),
-            Src::TsHttp(ts) => ts.set_read_paused(false, now),
-            Src::Datagram { ts, .. } => ts.set_read_paused(false, now),
-            Src::Hls(_) | Src::Dash(_) | Src::Smooth(_) | Src::Rtmp(_) => {}
-        }
-        self.read_ahead.reset();
-        self.track_timescales.clear();
     }
 
     /// Datagram counters of a UDP, RTP or SRT session; all zero for any other source.
@@ -1187,19 +891,11 @@ impl Session {
             return Ok(());
         }
         headers::validate_credentials(&creds)?;
-        let was_waiting = self.auth.set_credentials(creds);
+        self.auth.set_credentials(creds);
         if self.config.preemptive_basic {
             self.auth.preauthorize_basic();
         }
-        if self.source.source().is_some() {
-            self.feed(now, |source, cx| source.on_credentials(cx));
-        } else if was_waiting {
-            self.now = now;
-            if let Src::TsHttp(ts) | Src::Datagram { ts, .. } = &mut self.source {
-                ts.reconnect(now);
-            }
-            self.drain_source();
-        }
+        self.feed(now, |source, cx| source.on_credentials(cx));
         Ok(())
     }
 
@@ -1266,7 +962,7 @@ impl Session {
         }
         self.now = now;
         match &mut self.source {
-            Src::TsHttp(ts) | Src::Datagram { ts, .. } => {
+            Src::Datagram { ts, .. } => {
                 ts.reconnect(now);
                 self.drain_source();
                 self.settle_buffer();
@@ -1359,7 +1055,7 @@ impl Session {
             return;
         }
         self.now = now;
-        if self.source.source().is_some() {
+        if !matches!(self.source, Src::TsHttp(_) | Src::Datagram { .. }) {
             self.buffer.set_rendered(self.now, Some(tracks));
             self.jump.set_rendered(Some(tracks));
             self.playout.set_rendered(Some(tracks));
@@ -1372,10 +1068,7 @@ impl Session {
     }
 
     fn sync_expected(&mut self) {
-        let missing = match &self.source {
-            Src::TsHttp(ts) | Src::Datagram { ts, .. } => ts.unresolved_kinds(),
-            _ => Default::default(),
-        };
+        let missing = &self.undeclared;
         let absent = missing.iter().any(|kind| match kind {
             StreamKind::Video => !self.buffer.has_video(),
             StreamKind::Audio => !self.buffer.has_audio(),
@@ -1530,10 +1223,8 @@ impl Session {
         self.actions
             .extend(open.into_iter().map(|conn| Action::Close { conn }));
         self.known_conns.clear();
-        self.refused_conns.clear();
-        self.conn_auth.clear();
         self.live_conn = None;
-        self.clear_read_ahead(now);
+        self.paused_conn = None;
     }
 
     /// Queue an action, keeping count of the connections the host holds for this session.
@@ -1545,10 +1236,26 @@ impl Session {
             | Action::UdpConnect { conn, .. } => {
                 self.open.insert(*conn);
             }
-            Action::Close { conn } if !self.open.remove(conn) => return,
+            Action::Close { conn } if !self.gone(*conn) => return,
+            Action::PauseRead { conn } => self.paused_conn = Some(*conn),
+            Action::ResumeRead { .. } => self.paused_conn = None,
             _ => {}
         }
         self.actions.push_back(action);
+    }
+
+    /// `conn` is over. Whether the session held it.
+    fn gone(&mut self, conn: ConnId) -> bool {
+        if self.read_ahead.is_on_connection() {
+            self.forget_read_ahead();
+        }
+        self.open.remove(&conn)
+    }
+
+    fn forget_read_ahead(&mut self) {
+        self.paused_conn = None;
+        self.read_ahead.reset();
+        self.track_timescales.clear();
     }
 
     fn act_all(&mut self, actions: impl IntoIterator<Item = Action>) {
@@ -1588,9 +1295,10 @@ impl Session {
                 self.on_said(said);
                 continue;
             }
+            self.sync_expected();
             self.settle_buffer();
             self.read_ahead.settle();
-            if !self.refresh_read_ahead(self.now) {
+            if !self.refresh_read_ahead() {
                 return;
             }
         }
@@ -1603,7 +1311,7 @@ impl Session {
             Said::Connected => {
                 self.buffer.new_connection();
                 self.playout.disengage();
-                self.clear_read_ahead(self.now);
+                self.forget_read_ahead();
                 self.hear(Event::Status(Status::Establishing));
             }
             Said::Playout(source) => {
@@ -1612,13 +1320,23 @@ impl Session {
             }
             Said::InFlight(bytes) => self.read_ahead.set_in_flight(bytes),
             Said::Restarted => self.playout.reset(),
+            Said::ClockJump => {
+                self.buffer.on_demux_discontinuity(self.now);
+                self.playout.reset();
+                self.jump.note_reset();
+            }
             Said::Bytes { payload, media } => {
                 self.payload_bytes = self.payload_bytes.saturating_add(payload as u64);
                 self.read_ahead.on_bytes(media);
             }
             Said::Chunk { len, pcrs } => {
+                self.sync_expected();
                 self.buffer.on_chunk(self.now, len, &pcrs);
                 self.settle_buffer();
+            }
+            Said::Undeclared { kinds, held } => {
+                self.undeclared = kinds;
+                self.read_ahead.set_samples_held(held);
             }
             Said::Hint(hint) => {
                 self.settle_buffer();
@@ -1829,41 +1547,10 @@ impl Session {
         }
     }
 
-    fn close_refused_conns(&mut self) {
-        let mut conns: Vec<ConnId> = self.refused_conns.drain().collect();
-        conns.sort_unstable();
-        for conn in conns {
-            self.act(Action::Close { conn });
-        }
-    }
-
-    fn fail_connect(&mut self, conn: ConnId) {
-        self.known_conns.remove(&conn);
-        self.conn_auth.remove(&conn);
-        if self.live_conn == Some(conn) {
-            self.live_conn = None;
-            self.clear_read_ahead(self.now);
-        }
-        self.act(Action::Close { conn });
-        self.signal_connect_failure();
-    }
-
-    fn signal_connect_failure(&mut self) {
-        if let Src::TsHttp(ts) = &mut self.source {
-            ts.on_failure(self.now);
-        }
-        self.buffer.hint(self.now, Hint::SourceError);
-        self.drain_source();
-        let evs = self.buffer.drain();
-        for e in evs {
-            self.events.push_back(e);
-        }
-    }
-
     fn drain_source(&mut self) {
         while !self.closed {
             let item = match &mut self.source {
-                Src::TsHttp(ts) | Src::Datagram { ts, .. } => ts.poll_item(),
+                Src::Datagram { ts, .. } => ts.poll_item(),
                 _ => return,
             };
             let Some(item) = item else {
@@ -1884,7 +1571,7 @@ impl Session {
                 Event::Status(Status::Establishing) => {
                     self.buffer.new_connection();
                     self.playout.disengage();
-                    self.clear_read_ahead(self.now);
+                    self.forget_read_ahead();
                     self.emit(e);
                 }
                 other => self.hear(other),
@@ -1896,7 +1583,7 @@ impl Session {
         }
         loop {
             let action = match &mut self.source {
-                Src::TsHttp(ts) | Src::Datagram { ts, .. } => ts.poll_action(),
+                Src::Datagram { ts, .. } => ts.poll_action(),
                 _ => None,
             };
             match action {
@@ -1904,13 +1591,10 @@ impl Session {
                 _ => break,
             }
         }
+        if let Src::Datagram { ts, .. } = &self.source {
+            self.undeclared = ts.unresolved_kinds();
+        }
         self.sync_expected();
-        let held = match &self.source {
-            Src::TsHttp(ts) | Src::Datagram { ts, .. } => ts.holds_samples(),
-            _ => false,
-        };
-        self.read_ahead.set_samples_held(held);
-        self.refresh_read_ahead(self.now);
         self.sync_ts_wake();
     }
 
@@ -1918,14 +1602,15 @@ impl Session {
         if self.closed || self.auth.is_waiting() {
             return;
         }
-        let (ts_deadline, datagram_deadline) = match &self.source {
-            Src::TsHttp(ts) => (ts.next_deadline(), None),
-            Src::Datagram { datagram, ts } => {
-                (ts.next_deadline(), datagram.next_deadline(self.now))
-            }
-            _ => return,
+        let Src::Datagram { datagram, ts } = &self.source else {
+            return;
         };
-        let Some(deadline) = ts_deadline.into_iter().chain(datagram_deadline).min() else {
+        let deadline = ts.next_deadline();
+        let Some(deadline) = deadline
+            .into_iter()
+            .chain(datagram.next_deadline(self.now))
+            .min()
+        else {
             return;
         };
         let now = self.now;
@@ -1963,7 +1648,7 @@ impl Session {
 
     fn map_source_action(&mut self, a: TsAction) {
         match a {
-            TsAction::Open { .. } if matches!(self.source, Src::Datagram { .. }) => {
+            TsAction::Open { .. } => {
                 let target = match &self.source {
                     Src::Datagram { ts, .. } => ts.url().clone(),
                     _ => return,
@@ -1975,34 +1660,6 @@ impl Session {
                 }
                 self.publish_sdp_output();
             }
-            TsAction::Open { .. } => {
-                self.redirect_count = 0;
-                self.close_refused_conns();
-                let Src::TsHttp(ts) = &mut self.source else {
-                    return;
-                };
-                ts.flush_refused();
-                let target = ts.url().clone();
-                let conn = self.alloc_conn(target.clone());
-                let headers = self.auth.request_headers(&target, self.now);
-                let authed = has_authorization(&headers);
-                self.conn_auth.insert(
-                    conn,
-                    ConnAuth {
-                        authed,
-                        stale_replayed: false,
-                        replays: 0,
-                    },
-                );
-                self.act(Action::HttpRequest {
-                    conn,
-                    method: http::Method::GET,
-                    url: target.clone(),
-                    headers: crate::headers::to_header_map(&headers),
-                    byte_range: None,
-                    identity: None,
-                });
-            }
             TsAction::Abort => {
                 let mut conns: Vec<ConnId> = self.known_conns.keys().copied().collect();
                 conns.sort_unstable();
@@ -2011,9 +1668,7 @@ impl Session {
                     self.act(Action::Close { conn });
                 }
                 self.known_conns.clear();
-                self.conn_auth.clear();
                 self.live_conn = None;
-                self.clear_read_ahead(self.now);
             }
             TsAction::Reconnect { after } => self.schedule_reconnect(after),
         }
@@ -2043,10 +1698,6 @@ struct Sniffing {
     encoding: String,
     at: Instant,
     body: Vec<u8>,
-}
-
-fn has_authorization(headers: &[(String, String)]) -> bool {
-    broadcast_auth::carries_credentials(&crate::headers::to_header_map(headers))
 }
 
 fn has_mpd_extension(url: &Url) -> bool {
@@ -2093,7 +1744,7 @@ mod tests {
             let Src::TsHttp(ts) = &mut self.source else {
                 panic!("a TS-over-HTTP session");
             };
-            ts
+            &mut ts.feed.ts
         }
     }
 
@@ -2135,22 +1786,6 @@ mod tests {
                 Event::Error { fatal: true, .. }
             ]
         ));
-    }
-
-    #[test]
-    fn an_unauthenticated_replay_lineage_is_capped() {
-        let fresh = ConnAuth::default();
-        const CAP: u32 = 3;
-        assert!(replay_allowed(fresh, false, CAP));
-        let spent = ConnAuth {
-            replays: CAP,
-            ..ConnAuth::default()
-        };
-        assert!(!replay_allowed(spent, false, CAP));
-        assert!(
-            replay_allowed(spent, true, CAP),
-            "an authenticated replay is not capped"
-        );
     }
 
     #[test]
@@ -2287,12 +1922,12 @@ mod tests {
         session
             .ts_source_mut()
             .inject(Some(Event::Tracks(specs.clone())));
-        session.drain_source();
+        session.listen();
         assert!(specs.iter().all(|s| session.buffer.has_track(s.track_id)));
         session
             .ts_source_mut()
             .inject(Some(Event::Tracks(specs[1..].to_vec())));
-        session.drain_source();
+        session.listen();
         assert!(!session.buffer.has_track(specs[0].track_id));
         assert!(session.buffer.has_track(specs[1].track_id));
     }
@@ -2334,7 +1969,7 @@ mod tests {
         session
             .ts_source_mut()
             .inject(Some(Event::Tracks(vec![high.clone()])));
-        session.drain_source();
+        session.listen();
         assert_eq!(
             session.default_rendered_tracks(),
             (None, Some(high.track_id))
@@ -2344,7 +1979,7 @@ mod tests {
             video.clone(),
             low.clone(),
         ])));
-        session.drain_source();
+        session.listen();
         assert_eq!(
             session.default_rendered_tracks(),
             (Some(video.track_id), Some(low.track_id))
@@ -2419,7 +2054,7 @@ mod tests {
         session
             .ts_source_mut()
             .inject(Some(at(1, 7 * TICKS_PER_FRAME + JUMP_TICKS)));
-        session.drain_source();
+        session.listen();
         let mut discontinuities = 0;
         while let Some(e) = session.events.pop_front() {
             if matches!(e, Event::Discontinuity) {

@@ -389,7 +389,7 @@ impl RtspSource {
     }
 
     /// The one TCP connection this source's interleaved media arrives on.
-    pub(crate) fn conn(&self) -> Option<ConnId> {
+    fn conn(&self) -> Option<ConnId> {
         self.live.as_ref().map(Live::conn_id)
     }
 
@@ -1929,6 +1929,17 @@ impl Source for RtspSource {
 
     fn reconnect(&mut self, cx: &mut Cx<'_>) {
         RtspSource::reconnect(self, cx.now);
+    }
+
+    fn set_read_paused(&mut self, paused: bool, cx: &mut Cx<'_>) {
+        RtspSource::set_read_paused(self, paused, cx.now);
+        if let Some(conn) = self.conn() {
+            self.actions.push_back(if paused {
+                Action::PauseRead { conn }
+            } else {
+                Action::ResumeRead { conn }
+            });
+        }
     }
 
     fn farewell(&mut self, _now: Instant) -> Vec<Action> {

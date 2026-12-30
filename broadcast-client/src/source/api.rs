@@ -1,6 +1,6 @@
 //! What the session drives every source through: inputs, then what the source says until `None`.
 
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeSet, VecDeque};
 use alloc::vec::Vec;
 
 use http::{HeaderMap, StatusCode};
@@ -14,6 +14,7 @@ use crate::ConnId;
 use crate::error::{Error, TransportError};
 use crate::events::{Action, Event};
 use crate::playout::Source as Playout;
+use crate::source::ts_http_hold::StreamKind;
 
 pub(crate) struct Cx<'a> {
     pub(crate) now: Instant,
@@ -32,6 +33,8 @@ pub(crate) enum Said {
     InFlight(u64),
     /// The media starts over at the caller's wish.
     Restarted,
+    /// The demuxer's clock jumped.
+    ClockJump,
     /// Bytes accepted, before what they gave.
     Bytes {
         payload: usize,
@@ -41,6 +44,11 @@ pub(crate) enum Said {
     Chunk {
         len: usize,
         pcrs: Vec<u64>,
+    },
+    /// Streams the PMT declares that have no track yet; whether samples wait for them.
+    Undeclared {
+        kinds: BTreeSet<StreamKind>,
+        held: bool,
     },
     Hint(Hint),
 }
