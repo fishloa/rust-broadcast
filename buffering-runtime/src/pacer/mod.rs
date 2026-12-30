@@ -1,9 +1,9 @@
 //! Sans-IO sender pacers on one shared media-clock core.
 //!
 //! [`clock`] holds the core: anchor, minimum-delay drift correction, a
-//! peak-referenced offset-settle re-anchor, exact renormalisation and the
-//! policy validation, generic over a [`clock::MediaClock`] description of the
-//! counter ([`clock::Pcr27`], [`clock::Rtp`]).
+//! peak-referenced offset-settle re-anchor and the policy validation, on the
+//! unbounded line a reading's wrapping counter is unwrapped onto once
+//! ([`PacerClock::PCR`], [`PacerClock::rtp`]).
 //!
 //! [`PcrPacer`] is the core driven one TS packet at a time on the PCR clock
 //! (ISO/IEC 13818-1 §2.7.2). [`RtpSendPacer`] is the core plus per-frame
@@ -23,8 +23,9 @@ mod rtp;
 pub use clock::{
     BEHIND_THRESHOLD, ClockError, DRIFT_REBASE_INTERVAL, DRIFT_REBASE_TOLERANCE,
     LATENCY_DECAY_WINDOWS, MAX_ANCHOR_OFFSET, MAX_SLEW_RATE, OFFSET_SETTLE, PCR_LATENCY_BUDGET,
-    PCR_STEP_MAX, PacerConfig, PacerCore, PacerEvent, PacerStats, Pcr27, RTP_DEFAULT_CLOCK_RATE,
-    RTP_DRIFT_REBASE_INTERVAL, RTP_LATENCY_BUDGET, Reading, ReanchorCause, Release, Rtp,
+    PCR_STEP_MAX, PacerClock, PacerConfig, PacerCore, PacerEvent, PacerStats,
+    RTP_DEFAULT_CLOCK_RATE, RTP_DRIFT_REBASE_INTERVAL, RTP_LATENCY_BUDGET, Reading, ReanchorCause,
+    Release,
 };
 pub use rtp::{
     INITIAL_INTERVAL, LATE_THRESHOLD, MAX_BURST_PACKETS, MAX_HOLD, RtpPacingEvent, RtpSendError,
@@ -34,7 +35,7 @@ pub use rtp::{
 /// Sans-IO sender pacer driven by one TS packet at a time on the PCR clock.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PcrPacer {
-    core: PacerCore<Pcr27>,
+    core: PacerCore,
 }
 
 impl PcrPacer {
@@ -44,7 +45,7 @@ impl PcrPacer {
     /// [`crate::Error::InvalidConfig`] when a field is zero or inconsistent.
     pub fn new(config: PacerConfig) -> Result<Self, crate::Error> {
         Ok(Self {
-            core: PacerCore::new(config)?,
+            core: PacerCore::new(config, PacerClock::PCR)?,
         })
     }
 
@@ -68,7 +69,7 @@ impl PcrPacer {
             None => Reading::at(now),
         };
         self.core
-            .observe_pcr(reading)
+            .observe(reading)
             .unwrap_or_else(|_| Release::none())
     }
 }

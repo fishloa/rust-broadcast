@@ -50,8 +50,10 @@ use core::time::Duration;
 use broadcast_core::stage::Instant;
 use broadcast_core::units::NANOS_PER_SEC;
 
+use broadcast_core::timescale::Timescale;
+
 use super::clock::{
-    ClockError, MediaClock, PacerConfig, PacerCore, PacerEvent, PacerStats, Reading, Rtp,
+    ClockError, PacerClock, PacerConfig, PacerCore, PacerEvent, PacerStats, Reading,
 };
 use crate::error::{ConfigField, Error};
 
@@ -323,8 +325,9 @@ fn step_for(span: Duration, packets: usize) -> Duration {
 /// The RTP send pacer: frames in, packets out at their due instants, no clock
 /// read and no I/O.
 #[derive(Debug)]
-pub struct RtpSendPacer<P, const HZ: u32 = { super::clock::RTP_DEFAULT_CLOCK_RATE }> {
-    core: PacerCore<Rtp<HZ>>,
+pub struct RtpSendPacer<P> {
+    core: PacerCore,
+    rate: Timescale,
     spread: RtpSpreadConfig,
     last_send: Option<u32>,
     interval: Duration,
@@ -335,23 +338,23 @@ pub struct RtpSendPacer<P, const HZ: u32 = { super::clock::RTP_DEFAULT_CLOCK_RAT
     overflows: u64,
 }
 
-impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
-    /// Build a pacer for an RTP clock of `HZ` Hz, checking both policies.
+impl<P> RtpSendPacer<P> {
+    /// Build a pacer for an RTP clock of `rate` Hz, checking both policies.
     ///
     /// # Errors
-    /// [`Error::InvalidConfig`] naming [`ConfigField::RtpClockRate`] when the
-    /// rate is zero or too large, [`ConfigField::RtpLateThreshold`] when the
+    /// [`Error::InvalidConfig`] naming [`ConfigField::RtpLateThreshold`] when the
     /// late threshold is not above the core's drift deadband (a lag the
     /// drift correction tolerates is not late), or the failing field of
     /// either policy.
-    pub fn new(core: PacerConfig, spread: RtpSpreadConfig) -> Result<Self, Error> {
+    pub fn new(core: PacerConfig, spread: RtpSpreadConfig, rate: Timescale) -> Result<Self, Error> {
         spread.validate()?;
         if spread.late_threshold <= core.drift_rebase_tolerance {
             return Err(Error::InvalidConfig(ConfigField::RtpLateThreshold));
         }
-        let core = PacerCore::<Rtp<HZ>>::new(core)?;
+        let core = PacerCore::new(core, PacerClock::rtp(rate))?;
         Ok(Self {
             core,
+            rate,
             spread,
             last_send: None,
             interval: spread.initial_interval,
@@ -366,7 +369,7 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     /// The clock rate the timestamps are on.
     #[must_use]
     pub fn clock_rate(&self) -> u32 {
-        HZ
+        self.rate.get()
     }
 
     /// The current frame interval: the send clock delta between the last two
@@ -404,7 +407,7 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     }
 
     /// The core itself, for the stats.
-    pub fn core_mut(&mut self) -> &mut PacerCore<Rtp<HZ>> {
+    pub fn core_mut(&mut self) -> &mut PacerCore {
         &mut self.core
     }
 
@@ -450,7 +453,7 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         send_ts: u32,
         now: Instant,
     ) -> Result<(), RtpSendError> {
-        self.push_reading(packets, send_ts, Reading::rtp(send_ts, HZ, now))
+        self.push_reading(packets, send_ts, Reading::rtp(send_ts, self.rate, now))
     }
 
     fn push_reading(
@@ -463,7 +466,7 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         if packets.is_empty() {
             return Err(RtpSendError::EmptyFrame);
         }
-        let interval = self.send_step(send_ts)?;
+        let interval = self.send_step(send_ts, reading)?;
         let release = self.core.observe(reading)?;
         if let Some(interval) = interval {
             self.interval = interval;
@@ -588,16 +591,11 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         self.events.drain(..).collect()
     }
 
-    fn send_step(&self, send_ts: u32) -> Result<Option<Duration>, RtpSendError> {
-        let Some(previous) = self.last_send else {
+    fn send_step(&self, send_ts: u32, reading: Reading) -> Result<Option<Duration>, RtpSendError> {
+        let (Some(previous), Some(step)) = (self.last_send, self.core.step(reading)?) else {
             return Ok(None);
         };
-        let step = Rtp::<HZ>::signed_distance(
-            Rtp::<HZ>::from_ticks_wrapping(u64::from(previous)),
-            Rtp::<HZ>::from_ticks_wrapping(u64::from(send_ts)),
-        );
-        let limit = Rtp::<HZ>::ticks_in(self.core.config().pcr_step_max);
-        if step.unsigned_abs() > limit {
+        if step.unsigned_abs() > u128::from(self.core.step_limit()) {
             return Ok(None);
         }
         if step < 0 {
@@ -606,7 +604,8 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         if step == 0 {
             return Err(RtpSendError::duplicate_send_ts(send_ts));
         }
-        Ok(ticks_to_duration_unsigned(step.unsigned_abs(), HZ).filter(|span| !span.is_zero()))
+        Ok(ticks_to_duration_unsigned(step.unsigned_abs(), self.rate)
+            .filter(|span| !span.is_zero()))
     }
 
     fn window_span(&self, interval: Duration) -> Duration {
@@ -621,10 +620,10 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     }
 }
 
-fn ticks_to_duration_unsigned(ticks: u64, clock_rate: u32) -> Option<Duration> {
-    let nanos = u128::from(ticks)
+fn ticks_to_duration_unsigned(ticks: u128, rate: Timescale) -> Option<Duration> {
+    let nanos = ticks
         .checked_mul(u128::from(NANOS_PER_SEC))?
-        .checked_div(u128::from(clock_rate))?;
+        .checked_div(u128::from(rate.get()))?;
     u64::try_from(nanos).ok().map(Duration::from_nanos)
 }
 
@@ -635,21 +634,27 @@ fn nanos_of(value: u128) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{RtpSendError, RtpSendPacer, RtpSpreadConfig};
-    use crate::pacer::clock::{ClockError, PacerConfig, Reading};
+    use crate::pacer::clock::{ClockError, PacerConfig, RTP_DEFAULT_CLOCK_RATE, Reading};
     use alloc::vec;
     use broadcast_core::Profile;
     use broadcast_core::stage::Instant;
+    use broadcast_core::timescale::Timescale;
 
     #[test]
     fn a_core_refusal_is_returned_and_queues_nothing() {
-        let mut pacer = RtpSendPacer::<u32, 90_000>::new(
+        let mut pacer = RtpSendPacer::<u32>::new(
             PacerConfig::for_rtp_profile(Profile::Server),
             RtpSpreadConfig::for_profile(Profile::Server),
+            RTP_DEFAULT_CLOCK_RATE,
         )
         .unwrap();
         let now = Instant::from_millis(10);
         pacer.push_frame(vec![1, 2], 0, now).unwrap();
-        let result = pacer.push_reading(vec![3, 4], 3_600, Reading::rtp(3_600, 48_000, now));
+        let result = pacer.push_reading(
+            vec![3, 4],
+            3_600,
+            Reading::rtp(3_600, Timescale::new(48_000).unwrap(), now),
+        );
         assert_eq!(result, Err(RtpSendError::Clock(ClockError::ClockMismatch)));
         assert_eq!(pacer.queued(), 2);
         assert_eq!(pacer.stats().paced, 1);

@@ -1,13 +1,12 @@
 //! Shared media-clock pacing core: anchor, minimum-delay drift correction,
-//! peak-referenced offset-settle re-anchor, exact renormalisation.
+//! peak-referenced offset-settle re-anchor.
 //!
-//! A media clock is a wrapping counter at a fixed tick rate. [`MediaClock`]
-//! describes one: its tick rate, its wrap modulus, the signed distance
-//! between two readings and the exact renormalisation unit ([`Pcr27`] is the
-//! 27 MHz PCR clock of ISO/IEC 13818-1 §2.4.3.5 through
-//! [`broadcast_common::clock33`], [`Rtp`] is a 32-bit RTP timestamp through
-//! [`broadcast_common::modular`], with the stream's clock rate as a const
-//! generic parameter).
+//! A reading's counter wraps; the core unwraps it once, where it is read, onto
+//! an unbounded line of ticks through [`broadcast_common::modular::Unwrapper`]
+//! ([`PacerClock::PCR`] is the 27 MHz PCR clock of ISO/IEC 13818-1 §2.4.3.5:
+//! the 33-bit base unwrapped and scaled to ticks, plus the extension;
+//! [`PacerClock::rtp`] is a 32-bit RTP timestamp, RFC 3550 §5.1). Everything
+//! after that is plain numbers: a distance is `last - anchor`.
 //!
 //! The target of a clock reading is `anchor_wall + (last - anchor) / tick
 //! rate`. The anchor is the wall instant of the first reading, of a flagged
@@ -37,23 +36,16 @@
 //! than the deadband below its peak in the streak, so a lag that grows and
 //! then drains does not re-anchor.
 //!
-//! On readings the anchor is advanced by whole units of `u = 1e9 / gcd(1e9,
-//! HZ)` nanoseconds, which is `HZ / gcd(1e9, HZ)` ticks — an exact integer in
-//! both wall time and ticks for any clock rate (100 µs = 9 ticks at 90 kHz,
-//! 10 ms = 441 ticks at 44.1 kHz, 1 µs = 27 ticks for the PCR clock) — keeping
-//! each target exact and the clock distance from the anchor far below half
-//! the wrap. All numbers come from [`PacerConfig::for_profile`] and its
-//! `with_*` setters; the caller owns the clock and never lets the core read
-//! one.
+//! All numbers come from [`PacerConfig::for_profile`] and its `with_*`
+//! setters; the caller owns the clock and never lets the core read one.
 
 use alloc::collections::VecDeque;
 use core::time::Duration;
 
-use broadcast_common::clock33::{
-    Clock27, PCR_EXT_MODULUS, PCR_HZ, WRAP_33BIT_HALF, pcr_signed_distance, pcr_ticks_from_duration,
-};
-use broadcast_common::modular::Modulus;
+use broadcast_common::clock33::{Clock27, PCR_EXT_MODULUS, PCR_TIMESCALE, pcr_split};
+use broadcast_common::modular::{Modulus, Unwrapper};
 use broadcast_core::stage::Instant;
+use broadcast_core::timescale::Timescale;
 use broadcast_core::units::NANOS_PER_SEC;
 
 use crate::error::{ConfigField, Error};
@@ -105,198 +97,72 @@ pub const MAX_SLEW_RATE: Duration = Duration::from_millis(10);
 /// sample cannot tell an outlier from the timeline.
 const MIN_DRIFT_SAMPLES: u32 = 2;
 
-/// The 32-bit RTP timestamp space (RFC 3550 §5.1).
-const RTP_TIMESTAMP_SPACE: Modulus = Modulus::new::<32>();
-
-/// The RTP clock rate of MPEG-2 TS over RTP (RFC 2250 §2): the default
-/// `Rtp<HZ>` rate.
-pub const RTP_DEFAULT_CLOCK_RATE: u32 = 90_000;
+/// The RTP clock rate of MPEG-2 TS over RTP (RFC 2250 §2).
+pub const RTP_DEFAULT_CLOCK_RATE: Timescale = broadcast_core::timescale!(90_000);
 
 /// What the core rejected or could not do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub enum ClockError {
-    /// A reading was built for a clock other than the one the core paces, or
-    /// for a clock rate that is not a tick rate.
+    /// A reading was built for a clock other than the one the core paces.
     #[error("the reading's clock does not match the pacer's clock")]
     ClockMismatch,
 }
 
-/// A media clock: a wrapping counter at a fixed tick rate.
-pub trait MediaClock: Copy + Ord {
-    /// Ticks per second of the counter's clock.
-    const HZ: i32;
-    /// One wrap of the counter, in ticks.
-    const WRAP: i64;
-
-    /// The counter value, in ticks.
-    #[must_use]
-    fn ticks(self) -> u64;
-
-    /// The value with tick count `ticks`, wrapping at [`Self::WRAP`].
-    #[must_use]
-    fn from_ticks_wrapping(ticks: u64) -> Self;
-
-    /// Signed modular distance `to - from`, in `(-WRAP/2, WRAP/2]`.
-    #[must_use]
-    fn signed_distance(from: Self, to: Self) -> i64;
-
-    /// The exact renormalisation unit: whole nanoseconds and ticks that name
-    /// the same instant (`u = 1e9 / gcd(1e9, HZ)` ns = `HZ / gcd(1e9, HZ)`
-    /// ticks).
-    #[must_use]
-    fn renormalise_unit() -> (u32, u64);
-
-    /// The re-anchor cause naming a step from `from` to `to` on this clock.
-    #[must_use]
-    fn step_cause(from: Self, to: Self) -> ReanchorCause;
-
-    /// `span` as a count of this clock's ticks: the 27 MHz PCR clock converts
-    /// whole microseconds only ([`pcr_ticks_from_duration`]), any other clock
-    /// keeps the nanoseconds.
-    #[must_use]
-    fn ticks_in(span: Duration) -> u64;
+/// The counter a core paces: its tick rate and how its raw value wraps. A
+/// raw reading is `count * ticks_per_count + fine`, with `count` wrapping in
+/// `counter`; the core unwraps `count` once and keeps ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PacerClock {
+    rate: Timescale,
+    counter: Modulus,
+    ticks_per_count: u64,
 }
 
-/// The 27 MHz PCR clock (ISO/IEC 13818-1 §2.4.3.5), 33-bit base and 9-bit
-/// extension, wrapping through [`broadcast_common::clock33`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Pcr27(Clock27);
+impl PacerClock {
+    /// The 27 MHz PCR clock (ISO/IEC 13818-1 §2.4.3.5): the 33-bit base
+    /// counts, the 9-bit extension is the fine part.
+    pub const PCR: Self = Self {
+        rate: PCR_TIMESCALE,
+        counter: Modulus::new::<33>(),
+        ticks_per_count: PCR_EXT_MODULUS,
+    };
 
-impl Pcr27 {
-    /// A PCR value from 27 MHz ticks, reduced to the 33-bit PCR clock.
+    /// A 32-bit RTP timestamp (RFC 3550 §5.1) at `rate` ticks per second:
+    /// 90 000 for MPEG-2 TS over RTP (RFC 2250 §2), 48 000 for Opus, and so on.
     #[must_use]
-    pub fn from_ticks(ticks: u64) -> Self {
-        Self(Clock27::from_27mhz_wrapping(ticks))
-    }
-
-    /// The typed 27 MHz clock value.
-    #[must_use]
-    pub fn clock27(self) -> Clock27 {
-        self.0
-    }
-}
-
-impl MediaClock for Pcr27 {
-    const HZ: i32 = PCR_HZ as i32;
-    const WRAP: i64 = (WRAP_33BIT_HALF * PCR_EXT_MODULUS * 2) as i64;
-
-    fn ticks(self) -> u64 {
-        self.0.ticks()
-    }
-
-    fn from_ticks_wrapping(ticks: u64) -> Self {
-        Self(Clock27::from_27mhz_wrapping(ticks))
-    }
-
-    fn signed_distance(from: Self, to: Self) -> i64 {
-        pcr_signed_distance(from.0.ticks(), to.0.ticks())
-    }
-
-    fn renormalise_unit() -> (u32, u64) {
-        renormalise_unit(PCR_HZ as u32)
-    }
-
-    fn step_cause(from: Self, to: Self) -> ReanchorCause {
-        ReanchorCause::PcrStep {
-            from: from.0,
-            to: to.0,
+    pub const fn rtp(rate: Timescale) -> Self {
+        Self {
+            rate,
+            counter: Modulus::new::<32>(),
+            ticks_per_count: 1,
         }
     }
 
-    fn ticks_in(span: Duration) -> u64 {
-        pcr_ticks_from_duration(span)
-    }
-}
-
-/// A 32-bit RTP timestamp (RFC 3550 §5.1) at a clock rate of `HZ` ticks per
-/// second, wrapping at 2^32 ticks through [`broadcast_common::modular`].
-/// `HZ` is the stream's clock rate, a number the caller states: `90 000`
-/// for MPEG-2 TS over RTP (RFC 2250 §2), `48 000` for Opus, and so on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Rtp<const HZ: u32 = RTP_DEFAULT_CLOCK_RATE>(u32);
-
-impl<const HZ: u32> Rtp<HZ> {
-    /// The timestamp `timestamp` on a clock of `HZ` Hz.
-    ///
-    /// # Errors
-    /// [`Error::InvalidConfig`] naming [`ConfigField::RtpClockRate`] when `HZ`
-    /// is zero or too large to be a tick rate.
-    pub fn new(timestamp: u32) -> Result<Self, Error> {
-        rtp_rate(HZ).map(|_| Self(timestamp))
-    }
-
-    /// The 32-bit timestamp.
+    /// Ticks per second.
     #[must_use]
-    pub const fn timestamp(self) -> u32 {
-        self.0
-    }
-}
-
-impl<const HZ: u32> MediaClock for Rtp<HZ> {
-    const HZ: i32 = HZ as i32;
-    const WRAP: i64 = 1i64 << RTP_TIMESTAMP_SPACE.bits();
-
-    fn ticks(self) -> u64 {
-        u64::from(self.0)
+    pub const fn rate(self) -> Timescale {
+        self.rate
     }
 
-    fn from_ticks_wrapping(ticks: u64) -> Self {
-        Self(RTP_TIMESTAMP_SPACE.reduce(ticks) as u32)
+    /// One wrap of the raw value, in ticks.
+    #[must_use]
+    pub const fn wrap(self) -> u64 {
+        self.counter.modulus() * self.ticks_per_count
     }
 
-    fn signed_distance(from: Self, to: Self) -> i64 {
-        RTP_TIMESTAMP_SPACE.signed(u64::from(from.0), u64::from(to.0))
+    fn position(self, unwrapper: &mut Unwrapper, count: u64, fine: u64) -> i128 {
+        unwrapper.unwrap(count) * i128::from(self.ticks_per_count) + i128::from(fine)
     }
 
-    fn renormalise_unit() -> (u32, u64) {
-        renormalise_unit(HZ)
+    fn raw(self, position: i128) -> u64 {
+        u64::try_from(position.rem_euclid(i128::from(self.wrap()))).unwrap_or_default()
     }
 
-    fn step_cause(from: Self, to: Self) -> ReanchorCause {
-        ReanchorCause::RtpStep {
-            from: from.0,
-            to: to.0,
-            clock_rate: HZ,
-        }
+    fn nanos(self, ticks: i128) -> i128 {
+        (ticks * i128::from(NANOS_PER_SEC)).div_euclid(i128::from(self.rate.get()))
     }
-
-    fn ticks_in(span: Duration) -> u64 {
-        let nanos = u128::from(u64::try_from(span.as_nanos()).unwrap_or(u64::MAX));
-        u64::try_from(nanos * u128::from(HZ) / u128::from(NANOS_PER_SEC)).unwrap_or(u64::MAX)
-    }
-}
-
-/// The exact renormalisation unit for a clock of `hz` ticks per second:
-/// `u = 1e9 / gcd(1e9, hz)` nanoseconds, which is `hz / gcd(1e9, hz)` ticks
-/// (27 MHz: 1 µs = 27 ticks; 90 kHz: 100 µs = 9 ticks; 44.1 kHz: 10 ms = 441
-/// ticks).
-const fn renormalise_unit(hz: u32) -> (u32, u64) {
-    let mut a = NANOS_PER_SEC as u128;
-    let mut b = hz as u128;
-    while b != 0 {
-        let next = a % b;
-        a = b;
-        b = next;
-    }
-    let divisor = a;
-    (
-        (NANOS_PER_SEC as u128 / divisor) as u32,
-        (hz as u128 / divisor) as u64,
-    )
-}
-
-fn rtp_rate(hz: u32) -> Result<i32, Error> {
-    i32::try_from(hz)
-        .map_err(|_| Error::InvalidConfig(ConfigField::RtpClockRate))
-        .and_then(|rate| {
-            if rate == 0 {
-                Err(Error::InvalidConfig(ConfigField::RtpClockRate))
-            } else {
-                Ok(rate)
-            }
-        })
 }
 
 /// A clock reading at a wall instant: the pacing core's one input. A frame's
@@ -306,13 +172,48 @@ fn rtp_rate(hz: u32) -> Result<i32, Error> {
 #[non_exhaustive]
 pub struct Reading {
     at: Instant,
-    clock: Option<ReadingClock>,
+    stamp: Option<Stamp>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ReadingClock {
+enum Stamp {
     Pcr(Clock27),
-    Rtp { timestamp: u32, rate: u32 },
+    Rtp { timestamp: u32, rate: Timescale },
+}
+
+impl Stamp {
+    fn clock(self) -> PacerClock {
+        match self {
+            Self::Pcr(_) => PacerClock::PCR,
+            Self::Rtp { rate, .. } => PacerClock::rtp(rate),
+        }
+    }
+
+    fn parts(self) -> (u64, u64) {
+        match self {
+            Self::Pcr(pcr) => {
+                let (base, ext) = pcr_split(pcr.ticks());
+                (base, u64::from(ext))
+            }
+            Self::Rtp { timestamp, .. } => (u64::from(timestamp), 0),
+        }
+    }
+
+    fn step_cause(self, from: i128, to: i128) -> ReanchorCause {
+        let clock = self.clock();
+        let (from, to) = (clock.raw(from), clock.raw(to));
+        match self {
+            Self::Pcr(_) => ReanchorCause::PcrStep {
+                from: Clock27::from_27mhz_wrapping(from),
+                to: Clock27::from_27mhz_wrapping(to),
+            },
+            Self::Rtp { rate, .. } => ReanchorCause::RtpStep {
+                from: u32::try_from(from).unwrap_or_default(),
+                to: u32::try_from(to).unwrap_or_default(),
+                clock_rate: rate.get(),
+            },
+        }
+    }
 }
 
 impl Reading {
@@ -320,7 +221,7 @@ impl Reading {
     /// target and changes nothing else.
     #[must_use]
     pub const fn at(at: Instant) -> Self {
-        Self { at, clock: None }
+        Self { at, stamp: None }
     }
 
     /// A release decision carrying a PCR reading.
@@ -328,21 +229,16 @@ impl Reading {
     pub const fn pcr(pcr: Clock27, at: Instant) -> Self {
         Self {
             at,
-            clock: Some(ReadingClock::Pcr(pcr)),
+            stamp: Some(Stamp::Pcr(pcr)),
         }
     }
 
-    /// A release decision carrying an RTP timestamp on a clock of
-    /// `clock_rate` Hz. A rate of zero builds a reading that no core accepts
-    /// ([`ClockError::ClockMismatch`]).
+    /// A release decision carrying an RTP timestamp on a clock of `rate` Hz.
     #[must_use]
-    pub const fn rtp(timestamp: u32, clock_rate: u32, at: Instant) -> Self {
+    pub const fn rtp(timestamp: u32, rate: Timescale, at: Instant) -> Self {
         Self {
             at,
-            clock: Some(ReadingClock::Rtp {
-                timestamp,
-                rate: clock_rate,
-            }),
+            stamp: Some(Stamp::Rtp { timestamp, rate }),
         }
     }
 
@@ -355,39 +251,18 @@ impl Reading {
     /// The PCR reading, if this decision carries one.
     #[must_use]
     pub const fn pcr_reading(self) -> Option<Clock27> {
-        match self.clock {
-            Some(ReadingClock::Pcr(pcr)) => Some(pcr),
+        match self.stamp {
+            Some(Stamp::Pcr(pcr)) => Some(pcr),
             _ => None,
         }
     }
 
     /// The RTP reading and its clock rate, if this decision carries one.
     #[must_use]
-    pub const fn rtp_reading(self) -> Option<(u32, u32)> {
-        match self.clock {
-            Some(ReadingClock::Rtp { timestamp, rate }) => Some((timestamp, rate)),
+    pub const fn rtp_reading(self) -> Option<(u32, Timescale)> {
+        match self.stamp {
+            Some(Stamp::Rtp { timestamp, rate }) => Some((timestamp, rate)),
             _ => None,
-        }
-    }
-
-    fn is_reading(self) -> bool {
-        self.clock.is_some()
-    }
-
-    fn clock<C: MediaClock>(self) -> Result<Option<C>, ClockError> {
-        match self.clock {
-            None => Ok(None),
-            Some(ReadingClock::Pcr(pcr)) if C::HZ == Pcr27::HZ && C::WRAP == Pcr27::WRAP => {
-                Ok(Some(C::from_ticks_wrapping(pcr.ticks())))
-            }
-            Some(ReadingClock::Rtp { timestamp, rate })
-                if C::HZ > 0
-                    && i64::from(rate) == i64::from(C::HZ)
-                    && C::WRAP == Rtp::<90_000>::WRAP =>
-            {
-                Ok(Some(C::from_ticks_wrapping(u64::from(timestamp))))
-            }
-            Some(_) => Err(ClockError::ClockMismatch),
         }
     }
 }
@@ -573,7 +448,7 @@ impl PacerConfig {
     /// # Errors
     /// [`Error::InvalidConfig`] naming the failing field.
     pub fn validate(&self) -> Result<(), Error> {
-        self.validate_for_clock(Pcr27::HZ as u32, Pcr27::WRAP as u64)
+        self.validate_for_clock(PacerClock::PCR)
     }
 
     /// Check every field and the combinations that would make the policy
@@ -584,7 +459,7 @@ impl PacerConfig {
     ///
     /// # Errors
     /// [`Error::InvalidConfig`] naming the failing field.
-    pub fn validate_for_clock(&self, clock_rate: u32, wrap: u64) -> Result<(), Error> {
+    pub fn validate_for_clock(&self, clock: PacerClock) -> Result<(), Error> {
         let invalid = |field| Err(Error::InvalidConfig(field));
         if self.max_anchor_offset.is_zero() {
             return invalid(ConfigField::PacerMaxAnchorOffset);
@@ -612,9 +487,9 @@ impl PacerConfig {
         }
         if self.drift_rebase_tolerance >= self.drift_rebase_interval
             || self.drift_rebase_tolerance >= self.behind_threshold
-            || ticks_of(self.drift_rebase_interval, clock_rate)
-                .saturating_add(ticks_of(self.pcr_step_max, clock_rate))
-                >= wrap >> 1
+            || ticks_of(self.drift_rebase_interval, clock.rate)
+                .saturating_add(ticks_of(self.pcr_step_max, clock.rate))
+                >= clock.wrap() >> 1
         {
             return invalid(ConfigField::PacerOrdering);
         }
@@ -788,11 +663,13 @@ struct Streak {
 
 /// The shared pacing core: a media clock anchored to the caller's wall clock.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PacerCore<C: MediaClock> {
+pub struct PacerCore {
     config: PacerConfig,
-    anchor_wall: Instant,
-    anchor_clock: Option<C>,
-    last_clock: Option<C>,
+    clock: PacerClock,
+    unwrapper: Unwrapper,
+    step_limit: u64,
+    anchor_wall: i128,
+    line: Option<Line>,
     window_start: Instant,
     window: Option<Window>,
     streak: Option<Streak>,
@@ -802,6 +679,13 @@ pub struct PacerCore<C: MediaClock> {
     applied_latency: u64,
     latency_slew: Option<Slew>,
     drift_slew: Option<Slew>,
+}
+
+/// The anchor and the newest reading on the unbounded line, in ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Line {
+    anchor: i128,
+    last: i128,
 }
 
 /// A downward anchor movement applied linearly over `span` nanoseconds:
@@ -849,33 +733,23 @@ struct Window {
     samples: u32,
 }
 
-impl PacerCore<Pcr27> {
-    /// Decide a reading on the PCR clock: the reading is always this core's
-    /// own clock, so the match error cannot occur and `None` never means a
-    /// mismatch.
-    pub(crate) fn observe_pcr(&mut self, reading: Reading) -> Result<Release, ClockError> {
-        self.observe(reading)
-    }
-}
-
-impl<C: MediaClock> PacerCore<C> {
+impl PacerCore {
     /// Build a core, checking the caller's policy against the clock's wrap:
     /// the drift-rebase interval plus the step limit must stay below half the
     /// wrap of the clock actually in use.
     ///
     /// # Errors
     /// [`Error::InvalidConfig`] when a field is zero or inconsistent for
-    /// this clock, or the clock rate is outside what a tick rate can be.
-    pub fn new(config: PacerConfig) -> Result<Self, Error> {
-        let rate =
-            u32::try_from(C::HZ).map_err(|_| Error::InvalidConfig(ConfigField::RtpClockRate))?;
-        rtp_rate(rate)?;
-        config.validate_for_clock(rate, u64::try_from(C::WRAP).unwrap_or(0))?;
+    /// this clock.
+    pub fn new(config: PacerConfig, clock: PacerClock) -> Result<Self, Error> {
+        config.validate_for_clock(clock)?;
         Ok(Self {
             config,
-            anchor_wall: Instant::ZERO,
-            anchor_clock: None,
-            last_clock: None,
+            clock,
+            unwrapper: Unwrapper::new(clock.counter),
+            step_limit: ticks_of(config.pcr_step_max, clock.rate),
+            anchor_wall: 0,
+            line: None,
             window_start: Instant::ZERO,
             window: None,
             streak: None,
@@ -902,8 +776,8 @@ impl<C: MediaClock> PacerCore<C> {
         self.last_behind = Duration::ZERO;
         self.latency_slew = None;
         self.drift_slew = None;
-        self.anchor_clock = None;
-        self.last_clock = None;
+        self.line = None;
+        self.unwrapper = Unwrapper::new(self.clock.counter);
         self.window = None;
         self.streak = None;
     }
@@ -937,38 +811,36 @@ impl<C: MediaClock> PacerCore<C> {
     /// core is unchanged.
     pub fn observe(&mut self, reading: Reading) -> Result<Release, ClockError> {
         let now = reading.at;
-        let carried = reading.clock::<C>()?;
+        let located = self.locate(reading)?;
         let mut event = None;
         let mut anchored = false;
-        if let Some(next) = carried {
-            match self.last_clock {
+        if let Some((stamp, next, unwrapper)) = located {
+            self.unwrapper = unwrapper;
+            match self.line {
                 None => {
                     self.anchor(next, now);
                     event = Some(PacerEvent::Anchored);
                     anchored = true;
                 }
-                Some(last) => {
-                    let step = C::signed_distance(last, next);
-                    if i128::from(step).abs() > i128::from(C::ticks_in(self.config.pcr_step_max)) {
-                        event = Some(PacerEvent::Reanchored(C::step_cause(last, next)));
+                Some(line) => {
+                    if (next - line.last).unsigned_abs() > u128::from(self.step_limit) {
+                        event = Some(PacerEvent::Reanchored(stamp.step_cause(line.last, next)));
                         self.stats.reanchors += 1;
                         self.anchor(next, now);
                         anchored = true;
                     } else {
-                        self.last_clock = Some(next);
+                        self.line = Some(Line { last: next, ..line });
                     }
                 }
             }
         }
 
-        let (Some(anchor_clock), Some(last)) = (self.anchor_clock, self.last_clock) else {
+        let Some(line) = self.line else {
             self.last_behind = Duration::ZERO;
             return Ok(Release { at: None, event });
         };
         self.advance_slew(now);
-        let mut offset = i128::from(self.anchor_wall.as_nanos())
-            + elapsed_nanos::<C>(anchor_clock, last)
-            - i128::from(now.as_nanos());
+        let mut offset = self.offset(line, now);
         let ahead = span(offset);
         let behind = span(-offset);
         self.last_behind = behind;
@@ -980,7 +852,7 @@ impl<C: MediaClock> PacerCore<C> {
             ));
         }
 
-        let carries_reading = reading.is_reading() && !anchored;
+        let carries_reading = reading.stamp.is_some() && !anchored;
         if carries_reading && let Some(cause) = self.track_offset(behind, ahead, now) {
             return Ok(self.reanchor(now, behind, cause));
         }
@@ -993,11 +865,15 @@ impl<C: MediaClock> PacerCore<C> {
 
         if carries_reading {
             if let Some(shift) = self.correct_drift(now) {
-                self.anchor_wall = instant(i128::from(now.as_nanos()) + offset - shift);
-                offset = i128::from(self.anchor_wall.as_nanos()) - i128::from(now.as_nanos());
+                self.anchor_wall =
+                    i128::from(instant(i128::from(now.as_nanos()) + offset - shift).as_nanos());
+                offset = self.anchor_wall - i128::from(now.as_nanos());
                 self.last_behind = span(-offset);
-                self.anchor_clock = self.last_clock;
-                self.stats.anchor = self.anchor_wall;
+                self.line = Some(Line {
+                    anchor: line.last,
+                    ..line
+                });
+                self.stats.anchor = instant(self.anchor_wall);
                 self.stats.drift_rebases += 1;
                 event = Some(PacerEvent::DriftRebased);
             }
@@ -1006,14 +882,6 @@ impl<C: MediaClock> PacerCore<C> {
                     - i128::from(self.applied_latency)
                     - i128::from(self.drift_slew.map_or(0, Slew::remaining)),
             );
-        }
-        if reading.is_reading() && self.renormalise() {
-            offset = i128::from(self.anchor_wall.as_nanos())
-                + elapsed_nanos::<C>(
-                    self.anchor_clock.unwrap_or(anchor_clock),
-                    self.last_clock.unwrap_or(last),
-                )
-                - i128::from(now.as_nanos());
         }
 
         let ahead = span(offset);
@@ -1032,6 +900,44 @@ impl<C: MediaClock> PacerCore<C> {
             at: Some(at),
             event,
         })
+    }
+
+    fn locate(&self, reading: Reading) -> Result<Option<(Stamp, i128, Unwrapper)>, ClockError> {
+        let Some(stamp) = reading.stamp else {
+            return Ok(None);
+        };
+        if stamp.clock() != self.clock {
+            return Err(ClockError::ClockMismatch);
+        }
+        let (count, fine) = stamp.parts();
+        let mut unwrapper = self.unwrapper;
+        let position = self.clock.position(&mut unwrapper, count, fine);
+        Ok(Some((stamp, position, unwrapper)))
+    }
+
+    /// The signed distance in ticks from the newest reading to this one, or
+    /// `None` when the core has no reading yet or this carries none. The
+    /// core is unchanged.
+    ///
+    /// # Errors
+    /// [`ClockError::ClockMismatch`] when the reading's clock is not this
+    /// core's clock.
+    pub fn step(&self, reading: Reading) -> Result<Option<i128>, ClockError> {
+        Ok(self
+            .locate(reading)?
+            .zip(self.line)
+            .map(|((_, position, _), line)| position - line.last))
+    }
+
+    /// The step limit of [`PacerConfig::pcr_step_max`], in ticks of this
+    /// core's clock.
+    #[must_use]
+    pub fn step_limit(&self) -> u64 {
+        self.step_limit
+    }
+
+    fn offset(&self, line: Line, now: Instant) -> i128 {
+        self.anchor_wall + self.clock.nanos(line.last - line.anchor) - i128::from(now.as_nanos())
     }
 
     /// Close a drift window: hold the latency its spread needs and correct
@@ -1113,10 +1019,7 @@ impl<C: MediaClock> PacerCore<C> {
         let latency = advance(&mut self.latency_slew, now);
         self.applied_latency = self.applied_latency.saturating_sub(latency);
         let drift = advance(&mut self.drift_slew, now);
-        self.anchor_wall = self
-            .anchor_wall
-            .checked_sub(Duration::from_nanos(latency.saturating_add(drift)))
-            .unwrap_or(Instant::ZERO);
+        self.anchor_wall -= i128::from(latency) + i128::from(drift);
     }
 
     fn track_window(&mut self, offset: i128) {
@@ -1176,13 +1079,16 @@ impl<C: MediaClock> PacerCore<C> {
         self.latency_slew = None;
         self.drift_slew = None;
         self.applied_latency = nanos(self.stats.latency);
-        self.anchor_wall = later(now, self.stats.latency);
-        self.anchor_clock = self.last_clock;
+        self.anchor_wall = i128::from(now.as_nanos()) + i128::from(nanos(self.stats.latency));
+        self.line = self.line.map(|line| Line {
+            anchor: line.last,
+            ..line
+        });
         self.window_start = now;
         self.window = None;
         self.streak = None;
         self.stats.reanchors += 1;
-        self.stats.anchor = self.anchor_wall;
+        self.stats.anchor = instant(self.anchor_wall);
         if behind > self.config.behind_threshold {
             self.stats.behind += 1;
         } else {
@@ -1190,68 +1096,30 @@ impl<C: MediaClock> PacerCore<C> {
         }
         self.last_behind = Duration::ZERO;
         Release {
-            at: Some(self.anchor_wall),
+            at: Some(instant(self.anchor_wall)),
             event: Some(PacerEvent::Reanchored(cause)),
         }
     }
 
-    fn renormalise(&mut self) -> bool {
-        let (Some(anchor_clock), Some(last)) = (self.anchor_clock, self.last_clock) else {
-            return false;
-        };
-        let Ok(elapsed) = u64::try_from(C::signed_distance(anchor_clock, last)) else {
-            return false;
-        };
-        if elapsed < C::ticks_in(self.config.drift_rebase_interval) {
-            return false;
-        }
-        let (unit_nanos, unit_ticks) = C::renormalise_unit();
-        if unit_ticks == 0 || unit_nanos == 0 {
-            return false;
-        }
-        let units = elapsed / unit_ticks;
-        if units == 0 {
-            return false;
-        }
-        let Some(wall_span) = units
-            .checked_mul(u64::from(unit_nanos))
-            .map(Duration::from_nanos)
-        else {
-            return false;
-        };
-        let Some(wall) = self.anchor_wall.checked_add(wall_span) else {
-            return false;
-        };
-        let advance = units.saturating_mul(unit_ticks);
-        self.anchor_wall = wall;
-        self.anchor_clock = Some(C::from_ticks_wrapping(
-            anchor_clock.ticks().wrapping_add(advance),
-        ));
-        true
-    }
-
-    fn anchor(&mut self, clock: C, now: Instant) {
+    fn anchor(&mut self, position: i128, now: Instant) {
         self.latency_slew = None;
         self.drift_slew = None;
         self.applied_latency = nanos(self.stats.latency);
-        self.anchor_wall = later(now, self.stats.latency);
-        self.anchor_clock = Some(clock);
-        self.last_clock = Some(clock);
+        self.anchor_wall = i128::from(now.as_nanos()) + i128::from(nanos(self.stats.latency));
+        self.line = Some(Line {
+            anchor: position,
+            last: position,
+        });
         self.window_start = now;
         self.window = None;
         self.streak = None;
-        self.stats.anchor = self.anchor_wall;
+        self.stats.anchor = instant(self.anchor_wall);
     }
 }
 
-fn ticks_of(span: Duration, clock_rate: u32) -> u64 {
-    let nanos = u128::from(u64::try_from(span.as_nanos()).unwrap_or(u64::MAX));
-    u64::try_from(nanos * u128::from(clock_rate) / u128::from(NANOS_PER_SEC)).unwrap_or(u64::MAX)
-}
-
-fn elapsed_nanos<C: MediaClock>(from: C, to: C) -> i128 {
-    (i128::from(C::signed_distance(from, to)) * i128::from(NANOS_PER_SEC))
-        .div_euclid(i128::from(C::HZ))
+fn ticks_of(span: Duration, rate: Timescale) -> u64 {
+    let nanos = u128::from(nanos(span));
+    u64::try_from(nanos * u128::from(rate.get()) / u128::from(NANOS_PER_SEC)).unwrap_or(u64::MAX)
 }
 
 fn nanos(span: Duration) -> u64 {

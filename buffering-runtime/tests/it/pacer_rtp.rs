@@ -6,12 +6,18 @@ use core::time::Duration;
 
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
+use broadcast_core::timescale::Timescale;
 use buffering_runtime::pacer::{
-    PacerConfig, PacerCore, PacerEvent, Pcr27, Reading, ReanchorCause, Rtp, RtpPacingEvent,
+    PacerClock, PacerConfig, PacerCore, PacerEvent, Reading, ReanchorCause, RtpPacingEvent,
     RtpSendError, RtpSendPacer, RtpSpreadConfig,
 };
 
 const CLOCK_RATE: u32 = 90_000;
+const RATE: Timescale = broadcast_core::timescale!(90_000);
+
+fn timescale(hz: u32) -> Timescale {
+    Timescale::new(hz).unwrap()
+}
 const NS_PER_MS: i128 = 1_000_000;
 const NS_PER_S: i128 = 1_000_000_000;
 
@@ -54,7 +60,7 @@ fn frame(count: usize, tag: u32) -> Vec<u32> {
 /// time stays `anchor + DTS` for the schedule these tests check; the budget
 /// has its own tests in `pacer_latency`.
 fn rtp_pacer() -> RtpSendPacer<u32> {
-    RtpSendPacer::<u32, CLOCK_RATE>::new(live_edge_cfg(), spread()).unwrap()
+    RtpSendPacer::<u32>::new(live_edge_cfg(), spread(), RATE).unwrap()
 }
 
 fn live_edge_cfg() -> PacerConfig {
@@ -102,7 +108,7 @@ fn every_profile_has_the_same_rtp_preset() {
 fn the_rtp_core_preset_shortens_the_drift_window_and_adds_a_latency_budget() {
     for profile in Profile::ALL {
         let rtp = PacerConfig::for_rtp_profile(profile);
-        rtp.validate_for_clock(CLOCK_RATE, 1 << 32).unwrap();
+        rtp.validate_for_clock(PacerClock::rtp(RATE)).unwrap();
         assert_eq!(
             rtp.drift_rebase_interval,
             buffering_runtime::pacer::RTP_DRIFT_REBASE_INTERVAL
@@ -133,7 +139,6 @@ fn rtp_config_rejects_invalid_values() {
     assert!(spread().with_max_burst_packets(0).is_err());
     assert!(spread().with_late_threshold(Duration::ZERO).is_err());
     assert!(spread().with_initial_interval(Duration::ZERO).is_err());
-    assert!(RtpSendPacer::<u32, 0>::new(cfg(), spread()).is_err());
     assert!(spread().with_spread(4, 3).is_err());
     assert!(cfg().with_behind_threshold(Duration::ZERO).is_err());
     assert!(spread().with_max_hold(Duration::ZERO).is_err());
@@ -148,7 +153,7 @@ fn the_core_paces_pcr_and_rtp_readings_alike() {
         .with_max_anchor_offset(Duration::from_millis(1_500))
         .unwrap();
 
-    let mut pcr = PacerCore::<Pcr27>::new(config).unwrap();
+    let mut pcr = PacerCore::new(config, PacerClock::PCR).unwrap();
     let first = pcr
         .observe(Reading::pcr(
             broadcast_common::clock33::Clock27::from_27mhz_wrapping(0),
@@ -170,11 +175,11 @@ fn the_core_paces_pcr_and_rtp_readings_alike() {
     assert_eq!(plain.at(), Some(instant(1_040 * NS_PER_MS)));
     assert_eq!(plain.event(), None);
 
-    let mut rtp = PacerCore::<Rtp<CLOCK_RATE>>::new(config).unwrap();
-    let first = rtp.observe(Reading::rtp(0, CLOCK_RATE, start)).unwrap();
+    let mut rtp = PacerCore::new(config, PacerClock::rtp(RATE)).unwrap();
+    let first = rtp.observe(Reading::rtp(0, RATE, start)).unwrap();
     assert_eq!(first.at(), Some(start));
     assert_eq!(first.event(), Some(PacerEvent::Anchored));
-    let ahead = rtp.observe(Reading::rtp(3_600, CLOCK_RATE, start)).unwrap();
+    let ahead = rtp.observe(Reading::rtp(3_600, RATE, start)).unwrap();
     assert_eq!(ahead.at(), Some(instant(1_040 * NS_PER_MS)));
     let plain = rtp
         .observe(Reading::at(instant(1_010 * NS_PER_MS)))
@@ -186,16 +191,13 @@ fn the_core_paces_pcr_and_rtp_readings_alike() {
 
     rtp.on_discontinuity();
     let again = rtp
-        .observe(Reading::rtp(40_000, CLOCK_RATE, instant(2_000 * NS_PER_MS)))
+        .observe(Reading::rtp(40_000, RATE, instant(2_000 * NS_PER_MS)))
         .unwrap();
     assert_eq!(again.event(), Some(PacerEvent::Anchored));
     assert_eq!(rtp.stats().anchor, instant(2_000 * NS_PER_MS));
     assert_eq!(rtp.stats().reanchors, 0);
 
-    assert_eq!(
-        Reading::rtp(7, CLOCK_RATE, start).rtp_reading(),
-        Some((7, CLOCK_RATE))
-    );
+    assert_eq!(Reading::rtp(7, RATE, start).rtp_reading(), Some((7, RATE)));
     assert_eq!(Reading::at(start).rtp_reading(), None);
     assert!(
         Reading::pcr(
@@ -205,26 +207,24 @@ fn the_core_paces_pcr_and_rtp_readings_alike() {
         .pcr_reading()
         .is_some()
     );
-    assert!(PacerCore::<Rtp<0>>::new(config).is_err());
 }
 
 #[test]
 fn a_clock_step_in_either_direction_reanchors_across_the_wrap() {
     for step in [500_000i64, -500_000] {
-        let mut pacer = PacerCore::<Rtp<CLOCK_RATE>>::new(
+        let mut pacer = PacerCore::new(
             cfg()
                 .with_max_anchor_offset(Duration::from_secs(300))
                 .unwrap(),
+            PacerClock::rtp(RATE),
         )
         .unwrap();
         let start = instant(1_000 * NS_PER_MS);
         let near_wrap = 0xFFFF_F000u32;
-        let _ = pacer
-            .observe(Reading::rtp(near_wrap, CLOCK_RATE, start))
-            .unwrap();
+        let _ = pacer.observe(Reading::rtp(near_wrap, RATE, start)).unwrap();
         let next = near_wrap.wrapping_add_signed(i32::try_from(step).unwrap());
         let now = instant(1_040 * NS_PER_MS);
-        let release = pacer.observe(Reading::rtp(next, CLOCK_RATE, now)).unwrap();
+        let release = pacer.observe(Reading::rtp(next, RATE, now)).unwrap();
         assert!(
             matches!(
                 release.event(),
@@ -238,16 +238,15 @@ fn a_clock_step_in_either_direction_reanchors_across_the_wrap() {
         );
         assert_eq!(release.at(), Some(now));
         assert_eq!(pacer.stats().reanchors, 1);
-        assert!(
-            Rtp::<CLOCK_RATE>::new(near_wrap).unwrap() != Rtp::<CLOCK_RATE>::new(next).unwrap()
-        );
+        assert_ne!(near_wrap, next);
     }
 
-    let mut pacer = RtpSendPacer::<u32, CLOCK_RATE>::new(
+    let mut pacer = RtpSendPacer::<u32>::new(
         cfg()
             .with_max_anchor_offset(Duration::from_secs(300))
             .unwrap(),
         spread(),
+        RATE,
     )
     .unwrap();
     let start = instant(1_000 * NS_PER_MS);
@@ -356,7 +355,7 @@ fn no_packet_is_held_past_its_frame_due_time_plus_max_hold() {
         .unwrap()
         .with_initial_interval(ms(100))
         .unwrap();
-    let mut pacer = RtpSendPacer::<u32, CLOCK_RATE>::new(config, spread).unwrap();
+    let mut pacer = RtpSendPacer::<u32>::new(config, spread, RATE).unwrap();
     let start = instant(10_000 * NS_PER_MS);
     pacer.push_frame(frame(300, 0), 0, start).unwrap();
     let limit = plus(start, ns_of(ms(30)));
@@ -448,7 +447,7 @@ fn an_empty_frame_is_refused_and_leaves_the_queue_untouched() {
 #[test]
 fn an_overflowing_frame_is_spread_like_any_other_and_reported() {
     let spread = spread().with_max_burst_packets(4).unwrap();
-    let mut pacer = RtpSendPacer::<u32, CLOCK_RATE>::new(cfg(), spread).unwrap();
+    let mut pacer = RtpSendPacer::<u32>::new(cfg(), spread, RATE).unwrap();
     let start = instant(10_000 * NS_PER_MS);
     pacer.push_frame(frame(20, 0), 0, start).unwrap();
     let events = pacer.take_events();
@@ -481,7 +480,7 @@ fn spread_fraction_scales_the_span() {
         .unwrap()
         .with_initial_interval(ms(60))
         .unwrap();
-    let mut pacer = RtpSendPacer::<u32, CLOCK_RATE>::new(cfg(), spread).unwrap();
+    let mut pacer = RtpSendPacer::<u32>::new(cfg(), spread, RATE).unwrap();
     let start = instant(10_000 * NS_PER_MS);
     pacer.push_frame(frame(3, 0), 0, start).unwrap();
     let step = ms(30) / 2;
@@ -652,7 +651,7 @@ fn event_driven_soak(fps: u32, minutes: u32) -> SoakReport {
 /// interval after the first stall, which sets the held latency.
 fn event_driven_soak_with(fps: u32, minutes: u32, config: PacerConfig) -> SoakReport {
     let frames = script(fps, minutes);
-    let mut pacer = RtpSendPacer::<u32, CLOCK_RATE>::new(config, spread()).unwrap();
+    let mut pacer = RtpSendPacer::<u32>::new(config, spread(), RATE).unwrap();
     let slack = ns_of(config.latency_budget);
     let clock_rate = i128::from(CLOCK_RATE);
     let max_hold = ns_of(spread().max_hold);
@@ -1082,9 +1081,12 @@ fn perfect_six_hours<const HZ: u32>(frame_ticks: u32) -> (i128, u64, u64) {
     let frame_span = Duration::from_nanos(
         u64::try_from(i128::from(frame_ticks) * NS_PER_S / i128::from(HZ)).unwrap(),
     );
-    let mut pacer =
-        RtpSendPacer::<u32, HZ>::new(cfg(), spread().with_initial_interval(frame_span).unwrap())
-            .unwrap();
+    let mut pacer = RtpSendPacer::<u32>::new(
+        cfg(),
+        spread().with_initial_interval(frame_span).unwrap(),
+        timescale(HZ),
+    )
+    .unwrap();
     let start = instant(1_000 * NS_PER_MS);
     // 6 h at a perfect clock: each frame arrives exactly on the wall-clock
     // grid; its due time must equal the arrival to the nanosecond.
@@ -1118,7 +1120,7 @@ fn perfect_six_hours<const HZ: u32>(frame_ticks: u32) -> (i128, u64, u64) {
 }
 
 #[test]
-fn six_hours_of_a_perfect_clock_renormalises_without_error_at_three_rates() {
+fn six_hours_of_a_perfect_clock_keeps_every_target_exact_at_three_rates() {
     let (e90, r90, d90) = perfect_six_hours::<90_000>(3_003);
     assert_eq!((e90, r90, d90), (0, 0, 0), "90 kHz (3003-tick frames)");
     let (e48, r48, d48) = perfect_six_hours::<48_000>(1_024);
@@ -1128,30 +1130,8 @@ fn six_hours_of_a_perfect_clock_renormalises_without_error_at_three_rates() {
 }
 
 #[test]
-fn the_renormalisation_unit_is_exact_for_every_rate() {
-    // 90 kHz: 100 us = 9 ticks. 48 kHz: 62.5 us = 3 ticks. 44.1 kHz: 10 ms =
-    // 441 ticks. PCR: 1 us = 27 ticks.
-    assert_eq!(
-        <Rtp<90_000> as buffering_runtime::pacer::clock::MediaClock>::renormalise_unit(),
-        (100_000, 9)
-    );
-    assert_eq!(
-        <Rtp<48_000> as buffering_runtime::pacer::clock::MediaClock>::renormalise_unit(),
-        (62_500, 3)
-    );
-    assert_eq!(
-        <Rtp<44_100> as buffering_runtime::pacer::clock::MediaClock>::renormalise_unit(),
-        (10_000_000, 441)
-    );
-    assert_eq!(
-        <Pcr27 as buffering_runtime::pacer::clock::MediaClock>::renormalise_unit(),
-        (1_000, 27)
-    );
-}
-
-#[test]
 fn a_reading_from_another_clock_is_a_typed_error() {
-    use buffering_runtime::pacer::{ClockError, Rtp};
+    use buffering_runtime::pacer::ClockError;
     // A PCR reading into an RTP core (either rate) and an RTP reading of the
     // wrong rate into an RTP core: ClockError::ClockMismatch, never a silent
     // "no reading".
@@ -1159,28 +1139,25 @@ fn a_reading_from_another_clock_is_a_typed_error() {
         .with_max_anchor_offset(Duration::from_secs(300))
         .unwrap();
     let start = instant(1_000 * NS_PER_MS);
-    let mut rtp = PacerCore::<Rtp<CLOCK_RATE>>::new(config).unwrap();
+    let mut rtp = PacerCore::new(config, PacerClock::rtp(RATE)).unwrap();
     let pcr_reading = Reading::pcr(
         broadcast_common::clock33::Clock27::from_27mhz_wrapping(0),
         start,
     );
     assert_eq!(rtp.observe(pcr_reading), Err(ClockError::ClockMismatch));
     assert_eq!(rtp.stats().paced, 0, "the core is unchanged on mismatch");
-    let wrong_rate = Reading::rtp(0, 48_000, start);
+    let wrong_rate = Reading::rtp(0, timescale(48_000), start);
     assert_eq!(rtp.observe(wrong_rate), Err(ClockError::ClockMismatch));
-    let zero_rate = Reading::rtp(0, 0, start);
-    assert_eq!(rtp.observe(zero_rate), Err(ClockError::ClockMismatch));
     // The right rate is accepted, and so is a reading with no clock.
-    assert!(rtp.observe(Reading::rtp(0, CLOCK_RATE, start)).is_ok());
+    assert!(rtp.observe(Reading::rtp(0, RATE, start)).is_ok());
     assert!(rtp.observe(Reading::at(start)).is_ok());
-    let mut pcr = PacerCore::<Pcr27>::new(config).unwrap();
-    let rtp_reading = Reading::rtp(0, CLOCK_RATE, start);
+    let mut pcr = PacerCore::new(config, PacerClock::PCR).unwrap();
+    let rtp_reading = Reading::rtp(0, RATE, start);
     assert_eq!(pcr.observe(rtp_reading), Err(ClockError::ClockMismatch));
 }
 
 #[test]
 fn the_wrap_rule_is_checked_against_the_clock_in_use_at_construction() {
-    use buffering_runtime::pacer::Rtp;
     // Half of the PCR wrap is 13.25 h; half of a 90 kHz RTP wrap is 13.24 h
     // at most... make an interval that fits the PCR wrap but not the RTP one:
     // half the 32-bit RTP tick space at 90 kHz is 6.62 h.
@@ -1191,11 +1168,17 @@ fn the_wrap_rule_is_checked_against_the_clock_in_use_at_construction() {
         .with_drift_rebase_interval(interval)
         .unwrap();
     // PCR: 8 h + 0.5 s is far below half the 27 MHz 33-bit wrap.
-    assert!(PacerCore::<Pcr27>::new(config).is_ok());
+    assert!(PacerCore::new(config, PacerClock::PCR).is_ok());
     // RTP at 90 kHz: 8 h exceeds half the 2^32-tick wrap (6.62 h).
-    assert!(PacerCore::<Rtp<90_000>>::new(config).is_err());
-    assert!(RtpSendPacer::<u32, 90_000>::new(config, spread()).is_err());
-    assert!(PacerCore::<Rtp<90_000>>::new(cfg().with_pcr_step_max(ms(500)).unwrap()).is_ok());
+    assert!(PacerCore::new(config, PacerClock::rtp(RATE)).is_err());
+    assert!(RtpSendPacer::<u32>::new(config, spread(), RATE).is_err());
+    assert!(
+        PacerCore::new(
+            cfg().with_pcr_step_max(ms(500)).unwrap(),
+            PacerClock::rtp(RATE)
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -1469,7 +1452,7 @@ fn a_lasting_100_ms_delay_rise_is_absorbed_within_one_correction_window() {
             packets: 300,
         })
         .collect();
-    let mut pacer = RtpSendPacer::<u32, CLOCK_RATE>::new(rtp_cfg(), spread()).unwrap();
+    let mut pacer = RtpSendPacer::<u32>::new(rtp_cfg(), spread(), RATE).unwrap();
     let driven = drive(&mut pacer, &frames);
     let settled_by =
         frames[rise_at].arrival + ns_of(rtp_cfg().drift_rebase_interval) + ns_of(ms(40));
@@ -1749,4 +1732,50 @@ fn hold_until_is_the_head_frames_start_plus_max_hold() {
         pacer.hold_until(),
         Some(plus(start, ns_of(spread().max_hold)))
     );
+}
+
+#[test]
+fn readings_across_several_wraps_in_a_row_stay_on_one_line() {
+    let hours = |count: u64| Duration::from_secs(count * 3_600);
+    let config = cfg()
+        .with_max_anchor_offset(hours(5))
+        .unwrap()
+        .with_pcr_step_max(hours(4))
+        .unwrap();
+    let clock = PacerClock::rtp(timescale(8_000));
+    let mut core = PacerCore::new(config, clock).unwrap();
+    let step_ticks = 4 * 3_600 * 8_000u64;
+    let start = instant(1_000 * NS_PER_MS);
+    let mut ts = u32::MAX - 100;
+    core.observe(Reading::rtp(ts, timescale(8_000), start))
+        .unwrap();
+    let mut wall = start;
+    for _ in 0..20 {
+        ts = ts.wrapping_add(u32::try_from(step_ticks).unwrap());
+        wall = plus(wall, ns_of(hours(4)));
+        let release = core
+            .observe(Reading::rtp(ts, timescale(8_000), wall))
+            .unwrap();
+        assert_eq!(release.at(), Some(wall));
+        assert_eq!(release.event(), None);
+    }
+    assert_eq!(core.stats().reanchors, 0);
+}
+
+#[test]
+fn a_step_of_exactly_half_the_wrap_reanchors_either_way() {
+    for step in [1u32 << 31, (1u32 << 31) + 1, (1u32 << 31) - 1] {
+        let mut core = PacerCore::new(cfg(), PacerClock::rtp(RATE)).unwrap();
+        let start = instant(1_000 * NS_PER_MS);
+        core.observe(Reading::rtp(0, RATE, start)).unwrap();
+        let release = core.observe(Reading::rtp(step, RATE, start)).unwrap();
+        assert!(
+            matches!(
+                release.event(),
+                Some(PacerEvent::Reanchored(ReanchorCause::RtpStep { from: 0, to, .. })) if to == step
+            ),
+            "{step}: {:?}",
+            release.event()
+        );
+    }
 }
