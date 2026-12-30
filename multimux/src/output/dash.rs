@@ -16,13 +16,10 @@
 //! The shared resource route names closed segments `seg-{track}-{seq}.m4s`,
 //! where `{seq}` is a plain monotonic sequence number — **not** a
 //! cumulative-duration timestamp, so `SegmentTemplate`'s `$Time$` would not
-//! match those filenames. The engine renders `$Number$` with
-//! `SegmentTemplate@startNumber` fixed at the **first** number the program
-//! ever published (`dash_runtime::server::FIRST_SEGMENT_NUMBER` for a fresh
-//! program, the carried-over epoch for a replacement) — never the window's
-//! oldest, which would make a client's `availabilityStartTime`-derived live
-//! edge point at segments that do not exist once the window slides (issue
-//! #1058).
+//! match those filenames. The engine renders `$Number$` and states each
+//! segment of the window in a `SegmentTimeline`: `S@t` where the track's samples
+//! in it start, `S@d` how long they last, and `SegmentTemplate@startNumber` the
+//! number of the oldest segment of the Period (issue #5385).
 //!
 //! # One `AdaptationSet` per track
 //!
@@ -170,7 +167,7 @@ fn render_mpd_cached(route: &RouteHandle, flavour: DashFlavour) -> Option<String
     let serving = route.serving(crate::route::SPTS_PROGRAM_ID)?;
     let origin = route.presentation_origin(crate::route::SPTS_PROGRAM_ID)?;
     serving.cached_mpd(flavour, || {
-        render_mpd_at_with_flavour(route, origin, flavour)
+        render_mpd_at_with_flavour(route, origin, Timestamp::now(), flavour)
     })
 }
 
@@ -179,14 +176,14 @@ fn render_mpd_cached(route: &RouteHandle, flavour: DashFlavour) -> Option<String
 /// freeze the wall-clock value.
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) fn render_ll_dash_mpd_at(route: &RouteHandle, origin: Timestamp) -> Option<String> {
-    render_mpd_at_with_flavour(route, origin, DashFlavour::LowLatency)
+    render_mpd_at_with_flavour(route, origin, origin, DashFlavour::LowLatency)
 }
 
 /// Render the MPD with an explicit presentation `origin` for
 /// `availabilityStartTime`, so a golden can freeze the wall-clock value.
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) fn render_mpd_at(route: &RouteHandle, origin: Timestamp) -> Option<String> {
-    render_mpd_at_with_flavour(route, origin, DashFlavour::Standard)
+    render_mpd_at_with_flavour(route, origin, origin, DashFlavour::Standard)
 }
 
 /// `MPD@minBufferTime` every MPD this origin renders declares.
@@ -198,6 +195,7 @@ const MPD_MIN_BUFFER_TIME: core::time::Duration = core::time::Duration::from_sec
 fn render_mpd_at_with_flavour(
     route: &RouteHandle,
     origin: Timestamp,
+    published: Timestamp,
     flavour: DashFlavour,
 ) -> Option<String> {
     let program = crate::route::SPTS_PROGRAM_ID;
@@ -213,6 +211,7 @@ fn render_mpd_at_with_flavour(
         serving.dash_state(),
         &window,
         origin,
+        published,
         route.target_duration(),
         route.part_target(),
         MPD_MIN_BUFFER_TIME,

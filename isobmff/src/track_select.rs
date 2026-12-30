@@ -114,6 +114,10 @@ pub fn segment_track_sizes(segment: &[u8], limits: &Limits) -> Result<Vec<(Track
 pub struct TrackSpan {
     /// The `tfdt` of the track's first fragment (§8.8.12).
     pub start: u64,
+    /// The earliest presentation time of any sample of the track: its decode time and
+    /// composition offset (§8.6.1.3), which is later than `start` when pictures are
+    /// reordered. `start` when the track has no sample.
+    pub shown: u64,
     /// The sum of the durations of every sample of the track (§8.8.8).
     pub duration: u64,
     /// The size of what [`segment_for_track`] makes of the segment for the track, `0` when the
@@ -138,20 +142,23 @@ pub fn segment_track_spans(segment: &[u8], limits: &Limits) -> Result<Vec<(Track
                 for traf in &moof.traf {
                     let track = traf.tfhd.track_id;
                     let default = u64::from(traf.tfhd.default_sample_duration.unwrap_or(0));
-                    let lasting: u64 = traf
-                        .trun
-                        .iter()
-                        .flat_map(|run| &run.samples)
-                        .map(|sample| sample.sample_duration.map_or(default, u64::from))
-                        .sum();
+                    let decoded = traf.tfdt.map_or(0, |tfdt| tfdt.base_media_decode_time());
+                    let (mut lasting, mut shown) = (0u64, None::<u64>);
+                    for sample in traf.trun.iter().flat_map(|run| &run.samples) {
+                        let at = decoded.saturating_add(lasting);
+                        let offset = sample.sample_composition_time_offset.unwrap_or(0);
+                        let when = at.saturating_add_signed(offset);
+                        shown = Some(shown.map_or(when, |earliest| earliest.min(when)));
+                        lasting += sample.sample_duration.map_or(default, u64::from);
+                    }
                     let at = match spans.iter().position(|(id, _)| *id == track) {
                         Some(at) => at,
                         None => {
-                            let start = traf.tfdt.map_or(0, |tfdt| tfdt.base_media_decode_time());
                             spans.push((
                                 track,
                                 TrackSpan {
-                                    start,
+                                    start: decoded,
+                                    shown: u64::MAX,
                                     duration: 0,
                                     bytes: 0,
                                 },
@@ -160,6 +167,7 @@ pub fn segment_track_spans(segment: &[u8], limits: &Limits) -> Result<Vec<(Track
                         }
                     };
                     spans[at].1.duration += lasting;
+                    spans[at].1.shown = spans[at].1.shown.min(shown.unwrap_or(u64::MAX));
                     if seen.contains(&track) {
                         continue;
                     }
@@ -176,6 +184,9 @@ pub fn segment_track_spans(segment: &[u8], limits: &Limits) -> Result<Vec<(Track
         }
     }
     for (_, span) in &mut spans {
+        if span.shown == u64::MAX {
+            span.shown = span.start;
+        }
         if span.bytes > 0 {
             span.bytes += shared;
         }

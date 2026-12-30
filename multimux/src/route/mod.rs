@@ -1412,10 +1412,25 @@ impl ProgramServing {
     pub(crate) fn open_segment(&self) -> Option<dash_runtime::server::OpenSegment> {
         let segment = self.trunk.open_segment()?;
         let parts = self.trunk.parts_in_segment(segment);
+        let first = parts.first()?;
+        let evicted = first.part_index.value();
+        let held = parts.iter().map(|part| part.duration).sum::<Duration>()
+            + first.duration.saturating_mul(evicted);
+        let bytes: Vec<u8> = parts.iter().flat_map(|part| part.bytes.to_vec()).collect();
+        let limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server);
+        let mut tracks =
+            isobmff::track_select::segment_track_spans(&bytes, &limits).unwrap_or_default();
+        if evicted > 0 {
+            for (_, span) in &mut tracks {
+                span.shown = 0;
+                span.start = 0;
+            }
+        }
         Some(dash_runtime::server::OpenSegment::new(
-            parts.iter().map(|part| part.duration).sum(),
+            held,
             self.ll_hls.init_generation_for(segment),
-            parts.first().is_some_and(|part| part.discontinuous),
+            first.discontinuous,
+            tracks,
         ))
     }
 

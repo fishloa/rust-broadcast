@@ -6,8 +6,8 @@ use broadcast_dash::{AdaptationSet, Mpd};
 use transmux::TrackSpec;
 
 use super::{
-    DEFAULT_REPRESENTATION_TRACK, DashWindowSegment, Described, DurationError, PeriodAnchor,
-    PeriodDocument, TrackRates, render_representation, select_representable_track,
+    DEFAULT_REPRESENTATION_TRACK, DashWindowSegment, Described, DurationError, OpenSegment,
+    PeriodAnchor, PeriodDocument, TrackRates, render_representation, select_representable_track,
     track_is_representable,
 };
 
@@ -29,6 +29,7 @@ pub(super) fn render_period(
     rates: &TrackRates,
     anchor: &PeriodAnchor,
     period: PeriodDocument,
+    open: Option<&OpenSegment>,
     limits: &broadcast_dash::limits::Limits,
 ) -> Result<Option<Mpd>, DurationError> {
     let separate = if period.serves_tracks {
@@ -51,11 +52,11 @@ pub(super) fn render_period(
             bits_per_second: rates.whole(),
             presentation_time_offset,
         };
-        return render_representation(run, &described, period, limits);
+        return render_representation(run, &described, period, open, limits);
     }
     let offsets = presentation_time_offsets(anchor, &separate);
     let mut all: Option<Mpd> = None;
-    for (spec, presentation_time_offset) in separate.into_iter().zip(offsets) {
+    for (id, (spec, presentation_time_offset)) in (0u64..).zip(separate.into_iter().zip(offsets)) {
         let described = Described {
             spec: spec.clone(),
             source_track: spec.track_id,
@@ -64,9 +65,12 @@ pub(super) fn render_period(
             bits_per_second: rates.track(spec.track_id),
             presentation_time_offset,
         };
-        let Some(one) = render_representation(run, &described, period, limits)? else {
+        let Some(mut one) = render_representation(run, &described, period, open, limits)? else {
             continue;
         };
+        for set in one.periods.iter_mut().flat_map(|p| &mut p.adaptation_sets) {
+            set.id = Some(id);
+        }
         match &mut all {
             None => all = Some(one),
             Some(all) => all.periods[0]
@@ -75,9 +79,6 @@ pub(super) fn render_period(
         }
     }
     if let Some(all) = all.as_mut().and_then(|mpd| mpd.periods.first_mut()) {
-        for (id, set) in (0u64..).zip(&mut all.adaptation_sets) {
-            set.id = Some(id);
-        }
         prefer_the_first_of_each_kind(&mut all.adaptation_sets);
     }
     Ok(all)

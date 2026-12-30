@@ -933,13 +933,11 @@ async fn a_source_of_many_hours() {
 }
 
 #[tokio::test]
-#[ignore = "old fault: until the first segment closes, @duration names segments that are not there"]
 async fn old_nominal_numbers_before_the_first_segment_closes() {
     holds(STEADY, |rule| rule == Rule::OldNominalBeforeFirst).await;
 }
 
 #[tokio::test]
-#[ignore = "old fault: replacing a program twice before a segment closes moves a Period already told"]
 async fn old_a_period_replaced_before_its_first_segment_closes() {
     holds(RECONNECTS, |rule| rule == Rule::OldReplacedBeforeFirst).await;
 }

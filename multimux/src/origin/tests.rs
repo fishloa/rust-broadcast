@@ -465,7 +465,7 @@ mod origin_tests {
         store.set_track_specs(
             crate::route::SPTS_PROGRAM_ID,
             vec![transmux::TrackSpec::new(
-                TrackId::new(9),
+                TrackId::new(1),
                 timescale(90_000),
                 transmux::CodecConfig::Vp8 {
                     config: transmux::matroska_demux::webm_vpcc(),
@@ -477,8 +477,12 @@ mod origin_tests {
         store
             .add_segment(
                 crate::route::SPTS_PROGRAM_ID,
-                transmux::ll_hls::SegmentInfo::new(vec![0x33; 16], Duration::from_secs(4), 1)
-                    .with_part_count(1),
+                transmux::ll_hls::SegmentInfo::new(
+                    crate::testutil::video_segment(1, Duration::ZERO, Duration::from_secs(4)),
+                    Duration::from_secs(4),
+                    1,
+                )
+                .with_part_count(1),
             )
             .expect("add_segment");
 
@@ -563,7 +567,11 @@ mod origin_tests {
                 .await
                 .unwrap();
             assert_eq!(resp.status(), axum::http::StatusCode::OK, "{uri}");
-            assert_eq!(body_bytes(resp).await, vec![0x33; 16], "{uri}");
+            assert_eq!(
+                body_bytes(resp).await,
+                crate::testutil::video_segment(1, Duration::ZERO, Duration::from_secs(4)),
+                "{uri}"
+            );
         }
     }
 
@@ -591,6 +599,17 @@ mod origin_tests {
                 },
             )],
         );
+        store
+            .add_segment(
+                crate::route::SPTS_PROGRAM_ID,
+                transmux::ll_hls::SegmentInfo::new(
+                    crate::testutil::video_segment(1, Duration::ZERO, Duration::from_secs(4)),
+                    Duration::from_secs(4),
+                    1,
+                )
+                .with_part_count(1),
+            )
+            .expect("add_segment");
         let mut streams = HashMap::new();
         streams.insert(
             "cam1".to_string(),
@@ -634,7 +653,7 @@ mod origin_tests {
         store.set_track_specs(
             crate::route::SPTS_PROGRAM_ID,
             vec![transmux::TrackSpec::new(
-                TrackId::new(9),
+                TrackId::new(1),
                 timescale(90_000),
                 transmux::CodecConfig::Vp8 {
                     config: transmux::matroska_demux::webm_vpcc(),
@@ -646,8 +665,12 @@ mod origin_tests {
         store
             .add_segment(
                 crate::route::SPTS_PROGRAM_ID,
-                transmux::ll_hls::SegmentInfo::new(vec![0x33; 16], Duration::from_secs(4), 1)
-                    .with_part_count(2),
+                transmux::ll_hls::SegmentInfo::new(
+                    crate::testutil::video_segment(1, Duration::ZERO, Duration::from_secs(4)),
+                    Duration::from_secs(4),
+                    1,
+                )
+                .with_part_count(2),
             )
             .expect("add_segment");
         // Live parts of the in-progress segment (seq 2) -- not yet closed.
@@ -807,8 +830,12 @@ mod origin_tests {
         store
             .add_segment(
                 crate::route::SPTS_PROGRAM_ID,
-                transmux::ll_hls::SegmentInfo::new(vec![0x33; 16], Duration::from_secs(4), 1)
-                    .with_part_count(1),
+                transmux::ll_hls::SegmentInfo::new(
+                    crate::testutil::video_segment(1, Duration::ZERO, Duration::from_secs(4)),
+                    Duration::from_secs(4),
+                    1,
+                )
+                .with_part_count(1),
             )
             .expect("add_segment");
         let mut streams = HashMap::new();
@@ -899,8 +926,12 @@ mod origin_tests {
         store
             .add_segment(
                 crate::route::SPTS_PROGRAM_ID,
-                transmux::ll_hls::SegmentInfo::new(vec![0x33; 16], Duration::from_secs(4), 1)
-                    .with_part_count(1),
+                transmux::ll_hls::SegmentInfo::new(
+                    crate::testutil::video_segment(1, Duration::ZERO, Duration::from_secs(4)),
+                    Duration::from_secs(4),
+                    1,
+                )
+                .with_part_count(1),
             )
             .expect("add_segment");
         // Probe a real instance-named init resource (`init-{track}-{instance}-

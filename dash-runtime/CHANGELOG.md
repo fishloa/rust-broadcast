@@ -5,13 +5,12 @@ All notable changes to dash-runtime will be documented in this file.
 ## [Unreleased]
 ### Changed
 
-- `server`: the MPD of a window states each segment as it is: a `SegmentTimeline` (`S@t` the segment's own `tfdt`, `S@d` its length) addressed by `$Number$`, `startNumber` the oldest segment of the Period, `timeShiftBufferDepth` the span of the window, `Period@start` the first segment's place on the presentation. The nominal grid (`@duration`, the pinned first number, the first segment's number times the target) is gone, and with it `PeriodCursor`'s `late` and `without_media` bookkeeping and `PeriodDocument`'s `has_segments`. `DashState::drain` takes the `isobmff::Limits` it reads the segments with and measures their tracks itself; `PeriodAnchor` holds the first segment's `SegmentPlace`; `assemble_mpd` takes the `timeShiftBufferDepth`. A document with no segment yet keeps `@duration`, as there is nothing to state. `PresentationEpoch::successor` starts the successor's timeline where `previous` stands (its start, or the end of its last segment once `continued` to it) plus one target for each number skipped, not at the nominal grid (`EpochError::NumberingRegressed::first_number` is now the first number the predecessor leaves free).
-
-- `server`: `PeriodDocument::with_open_segment` and `DashServing::open_segment` (a provided method that says nothing is being cut): a `DashFlavour::LowLatency` document of the Period being produced lists the segment under way after the closed ones, as long as the target or, when it holds more, as what it holds and one part more.
+- `server`: the MPD of a window states each segment as it is: a `SegmentTimeline` (`S@t` the earliest presentation time, `S@d` the segment's own duration, a hole in the next `S@t`), `startNumber` the oldest segment of the Period. Breaking: `render_mpd_at` takes the `publishTime` as `published`, `assemble_mpd` takes `published` for the window; `PeriodAnchor`, `PeriodCursor`, `PeriodPlan` and `DashWindowSegment` changed for it; `start_number`, `publish_time`, `publish_timestamp` and `PeriodDocument::start_number` are gone; `TrackRates::measure` takes the spans of the segment.
+- `server`: a Period without a closed segment, and a track without a sample in it, state nothing (no `@duration` form); `DashServing::open_segment` and `OpenSegment` let a `DashFlavour::LowLatency` MPD list the segment being cut, last, when it belongs to the Period.
 
 ### Fixed
 
-- `server`: the MPD of a stream whose key frames are not exactly at the target duration lists the segments the origin serves, at their own times (it stated the target duration for each, so players stalled or asked for segments that did not exist).
+- `server`: the MPD of a stream whose key frames are not at the target duration lists the segments the origin serves, at their own times (it stated the target for each, so players stalled or asked for segments that did not exist).
 
 ### Documentation
 

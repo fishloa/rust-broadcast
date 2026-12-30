@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `track_select::segment_track_spans` and `TrackSpan`: where each track of a media segment starts (the `tfdt` of its first fragment) and how long it lasts (the sum of its sample durations), read without the init segment.
+- `track_select::segment_track_spans` and `TrackSpan`: where each track of a media segment starts (`tfdt`), is first shown, how long it lasts and how many bytes it takes on its own, read without the init segment; `segment_track_sizes` is its view of the sizes.
 
 ### Changed
 
