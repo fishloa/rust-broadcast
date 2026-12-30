@@ -10,7 +10,7 @@ use broadcast_core::range::ByteRange;
 use isobmff::{Reader, ReaderConfig, SampleOrder, Step};
 
 #[global_allocator]
-static PEAK: test_alloc::ProcessPeak = test_alloc::ProcessPeak::new();
+static ALLOC: test_alloc::ThreadPeak = test_alloc::ThreadPeak::new();
 
 /// Ceiling on bytes requested beyond the `moov` itself: three top-level
 /// headers (`ftyp`, `moov`, `mdat`) plus the `moov` header re-read with its
@@ -113,9 +113,9 @@ fn a_multi_gigabyte_mp4_costs_only_its_headers() {
         let mut options = base.clone();
         options.moov_first = moov_first;
         let written = test_harness::big_media::write_big_mp4(&path, &options);
-        PEAK.reset();
+
         let (peak, (samples, requested, requests)) =
-            PEAK.peak_during(|| drive(&path, SampleOrder::DecodeTime));
+            test_alloc::ThreadPeak::peak_during(|| drive(&path, SampleOrder::DecodeTime));
         let (payload_start, mdat_end) = mdat_payload(&path);
         std::fs::remove_file(&path).expect("remove generated file");
         assert_eq!(samples, u64::from(base.sample_count) * 2);
@@ -194,9 +194,9 @@ fn a_multi_gigabyte_fragmented_mp4_holds_one_moof() {
     let path_scratch = test_fixtures::process::scratch_dir("isobmff-reader-big-frag");
     let path = path_scratch.join("file.mp4");
     let written = test_harness::big_media::write_big_fmp4(&path, &options);
-    PEAK.reset();
+
     let (peak, (samples, fragments, requested, requests)) =
-        PEAK.peak_during(|| drive_fragments(&path));
+        test_alloc::ThreadPeak::peak_during(|| drive_fragments(&path));
     std::fs::remove_file(&path).expect("remove generated file");
 
     assert_eq!(samples, u64::from(written.fragment_count));

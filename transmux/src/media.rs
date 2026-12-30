@@ -133,16 +133,13 @@ pub struct CmafMuxStage {
     tracks: Vec<TrackSpec>,
     writer: Option<isobmff::writer::FragmentedWriter>,
     track_started: Vec<bool>,
-    /// Per-track elapsed-media accounting, so each fragment's `tfdt` advances
-    /// with that track's own samples (a `duration: Some(0)` stream uses the
-    /// `dts` delta instead).
+    /// Per-track clock, started at the track's first `dts`: its position is the
+    /// track's next absolute decode time — the `tfdt.baseMediaDecodeTime` a
+    /// newly opened fragment starts it at.
     track_clock: Vec<MediaClock>,
-    /// Each track's next absolute decode time — the `tfdt.baseMediaDecodeTime`
-    /// a newly opened fragment starts it at.
-    track_next_decode: Vec<u64>,
     anchor: Option<TrackId>,
-    anchor_clock: MediaClock,
-    anchor_duration: u64,
+    /// The anchor track's clock position where the open fragment began.
+    anchor_mark: u64,
     anchor_start: Option<u64>,
     anchor_independent: bool,
     pending_discontinuity: bool,
@@ -191,10 +188,8 @@ impl CmafMuxStage {
             writer: None,
             track_started: Vec::new(),
             track_clock: Vec::new(),
-            track_next_decode: Vec::new(),
             anchor: None,
-            anchor_clock: MediaClock::new(),
-            anchor_duration: 0,
+            anchor_mark: 0,
             anchor_start: None,
             anchor_independent: true,
             pending_discontinuity: false,
@@ -232,8 +227,19 @@ impl CmafMuxStage {
             .get(index)
             .copied()
             .unwrap_or(false)
-            .then(|| self.track_next_decode.get(index).copied())
+            .then(|| self.track_clock.get(index).map(MediaClock::position))
             .flatten()
+    }
+
+    fn anchor_position(&self) -> u64 {
+        self.anchor
+            .and_then(|anchor| self.tracks.iter().position(|t| t.track_id == anchor))
+            .and_then(|index| self.track_clock.get(index))
+            .map_or(0, MediaClock::position)
+    }
+
+    fn anchor_duration(&self) -> u64 {
+        self.anchor_position().saturating_sub(self.anchor_mark)
     }
 
     fn announce(&mut self, spec: TrackSpec) -> Result<()> {
@@ -276,7 +282,6 @@ impl CmafMuxStage {
             .map(|index| self.tracks[index].track_id);
         self.track_started = alloc::vec![false; self.tracks.len()];
         self.track_clock = alloc::vec![MediaClock::new(); self.tracks.len()];
-        self.track_next_decode = alloc::vec![0; self.tracks.len()];
         self.writer = Some(writer);
         Ok(())
     }
@@ -301,7 +306,7 @@ impl CmafMuxStage {
                     cut_track == track
                         && sample.flags.is_sync
                         && self.buffered
-                        && self.anchor_duration >= target_ticks
+                        && self.anchor_duration() >= target_ticks
                 }
                 _ => false,
             };
@@ -317,15 +322,15 @@ impl CmafMuxStage {
                 writer
                     .set_base_decode_time(broadcast_core::ids::TrackId::new(track.value()), dts)?;
             }
-            self.track_next_decode[index] = dts;
+            self.track_clock[index].advance(dts);
+            if is_anchor {
+                self.anchor_mark = self.track_clock[index].position();
+            }
             self.track_started[index] = true;
         }
-        if is_anchor {
-            if self.anchor_start.is_none() {
-                self.anchor_start = Some(dts);
-                self.anchor_independent = sample.flags.is_sync;
-            }
-            self.anchor_duration += self.anchor_clock.tick(&sample);
+        if is_anchor && self.anchor_start.is_none() {
+            self.anchor_start = Some(dts);
+            self.anchor_independent = sample.flags.is_sync;
         }
         let meta = isobmff::writer::SampleMeta {
             duration: sample.timing.and_then(|t| t.duration()).unwrap_or(0),
@@ -345,8 +350,7 @@ impl CmafMuxStage {
             meta,
             &sample.data,
         )?;
-        let increment = self.track_clock[index].tick(&sample);
-        self.track_next_decode[index] = self.track_next_decode[index].saturating_add(increment);
+        self.track_clock[index].tick(&sample);
         if self.part_start.get(index).copied().flatten().is_none()
             && let Some(slot) = self.part_start.get_mut(index)
         {
@@ -375,7 +379,7 @@ impl CmafMuxStage {
         for (index, spec) in self.tracks.iter().enumerate() {
             writer.set_base_decode_time(
                 broadcast_core::ids::TrackId::new(spec.track_id.value()),
-                self.track_next_decode[index],
+                self.track_clock[index].position(),
             )?;
         }
         Ok(())
@@ -407,10 +411,9 @@ impl CmafMuxStage {
                     track: spec.track_id,
                     start,
                     duration: self
-                        .track_next_decode
+                        .track_clock
                         .get(index)
-                        .copied()
-                        .unwrap_or(start)
+                        .map_or(start, MediaClock::position)
                         .saturating_sub(start),
                     timescale: spec.timescale.get(),
                     bytes: self.part_bytes.get(index).copied().unwrap_or(0),
@@ -452,7 +455,7 @@ impl CmafMuxStage {
                 track: anchor,
                 sequence: self.next_segment_sequence,
                 start: self.anchor_start.unwrap_or(0),
-                duration: self.anchor_duration,
+                duration: self.anchor_duration(),
                 timescale: self
                     .tracks
                     .iter()
@@ -464,8 +467,7 @@ impl CmafMuxStage {
             },
         };
         self.next_segment_sequence += 1;
-        self.anchor_clock = MediaClock::new();
-        self.anchor_duration = 0;
+        self.anchor_mark = self.anchor_position();
         self.anchor_start = None;
         self.anchor_independent = true;
         self.pending_discontinuity = false;

@@ -18,10 +18,6 @@ const FLAG_MASK: u8 = 0x03;
 const METHOD_SHIFT: u8 = 2;
 const METHOD_MASK: u8 = 0x0F;
 const PRIORITY_MASK: u8 = 0x03;
-/// First `update_method` value in the `private use` range (Table 27).
-const PRIVATE_USE_MIN: u8 = 8;
-/// Last `update_method` value in the `private use` range (Table 27).
-const PRIVATE_USE_MAX: u8 = 14;
 
 broadcast_core::spec_enum! {
     /// `update_flag` — ETSI TS 102 006 §9.5.2.6 Table 26 (2 bits).
@@ -37,61 +33,22 @@ broadcast_core::spec_enum! {
     }
 }
 
-/// `update_method` — ETSI TS 102 006 §9.5.2.6 Table 27 (4 bits).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum UpdateMethod {
-    /// 0 — immediate update: performed whatever the IRD state.
-    Immediate,
-    /// 1 — IRD available: acted on unless it would disturb what the user is
-    /// doing.
-    IrdAvailable,
-    /// 2 — next restart: taken into account at the next IRD restart.
-    NextRestart,
-    /// 3 to 7 and 15 — reserved (the 4-bit value).
-    Reserved(u8),
-    /// 8 to 14 — private use (the 4-bit value).
-    PrivateUse(u8),
-}
-
-impl UpdateMethod {
-    /// Decode from the 4-bit value (higher bits ignored).
-    #[must_use]
-    pub fn from_u8(v: u8) -> Self {
-        match v & METHOD_MASK {
-            0 => Self::Immediate,
-            1 => Self::IrdAvailable,
-            2 => Self::NextRestart,
-            p @ PRIVATE_USE_MIN..=PRIVATE_USE_MAX => Self::PrivateUse(p),
-            r => Self::Reserved(r),
-        }
-    }
-
-    /// Encode to the 4-bit value.
-    #[must_use]
-    pub const fn to_u8(self) -> u8 {
-        match self {
-            Self::Immediate => 0,
-            Self::IrdAvailable => 1,
-            Self::NextRestart => 2,
-            Self::Reserved(v) | Self::PrivateUse(v) => v,
-        }
-    }
-
-    /// Spec label (Table 27).
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Immediate => "immediate update",
-            Self::IrdAvailable => "IRD available",
-            Self::NextRestart => "next restart",
-            Self::Reserved(_) => "reserved",
-            Self::PrivateUse(_) => "private use",
-        }
+broadcast_core::spec_enum! {
+    /// `update_method` — ETSI TS 102 006 §9.5.2.6 Table 27 (4 bits).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum UpdateMethod: u8 & METHOD_MASK, name(self) {
+        /// Performed whatever the IRD state.
+        0 => Immediate "immediate update",
+        /// Acted on unless it would disturb what the user is doing.
+        1 => IrdAvailable "IRD available",
+        /// Taken into account at the next IRD restart.
+        2 => NextRestart "next restart",
+        8..=14 => PrivateUse "private use",
+        _ => Reserved,
     }
 }
-broadcast_core::impl_spec_display!(UpdateMethod, Reserved, PrivateUse);
 
 /// update_descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]

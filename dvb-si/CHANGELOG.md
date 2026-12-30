@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+
 ### Added
 
 - `LinkageDescriptor::typed_data()` reads the tail of `linkage_type` 0x09 and 0x0A (TS 102 006), 0x0B and 0x0C (EN 301 192), 0x20 (EN 303 560) and 0x21 (TS 103 876) as the new `LinkageData::{SsuService, SsuScan, IpMacNotification, IpMacScan, DownloadableFonts, NativeIpBootstrap}`; a user-defined tail is `LinkageData::UserDefined`, a tail that does not follow its standard is `LinkageData::Unparsed { bytes, error }` and never fails the descriptor. Every new variant serializes, so a descriptor is built from typed values. Parsing still yields `LinkageData::Other` for these types; the JSON form gains `typed_data` beside it.
@@ -20,6 +21,7 @@
 - The notes on `IOD_descriptor`, `ODUpdate_descriptor`, the M4Mux descriptors, `MPEG-4_audio_extension_descriptor` and the ISO/IEC 14496 sections no longer call ISO/IEC 14496-1 and 14496-3 unavailable; they say what keeps the remaining parts as bytes.
 - Coverage counts: 118 auto-dispatched descriptors; the descriptor 0x16-0x1A allocation row is split per tag.
 - Code tables are declared once with `broadcast_core::spec_enum!`, one row per code; no change for users except that `name()` of these enums is now a `const fn`.
+- `UpdateMethod` is written with `spec_enum!`: names, codes, labels and `Display` are unchanged; `Reserved` is now declared after `PrivateUse`, and `from_u8` is `const`.
 
 ### Deprecated
 

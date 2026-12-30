@@ -12,7 +12,9 @@ use core::time::Duration;
 
 use broadcast_core::Profile;
 use broadcast_core::stage::{Instant, Stage};
-use buffering_runtime::pacer::{PacerConfig, RtpPacingEvent, RtpSendPacer, RtpSpreadConfig};
+use buffering_runtime::pacer::{
+    PacerConfig, RTP_DEFAULT_CLOCK_RATE, RtpPacingEvent, RtpSendPacer, RtpSpreadConfig,
+};
 use test_harness::collect::Collected as Media;
 use transmux::RtpPacket;
 
@@ -124,8 +126,8 @@ fn the_whole_h264_capture_is_paced_on_real_time_arrival_without_reanchor() {
         .expect("a non-zero hold")
         .with_initial_interval(Duration::from_millis(40))
         .expect("a non-zero initial interval");
-    let mut pacer: RtpSendPacer<RtpPacket, 90_000> =
-        RtpSendPacer::new(config, spread).expect("valid pacing config");
+    let mut pacer: RtpSendPacer<RtpPacket> =
+        RtpSendPacer::new(config, spread, RTP_DEFAULT_CLOCK_RATE).expect("valid pacing config");
 
     let origin_ns = 5_000 * NANOS_PER_MS;
     let first_dts = frames[0].dts_ticks;
@@ -222,8 +224,8 @@ fn a_late_capture_releases_each_frame_at_once_within_max_hold() {
         .with_latency_budget(Duration::ZERO)
         .expect("a zero budget is valid");
     let spread = RtpSpreadConfig::for_profile(Profile::Server);
-    let mut pacer: RtpSendPacer<RtpPacket, 90_000> =
-        RtpSendPacer::new(config, spread).expect("valid pacing config");
+    let mut pacer: RtpSendPacer<RtpPacket> =
+        RtpSendPacer::new(config, spread, RTP_DEFAULT_CLOCK_RATE).expect("valid pacing config");
 
     // A frame of the capture every 40 ms on the RTP clock at the live edge
     // (no latency budget); every odd frame arrives 30 ms after its own due

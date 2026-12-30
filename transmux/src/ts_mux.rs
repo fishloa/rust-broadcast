@@ -546,12 +546,6 @@ const AF_LENGTH_OFFSET: usize = TS_HEADER_LEN;
 /// Offset of the adaptation-field flags byte.
 const AF_FLAGS_OFFSET: usize = TS_HEADER_LEN + 1;
 
-/// Offset of the PID's low byte in the TS header (§2.4.3.2).
-#[cfg(feature = "hls")]
-/// Stamps per gap when scanning consecutive PCR stamps (`windows(2)`).
-#[cfg(feature = "hls")]
-const PCR_STAMP_PAIR_LEN: usize = 2;
-
 /// Media timescale of a Transport Stream / PES clock (90 kHz).
 /// The 90 kHz MPEG-2 Systems clock, both as a `Timescale` and as the `u64`
 /// scaling factor the rate arithmetic below uses.

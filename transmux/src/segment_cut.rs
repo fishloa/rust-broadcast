@@ -47,7 +47,6 @@ broadcast_core::impl_spec_display!(SegmentCutPolicy);
 pub struct IdrWait {
     bound: core::time::Duration,
     clock: crate::segmenter::MediaClock,
-    waited_ticks: u64,
     tripped: bool,
 }
 
@@ -57,7 +56,6 @@ impl IdrWait {
         Self {
             bound,
             clock: crate::segmenter::MediaClock::new(),
-            waited_ticks: 0,
             tripped: false,
         }
     }
@@ -70,12 +68,12 @@ impl IdrWait {
         sample: &crate::Sample,
         timescale: broadcast_core::timescale::Timescale,
     ) -> bool {
-        self.waited_ticks = self.waited_ticks.saturating_add(self.clock.tick(sample));
+        self.clock.tick(sample);
         if self.tripped {
             return false;
         }
-        let waited_ns =
-            u128::from(self.waited_ticks) * (NANOS_PER_SEC as u128) / u128::from(timescale.get());
+        let waited_ns = u128::from(self.clock.position()) * (NANOS_PER_SEC as u128)
+            / u128::from(timescale.get());
         self.tripped = waited_ns >= self.bound.as_nanos();
         self.tripped
     }

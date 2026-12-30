@@ -83,7 +83,7 @@ use crate::error::{Error, Result};
 use crate::mux_stage::{MuxInput, MuxOutput};
 use crate::pipeline::{FragmentTrackData, Sample, TrackSpec, build_chunk, build_init_segment};
 use crate::segment_log::{PeriodBoundary, SegmentSummaryLog};
-use crate::segmenter::{MediaClock, PendingBuf, PendingLimits, choose_anchor};
+use crate::segmenter::{PendingBuf, PendingLimits, choose_anchor};
 
 // ===========================================================================
 // LlSegmenter — chunked-CMAF output packager
@@ -98,16 +98,6 @@ struct TrackState {
     segment_start: u64,
     /// Samples this track has drained into the current segment.
     segment_samples: u32,
-    /// Decode time of the first *pending* sample (media-timescale ticks) — the
-    /// `tfdt.baseMediaDecodeTime` of this track's next chunk.
-    base_decode: u64,
-    /// Advances `base_decode` past each sample as it is drained into a chunk,
-    /// under the same duration-then-dts-delta rule as the anchor accumulator
-    /// (see [`MediaClock`]). A separate clock instance from the anchor's: this
-    /// one walks *this* track's samples once at drain time. A plain `duration`
-    /// sum would pin `base_decode` at 0 forever on a `duration: Some(0)`
-    /// stream, collapsing every chunk's `tfdt` onto the same decode time.
-    flush_clock: MediaClock,
 }
 
 /// A stateful **chunked** CMAF segmenter for low-latency DASH.
@@ -177,12 +167,6 @@ pub struct LlSegmenter {
     target_ticks: u64,
     /// Number of anchor-track samples per chunk (>= 1).
     chunk_samples: usize,
-    /// Buffered duration of the anchor's `pending` samples (media-timescale ticks).
-    anchor_pending_dur: u64,
-    /// Anchor-progress clock: advances `anchor_pending_dur` from each anchor
-    /// sample's `duration`, or from its `dts` delta when `duration` is absent
-    /// or zero (see [`MediaClock`]).
-    anchor_clock: MediaClock,
     /// `mfhd.sequence_number` of the next chunk, 1-based and contiguous.
     next_seq: u32,
     /// 1-based number of the segment currently being built.
@@ -274,8 +258,6 @@ impl LlSegmenter {
                 pending: PendingBuf::new(),
                 segment_start: 0,
                 segment_samples: 0,
-                base_decode: 0,
-                flush_clock: MediaClock::new(),
             })
             .collect();
 
@@ -286,8 +268,6 @@ impl LlSegmenter {
             anchor,
             target_ticks,
             chunk_samples,
-            anchor_pending_dur: 0,
-            anchor_clock: MediaClock::new(),
             next_seq: 1,
             current_segment: 1,
             segment_open: false,
@@ -312,7 +292,7 @@ impl LlSegmenter {
     /// as a final chunk) *before* this sample is buffered, so the new keyframe
     /// opens the next segment's first chunk on a random-access point.
     ///
-    /// Anchor progress comes from [`MediaClock`]: each anchor sample's own
+    /// Anchor progress comes from [`MediaClock`](crate::segmenter::MediaClock): each anchor sample's own
     /// `duration` when that is a real, non-zero span, else the `dts` delta from
     /// the previous anchor sample — `duration` alone stalls on the `Some(0)`
     /// durations live input legitimately produces.
@@ -332,7 +312,7 @@ impl LlSegmenter {
         // Segment boundary: anchor keyframe past target → flush the segment.
         if idx == self.anchor
             && sample.flags.is_sync
-            && self.anchor_pending_dur >= self.target_ticks
+            && self.segment_progress() >= self.target_ticks
             && !self.tracks[self.anchor].pending.is_empty()
         {
             self.finish_segment()?;
@@ -349,9 +329,6 @@ impl LlSegmenter {
             ));
         }
 
-        if idx == self.anchor {
-            self.anchor_pending_dur += self.anchor_clock.tick(&sample);
-        }
         self.tracks[idx].pending.push(sample);
 
         // Emit a chunk once the anchor has buffered a full chunk's worth of
@@ -359,7 +336,7 @@ impl LlSegmenter {
         // audio that trails the last video frame stays in the same segment).
         if idx == self.anchor
             && self.tracks[self.anchor].pending.len() >= self.chunk_samples
-            && self.anchor_pending_dur < self.target_ticks
+            && self.segment_progress() < self.target_ticks
         {
             self.emit_chunk(false)?;
         }
@@ -413,7 +390,7 @@ impl LlSegmenter {
             let part = crate::mux_stage::TrackPart {
                 track: track.spec.track_id,
                 start: track.segment_start,
-                duration: track.base_decode.saturating_sub(track.segment_start),
+                duration: track.pending.start().saturating_sub(track.segment_start),
                 timescale: track.spec.timescale.get(),
                 bytes: 0,
                 samples: track.segment_samples,
@@ -429,10 +406,18 @@ impl LlSegmenter {
             }
         }
 
+        for track in &mut self.tracks {
+            track.segment_start = track.pending.start();
+            track.segment_samples = 0;
+        }
         self.current_segment += 1;
         self.segment_open = false;
-        self.anchor_pending_dur = 0;
         Ok(())
+    }
+
+    fn segment_progress(&self) -> u64 {
+        let anchor = &self.tracks[self.anchor];
+        anchor.pending.end().saturating_sub(anchor.segment_start)
     }
 
     /// Emit one chunk. If `final_chunk`, drain every buffered sample of every
@@ -456,13 +441,7 @@ impl LlSegmenter {
         let chunk_span = if final_chunk {
             u64::MAX
         } else {
-            let t = &self.tracks[anchor];
-            let mut clock = MediaClock::resumed_at(t.flush_clock.last_dts());
-            let mut span: u64 = 0;
-            for s in &t.pending[..anchor_take] {
-                span += clock.tick(s);
-            }
-            span
+            self.tracks[anchor].pending.span(anchor_take)
         };
 
         // Decide, per track, how many leading pending samples this chunk drains.
@@ -493,10 +472,6 @@ impl LlSegmenter {
                 .pending
                 .first()
                 .is_some_and(|sample| sample.flags.is_sync);
-            for track in &mut self.tracks {
-                track.segment_start = track.base_decode;
-                track.segment_samples = 0;
-            }
         }
 
         let seq = self.next_seq;
@@ -508,21 +483,14 @@ impl LlSegmenter {
                 .filter(|&(_, &n)| n > 0)
                 .map(|(t, &n)| FragmentTrackData {
                     track_id: t.spec.track_id,
-                    base_media_decode_time: t.base_decode,
+                    base_media_decode_time: t.pending.start(),
                     samples: &t.pending[..n],
                 })
                 .collect();
             build_chunk(seq, &frags, is_start, &[])?
         };
 
-        // Advance decode times and drop the drained samples. The drained
-        // ranges are contiguous and in decode order across calls, so one
-        // per-track `flush_clock` walks each sample exactly once and its
-        // dts-delta fallback stays correct across chunk boundaries.
         for (t, &n) in self.tracks.iter_mut().zip(&take_counts) {
-            let clock = &mut t.flush_clock;
-            let dur: u64 = t.pending[..n].iter().map(|s| clock.tick(s)).sum();
-            t.base_decode += dur;
             t.segment_samples = t
                 .segment_samples
                 .saturating_add(u32::try_from(n).unwrap_or(u32::MAX));
@@ -550,15 +518,13 @@ fn take_span(t: &TrackState, target_ticks: u64) -> usize {
     if t.pending.is_empty() {
         return 0;
     }
-    let mut clock = MediaClock::resumed_at(t.flush_clock.last_dts());
-    let mut span: u64 = 0;
     let mut end = 0usize;
-    for s in &*t.pending {
-        let next = clock.tick(s);
+    while end < t.pending.len() {
+        let span = t.pending.span(end);
+        let next = t.pending.end_of(end + 1) - t.pending.end_of(end);
         if span > 0 && span + next > target_ticks {
             break;
         }
-        span += next;
         end += 1;
     }
     end
@@ -665,8 +631,6 @@ mod take_span_tests {
             pending,
             segment_start: 0,
             segment_samples: 0,
-            base_decode: 0,
-            flush_clock: MediaClock::new(),
         };
         assert_eq!(take_span(&track, u64::from(SAMPLE_TICKS) / 2), 2);
     }

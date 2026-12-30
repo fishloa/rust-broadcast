@@ -26,93 +26,34 @@ pub const ID_MONOCHROME_422_SAMPLES: u8 = 0xC6;
 /// `data_unit_id` value: stuffing (`0xFF`, Table 3).
 pub const ID_STUFFING: u8 = 0xFF;
 
-/// A decoded `data_unit_id` (ETSI EN 301 775 §4.4.2, Table 3).
-///
-/// The named variants carry the typed payloads this crate decodes; everything
-/// else falls into [`DataUnitId::Reserved`] or [`DataUnitId::UserDefined`],
-/// preserving the raw byte. Per Table 3 the spec action for the latter two is
-/// "discard".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum DataUnitId {
-    /// `0x02` — EBU Teletext non-subtitle data.
-    EbuTeletextNonSubtitle,
-    /// `0x03` — EBU Teletext subtitle data.
-    EbuTeletextSubtitle,
-    /// `0xC0` — Inverted Teletext.
-    InvertedTeletext,
-    /// `0xC3` — VPS (Video Programme System).
-    Vps,
-    /// `0xC4` — WSS (Wide Screen Signalling).
-    Wss,
-    /// `0xC5` — Closed Captioning (line 21, EIA-608 Rev A).
-    ClosedCaptioning,
-    /// `0xC6` — monochrome 4:2:2 luminance samples.
-    Monochrome422Samples,
-    /// `0xFF` — stuffing (no data field).
-    Stuffing,
-    /// `0x00`–`0x01`, `0x04`–`0x7F`, `0xC1`, `0xC2`, `0xC7`–`0xFE` — reserved
-    /// for future use (Table 3: discard). Carries the raw `data_unit_id`.
-    Reserved(u8),
-    /// `0x80`–`0xBF` — user defined (Table 3: discard). Carries the raw
-    /// `data_unit_id`.
-    UserDefined(u8),
-}
-
-impl DataUnitId {
-    /// Decode a raw 8-bit `data_unit_id` per Table 3.
-    pub fn from_u8(raw: u8) -> Self {
-        match raw {
-            ID_EBU_TELETEXT_NON_SUBTITLE => DataUnitId::EbuTeletextNonSubtitle,
-            ID_EBU_TELETEXT_SUBTITLE => DataUnitId::EbuTeletextSubtitle,
-            ID_INVERTED_TELETEXT => DataUnitId::InvertedTeletext,
-            ID_VPS => DataUnitId::Vps,
-            ID_WSS => DataUnitId::Wss,
-            ID_CLOSED_CAPTIONING => DataUnitId::ClosedCaptioning,
-            ID_MONOCHROME_422_SAMPLES => DataUnitId::Monochrome422Samples,
-            ID_STUFFING => DataUnitId::Stuffing,
-            // 0x80–0xBF is the user-defined range; everything else not named
-            // above is reserved (incl. 0xC1, 0xC2, 0xC7–0xFE).
-            0x80..=0xBF => DataUnitId::UserDefined(raw),
-            other => DataUnitId::Reserved(other),
-        }
-    }
-
-    /// Encode back to the raw 8-bit wire value.
-    pub fn to_u8(self) -> u8 {
-        match self {
-            DataUnitId::EbuTeletextNonSubtitle => ID_EBU_TELETEXT_NON_SUBTITLE,
-            DataUnitId::EbuTeletextSubtitle => ID_EBU_TELETEXT_SUBTITLE,
-            DataUnitId::InvertedTeletext => ID_INVERTED_TELETEXT,
-            DataUnitId::Vps => ID_VPS,
-            DataUnitId::Wss => ID_WSS,
-            DataUnitId::ClosedCaptioning => ID_CLOSED_CAPTIONING,
-            DataUnitId::Monochrome422Samples => ID_MONOCHROME_422_SAMPLES,
-            DataUnitId::Stuffing => ID_STUFFING,
-            DataUnitId::Reserved(v) => v,
-            DataUnitId::UserDefined(v) => v,
-        }
-    }
-
-    /// Spec label for this `data_unit_id` (Table 3).
-    pub fn name(&self) -> &'static str {
-        match self {
-            DataUnitId::EbuTeletextNonSubtitle => "EBU Teletext non-subtitle data",
-            DataUnitId::EbuTeletextSubtitle => "EBU Teletext subtitle data",
-            DataUnitId::InvertedTeletext => "Inverted Teletext",
-            DataUnitId::Vps => "VPS",
-            DataUnitId::Wss => "WSS",
-            DataUnitId::ClosedCaptioning => "Closed Captioning",
-            DataUnitId::Monochrome422Samples => "monochrome 4:2:2 samples",
-            DataUnitId::Stuffing => "stuffing",
-            DataUnitId::Reserved(_) => "reserved",
-            DataUnitId::UserDefined(_) => "user defined",
-        }
+broadcast_core::spec_enum! {
+    /// A decoded `data_unit_id` (ETSI EN 301 775 §4.4.2, Table 3).
+    ///
+    /// The named variants carry the typed payloads this crate decodes; everything
+    /// else falls into [`DataUnitId::Reserved`] or [`DataUnitId::UserDefined`],
+    /// preserving the raw byte. Per Table 3 the spec action for the latter two is
+    /// "discard".
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+    #[non_exhaustive]
+    pub enum DataUnitId: u8 {
+        0x02 => EbuTeletextNonSubtitle "EBU Teletext non-subtitle data",
+        0x03 => EbuTeletextSubtitle "EBU Teletext subtitle data",
+        /// Table 3: discard.
+        0x80..=0xBF => UserDefined "user defined",
+        0xC0 => InvertedTeletext "Inverted Teletext",
+        /// VPS (Video Programme System).
+        0xC3 => Vps "VPS",
+        /// WSS (Wide Screen Signalling).
+        0xC4 => Wss "WSS",
+        /// Line 21, EIA-608 Rev A.
+        0xC5 => ClosedCaptioning "Closed Captioning",
+        0xC6 => Monochrome422Samples "monochrome 4:2:2 samples",
+        /// No data field.
+        0xFF => Stuffing "stuffing",
+        _ => Reserved ("Reserved for future use (Table 3: discard): `0x00`–`0x01`, `0x04`–`0x7F`, `0xC1`, `0xC2`, `0xC7`–`0xFE`."),
     }
 }
-
-broadcast_core::impl_spec_display!(DataUnitId, Reserved, UserDefined);
 
 #[cfg(test)]
 mod tests {

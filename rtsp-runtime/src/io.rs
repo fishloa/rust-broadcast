@@ -749,9 +749,9 @@ where
     /// # Errors
     /// [`Error::Pacing`] carrying the pacer's refusal (an empty frame, or a
     /// send clock that went back); the queue is unchanged.
-    pub fn queue_interleaved_paced<P, const HZ: u32>(
+    pub fn queue_interleaved_paced<P>(
         &mut self,
-        pacer: &mut buffering_runtime::pacer::RtpSendPacer<P, HZ>,
+        pacer: &mut buffering_runtime::pacer::RtpSendPacer<P>,
         packets: Vec<P>,
         send_ts: u32,
         now: stage::Instant,
@@ -779,10 +779,10 @@ where
     /// # Errors
     /// A write error leaves the connection dead as in
     /// [`send_interleaved`](Self::send_interleaved).
-    pub async fn pump_interleaved_paced<P: AsRef<[u8]>, const HZ: u32>(
+    pub async fn pump_interleaved_paced<P: AsRef<[u8]>>(
         &mut self,
         channel: u8,
-        pacer: &mut buffering_runtime::pacer::RtpSendPacer<P, HZ>,
+        pacer: &mut buffering_runtime::pacer::RtpSendPacer<P>,
         now: stage::Instant,
     ) -> Result<Option<stage::Instant>> {
         if pacer.peek(now).is_some() {

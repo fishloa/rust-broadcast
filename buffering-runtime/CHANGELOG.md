@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+
 ### Changed
 
+- **Breaking:** `pacer::PacerCore` is not generic any more, and `MediaClock`, `Pcr27` and `Rtp<HZ>` are gone. A reading's wrapping counter is unwrapped once, where it is read, onto an unbounded line (`broadcast_common::modular::Unwrapper`); the core holds plain numbers, and the renormalisation that kept the distance below half a wrap is gone. The clock is a value: before `PacerCore::<Pcr27>::new(config)` and `PacerCore::<Rtp<90_000>>::new(config)`, now `PacerCore::new(config, PacerClock::PCR)` and `PacerCore::new(config, PacerClock::rtp(rate))`. `PacerConfig::validate_for_clock(rate, wrap)` takes the `PacerClock`; `Reading::rtp(ts, rate, at)` takes a `Timescale` (a zero rate cannot be built any more, `ConfigField::RtpClockRate` is gone) and `Reading::rtp_reading` returns it; `RTP_DEFAULT_CLOCK_RATE` is a `Timescale`.
+- **Breaking:** `RtpSendPacer<P, const HZ: u32>` is `RtpSendPacer<P>`, the rate is the third argument of `new`: before `RtpSendPacer::<P, 90_000>::new(core, spread)`, now `RtpSendPacer::<P>::new(core, spread, RTP_DEFAULT_CLOCK_RATE)`.
+- The step limit `pcr_step_max` is converted to ticks exactly on the PCR clock too (it was rounded down to whole microseconds): a configuration with a sub-microsecond `pcr_step_max` accepts steps up to 26 ticks (1 µs) further. Every preset is whole microseconds and unchanged.
+- A drift or latency slew that moves the anchor earlier than `Instant` zero is applied in full; the anchor used to be clamped at zero, which lost part of the slew for a stream that started within the slew's size of zero, and for as long as the anchor had not yet been advanced by renormalisation.
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 
 ### Fixed

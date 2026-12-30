@@ -120,7 +120,7 @@ Enums that name a coded value of the standard. Each has `name()` and `Display` w
 | [`TvaRunningStatus`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/tva_id/enum.TvaRunningStatus.html)<br>`descriptors::tva_id`, 8 variants<br>`Reserved`, `NotYetRunning`, `StartsShortly`, `Paused`, `Running`, `Cancelled`, `Completed`, `Unallocated` |
 | [`TimeUnit`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/unt/scheduling/enum.TimeUnit.html)<br>`descriptors::unt::scheduling`, 4 variants<br>`Second`, `Minute`, `Hour`, `Day` |
 | [`UpdateFlag`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/unt/update/enum.UpdateFlag.html)<br>`descriptors::unt::update`, 3 variants<br>`Manual`, `Automatic`, `Reserved` |
-| [`UpdateMethod`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/unt/update/enum.UpdateMethod.html)<br>`descriptors::unt::update`, 5 variants<br>`Immediate`, `IrdAvailable`, `NextRestart`, `Reserved`, `PrivateUse` |
+| [`UpdateMethod`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/unt/update/enum.UpdateMethod.html)<br>`descriptors::unt::update`, 5 variants<br>`Immediate`, `IrdAvailable`, `NextRestart`, `PrivateUse`, `Reserved` |
 | [`FrameRateCode`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/video_stream/enum.FrameRateCode.html)<br>`descriptors::video_stream`, 10 variants<br>`Forbidden`, `Frame23_976`, `Frame24_0`, `Frame25_0`, `Frame29_97`, `Frame30_0`, `Frame50_0`, `Frame59_94`, `Frame60_0`, `Reserved` |
 | [`SectionRejection`](https://docs.rs/dvb-si/latest/dvb_si/mux/enum.SectionRejection.html)<br>`mux`, 5 variants<br>`NotASection`, `MoreThanOneSection`, `DuplicateSection`, `Malformed`, `WrongTableId` |
 | [`Absorbed`](https://docs.rs/dvb-si/latest/dvb_si/services/enum.Absorbed.html)<br>`services`, 3 variants<br>`Nothing`, `Sdt`, `Nit` |
