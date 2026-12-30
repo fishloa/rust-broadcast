@@ -1,43 +1,35 @@
 //! Shared media-clock pacing core: anchor, minimum-delay drift correction,
 //! peak-referenced offset-settle re-anchor.
 //!
-//! A reading's counter wraps; the core unwraps it once, where it is read, onto
-//! an unbounded line of ticks through [`broadcast_common::modular::Unwrapper`]
-//! ([`PacerClock::PCR`] is the 27 MHz PCR clock of ISO/IEC 13818-1 §2.4.3.5:
-//! the 33-bit base unwrapped and scaled to ticks, plus the extension;
-//! [`PacerClock::rtp`] is a 32-bit RTP timestamp, RFC 3550 §5.1). Everything
-//! after that is plain numbers: a distance is `last - anchor`.
+//! A reading's wrapping counter is unwrapped once, where it is read, onto an
+//! unbounded line of ticks ([`broadcast_common::modular::Unwrapper`]):
+//! [`PacerClock::PCR`] is the 27 MHz PCR clock (ISO/IEC 13818-1 §2.4.3.5, the
+//! 33-bit base unwrapped, plus the extension), [`PacerClock::rtp`] a 32-bit
+//! RTP timestamp (RFC 3550 §5.1). A distance is `last - anchor`.
 //!
-//! The target of a clock reading is `anchor_wall + (last - anchor) / tick
-//! rate`. The anchor is the wall instant of the first reading, of a flagged
-//! discontinuity or of a re-anchor, plus the latency held at that moment.
-//! Drift is corrected with a minimum-delay estimate. Over each
-//! `drift_rebase_interval` the core records, on readings only, the largest
-//! offset `target - now` (the least-delayed arrival) and the smallest. At the
-//! first reading after the interval, when the window held at least two
-//! samples, the held latency is updated from their spread (up to
-//! `latency_budget`). It rises at once and moves the anchor later by exactly
-//! the rise; otherwise it approaches the largest need of the last
-//! `latency_decay_windows` windows by at most the deadband per window, each
-//! decrease slewed onto the anchor linearly over the following window from
-//! the latency actually applied, never below the held one. Separately, when
-//! the least-delayed reading's offset, less the applied latency, lies further
-//! than the `drift_rebase_tolerance` deadband from zero, the clock drift is
-//! corrected: a later anchor at once, an earlier one slewed over the next
-//! window when a budget is set and at once at budget zero (the live edge,
-//! where the least-delayed reading is released at its arrival). The anchor
-//! is clamped at `Instant` zero. Late arrivals,
-//! such as a stall burst, never raise the largest offset; an early outlier
-//! moves the anchor at most once and the next window moves it back.
+//! The target of a reading is `anchor_wall + (last - anchor) / rate`. The
+//! anchor is the wall instant of the first reading, of a discontinuity or of a
+//! re-anchor, plus the held latency.
+//!
+//! Drift is corrected from a minimum-delay estimate. Over each
+//! `drift_rebase_interval` the core records the largest and the smallest
+//! offset `target - now` of the readings. At the first reading after it, with
+//! at least two samples, the held latency follows their spread (up to
+//! `latency_budget`): a rise moves the anchor later at once by exactly the
+//! rise; a fall approaches the largest need of the last `latency_decay_windows`
+//! windows by at most the deadband per window, slewed onto the anchor over the
+//! next window. When the largest offset, less the applied latency, lies
+//! beyond the `drift_rebase_tolerance` deadband, the anchor moves: later at
+//! once, earlier slewed when a budget is set and at once at budget zero (the
+//! live edge). Late arrivals (a stall burst) never raise the largest offset,
+//! and an early outlier moves the anchor at most once.
 //!
 //! A lag, or a lead beyond the held latency, past `behind_threshold` that
-//! every reading keeps for `offset_settle` re-anchors, so an unflagged step below the step limit does
-//! not persist. The streak restarts when the size of the offset falls more
-//! than the deadband below its peak in the streak, so a lag that grows and
-//! then drains does not re-anchor.
+//! every reading keeps for `offset_settle` re-anchors; the streak restarts
+//! when the offset falls more than the deadband below its peak, so a lag that
+//! grows and then drains does not re-anchor.
 //!
-//! All numbers come from [`PacerConfig::for_profile`] and its `with_*`
-//! setters; the caller owns the clock and never lets the core read one.
+//! The caller owns the clock; the core never reads one and chooses no number.
 
 use alloc::collections::VecDeque;
 use core::time::Duration;
@@ -71,31 +63,21 @@ pub const BEHIND_THRESHOLD: Duration = Duration::from_millis(200);
 /// side of its target before the core re-anchors (2 s).
 pub const OFFSET_SETTLE: Duration = Duration::from_secs(2);
 
-/// Latency the PCR preset may add to smooth a bursty arrival: none, so the
-/// least-delayed packet of each drift window is released at its arrival
-/// (the live edge).
+/// Latency the PCR preset may add: none, the live edge.
 pub const PCR_LATENCY_BUDGET: Duration = Duration::ZERO;
-/// Latency the RTP send pacer's preset may add to smooth a bursty arrival
-/// (500 ms): a producer that delivers up to this much media at once is paced
-/// smoothly instead of at the live edge.
+/// Latency the RTP send pacer's preset may add (500 ms): a producer that
+/// delivers up to this much media at once is paced smoothly.
 pub const RTP_LATENCY_BUDGET: Duration = Duration::from_millis(500);
-/// Drift windows whose largest need the held latency decays toward (15,
-/// about 30 s at the RTP preset's 2 s window). Stall spans vary from one
-/// stall to the next; decaying on a shorter memory lets a run of smaller
-/// stalls lower the held latency, and the next larger stall then arrives
-/// late. The 25 fps I-P-B-B soak with jitter and stalls needs 10; 15 keeps a
-/// margin. Inert at a zero budget (the PCR preset).
+/// Drift windows whose largest need the held latency decays toward (15, about
+/// 30 s at the RTP preset's 2 s window): a shorter memory lets a run of small
+/// stalls lower the latency, and the next larger stall arrives late. The
+/// 25 fps I-P-B-B soak with jitter and stalls needs 10. Inert at a zero budget.
 pub const LATENCY_DECAY_WINDOWS: u32 = 15;
 
 /// Fastest the anchor may move earlier, per second of wall time (10 ms, a 1 %
-/// speed-up a viewer does not notice): a 480 ms chunk gap then moves it at
-/// most 4.8 ms, well under one frame, so a downward slew never bursts a
-/// frame. Moving it later is never limited.
+/// speed-up): a 480 ms chunk gap moves it at most 4.8 ms, so a slew never
+/// bursts a frame. Moving it later is never limited.
 pub const MAX_SLEW_RATE: Duration = Duration::from_millis(10);
-
-/// Samples a drift window needs before it may move the anchor: one
-/// sample cannot tell an outlier from the timeline.
-const MIN_DRIFT_SAMPLES: u32 = 2;
 
 /// The RTP clock rate of MPEG-2 TS over RTP (RFC 2250 §2).
 pub const RTP_DEFAULT_CLOCK_RATE: Timescale = broadcast_core::timescale!(90_000);
@@ -306,14 +288,11 @@ pub struct PacerConfig {
     pub latency_decay_windows: u32,
     /// Fastest a downward anchor movement (a held-latency decrease, an
     /// earlier drift correction) may proceed, as the movement allowed per
-    /// second of wall time. Each such slew runs over the longer of one drift
-    /// window and `total / max_slew_rate` seconds. With a zero latency
-    /// budget (the live-edge mode) a drift correction steps at once instead.
-    /// After a re-anchor the anchor slews out the re-anchoring reading's
-    /// excess (at most one chunk span, at most the budget): until
-    /// `latency_budget / max_slew_rate` plus one drift window has elapsed a
-    /// frame's latency is at most twice the budget plus one interval plus
-    /// `max_hold`, then at most the budget plus one interval plus `max_hold`.
+    /// second of wall time: each slew runs over the longer of one drift
+    /// window and `total / max_slew_rate` seconds. At a zero latency budget
+    /// a drift correction steps at once instead. After a re-anchor the
+    /// anchor slews out the re-anchoring reading's excess (at most one chunk
+    /// span, at most the budget).
     pub max_slew_rate: Duration,
 }
 
@@ -884,12 +863,7 @@ impl PacerCore {
             );
         }
 
-        let ahead = span(offset);
-        let at = if ahead.is_zero() {
-            now
-        } else {
-            later(now, ahead)
-        };
+        let at = instant(i128::from(now.as_nanos()) + offset.max(0));
         if !is_behind {
             self.stats.paced += 1;
             if at > now {
@@ -955,7 +929,8 @@ impl PacerCore {
         }
         self.window_start = now;
         let window = self.window.take()?;
-        if window.samples < MIN_DRIFT_SAMPLES {
+        // One sample cannot tell an outlier from the timeline.
+        if window.samples < 2 {
             return None;
         }
         self.hold_latency(span(window.highest - window.lowest));
@@ -1075,20 +1050,24 @@ impl PacerCore {
             .then_some(ReanchorCause::PersistentOffset { behind, ahead })
     }
 
-    fn reanchor(&mut self, now: Instant, behind: Duration, cause: ReanchorCause) -> Release {
+    fn restart(&mut self, now: Instant) {
         self.latency_slew = None;
         self.drift_slew = None;
         self.applied_latency = nanos(self.stats.latency);
-        self.anchor_wall = i128::from(now.as_nanos()) + i128::from(nanos(self.stats.latency));
+        self.anchor_wall = i128::from(now.as_nanos()) + i128::from(self.applied_latency);
+        self.window_start = now;
+        self.window = None;
+        self.streak = None;
+        self.stats.anchor = instant(self.anchor_wall);
+    }
+
+    fn reanchor(&mut self, now: Instant, behind: Duration, cause: ReanchorCause) -> Release {
+        self.restart(now);
         self.line = self.line.map(|line| Line {
             anchor: line.last,
             ..line
         });
-        self.window_start = now;
-        self.window = None;
-        self.streak = None;
         self.stats.reanchors += 1;
-        self.stats.anchor = instant(self.anchor_wall);
         if behind > self.config.behind_threshold {
             self.stats.behind += 1;
         } else {
@@ -1096,24 +1075,17 @@ impl PacerCore {
         }
         self.last_behind = Duration::ZERO;
         Release {
-            at: Some(instant(self.anchor_wall)),
+            at: Some(self.stats.anchor),
             event: Some(PacerEvent::Reanchored(cause)),
         }
     }
 
     fn anchor(&mut self, position: i128, now: Instant) {
-        self.latency_slew = None;
-        self.drift_slew = None;
-        self.applied_latency = nanos(self.stats.latency);
-        self.anchor_wall = i128::from(now.as_nanos()) + i128::from(nanos(self.stats.latency));
+        self.restart(now);
         self.line = Some(Line {
             anchor: position,
             last: position,
         });
-        self.window_start = now;
-        self.window = None;
-        self.streak = None;
-        self.stats.anchor = instant(self.anchor_wall);
     }
 }
 
@@ -1132,9 +1104,4 @@ fn span(nanos: i128) -> Duration {
 
 fn instant(nanos: i128) -> Instant {
     Instant::from_nanos(u64::try_from(nanos.max(0)).unwrap_or(u64::MAX))
-}
-
-fn later(base: Instant, span: Duration) -> Instant {
-    base.checked_add(span)
-        .unwrap_or(Instant::from_nanos(u64::MAX))
 }
