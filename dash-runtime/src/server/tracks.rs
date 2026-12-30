@@ -73,9 +73,14 @@ pub(super) fn render_period(
         }
         match &mut all {
             None => all = Some(one),
-            Some(all) => all.periods[0]
-                .adaptation_sets
-                .extend(one.periods.into_iter().flat_map(|p| p.adaptation_sets)),
+            Some(all) => {
+                all.suggested_presentation_delay = all
+                    .suggested_presentation_delay
+                    .max(one.suggested_presentation_delay);
+                all.periods[0]
+                    .adaptation_sets
+                    .extend(one.periods.into_iter().flat_map(|p| p.adaptation_sets));
+            }
         }
     }
     if let Some(all) = all.as_mut().and_then(|mpd| mpd.periods.first_mut()) {

@@ -77,7 +77,9 @@ impl Rule {
             Self::OnePeriod => "a segment number stays in its Period",
             Self::PeriodKept => "a Period keeps its start, its offsets and the ids of its sets",
             Self::PeriodsInOrder => "Periods and the segments in them do not overlap",
-            Self::Depth => "timeShiftBufferDepth covers the segments listed",
+            Self::Depth => {
+                "timeShiftBufferDepth is the window's capacity until it is full, then covers the segments listed"
+            }
             Self::Clock => "the presentation runs with the clock from availabilityStartTime on",
             Self::Published => "another MPD has a later publishTime",
             Self::Nominal => "@duration names no segment that is not there",
@@ -615,7 +617,18 @@ impl Run {
                 listed = (listed.0.min(entry.start), listed.1.max(entry.end));
             }
         }
-        if listed.1 - listed.0 > view.depth + FRAME_S {
+        let capacity = self.window as f64 * self.target;
+        if self.closed.len() < self.window {
+            if (view.depth - capacity).abs() > FRAME_S {
+                note(
+                    Rule::Depth,
+                    format!(
+                        "{} s, the window is not full and holds {capacity} s",
+                        view.depth
+                    ),
+                );
+            }
+        } else if listed.1 - listed.0 > view.depth + FRAME_S {
             note(
                 Rule::Depth,
                 format!(

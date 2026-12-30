@@ -818,7 +818,7 @@ fn the_default_period_document_wire_spelling_is_pinned() {
         standard,
         concat!(
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n",
-            "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" profiles=\"urn:mpeg:dash:profile:isoff-live:2011\" type=\"dynamic\" minBufferTime=\"PT2S\" availabilityStartTime=\"2023-11-14T22:13:20Z\" publishTime=\"2023-11-14T22:13:20Z\" minimumUpdatePeriod=\"PT4S\" timeShiftBufferDepth=\"PT4S\">\n",
+            "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" profiles=\"urn:mpeg:dash:profile:isoff-live:2011\" type=\"dynamic\" minBufferTime=\"PT2S\" availabilityStartTime=\"2023-11-14T22:13:20Z\" publishTime=\"2023-11-14T22:13:20Z\" minimumUpdatePeriod=\"PT0S\" timeShiftBufferDepth=\"PT16S\">\n",
             "  <Period id=\"0\" start=\"PT0S\">\n",
             "    <AdaptationSet id=\"0\" contentType=\"video\" segmentAlignment=\"true\" startWithSAP=\"1\" mimeType=\"video/mp4\">\n",
             "      <InbandEventStream schemeIdUri=\"urn:scte:scte35:2013:bin\"/>\n",
@@ -1810,4 +1810,64 @@ fn the_segment_under_way_is_stated_for_each_track_by_what_it_holds_of_it() {
         representations(&xml).try_into().expect("two tracks");
     assert!(open_of(&video) >= 9 * u64::from(TIMESCALE), "{xml}");
     assert_eq!(open_of(&sound), 4 * 44_100, "{xml}");
+}
+
+/// While the window is not full its depth is what it will hold, not the little it holds now: a
+/// player that read the span would see a live edge older than the clock. Once it slides, the depth
+/// is the span of the segments listed.
+#[test]
+fn the_buffer_depth_is_the_windows_capacity_until_it_is_full_and_then_its_span() {
+    let lasting = millis(&[5000, 10_000, 4000, 5000, 1920]);
+    for (closed, depth) in [
+        (1, TARGET * 8),
+        (3, TARGET * 8),
+        (5, lasting[2..].iter().sum()),
+    ] {
+        let state = state_with(
+            &entries_lasting(&lasting[..closed]),
+            3 + 5 * usize::from(closed < 5),
+        );
+        for flavour in [DashFlavour::Standard, DashFlavour::LowLatency] {
+            let xml = render(&state, flavour).expect("renders");
+            assert_eq!(
+                mpd_of(&xml).time_shift_buffer_depth,
+                Some(depth),
+                "{closed} closed: {xml}"
+            );
+        }
+    }
+}
+
+/// A list of closed segments says nothing about the next one: the only update period that is
+/// always true is none (ISO/IEC 23009-1 §5.4.1), and a low-latency player asks at each part.
+#[test]
+fn the_standard_mpd_may_change_at_any_time_and_the_low_latency_one_at_each_part() {
+    let state = state_with(&entries_lasting(&[TARGET; 3]), 8);
+    let standard = mpd_of(&render(&state, DashFlavour::Standard).expect("renders"));
+    assert_eq!(standard.minimum_update_period, Some(Duration::ZERO));
+    let low = mpd_of(&render(&state, DashFlavour::LowLatency).expect("renders"));
+    assert_eq!(low.minimum_update_period, Some(PART));
+}
+
+/// The low-latency MPD asks a player to stay as far behind as the segment under way is long and
+/// the part lead it is offered at, and more as the segment grows; the standard one asks nothing.
+#[test]
+fn the_low_latency_mpd_suggests_a_delay_that_follows_the_segment_under_way() {
+    let state = state_with(&entries_lasting(&[TARGET; 3]), 8);
+    let lead = TARGET - PART;
+    let secs = Duration::from_secs;
+    for (held, open) in [(secs(1), TARGET), (secs(7), secs(7) + PART)] {
+        let xml = render_cutting(&state, DashFlavour::LowLatency, held);
+        assert_eq!(
+            mpd_of(&xml).suggested_presentation_delay,
+            Some(open + lead),
+            "{held:?}: {xml}"
+        );
+    }
+    let standard = render_cutting(&state, DashFlavour::Standard, secs(1));
+    assert_eq!(
+        mpd_of(&standard).suggested_presentation_delay,
+        None,
+        "{standard}"
+    );
 }

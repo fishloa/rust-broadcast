@@ -854,8 +854,8 @@ mod tests {
             .expect("add_segment");
         let mpd = render_mpd(&route).unwrap();
         assert!(mpd.contains("availabilityStartTime="), "{mpd}");
-        assert!(mpd.contains("minimumUpdatePeriod=\"PT2S\""), "{mpd}");
-        assert!(mpd.contains("timeShiftBufferDepth=\"PT2S\""), "{mpd}");
+        assert!(mpd.contains("minimumUpdatePeriod=\"PT0S\""), "{mpd}");
+        assert!(mpd.contains("timeShiftBufferDepth=\"PT8S\""), "{mpd}");
     }
 
     // --- issue #776: a leading opaque track must not 503 the whole route ---

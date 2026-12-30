@@ -385,7 +385,7 @@ mod tests {
             )
             .expect("add_segment");
         let mpd = render_ll_dash_mpd(&route).unwrap();
-        assert!(mpd.contains("timeShiftBufferDepth=\"PT2S\""), "{mpd}");
+        assert!(mpd.contains("timeShiftBufferDepth=\"PT8S\""), "{mpd}");
     }
 
     /// Byte-for-byte golden of the whole LL-DASH MPD with `availabilityStartTime`

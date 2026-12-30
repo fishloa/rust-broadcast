@@ -1052,6 +1052,7 @@ fn render_periods(
     let mut template: Option<Mpd> = None;
     let mut periods: Vec<Period> = Vec::new();
     let mut rendered: Vec<u64> = Vec::new();
+    let mut delay = None;
     for plan in &plans {
         let start_number = plan
             .segments
@@ -1087,6 +1088,7 @@ fn render_periods(
             continue;
         }
         let mut period = parsed.periods.remove(0);
+        delay = delay.max(parsed.suggested_presentation_delay);
         template.get_or_insert(parsed);
         let start = Duration::from_nanos(plan.anchor.first.position_ns);
         period.id = Some(plan.anchor.ordinal.to_string());
@@ -1120,26 +1122,32 @@ fn render_periods(
         rendered.push(plan.anchor.ordinal);
         periods.push(period);
     }
-    let Some(template) = template else {
+    let Some(mut template) = template else {
         return Ok(None);
     };
+    template.suggested_presentation_delay = delay;
     Ok(assemble_mpd(
         &template,
         periods,
         origin,
         published,
-        time_shift_buffer_depth(window).max(target_duration),
+        time_shift_buffer_depth(window, state.capacity(), target_duration).max(target_duration),
     ))
 }
 
-/// How much time the segments of `window` span, from the first one's start to
-/// the last one's end.
-fn time_shift_buffer_depth(window: &[DashWindowSegment]) -> Duration {
+/// How far back a player may seek: what the window holds once it is full, the time it will hold
+/// until then (a player that read the little there is would take a live edge older than the
+/// clock).
+fn time_shift_buffer_depth(
+    window: &[DashWindowSegment],
+    capacity: usize,
+    target_duration: Duration,
+) -> Duration {
     match (window.first(), window.last()) {
-        (Some(first), Some(last)) => {
+        (Some(first), Some(last)) if window.len() >= capacity => {
             Duration::from_nanos(last.end_ns().saturating_sub(first.timeline_position_ns))
         }
-        _ => Duration::ZERO,
+        _ => target_duration.saturating_mul(u32::try_from(capacity).unwrap_or(u32::MAX)),
     }
 }
 
@@ -1595,6 +1603,7 @@ fn render_representation(
     let under_way = open
         .filter(|_| to_the_newest)
         .and_then(|open| Some(open.tracks.iter().find(|(id, _)| id == source_track)?.1));
+    let mut open_lasting = None;
     if let Some(span) = under_way {
         let held = Duration::from_nanos(
             u64::try_from(
@@ -1603,6 +1612,7 @@ fn render_representation(
             .unwrap_or(u64::MAX),
         );
         let lasting = lasting_of_open_segment(held, target_duration, part_target);
+        open_lasting = Some(lasting);
         let end = start.saturating_add(lasted);
         parts.push((span.shown.max(end), ticks_of(lasting, timescale)?));
     }
@@ -1638,11 +1648,11 @@ fn render_representation(
         media_template_time: media_template,
         publish_time: Some(availability_start_time.clone()),
         availability_start_time: Some(availability_start_time),
-        minimum_update_period: Some(xs_duration_secs(if flavour == DashFlavour::LowLatency {
-            part_target.as_secs_f64().max(MIN_DURATION_SECS)
+        minimum_update_period: Some(if flavour == DashFlavour::LowLatency {
+            xs_duration_secs(part_target.as_secs_f64().max(MIN_DURATION_SECS))?
         } else {
-            target_duration_secs
-        })?),
+            xs_duration(Duration::ZERO)
+        }),
         segments: vec![TrackSegments {
             track_id: spec.track_id,
             durations: parts.iter().map(|(_, duration)| *duration).collect(),
@@ -1662,6 +1672,13 @@ fn render_representation(
         return Ok(None);
     };
     let entries = timeline_entries(&parts);
+    let lead_secs =
+        ((target_duration_secs - part_target.as_secs_f64()).max(0.0) * MILLIS_PER_SEC_F64).round()
+            / MILLIS_PER_SEC_F64;
+    if flavour == DashFlavour::LowLatency {
+        mpd.suggested_presentation_delay =
+            open_lasting.map(|lasting| lasting + Duration::from_secs_f64(lead_secs));
+    }
     for template in mpd
         .periods
         .iter_mut()
@@ -1675,11 +1692,7 @@ fn render_representation(
         template.multi.base.presentation_time_offset =
             presentation_time_offset.filter(|ticks| *ticks > 0);
         if flavour == DashFlavour::LowLatency {
-            template.multi.base.availability_time_offset = Some(
-                ((target_duration_secs - part_target.as_secs_f64()).max(0.0) * MILLIS_PER_SEC_F64)
-                    .round()
-                    / MILLIS_PER_SEC_F64,
-            );
+            template.multi.base.availability_time_offset = Some(lead_secs);
             template.multi.base.availability_time_complete = Some(false);
         }
     }
