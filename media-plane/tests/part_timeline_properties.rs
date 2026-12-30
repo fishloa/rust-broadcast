@@ -626,9 +626,10 @@ impl Fault {
     }
 
     /// The picture that lasts through the hole comes at its end, for time
-    /// that was served without pictures: it is left out.
-    fn left_out(self) -> usize {
-        usize::from(matches!(self, Fault::VideoLostInTs))
+    /// that was served without pictures: a playlist of pictures alone leaves
+    /// it out.
+    fn left_out(self, split: bool) -> usize {
+        usize::from(split && matches!(self, Fault::VideoLostInTs))
     }
 
     /// How much the time that a break states may differ from what one of the
@@ -748,7 +749,7 @@ fn a_playlist_states_what_it_serves_whatever_the_source_does() {
                     );
                     check_same_parts(&served.main, rendition, &mut found);
                 }
-                check_samples(&served, arrivals.len(), fault.left_out(), &mut found);
+                check_samples(&served, arrivals.len(), fault.left_out(split), &mut found);
                 if !split {
                     let empty = served.main.segments.iter().filter(|s| s.bytes.is_empty());
                     found.extend(empty.map(|segment| {
@@ -1293,11 +1294,15 @@ fn a_part_states_the_time_its_pictures_take() {
 }
 
 /// A loss of the pictures beside sound that goes on, through MPEG-TS, where
-/// the last pictures before it come only with the first one after it: every
-/// part and segment holds media of the time that the playlist gives it, and
-/// the time without pictures is one run of parts, or of segments without
-/// media where the pictures have a playlist of their own. Pictures that come
-/// for a time already served are left out, and no others.
+/// the last pictures before it come only with the first one after it.
+///
+/// Where the pictures have a playlist of their own, every part and segment
+/// holds media of the time that the playlist gives it, and the time without
+/// pictures is one run of segments without media: pictures that come for a
+/// time already served are left out, and no others. In one playlist with the
+/// sound they are served, and the last one lasts through the hole: a player
+/// has one source buffer for both, whose buffered range ends where one of
+/// them has nothing (hls.js stood for the hole and as long again).
 #[test]
 fn a_hole_in_the_pictures_is_one_and_holds_no_media_of_another_time() {
     let mut broken = Vec::new();
@@ -1312,10 +1317,20 @@ fn a_hole_in_the_pictures_is_one_and_holds_no_media_of_another_time() {
                 let case = format!(
                     "{lost_ms} ms lost at {from_ms} ms, {more} behind, sound {sound_lag_ms} ms late, split {split}"
                 );
-                for playlist in [Some(&served.main), served.rendition.as_ref()]
-                    .into_iter()
-                    .flatten()
-                {
+                if !split {
+                    let pictures: Vec<&InPart> = tracks(&served.main).filter(|t| t.video).collect();
+                    for pair in pictures.windows(2) {
+                        let hole = pair[1].starts - pair[0].ends;
+                        if hole > 0.001 {
+                            let from = pair[0].ends;
+                            broken.push(format!(
+                                "{case}: no picture for {hole:.3} s from {from:.3} s"
+                            ));
+                        }
+                    }
+                }
+                let of_their_own = served.rendition.as_ref().map(|sound| [&served.main, sound]);
+                for playlist in of_their_own.into_iter().flatten() {
                     let leads = tracks(playlist).any(|t| t.video);
                     let mut pictures = Vec::new();
                     for segment in &playlist.segments {
@@ -1351,7 +1366,8 @@ fn a_hole_in_the_pictures_is_one_and_holds_no_media_of_another_time() {
                     .collect();
                 for (id, arrival) in arrivals.iter().enumerate() {
                     let at_ms = (arrival.dts - VIDEO_SCALE) * 1000 / VIDEO_SCALE;
-                    let held_back = arrival.video
+                    let held_back = split
+                        && arrival.video
                         && (from_ms - more as i64 * PICTURE_MS..from_ms).contains(&at_ms);
                     if !served.contains(&(id as u32)) && !held_back {
                         broken.push(format!("{case}: the sample at {at_ms} ms is not served"));

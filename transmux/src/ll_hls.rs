@@ -2276,8 +2276,12 @@ impl LlHlsSegmenter {
     /// after a hole: the pictures before the hole that come only now, as a
     /// demuxer hands them on, would lie in a part of a later time. Call
     /// before [`Self::lead_until_anchor`].
+    ///
+    /// None where the segments hold other tracks too: a player has one source
+    /// buffer for all of them, and without the picture that lasts through the
+    /// hole its buffered range ends there (hls.js stands until it jumps).
     pub fn leave_out_late(&mut self) -> usize {
-        if self.external_cuts || self.led() == 0 {
+        if self.external_cuts || self.led() == 0 || self.tracks.len() > 1 {
             return 0;
         }
         let stated = self.stated_end;
