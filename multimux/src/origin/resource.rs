@@ -2145,44 +2145,20 @@ mod tests {
                 broadcast_core::ids::TrackId::new(1),
             )],
         );
+        const LASTING: Duration = Duration::from_secs(4);
+        let add = |numbers: std::ops::RangeInclusive<u32>| {
+            for seq in numbers {
+                let bytes = crate::testutil::video_segment(seq, LASTING * (seq - 1), LASTING);
+                let segment = SegmentInfo::new(bytes, LASTING, seq).with_part_count(2);
+                route.add_segment(program, segment).expect("add_segment");
+            }
+        };
         let first_init = vec![0xAA; 8];
         let second_init = vec![0xBB; 8];
         route.set_init(program, first_init.clone());
-        for seq in 1..=2u32 {
-            route
-                .add_segment(
-                    program,
-                    SegmentInfo::new(
-                        crate::testutil::video_segment(
-                            seq,
-                            Duration::from_secs(4) * (seq - 1),
-                            Duration::from_secs(4),
-                        ),
-                        Duration::from_secs(4),
-                        seq,
-                    )
-                    .with_part_count(2),
-                )
-                .expect("add_segment");
-        }
+        add(1..=2);
         route.set_init(program, second_init.clone());
-        for seq in 3..=4u32 {
-            route
-                .add_segment(
-                    program,
-                    SegmentInfo::new(
-                        crate::testutil::video_segment(
-                            seq,
-                            Duration::from_secs(4) * (seq - 1),
-                            Duration::from_secs(4),
-                        ),
-                        Duration::from_secs(4),
-                        seq,
-                    )
-                    .with_part_count(2),
-                )
-                .expect("add_segment");
-        }
+        add(3..=4);
         let ll_hls = route.ll_hls(program).expect("program published");
         let instance = ll_hls.instance();
         let initialization = |generation| {
