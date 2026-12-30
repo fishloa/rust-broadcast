@@ -36,6 +36,7 @@ Other security fixes in this release:
 - **HLS, DASH and Smooth pulls share one retry schedule**: 0.5, 1, 2, 4 and 8 s, then every 10 s. DASH and Smooth used to wait 2 s before the first retry, and HLS up to 30 s before a later one, so a pull goes on sooner after an outage. How long a missing segment is asked for before it is given up stays as it was: about 15 s for DASH, about a minute for HLS and Smooth.
 - **`max_http_body_bytes` also bounds the MPD of a DASH pull and `max_inflight_fetches` also applies to a Smooth pull**; both were ignored there. The Smooth default is unchanged (4 segments).
 - **The reason shown for a lost connection** of a pull input is the one `broadcast-client` states (`Event::ConnectionLost`). What an operator reads is unchanged.
+- **LL-HLS parts follow Apple's rule** (#5355): each part that is not the last of its segment and does not start on a key frame lasts 85 % to 100 % of the part target. Files and channels with reordered pictures that Apple's player refused before now play at the default `part_target_ms` of 500. With a much smaller target, a stream whose single pictures last long can still miss the band.
 - **DASH routes play with sound in browsers**: a `dash` or `ll_dash` route now serves each track as its own `AdaptationSet`; browsers play the audio with the video (#5276).
 - **A WHIP publisher is asked for keyframes** when video arrives without one, after a lost picture, and when none arrived for `target_duration_secs` (#5332). A browser sends one by itself only every few thousand frames, so a viewer of such a route could wait minutes for the first picture (149 s measured); the wait is now about one segment at most. A WHEP viewer starts at a keyframe, and its own requests do not reach the publisher.
 - A refused SRT caller input logs the peer's reason (`REJ_BADSECRET`, `REJ_UNSECURE`) (#5248).
@@ -101,8 +102,9 @@ The two long README files are now nine short pages under `docs/`, one subject ea
 
 ## Known issues
 
-- After a source clock jump, sound and picture can stay apart where a track had late or missing media (#5298, #5310). Both issues exist in earlier versions.
 - A gap in the video is published as one LL-HLS part longer than PART-TARGET (#5267). This exists in earlier versions.
+- With sound in its own rendition, a video track that disappears and comes back as a new track can leave picture and sound apart (#5368). This exists in earlier versions.
+- A broadcast stream without IDR pictures may not start in Apple's player over `llhls`. `ts_hls` plays the one we tested; see [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md#llhls).
 
 ## Upgrading
 

@@ -25,10 +25,6 @@ For Smooth Streaming clients and origins. A live session now recovers after frag
 
 No API break of its own. With the `server` feature this version requires `media-plane` 0.17 (which requires `caption-convert` 0.12): move `media-plane` 0.17, `hls-runtime` 0.19, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 together. Real manifests fit the new profile limits; raise `max_streams` or `max_chunks` for unusually large ones.
 
-## Known issues
-
-- After a source clock jump, sound and picture can stay apart where a track had late or missing media (#5298, #5310). Both issues exist in earlier versions.
-
 ---
 
 Published from tag `smooth-runtime-v0.7.0`.

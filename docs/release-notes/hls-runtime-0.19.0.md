@@ -43,7 +43,6 @@ No API break of its own. With the `server` feature this version requires `media-
 
 ## Known issues
 
-- After a source clock jump, sound and picture can stay apart where a track had late or missing media (#5298, #5310). Both issues exist in earlier versions.
 - A gap in the video is published as one LL-HLS part longer than PART-TARGET (#5267). This exists in earlier versions.
 
 ---

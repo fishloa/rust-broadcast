@@ -57,6 +57,9 @@ The master playlist answers `503 not serving yet` until one segment has closed, 
 `declared_bandwidth_bps` is set. The variant's `BANDWIDTH` is the measured rate once a segment
 exists. Sound-only and IP cameras without teletext are unaffected by `subtitles`.
 
+A broadcast stream that has no IDR pictures, only recovery points, may not start in Apple's player
+over `llhls`; use [`ts_hls`](#ts_hls) for it.
+
 Players: Safari and iOS/macOS natively; Chrome, Edge, Firefox with hls.js; `ffplay`. A player
 begins at a key frame: a camera should send one every 1 to 2 s.
 

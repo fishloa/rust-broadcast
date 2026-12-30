@@ -13,6 +13,8 @@ For live origins built on this crate, and for the cursor and segmenter that feed
 - **Paced file playout**: a session no longer stops for good once `max_samples_per_drain` samples are due between two feeds (#5191); a pass releases no sample before its wall-clock start; a looped file whose pass has no length ends with a `Damage` instead of replaying without end.
 - **Sound and picture start in step** (#5339). `ProgramSegmenter` starts every track as far from the others as the source has it, in muxed fMP4, an audio rendition of its own, TS-HLS and DASH. Before, the first sample of every track was served at the same time, so a multiplex whose sound is behind its picture when the first key frame comes was out of step by that much for good. Sound that came before the opening picture and is timed after it is now kept. Sound timed before the first picture is served before it in a transport stream, whose first segment then holds as much sound as picture; in fMP4 it is not served and the picture stays at time zero. A programme whose tracks start together is served byte for byte as before.
 
+- **Sound and picture stay in step after a clock jump** (#5298, #5310), also when one track has a gap at the jump, is delivered late, takes a new id there, or is an audio rendition of its own. One clock of the programme places every sample.
+
 ## What is new
 
 - `Trunk::segment`: one closed segment by sequence number, its bytes and `timeline_position` (#5314).
@@ -23,14 +25,11 @@ For live origins built on this crate, and for the cursor and segmenter that feed
 
 ## Behaviour changes
 
+- LL-HLS parts of a stream with reordered pictures last 85 % to 100 % of the part target, as Apple's players require (`transmux` 0.35.5, #5355); the part target is no longer raised for such a stream.
 - A displaced programme that returns has its old `ProgramId` and a new `Trunk`; compare `IngestDriver::trunk` with the value you hold (#5188).
 - `SessionEvent::TracksChanged` with no track is announced only just before the next `NewProgram`, so a PMT change or a PAT that omits a programme for one repeat changes nothing for a viewer.
 - A stream with a gap can produce one segment that lasts as long as the gap.
 - A programme whose sound starts before or after its picture is no longer served with both at the same time (#5339): in TS-HLS the first segment may hold sound from before the picture; in fMP4 that sound is dropped.
-
-## Known issues
-
-- After a source clock jump, sound and picture can stay apart where a track had late or missing media (#5298, #5310). Both issues exist in earlier versions.
 
 ## Upgrading
 

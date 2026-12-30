@@ -10,6 +10,8 @@ For everyone who remuxes between containers or packages TS and fragmented MP4 fo
 - **One audio timestamp off by 1 s or more no longer breaks the track timeline** (#5254): while the program's PCRs run, the stamp is left out and reported as `TimelineRepaired`.
 - **A discontinuity is marked on the segment that opens there** (#5239): under `SegmentCutPolicy::AnyRap`, `MuxInput::Discontinuity` closes the open segment at the next random-access point and marks the segment that opens there.
 
+- **Apple's players play LL-HLS of streams with reordered pictures** (#5355). They refuse a playlist whose non-final, non-independent part lasts less than 85 % of the part target, or any part that lasts longer. Parts were cut only between reorder groups and often missed that band. A part is now cut there only when that gives 85 % to 100 % of the target, and otherwise inside the group.
+
 ## RTP depacketiser
 - It emits an access unit only when all its slices arrived (#5141). The unit after a gap is emitted when its first slice is the picture's first; it used to be dropped or emitted depending on where the gap lay. `RtpLossEvent::DroppedAccessUnit` names every received unit not emitted, by its presentation time, and `RtpLossEvent::UnprovenAccessUnitStart` flags a unit that may lack what precedes its slices.
 - A stray SSRC mixed into a stream no longer lets a unit through with a slice missing or costs it the unit (#5153). Each other source is held on probation (`rtp_packet::source`); a restart under a new SSRC is followed without loss; `push_rtcp` applies a Goodbye; `RtpLossEvent::SourcePacketsDiscarded` counts what was discarded. `RtpStreamLimits::source` and `with_source` bound this.
@@ -41,6 +43,7 @@ For everyone who remuxes between containers or packages TS and fragmented MP4 fo
 
 ## Behaviour changes
 
+- **`LlHlsSegmenter::part_target` is no longer raised to fit the first reorder groups** (#5355): it is the configured target, fitted to the frame grid. A part states the sum of its samples' durations, so the parts of a segment still add up to `EXTINF`; a part cut inside a group does not present one unbroken stretch, which Apple's `mediastreamvalidator` comments on and the players accept. `PART_TARGET_UNFIT` now reports only a sample longer than the target, or samples that cannot add up to 85 % of it.
 - **The RTP packetiser leaves out a NAL unit without its header** (an empty AVC NAL, an HEVC NAL under two octets; RFC 6184 section 5.6, RFC 7798 section 4.4.1) and goes on with the access unit, the marker bit on the last packet sent. It used to send an empty or truncated single NAL unit packet. The error for an MTU too small to fragment names `FU` instead of `FU-A`.
 - **Segment targets are counted in exact integer ticks** in `Segmenter`, `LlSegmenter` and `LlHlsSegmenter`, as `TsHlsSegmenter` does: a 700 ms target at 90 kHz was 62999 ticks and is now 63000. `SmoothSegmenter` keeps the fraction of a second of its target (2.5 s was cut at 2 s, 0.5 s at 1 s) and follows a track's new timescale on `MuxInput::Track` (#5347).
 - `RtpStreamDepacketiser` may drop an intact field in field-coded H.264 after a gap; a picture emitted after a gap is a sync sample only when the sets its slices refer to are known (#5141).
@@ -54,7 +57,6 @@ No API break. `SegmentCutPolicy::AnyRap` users see the discontinuity on the new 
 
 ## Known issues
 
-- After a source clock jump, sound and picture can stay apart where a track had late or missing media (#5298, #5310). Both issues exist in earlier versions.
 - A gap in the video is published as one LL-HLS part longer than PART-TARGET (#5267). This exists in earlier versions.
 
 ---
