@@ -1,0 +1,530 @@
+//! What a playlist states holds whatever the source does: a loss of the
+//! video, of the sound or of both, a picture held through the loss, video
+//! that comes late, a source that ends in the middle of it, in one playlist
+//! and with the sound in a rendition of its own, starting at every picture
+//! of a segment (RFC 8216bis sections 4.4.4.1 and 4.4.4.9;
+//! `private/specs-verified/hls/ietf/rfc8216bis-low-latency.md`). #5310.
+#![cfg(feature = "test-support")]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use broadcast_core::Profile;
+use broadcast_core::ids::TrackId;
+use broadcast_core::stage::Instant;
+use broadcast_core::timescale::Timescale;
+use media_plane::ids::SegmentSeq;
+use media_plane::ingress::ProgramId;
+use media_plane::segmenter::audio::{AudioFollower, AudioFollowerLimits};
+use media_plane::segmenter::program::{
+    IdrWaitBound, ProgramSegmenter, SegmenterConfig, SegmenterEvent, SegmenterLimits,
+    SegmenterTargets, SiblingTrunks, TsHlsIdrFallback,
+};
+use media_plane::segmenter::subtitle::SubtitleFollower;
+use media_plane::trunk::{
+    RetentionClass, SegmentCursor, SegmentCursorItem, Trunk, TrunkConfig, TrunkLimits, TrunkWriter,
+};
+use test_harness::collect::{CollectMode, media_from_mp4, media_from_ts};
+use test_harness::values::nz;
+use transmux::{Sample, TrackSpec};
+
+const TARGET: Duration = Duration::from_secs(1);
+const PART_TARGET: Duration = Duration::from_millis(250);
+const ANCHOR_WAIT: Duration = Duration::from_millis(750);
+const VIDEO_SCALE: i64 = 90_000;
+const AUDIO_SCALE: i64 = 48_000;
+const PICTURE_MS: i64 = 40;
+const AUDIO_FRAME: i64 = 1024;
+const LENGTH_MS: i64 = 16_000;
+const FIRST_LOSS_MS: i64 = 8000;
+const VIDEO: TrackId = TrackId::new(1);
+const SOUND: TrackId = TrackId::new(2);
+
+/// One sample of the source and when it arrives.
+#[derive(Clone)]
+struct Arrival {
+    at_ms: i64,
+    video: bool,
+    dts: i64,
+    duration: u32,
+    sync: bool,
+}
+
+/// Pictures of 40 ms with a key frame every `gop`, and AAC frames that
+/// arrive `sound_lag_ms` after their time, for `length_ms`.
+fn source(length_ms: i64, gop: i64, sound_lag_ms: i64) -> Vec<Arrival> {
+    let pictures = (0..length_ms / PICTURE_MS).map(|n| Arrival {
+        at_ms: n * PICTURE_MS,
+        video: true,
+        dts: VIDEO_SCALE + n * PICTURE_MS * VIDEO_SCALE / 1000,
+        duration: (PICTURE_MS * VIDEO_SCALE / 1000) as u32,
+        sync: n % gop == 0,
+    });
+    let frames = (0..length_ms * AUDIO_SCALE / 1000 / AUDIO_FRAME).map(|n| Arrival {
+        at_ms: n * AUDIO_FRAME * 1000 / AUDIO_SCALE + sound_lag_ms,
+        video: false,
+        dts: AUDIO_SCALE + n * AUDIO_FRAME,
+        duration: AUDIO_FRAME as u32,
+        sync: true,
+    });
+    let mut all: Vec<Arrival> = pictures.chain(frames).collect();
+    all.sort_by_key(|a| a.at_ms);
+    all
+}
+
+fn lose(source: &[Arrival], video: bool, from_ms: i64, to_ms: i64) -> Vec<Arrival> {
+    let lost = |a: &Arrival| a.video == video && (from_ms..to_ms).contains(&a.at_ms);
+    source.iter().filter(|a| !lost(a)).cloned().collect()
+}
+
+/// The video of `from_ms..to_ms` arrives at `to_ms`, all at once and in order.
+fn delay_video(source: &[Arrival], from_ms: i64, to_ms: i64) -> Vec<Arrival> {
+    let mut out = source.to_vec();
+    let mut last = i64::MIN;
+    for a in out.iter_mut().filter(|a| a.video) {
+        if (from_ms..to_ms).contains(&a.at_ms) {
+            a.at_ms = to_ms;
+        }
+        a.at_ms = a.at_ms.max(last);
+        last = a.at_ms;
+    }
+    out.sort_by_key(|a| a.at_ms);
+    out
+}
+
+/// The picture at `from_ms` lasts until `to_ms`; no other comes meanwhile.
+fn hold_picture(source: &[Arrival], from_ms: i64, to_ms: i64) -> Vec<Arrival> {
+    let mut out = lose(source, true, from_ms + 1, to_ms);
+    for a in out.iter_mut().filter(|a| a.video && a.at_ms == from_ms) {
+        a.duration = ((to_ms - from_ms) * VIDEO_SCALE / 1000) as u32;
+    }
+    out
+}
+
+struct AudioTrunk(Arc<Trunk>);
+
+impl SiblingTrunks for AudioTrunk {
+    fn build_audio_followers(
+        &self,
+        _: &Trunk,
+        mapped: &[(usize, TrackSpec)],
+        target: Duration,
+        part: Duration,
+        now: Instant,
+    ) -> Vec<AudioFollower> {
+        let limits = AudioFollowerLimits::for_profile(Profile::Server);
+        let build = |(_, spec): &(usize, TrackSpec)| {
+            AudioFollower::try_new(spec, &self.0, target, part, limits, now)
+        };
+        mapped.iter().filter_map(build).collect()
+    }
+
+    fn build_subtitle_followers(
+        &self,
+        _: &Trunk,
+        _: &[TrackSpec],
+        _: Instant,
+    ) -> Vec<SubtitleFollower> {
+        Vec::new()
+    }
+}
+
+fn trunk() -> (Arc<Trunk>, TrunkWriter) {
+    let limits = TrunkLimits::for_profile(Profile::Server)
+        .with_timed_capacity(nz(1 << 14))
+        .with_segment_capacity(nz(1 << 12))
+        .with_part_capacity(nz(1 << 14));
+    let trunk = Trunk::new(TrunkConfig::new(limits));
+    let writer = trunk.writer().expect("writer");
+    (trunk, writer)
+}
+
+fn specs() -> Vec<TrackSpec> {
+    let capture = media_from_ts(&test_fixtures::read("ts/h264-aac-40s.ts")).expect("demux");
+    let of = |video: bool| {
+        let track = capture
+            .tracks
+            .iter()
+            .find(|t| t.spec.config.is_video() == video);
+        track.expect("a track of each kind").spec.clone()
+    };
+    let (mut video, mut sound) = (of(true), of(false));
+    video.track_id = VIDEO;
+    video.timescale = Timescale::try_new(VIDEO_SCALE as u32).expect("non-zero");
+    sound.track_id = SOUND;
+    sound.timescale = Timescale::try_new(AUDIO_SCALE as u32).expect("non-zero");
+    vec![video, sound]
+}
+
+fn config(split: bool) -> SegmenterConfig {
+    let limits = SegmenterLimits::for_profile(Profile::Server).with_anchor_wait(ANCHOR_WAIT);
+    let targets = SegmenterTargets {
+        target_duration: TARGET,
+        part_target: PART_TARGET,
+        window_segments_cap: nz(6),
+        ts_idr_fallback: TsHlsIdrFallback::Never(IdrWaitBound {
+            targets: 3,
+            floor: Duration::from_secs(10),
+        }),
+        timeline_jump: Some(transmux::TimelineJumpConfig::for_profile(Profile::Server)),
+    };
+    let config = SegmenterConfig::new(limits, targets).with_live_multiplex(true);
+    if split {
+        let first = transmux::audio_profile::AudioTrackSelector::Index(0);
+        config.with_audio_rendition_sources(vec![first])
+    } else {
+        config
+    }
+}
+
+/// What one track has in a part: which of the source's samples, where the
+/// first starts and where the last ends, in seconds.
+struct InPart {
+    video: bool,
+    samples: Vec<u32>,
+    starts: f64,
+    ends: f64,
+}
+
+struct Part {
+    index: u32,
+    duration: Duration,
+    bytes: Vec<u8>,
+    tracks: Vec<InPart>,
+}
+
+struct Segment {
+    number: u32,
+    duration: Duration,
+    bytes: Vec<u8>,
+    parts: Vec<Part>,
+}
+
+/// One playlist as it was served, and what was seen of it while it was built.
+#[derive(Default)]
+struct Playlist {
+    segments: Vec<Segment>,
+    /// Every part that was ever listed: segment number and part index.
+    listed: BTreeSet<(u32, u32)>,
+    /// The longest part target the segmenter announced.
+    part_target: Duration,
+}
+
+fn tracks_in(bytes: &[u8], init: &[u8]) -> Vec<InPart> {
+    if bytes.is_empty() {
+        return Vec::new();
+    }
+    let media =
+        media_from_mp4(&[init, bytes].concat(), CollectMode::Seekable).expect("served fMP4");
+    let in_part = |track: &test_harness::collect::CollectedTrack| {
+        let scale = f64::from(track.spec.timescale.get());
+        let dts = |s: &Sample| s.timing.and_then(|t| t.dts()).unwrap_or(0) as f64 / scale;
+        let lasts =
+            |s: &Sample| f64::from(s.timing.and_then(|t| t.duration()).unwrap_or(0)) / scale;
+        let first = track.samples.first()?;
+        let last = track.samples.last()?;
+        let id = |s: &Sample| u32::from_be_bytes([s.data[5], s.data[6], s.data[7], s.data[8]]);
+        Some(InPart {
+            video: track.spec.config.is_video(),
+            samples: track.samples.iter().map(id).collect(),
+            starts: dts(first),
+            ends: dts(last) + lasts(last),
+        })
+    };
+    media.tracks.iter().filter_map(in_part).collect()
+}
+
+impl Playlist {
+    fn observe(&mut self, trunk: &Trunk, cursor: &mut SegmentCursor, init: &[u8]) {
+        let mut closed = Vec::new();
+        while let Some(item) = cursor.poll() {
+            let SegmentCursorItem::Segment(entry) = item else {
+                panic!("the test's cursor fell behind");
+            };
+            closed.push(entry);
+        }
+        let open = trunk.open_segment().map(|s| s.value());
+        let numbers = closed.iter().map(|e| e.sequence_number.value()).chain(open);
+        for number in numbers {
+            for part in trunk.parts_in_segment(SegmentSeq::new(number)) {
+                self.listed.insert((number, part.part_index.value()));
+            }
+        }
+        for entry in closed {
+            let parts = trunk.parts_in_segment(entry.sequence_number);
+            let part = |p: &media_plane::trunk::PartEntry| Part {
+                index: p.part_index.value(),
+                duration: p.duration,
+                bytes: p.bytes.to_vec(),
+                tracks: tracks_in(&p.bytes, init),
+            };
+            self.segments.push(Segment {
+                number: entry.sequence_number.value(),
+                duration: entry.duration,
+                bytes: entry.bytes.to_vec(),
+                parts: parts.iter().map(part).collect(),
+            });
+        }
+    }
+}
+
+struct Served {
+    main: Playlist,
+    /// The sound's own playlist, with separate audio.
+    rendition: Option<Playlist>,
+}
+
+fn serve(split: bool, arrivals: &[Arrival]) -> Served {
+    let (main, writer) = trunk();
+    let (sound, _sound_writer) = trunk();
+    writer.set_tracks(specs());
+    let siblings = AudioTrunk(Arc::clone(&sound));
+    let mut cursor = main.subscribe_segments();
+    let mut sound_cursor = sound.subscribe_segments();
+    let (segmenter, _) =
+        ProgramSegmenter::try_new_with_siblings(&main, config(split), &siblings, Instant::ZERO);
+    let mut segmenter = segmenter.expect("a segmenter");
+    let init = segmenter.init_segment().expect("init");
+    let sound_init = segmenter
+        .followers
+        .first_mut()
+        .and_then(AudioFollower::take_init);
+    let mut playlist = Playlist {
+        part_target: PART_TARGET,
+        ..Playlist::default()
+    };
+    let mut rendition = Playlist {
+        part_target: PART_TARGET,
+        ..Playlist::default()
+    };
+    let mut now = Instant::ZERO;
+    for (id, arrival) in arrivals.iter().enumerate() {
+        let id = (id as u32).to_be_bytes();
+        let nal = if arrival.sync { 0x65 } else { 0x41 };
+        let data = vec![0, 0, 0, 5, nal, id[0], id[1], id[2], id[3]];
+        now = Instant::from_micros(arrival.at_ms as u64 * 1000);
+        let dts = Some(arrival.dts);
+        let sample =
+            Sample::new(data, dts, dts, Some(arrival.duration), arrival.sync).expect("a sample");
+        let track = if arrival.video { VIDEO } else { SOUND };
+        writer.publish(track, RetentionClass::Timed, sample);
+        let mut events = Vec::new();
+        segmenter.pump(ProgramId::new(0), &main, &mut events, &siblings, now);
+        for event in events {
+            if let SegmenterEvent::PartTarget(target) = event {
+                playlist.part_target = playlist.part_target.max(target);
+            }
+        }
+        for follower in &mut segmenter.followers {
+            if let Some(target) = follower.take_part_target() {
+                rendition.part_target = rendition.part_target.max(target);
+            }
+        }
+        playlist.observe(&main, &mut cursor, &init);
+        if let Some(init) = &sound_init {
+            rendition.observe(&sound, &mut sound_cursor, init);
+        }
+    }
+    segmenter.flush(now);
+    playlist.observe(&main, &mut cursor, &init);
+    if let Some(init) = &sound_init {
+        rendition.observe(&sound, &mut sound_cursor, init);
+    }
+    Served {
+        main: playlist,
+        rendition: sound_init.map(|_| rendition),
+    }
+}
+
+/// What a playlist must keep to, by name.
+const ADD_UP: &str = "the parts of a segment add up to its EXTINF";
+const SAME_BYTES: &str = "a segment is the bytes of its parts";
+const FORWARD: &str = "decode times never go back";
+const NUMBERED: &str = "a segment lists every part it ever listed, numbered from 0 without holes";
+const WITHIN_TARGET: &str = "an EXTINF rounds to the target duration at most";
+const PART_WITHIN_TARGET: &str = "no part with sound in it lasts longer than the part target";
+const ON_TIME: &str = "a playlist states as much time as the media it serves lasts";
+const EVERY_SAMPLE: &str = "every sample of the source is served once";
+
+fn check(playlist: &Playlist, found: &mut Vec<(&'static str, String)>) {
+    let sound_frame = AUDIO_FRAME as f64 / AUDIO_SCALE as f64;
+    let mut last_start = [f64::MIN; 2];
+    let mut stated = 0.0;
+    for segment in &playlist.segments {
+        let n = segment.number;
+        let indexes: Vec<u32> = segment.parts.iter().map(|p| p.index).collect();
+        let listed = playlist
+            .listed
+            .range((n, 0)..=(n, u32::MAX))
+            .map(|(_, i)| *i);
+        let listed: Vec<u32> = listed.collect();
+        if indexes != (0..indexes.len() as u32).collect::<Vec<_>>() || listed != indexes {
+            found.push((
+                NUMBERED,
+                format!("segment {n}: {indexes:?}, listed {listed:?}"),
+            ));
+        }
+        let rounded = (segment.duration + Duration::from_millis(500)).as_secs();
+        if rounded > TARGET.as_secs() {
+            found.push((
+                WITHIN_TARGET,
+                format!("segment {n}: {:?}", segment.duration),
+            ));
+        }
+        if !segment.parts.is_empty() {
+            let sum: Duration = segment.parts.iter().map(|p| p.duration).sum();
+            if sum.abs_diff(segment.duration) > Duration::from_millis(1) {
+                let stated = segment.duration;
+                found.push((ADD_UP, format!("segment {n}: {stated:?}, parts {sum:?}")));
+            }
+            let bytes: Vec<u8> = segment.parts.iter().flat_map(|p| p.bytes.clone()).collect();
+            if bytes != segment.bytes {
+                let (whole, parts) = (segment.bytes.len(), bytes.len());
+                found.push((
+                    SAME_BYTES,
+                    format!("segment {n}: {whole} bytes, parts {parts}"),
+                ));
+            }
+        }
+        for part in &segment.parts {
+            let index = part.index;
+            let sound = part.tracks.iter().find(|t| !t.video);
+            if part.duration > playlist.part_target && sound.is_some() {
+                let lasts = part.duration;
+                found.push((PART_WITHIN_TARGET, format!("part {n}.{index}: {lasts:?}")));
+            }
+            for track in &part.tracks {
+                let last = &mut last_start[usize::from(track.video)];
+                if track.starts < *last {
+                    let from = *last;
+                    let to = track.starts;
+                    found.push((FORWARD, format!("part {n}.{index}: {from:.3} then {to:.3}")));
+                }
+                *last = track.starts;
+            }
+        }
+        stated += segment.duration.as_secs_f64();
+    }
+    let parts = || playlist.segments.iter().flat_map(|s| &s.parts);
+    let tracks = || parts().flat_map(|p| &p.tracks);
+    let starts = tracks().map(|t| t.starts).fold(f64::MAX, f64::min);
+    let ends = tracks().map(|t| t.ends).fold(f64::MIN, f64::max);
+    if tracks().next().is_some() && (stated - (ends - starts)).abs() > sound_frame + 0.001 {
+        let media = ends - starts;
+        found.push((
+            ON_TIME,
+            format!("{stated:.3} s stated, {media:.3} s of media"),
+        ));
+    }
+}
+
+fn check_samples(served: &Served, arrivals: usize, found: &mut Vec<(&'static str, String)>) {
+    let mut times: BTreeMap<u32, usize> = BTreeMap::new();
+    let playlists = [Some(&served.main), served.rendition.as_ref()];
+    for playlist in playlists.into_iter().flatten() {
+        let segments = playlist.segments.iter();
+        let parts = segments.flat_map(|s| &s.parts).flat_map(|p| &p.tracks);
+        for id in parts.flat_map(|t| &t.samples) {
+            *times.entry(*id).or_default() += 1;
+        }
+    }
+    let wrong = (0..arrivals as u32)
+        .filter(|id| times.get(id) != Some(&1))
+        .count();
+    if wrong > 0 {
+        found.push((
+            EVERY_SAMPLE,
+            format!("{wrong} of {arrivals} lost or served twice"),
+        ));
+    }
+}
+
+/// What the source does from `at_ms` on, for `length_ms`.
+#[derive(Clone, Copy, Debug)]
+enum Fault {
+    VideoLost,
+    SoundLost,
+    BothLost,
+    PictureHeld,
+    VideoLate,
+    /// The video is late and the source ends before it has caught up.
+    EndsWhileLate,
+}
+
+fn faulty(fault: Fault, gop: i64, at_ms: i64, length_ms: i64) -> Vec<Arrival> {
+    let to_ms = at_ms + length_ms;
+    let whole = source(LENGTH_MS, gop, 0);
+    match fault {
+        Fault::VideoLost => lose(&whole, true, at_ms, to_ms),
+        Fault::SoundLost => lose(&whole, false, at_ms, to_ms),
+        Fault::BothLost => lose(&lose(&whole, true, at_ms, to_ms), false, at_ms, to_ms),
+        Fault::PictureHeld => hold_picture(&whole, at_ms, to_ms),
+        Fault::VideoLate => delay_video(&whole, at_ms, to_ms),
+        Fault::EndsWhileLate => {
+            let short = source(at_ms + length_ms, gop, 76);
+            delay_video(&short, at_ms, i64::MAX)
+                .into_iter()
+                .map(|a| Arrival {
+                    at_ms: a.at_ms.min(to_ms + 100),
+                    ..a
+                })
+                .collect()
+        }
+    }
+}
+
+#[test]
+fn a_playlist_states_what_it_serves_whatever_the_source_does() {
+    let cases = [
+        (Fault::VideoLost, 25, 440),
+        (Fault::VideoLost, 5, 440),
+        (Fault::VideoLost, 25, 1480),
+        (Fault::VideoLost, 25, 5000),
+        (Fault::SoundLost, 25, 1480),
+        (Fault::BothLost, 25, 1480),
+        (Fault::PictureHeld, 5, 600),
+        (Fault::PictureHeld, 25, 1480),
+        (Fault::VideoLate, 25, 2000),
+        (Fault::EndsWhileLate, 25, 3000),
+    ];
+    let pictures_in_a_segment = TARGET.as_millis() as i64 / PICTURE_MS;
+    let mut broken: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
+    let mut runs = 0;
+    for (fault, gop, length_ms) in cases {
+        for split in [false, true] {
+            for picture in 0..pictures_in_a_segment {
+                let at_ms = FIRST_LOSS_MS + picture * PICTURE_MS;
+                let arrivals = faulty(fault, gop, at_ms, length_ms);
+                let served = serve(split, &arrivals);
+                let mut found = Vec::new();
+                check(&served.main, &mut found);
+                if let Some(rendition) = &served.rendition {
+                    check(rendition, &mut found);
+                }
+                check_samples(&served, arrivals.len(), &mut found);
+                runs += 1;
+                for (property, detail) in found {
+                    let case = format!(
+                        "{fault:?} of {length_ms} ms at {at_ms} ms, key frame every {gop}, \
+                         separate audio {split}: {detail}"
+                    );
+                    broken.entry(property).or_default().push(case);
+                }
+            }
+        }
+    }
+    let report: Vec<String> = broken
+        .iter()
+        .map(|(property, cases)| {
+            let first = cases
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n    ");
+            format!("{property}: broken {} times\n    {first}", cases.len())
+        })
+        .collect();
+    assert!(broken.is_empty(), "in {runs} runs\n{}", report.join("\n"));
+}
