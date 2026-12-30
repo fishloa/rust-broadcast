@@ -499,7 +499,13 @@ impl Run {
         } else {
             "manifest.mpd"
         };
-        let xml = self.get(name).await.expect("an MPD");
+        let Some(xml) = self.get(name).await else {
+            assert!(
+                self.closed.is_empty(),
+                "{name} at {now:.3} s: no MPD with segments closed"
+            );
+            return;
+        };
         let xml = String::from_utf8(xml).expect("text");
         let view = View::read(&xml);
         let seed = self.seed;

@@ -1,7 +1,6 @@
 //! The tracks of one Period: an `AdaptationSet` for each audio and video track
 //! of a multiplexed program, or the one `Representation` of a program with one.
 
-use broadcast_core::ParseWith;
 use broadcast_core::ids::TrackId;
 use broadcast_dash::{AdaptationSet, Mpd};
 use transmux::TrackSpec;
@@ -31,13 +30,13 @@ pub(super) fn render_period(
     anchor: &PeriodAnchor,
     period: PeriodDocument,
     limits: &broadcast_dash::limits::Limits,
-) -> Result<Option<String>, DurationError> {
+) -> Result<Option<Mpd>, DurationError> {
     let separate = if period.serves_tracks {
         separate_tracks(specs)
     } else {
         Vec::new()
     };
-    let Some((first, others)) = separate.split_first() else {
+    if separate.is_empty() {
         let Some(mut spec) = select_representable_track(specs) else {
             return Ok(None);
         };
@@ -53,9 +52,10 @@ pub(super) fn render_period(
             presentation_time_offset,
         };
         return render_representation(run, &described, period, limits);
-    };
+    }
     let offsets = presentation_time_offsets(anchor, &separate);
-    let render = |spec: &TrackSpec, presentation_time_offset: Option<u64>| {
+    let mut all: Option<Mpd> = None;
+    for (spec, presentation_time_offset) in separate.into_iter().zip(offsets) {
         let described = Described {
             spec: spec.clone(),
             source_track: spec.track_id,
@@ -64,32 +64,23 @@ pub(super) fn render_period(
             bits_per_second: rates.track(spec.track_id),
             presentation_time_offset,
         };
-        render_representation(run, &described, period, limits)
-    };
-    let Some(xml) = render(first, offsets[0])? else {
-        return Ok(None);
-    };
-    let Ok(mut mpd) = Mpd::parse_with(xml.as_bytes(), limits) else {
-        return Ok(None);
-    };
-    let Some(all) = mpd.periods.first_mut() else {
-        return Ok(None);
-    };
-    for (spec, offset) in others.iter().zip(&offsets[1..]) {
-        let Some(xml) = render(spec, *offset)? else {
+        let Some(one) = render_representation(run, &described, period, limits)? else {
             continue;
         };
-        let Ok(one) = Mpd::parse_with(xml.as_bytes(), limits) else {
-            continue;
-        };
-        all.adaptation_sets
-            .extend(one.periods.into_iter().flat_map(|p| p.adaptation_sets));
+        match &mut all {
+            None => all = Some(one),
+            Some(all) => all.periods[0]
+                .adaptation_sets
+                .extend(one.periods.into_iter().flat_map(|p| p.adaptation_sets)),
+        }
     }
-    for (id, set) in (0u64..).zip(&mut all.adaptation_sets) {
-        set.id = Some(id);
+    if let Some(all) = all.as_mut().and_then(|mpd| mpd.periods.first_mut()) {
+        for (id, set) in (0u64..).zip(&mut all.adaptation_sets) {
+            set.id = Some(id);
+        }
+        prefer_the_first_of_each_kind(&mut all.adaptation_sets);
     }
-    prefer_the_first_of_each_kind(&mut all.adaptation_sets);
-    Ok(mpd.to_xml().ok())
+    Ok(all)
 }
 
 /// `@presentationTimeOffset` of each of `specs`, in its own timescale: the

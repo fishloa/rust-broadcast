@@ -1407,18 +1407,16 @@ impl ProgramServing {
         self.dash.epoch()
     }
 
-    /// The media in the segment being cut, summed over its parts.
-    pub(crate) fn open_segment_lasting(&self) -> Duration {
-        self.trunk
-            .open_segment()
-            .map(|segment| {
-                self.trunk
-                    .parts_in_segment(segment)
-                    .iter()
-                    .map(|part| part.duration)
-                    .sum()
-            })
-            .unwrap_or_default()
+    /// The segment being cut: the media its parts hold, the init generation it is cut under and
+    /// whether it opens a new media timeline.
+    pub(crate) fn open_segment(&self) -> Option<dash_runtime::server::OpenSegment> {
+        let segment = self.trunk.open_segment()?;
+        let parts = self.trunk.parts_in_segment(segment);
+        Some(dash_runtime::server::OpenSegment::new(
+            parts.iter().map(|part| part.duration).sum(),
+            self.ll_hls.init_generation_for(segment),
+            parts.first().is_some_and(|part| part.discontinuous),
+        ))
     }
 
     fn continuation(self: &Arc<Self>) -> ProgramContinuation {

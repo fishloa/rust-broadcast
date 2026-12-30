@@ -8,7 +8,7 @@ use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use broadcast_core::units::NANOS_PER_SEC;
 use isobmff::Limits;
-use isobmff::track_select::segment_track_sizes;
+use isobmff::track_select::{TrackSpan, segment_track_spans};
 
 use super::lock;
 
@@ -41,23 +41,22 @@ struct Measured {
 }
 
 impl TrackRates {
-    /// Takes one closed segment into account, as a whole.
-    pub(super) fn measure(&self, segment: &[u8], duration: Duration) {
-        lock(&self.0).closed.add(segment, duration);
-    }
-
-    /// Takes the tracks of one closed segment into account, reading its
-    /// fragments under `limits`.
-    pub(super) fn measure_tracks(&self, segment: &[u8], duration: Duration, limits: &Limits) {
-        lock(&self.0).closed.add_tracks(segment, duration, limits);
+    /// Takes one closed segment into account, as a whole and by track as `spans` size them.
+    pub(super) fn measure(
+        &self,
+        segment: &[u8],
+        duration: Duration,
+        spans: &[(TrackId, TrackSpan)],
+    ) {
+        lock(&self.0).closed.add(segment, duration, spans);
     }
 
     /// Takes the finished parts of the first segment into account: an estimate
     /// that stands until a segment closes.
     pub fn estimate(&self, parts: &[u8], duration: Duration, limits: &Limits) {
         let mut estimate = Measured::default();
-        estimate.add(parts, duration);
-        estimate.add_tracks(parts, duration, limits);
+        let spans = segment_track_spans(parts, limits).unwrap_or_default();
+        estimate.add(parts, duration, &spans);
         lock(&self.0).estimate = estimate;
     }
 
@@ -92,22 +91,18 @@ impl Measured {
         duration.max(self.longest / SHORTEST_MEASURED_DIVISOR)
     }
 
-    fn add(&mut self, segment: &[u8], duration: Duration) {
+    fn add(&mut self, segment: &[u8], duration: Duration, spans: &[(TrackId, TrackSpan)]) {
         if segment.is_empty() || duration.is_zero() {
             return;
         }
         let lasting = self.lasting(duration);
         let whole = u64::try_from(segment.len()).unwrap_or(u64::MAX);
         raise(self.whole.get_or_insert(0), rate(whole, lasting));
-    }
-
-    fn add_tracks(&mut self, segment: &[u8], duration: Duration, limits: &Limits) {
-        if segment.is_empty() || duration.is_zero() {
-            return;
-        }
-        let lasting = self.lasting(duration);
-        for (track, bytes) in segment_track_sizes(segment, limits).unwrap_or_default() {
-            raise(self.tracks.entry(track).or_default(), rate(bytes, lasting));
+        for (track, span) in spans.iter().filter(|(_, span)| span.bytes > 0) {
+            raise(
+                self.tracks.entry(*track).or_default(),
+                rate(span.bytes, lasting),
+            );
         }
     }
 }
@@ -136,17 +131,17 @@ mod tests {
     #[test]
     fn the_rate_is_the_highest_of_any_segment() {
         let rates = TrackRates::default();
-        rates.measure(&[0; 100], SECOND);
-        rates.measure(&[0; 300], SECOND);
-        rates.measure(&[0; 200], SECOND);
+        rates.measure(&[0; 100], SECOND, &[]);
+        rates.measure(&[0; 300], SECOND, &[]);
+        rates.measure(&[0; 200], SECOND, &[]);
         assert_eq!(rates.whole(), Some(2400));
     }
 
     #[test]
     fn a_segment_cut_short_does_not_set_the_rate() {
         let rates = TrackRates::default();
-        rates.measure(&[0; 1000], 4 * SECOND);
-        rates.measure(&[0; 400], Duration::from_millis(40));
+        rates.measure(&[0; 1000], 4 * SECOND, &[]);
+        rates.measure(&[0; 400], Duration::from_millis(40), &[]);
         assert_eq!(rates.whole(), Some(2000));
     }
 
@@ -156,7 +151,7 @@ mod tests {
         let rates = TrackRates::default();
         rates.estimate(&[0; 900], SECOND, &limits);
         assert_eq!((rates.whole(), rates.is_measured()), (Some(7200), false));
-        rates.measure(&[0; 100], SECOND);
+        rates.measure(&[0; 100], SECOND, &[]);
         assert_eq!((rates.whole(), rates.is_measured()), (Some(800), true));
         rates.estimate(&[0; 900], SECOND, &limits);
         assert_eq!(rates.whole(), Some(800));

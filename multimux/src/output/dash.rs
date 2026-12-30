@@ -258,8 +258,8 @@ impl dash_runtime::server::DashServing for RouteDash<'_> {
         self.serving.ll_hls().current_init_generation()
     }
 
-    fn open_segment(&self) -> Option<std::time::Duration> {
-        Some(self.serving.open_segment_lasting())
+    fn open_segment(&self) -> Option<dash_runtime::server::OpenSegment> {
+        self.serving.open_segment()
     }
 
     fn serves_tracks(&self) -> bool {
@@ -1001,12 +1001,10 @@ mod tests {
             media_plane::trunk::Trunk::new(crate::source::base_trunk_config()),
         );
         assert_eq!(
-            dash_runtime::server::start_number(
-                route
-                    .epoch(crate::route::SPTS_PROGRAM_ID)
-                    .map(|epoch| epoch.first_number)
-            ),
-            6
+            route
+                .epoch(crate::route::SPTS_PROGRAM_ID)
+                .map(|epoch| epoch.first_number),
+            Some(6)
         );
         assert_eq!(
             route
