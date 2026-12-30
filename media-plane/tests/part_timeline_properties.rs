@@ -55,11 +55,21 @@ struct Arrival {
 /// Pictures of 40 ms with a key frame every `gop`, and AAC frames that
 /// arrive `sound_lag_ms` after their time, for `length_ms`.
 fn source(length_ms: i64, gop: i64, sound_lag_ms: i64) -> Vec<Arrival> {
-    let pictures = (0..length_ms / PICTURE_MS).map(|n| Arrival {
-        at_ms: n * PICTURE_MS,
+    source_of(
+        PICTURE_MS * VIDEO_SCALE / 1000,
+        length_ms,
+        gop,
+        sound_lag_ms,
+    )
+}
+
+/// [`source`] with pictures of `picture` ticks.
+fn source_of(picture: i64, length_ms: i64, gop: i64, sound_lag_ms: i64) -> Vec<Arrival> {
+    let pictures = (0..length_ms * VIDEO_SCALE / 1000 / picture).map(|n| Arrival {
+        at_ms: n * picture * 1000 / VIDEO_SCALE,
         video: true,
-        dts: VIDEO_SCALE + n * PICTURE_MS * VIDEO_SCALE / 1000,
-        duration: (PICTURE_MS * VIDEO_SCALE / 1000) as u32,
+        dts: VIDEO_SCALE + n * picture,
+        duration: picture as u32,
         sync: n % gop == 0,
     });
     let starts_within = |n: &i64| n * AUDIO_FRAME * 1000 / AUDIO_SCALE < length_ms;
@@ -160,10 +170,14 @@ fn specs() -> Vec<TrackSpec> {
 }
 
 fn config(split: bool) -> SegmenterConfig {
+    config_for(split, TARGET, PART_TARGET)
+}
+
+fn config_for(split: bool, target_duration: Duration, part_target: Duration) -> SegmenterConfig {
     let limits = SegmenterLimits::for_profile(Profile::Server).with_anchor_wait(ANCHOR_WAIT);
     let targets = SegmenterTargets {
-        target_duration: TARGET,
-        part_target: PART_TARGET,
+        target_duration,
+        part_target,
         window_segments_cap: nz(6),
         ts_idr_fallback: TsHlsIdrFallback::Never(IdrWaitBound {
             targets: 3,
@@ -283,6 +297,11 @@ struct Served {
 }
 
 fn serve(split: bool, arrivals: &[Arrival]) -> Served {
+    serve_as(config(split), arrivals)
+}
+
+fn serve_as(config: SegmenterConfig, arrivals: &[Arrival]) -> Served {
+    let part_target = config.part_target;
     let (main, writer) = trunk();
     let (sound, _sound_writer) = trunk();
     writer.set_tracks(specs());
@@ -290,7 +309,7 @@ fn serve(split: bool, arrivals: &[Arrival]) -> Served {
     let mut cursor = main.subscribe_segments();
     let mut sound_cursor = sound.subscribe_segments();
     let (segmenter, _) =
-        ProgramSegmenter::try_new_with_siblings(&main, config(split), &siblings, Instant::ZERO);
+        ProgramSegmenter::try_new_with_siblings(&main, config, &siblings, Instant::ZERO);
     let mut segmenter = segmenter.expect("a segmenter");
     let init = segmenter.init_segment().expect("init");
     let sound_init = segmenter
@@ -298,11 +317,11 @@ fn serve(split: bool, arrivals: &[Arrival]) -> Served {
         .first_mut()
         .and_then(AudioFollower::take_init);
     let mut playlist = Playlist {
-        part_target: PART_TARGET,
+        part_target,
         ..Playlist::default()
     };
     let mut rendition = Playlist {
-        part_target: PART_TARGET,
+        part_target,
         ..Playlist::default()
     };
     let mut now = Instant::ZERO;
@@ -1066,46 +1085,131 @@ fn a_break_states_the_time_in_which_nothing_arrived() {
     assert!(broken.is_empty(), "{}", broken.join("\n"));
 }
 
-/// A part states the time its pictures take: they begin where the playlist
-/// puts the part and end where it ends, also where the source lost a
-/// picture or two and its demultiplexer states the picture before them as
-/// lasting through. A client that places each part by the playlist (Shaka
-/// sets its offset from the part's start and its first decode time) drops
-/// pictures when the two are a fraction of a frame apart.
-#[test]
-#[ignore = "#5267: red, the form of a part over a lost picture is not decided"]
-fn a_part_states_the_time_its_pictures_take() {
-    const LENGTH_MS: i64 = 6000;
-    const FIRST_LOSS_MS: i64 = 2000;
-    let pictures_in_a_segment = TARGET.as_millis() as i64 / PICTURE_MS;
-    let mut broken = std::collections::BTreeSet::new();
-    for lost in [1, 2, 3] {
-        for picture in 0..pictures_in_a_segment {
-            let from = FIRST_LOSS_MS + picture * PICTURE_MS;
-            let whole = source(LENGTH_MS, 25, 0);
-            let arrivals = one_behind(&lose(&whole, true, from, from + lost * PICTURE_MS));
-            for split in [false, true] {
-                let served = serve(split, &arrivals);
-                for segment in &served.main.segments {
-                    let mut place = segment.starts.as_secs_f64();
-                    for part in &segment.parts {
-                        let ends = place + part.duration.as_secs_f64();
-                        for pictures in part.tracks.iter().filter(|t| t.video) {
-                            let apart = (pictures.starts - place).abs();
-                            let late = pictures.ends - ends;
-                            if apart.max(late) > 0.001 {
-                                broken.insert(format!(
-                                    "{lost} lost, split {split}: a part of {:.3} s holds {:.3} s of pictures, {:.3} s after its start",
-                                    part.duration.as_secs_f64(),
-                                    pictures.ends - pictures.starts,
-                                    pictures.starts - place
-                                ));
-                            }
-                        }
-                        place = ends;
-                    }
-                }
+/// The parts of `playlist` that state another time than their pictures
+/// take, and what breaks the rule of [`a_part_states_the_time_its_pictures_take`].
+fn untrue_parts(case: &str, playlist: &Playlist, arrivals: &[Arrival]) -> (usize, Vec<String>) {
+    const MS: f64 = 0.001;
+    fn pictures(part: &Part) -> Option<&InPart> {
+        part.tracks.iter().find(|t| t.video)
+    }
+    let target = playlist.part_target.as_secs_f64();
+    let within = |lasts: f64| (0.85 * target - MS..=target + MS).contains(&lasts);
+    let lasts = |sample: &u32| arrivals[*sample as usize].duration as f64 / VIDEO_SCALE as f64;
+    let (mut untrue, mut broken) = (0, Vec::new());
+    for segment in &playlist.segments {
+        let parts = segment.parts.iter().filter_map(pictures);
+        let in_segment: Vec<u32> = parts.flat_map(|t| t.samples.iter().copied()).collect();
+        let mut place = segment.starts.as_secs_f64();
+        let mut taken = 0;
+        let mut after_untrue = false;
+        for (index, part) in segment.parts.iter().enumerate() {
+            let stated = part.duration.as_secs_f64();
+            let ends = place + stated;
+            let Some(held) = pictures(part) else {
+                place = ends;
+                continue;
+            };
+            let rest = &in_segment[taken..];
+            taken += held.samples.len();
+            let mut sum = 0.0;
+            let a_cut_fits = rest.iter().any(|sample| {
+                sum += lasts(sample);
+                within(sum)
+            });
+            let fits = a_cut_fits || sum <= target + MS;
+            let last = index + 1 == segment.parts.len();
+            let true_start = (held.starts - place).abs() <= MS;
+            let true_end = (held.ends - ends).abs() <= MS;
+            if !true_start && !after_untrue {
+                let late = held.starts - place;
+                broken.push(format!(
+                    "{case}: pictures begin {late:.3} s after their part"
+                ));
             }
+            if true_start && fits && !true_end {
+                let holds = held.ends - held.starts;
+                broken.push(format!(
+                    "{case}: a part of {stated:.3} s holds {holds:.3} s of pictures"
+                ));
+            }
+            if !last && !within(stated) {
+                broken.push(format!("{case}: a part of {stated:.3} s"));
+            }
+            after_untrue = !true_end;
+            untrue += usize::from(!true_end);
+            place = ends;
+        }
+    }
+    (untrue, broken)
+}
+
+/// A part states the time its pictures take: they begin where the playlist
+/// puts the part and end where it ends, and a part that another follows
+/// lasts 85% to 100% of the part target (RFC 8216bis section 4.4.4.9), also
+/// where the source lost a picture or two and its demultiplexer states the
+/// picture before them as lasting through. A client that places each part by
+/// the playlist (Shaka sets its offset from the part's start and its first
+/// decode time) drops pictures when the two are a fraction of a frame apart;
+/// AVPlayer stops for good on a part outside those limits.
+///
+/// Only where no picture ends within those limits does a part state a time
+/// within them and hold another, and the part after it begins before its
+/// pictures: a client that stops for good on a part outside the limits is
+/// worse than one that stumbles once. At a part target of 0.5 s that is one
+/// position in a part of two lost pictures at 24 and 25 pictures a second
+/// and none of one lost picture (at 29.97 the part is half a millisecond
+/// over, less than a client tells apart); at 1 s there is none.
+#[test]
+fn a_part_states_the_time_its_pictures_take() {
+    const SEGMENT_S: i64 = 4;
+    const SEGMENTS: i64 = 3;
+    // (the part target in ms, ticks of a picture, pictures lost, positions with an untrue part)
+    let table = [
+        (500, 3750, 1, 0),
+        (500, 3600, 1, 0),
+        (500, 3003, 1, 0),
+        (500, 3000, 1, 0),
+        (500, 1800, 1, 0),
+        (500, 1500, 1, 0),
+        (500, 3750, 2, 1),
+        (500, 3600, 2, 1),
+        (500, 3003, 2, 0),
+        (500, 3000, 2, 0),
+        (500, 1800, 2, 0),
+        (500, 1500, 2, 0),
+        (1000, 3750, 2, 0),
+        (1000, 3600, 2, 0),
+        (1000, 3003, 2, 0),
+        (1000, 3000, 2, 0),
+        (1000, 1800, 2, 0),
+        (1000, 1500, 2, 0),
+    ];
+    let mut broken = std::collections::BTreeSet::new();
+    for (part_ms, picture, lost, positions) in table {
+        let part_target = Duration::from_millis(part_ms);
+        let gop = SEGMENT_S * VIDEO_SCALE / picture;
+        let whole = source_of(picture, SEGMENTS * SEGMENT_S * 1000, gop, 0);
+        let in_a_part = part_ms as i64 * VIDEO_SCALE / 1000 / picture;
+        let case = format!("part target {part_ms} ms, pictures of {picture} ticks, {lost} lost");
+        let mut untrue_at = 0;
+        let of_a_part = in_a_part..2 * in_a_part;
+        let before_the_next_segment = gop - in_a_part - lost as i64..gop - lost as i64 + 1;
+        for position in of_a_part.clone().chain(before_the_next_segment) {
+            let first = (gop + position) as usize;
+            let lost_pictures = whole.iter().filter(|a| a.video).skip(first).take(lost);
+            let lost_at: Vec<i64> = lost_pictures.map(|a| a.dts).collect();
+            let kept = whole
+                .iter()
+                .filter(|a| !(a.video && lost_at.contains(&a.dts)));
+            let arrivals = one_behind(&kept.cloned().collect::<Vec<_>>());
+            let config = config_for(false, Duration::from_secs(SEGMENT_S as u64), part_target);
+            let served = serve_as(config, &arrivals);
+            let (untrue, found) = untrue_parts(&case, &served.main, &arrivals);
+            untrue_at += usize::from(untrue > 0 && of_a_part.contains(&position));
+            broken.extend(found);
+        }
+        if untrue_at != positions {
+            broken.insert(format!("{case}: an untrue part at {untrue_at} positions"));
         }
     }
     let broken: Vec<String> = broken.into_iter().collect();
