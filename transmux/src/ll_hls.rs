@@ -947,7 +947,8 @@ impl LlHlsSegmenter {
     /// # Errors
     /// As [`Self::push`].
     pub fn push_held(&mut self, track_id: TrackId, mut sample: Sample) -> Result<u64> {
-        let held = self.held_ticks(track_id, &sample);
+        let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
+        let held = self.held_ticks(track_id, u64::from(lasts));
         if held == 0 {
             self.push(track_id, sample)?;
             return Ok(0);
@@ -972,18 +973,12 @@ impl LlHlsSegmenter {
         self.anchor_last_frame.saturating_sub(tick)
     }
 
-    /// What [`Self::push_held`] would return for `sample` now.
+    /// What [`Self::push_held`] would return now for a sample that `lasts` so
+    /// many ticks.
     #[must_use]
-    pub fn held_ticks(&self, track_id: TrackId, sample: &Sample) -> u64 {
+    pub fn held_ticks(&self, track_id: TrackId, lasts: u64) -> u64 {
         let settled = !self.frame_probe.is_measuring();
-        let anchors = self
-            .tracks
-            .get(self.anchor)
-            .is_some_and(|t| t.spec.track_id == track_id);
-        let lasts = sample
-            .timing
-            .and_then(|t| t.duration())
-            .map_or(0, u64::from);
+        let anchors = self.tracks[self.anchor].spec.track_id == track_id;
         if self.external_cuts || !settled || !anchors || lasts <= self.part_target_ticks {
             return 0;
         }

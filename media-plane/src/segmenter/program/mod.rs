@@ -690,9 +690,9 @@ impl AnySegmenter {
         }
     }
 
-    fn held_ticks(&self, track_id: TrackId, sample: &Sample) -> u64 {
+    fn held_ticks(&self, track_id: TrackId, lasts: u64) -> u64 {
         match self {
-            AnySegmenter::Fmp4(seg) => seg.held_ticks(track_id, sample),
+            AnySegmenter::Fmp4(seg) => seg.held_ticks(track_id, lasts),
             AnySegmenter::Ts(_) => 0,
         }
     }
@@ -1228,6 +1228,12 @@ struct Waiting {
     /// How much of the gap before it the sample before it lasts through, in
     /// the ticks the segmenter has the track in.
     held: u64,
+}
+
+impl Waiting {
+    fn dts(&self) -> Option<i64> {
+        self.sample.timing.and_then(|t| t.dts())
+    }
 }
 
 /// Where the segmenter starts on the programme's timeline, and which of its
@@ -1997,7 +2003,7 @@ impl ProgramSegmenter {
                     }
                     continue;
                 }
-                if self.timed_by().is_some_and(|t| t.track_id == track_id) {
+                if self.times(track_id) {
                     self.anchor_seen = Some(now);
                 }
                 let findings = self.observe_captions(
@@ -2073,10 +2079,7 @@ impl ProgramSegmenter {
         let Some(until) = self.clock.others_ahead_of(track_id, part_us) else {
             return;
         };
-        let until = match self.timescale_moves.get(&track_id) {
-            Some(&(from, to)) => rescale_i64(until, from, to, Rounding::Nearest),
-            None => until,
-        };
+        let until = self.in_declared_ticks(track_id, until);
         if let Err(e) = self.seg.lead_without_anchor(until) {
             tracing::warn!(error = %e, %track_id, "segmenter refused parts without a track");
         }
@@ -2137,6 +2140,45 @@ impl ProgramSegmenter {
             self.captions_unreported = true;
         }
         findings
+    }
+
+    fn spec_of(&self, track_id: TrackId) -> Option<&TrackSpec> {
+        self.published_tracks
+            .iter()
+            .find(|t| t.track_id == track_id)
+    }
+
+    /// The tracks that the programme's clock places.
+    fn clocked_tracks(&self) -> impl Iterator<Item = &TrackSpec> + Clone {
+        let clocked =
+            |t: &&TrackSpec| t.config.is_video() || t.config.audio_sample_rate().is_some();
+        self.published_tracks.iter().filter(clocked)
+    }
+
+    /// Whether the track has a rendition of its own.
+    fn is_followed(&self, track_id: TrackId) -> bool {
+        self.followers.iter().any(|f| f.source_track_id == track_id)
+    }
+
+    /// Whether the segments have the durations of the track.
+    fn times(&self, track_id: TrackId) -> bool {
+        self.timed_by().is_some_and(|t| t.track_id == track_id)
+    }
+
+    /// `ticks` of the track as the source counts them, in the timescale it is
+    /// segmented in.
+    fn in_declared_ticks(&self, track_id: TrackId, ticks: i64) -> i64 {
+        match self.timescale_moves.get(&track_id) {
+            Some(&(from, to)) => rescale_i64(ticks, from, to, Rounding::Nearest),
+            None => ticks,
+        }
+    }
+
+    /// `ticks` of the track as the source counts them, in microseconds.
+    fn in_us(&self, track_id: TrackId, ticks: i64) -> Option<i128> {
+        let scale = self.spec_of(track_id)?.timescale;
+        let ticks = i128::from(ticks);
+        Some(rescale(ticks, scale, Timescale::MICROS, Rounding::Nearest))
     }
 
     /// Segment `sample` where the programme's clock puts it ([`clock`]). A
@@ -2203,21 +2245,12 @@ impl ProgramSegmenter {
     /// The track of `sample` has gone on for longer than a sample lasts while
     /// another one waits for its next: that one has none.
     fn went_on_without(&self, sample: &Waiting) -> bool {
-        let dts = |w: &Waiting| w.sample.timing.and_then(|t| t.dts());
         let behind = |w: &&Waiting| w.track_id == sample.track_id;
-        let first = self.stepped.iter().find(behind).and_then(dts);
-        let spec = self.published_tracks.iter();
-        let scale = spec
-            .filter(|t| t.track_id == sample.track_id)
-            .map(|t| t.timescale)
-            .next();
-        match (first, dts(sample), scale) {
-            (Some(first), Some(now), Some(scale)) => {
-                let went = i128::from(now.saturating_sub(first));
-                rescale(went, scale, Timescale::MICROS, Rounding::Nearest) > clock::STEP_US
-            }
-            _ => false,
-        }
+        let first = self.stepped.iter().find(behind).and_then(Waiting::dts);
+        let went = first
+            .zip(sample.dts())
+            .and_then(|(first, now)| self.in_us(sample.track_id, now.saturating_sub(first)));
+        went.is_some_and(|went_us| went_us > clock::STEP_US)
     }
 
     /// Segment the samples that wait, where their tracks ended: no next one
@@ -2243,21 +2276,19 @@ impl ProgramSegmenter {
         self.segment_started(waiting);
     }
 
+    /// Where `waiting` is on the programme's timeline, in microseconds.
+    fn at_us(&self, waiting: &Waiting) -> Option<i128> {
+        self.in_us(
+            waiting.track_id,
+            waiting.dts()?.saturating_sub(waiting.shift),
+        )
+    }
+
+    /// The same with the gap before it.
     fn placed_at_us(&self, waiting: &Waiting) -> Option<i128> {
-        let spec = self
-            .published_tracks
-            .iter()
-            .find(|t| t.track_id == waiting.track_id)?;
-        let dts = waiting.sample.timing.and_then(|t| t.dts())?;
-        let at = dts
-            .saturating_sub(waiting.shift)
-            .saturating_sub(waiting.gap.map_or(0, |gap| gap.ticks));
-        Some(rescale(
-            i128::from(at),
-            spec.timescale,
-            Timescale::MICROS,
-            Rounding::Nearest,
-        ))
+        let gap = waiting.gap.map_or(0, |gap| gap.ticks);
+        let at = waiting.dts()?.saturating_sub(waiting.shift);
+        self.in_us(waiting.track_id, at.saturating_sub(gap))
     }
 
     /// Every track that the clock places has shown its first sample, or the
@@ -2273,10 +2304,7 @@ impl ProgramSegmenter {
             let last = of(id).last().and_then(|w| self.placed_at_us(w));
             first.zip(last).map_or(0, |(first, last)| last - first)
         };
-        let clocked = self
-            .published_tracks
-            .iter()
-            .filter(|t| t.config.is_video() || t.config.audio_sample_rate().is_some());
+        let clocked = self.clocked_tracks();
         if clocked.clone().all(|t| of(t.track_id).next().is_some()) {
             return true;
         }
@@ -2305,11 +2333,10 @@ impl ProgramSegmenter {
         let timed = self.timed_by().map(|t| t.track_id);
         if let Some(timed_us) = timed.and_then(first_of) {
             let picture_first = held.first().map(|w| w.track_id) == timed;
-            let follows = |id: TrackId| self.followers.iter().any(|f| f.source_track_id == id);
             let firsts = self
                 .published_tracks
                 .iter()
-                .filter_map(|t| first_of(t.track_id).filter(|_| !follows(t.track_id)));
+                .filter_map(|t| first_of(t.track_id).filter(|_| !self.is_followed(t.track_id)));
             let beside = firsts.filter(|at| (0..=clock::WINDOW_US).contains(&(timed_us - at)));
             let earliest = beside.min().filter(|_| picture_first);
             self.rebase.zero_us = Some(earliest.unwrap_or(timed_us));
@@ -2319,34 +2346,15 @@ impl ProgramSegmenter {
         }
     }
 
-    /// Where `waiting` is on the programme's timeline, in microseconds.
-    fn at_us(&self, waiting: &Waiting) -> Option<i128> {
-        let spec = self
-            .published_tracks
-            .iter()
-            .find(|t| t.track_id == waiting.track_id)?;
-        let dts = waiting.sample.timing.and_then(|t| t.dts())?;
-        let at = i128::from(dts.saturating_sub(waiting.shift));
-        Some(rescale(
-            at,
-            spec.timescale,
-            Timescale::MICROS,
-            Rounding::Nearest,
-        ))
-    }
-
     /// `waiting` is of the track that times the segments, after a gap in a
     /// track that is on the programme's timeline already, in segments that
     /// hold other tracks too.
     fn returns_among_others(&self, waiting: &Waiting) -> bool {
-        let follows = |id: TrackId| self.followers.iter().any(|f| f.source_track_id == id);
-        let clocked =
-            |t: &&TrackSpec| t.config.is_video() || t.config.audio_sample_rate().is_some();
-        let mut others = self.published_tracks.iter().filter(clocked);
+        let mut others = self.clocked_tracks();
         waiting.gap.is_some()
             && self.rebase.placed.contains(&waiting.track_id)
             && matches!(self.seg, AnySegmenter::Fmp4(_))
-            && others.any(|t| t.track_id != waiting.track_id && !follows(t.track_id))
+            && others.any(|t| t.track_id != waiting.track_id && !self.is_followed(t.track_id))
     }
 
     /// The other tracks have come as far as the first sample that waits for
@@ -2375,7 +2383,7 @@ impl ProgramSegmenter {
     /// time of the gap hold what those have for it (#5267).
     fn segment_started(&mut self, mut waiting: Waiting) {
         self.after_held(&mut waiting);
-        let timed = self.timed_by().map(|t| t.track_id) == Some(waiting.track_id);
+        let timed = self.times(waiting.track_id);
         let waits = !self.returning.is_empty() || self.returns_among_others(&waiting);
         if timed && waits {
             self.returning.push(waiting);
@@ -2397,8 +2405,9 @@ impl ProgramSegmenter {
             return;
         };
         waiting.held = held;
-        let at = waiting.sample.timing.and_then(|t| t.dts());
-        let placed = at.map_or(ended, |at| at.saturating_sub(waiting.shift));
+        let placed = waiting
+            .dts()
+            .map_or(ended, |at| at.saturating_sub(waiting.shift));
         waiting.gap = Some(clock::Gap {
             ticks: placed.saturating_sub(ended).max(0),
             past_anchor: waiting.gap.map_or(0, |gap| gap.past_anchor),
@@ -2411,8 +2420,11 @@ impl ProgramSegmenter {
         if self.clock.other(track_id).is_none() {
             return 0;
         }
-        let declared = in_declared_timescale(&self.timescale_moves, track_id, sample.clone());
-        let held = self.seg.held_ticks(track_id, &declared);
+        let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
+        let lasts = self.in_declared_ticks(track_id, i64::from(lasts));
+        let held = self
+            .seg
+            .held_ticks(track_id, u64::try_from(lasts).unwrap_or(0));
         let held = match self.timescale_moves.get(&track_id) {
             Some(&(from, to)) => rescale_u64(held, to, from, Rounding::Nearest),
             None => held,
@@ -2465,11 +2477,7 @@ impl ProgramSegmenter {
     /// What to take from the times of a track that the clock does not place:
     /// it goes with the track that the segments are timed by.
     fn shift_with_lead(&self, track_id: TrackId) -> i64 {
-        let own = self
-            .published_tracks
-            .iter()
-            .find(|t| t.track_id == track_id);
-        match (self.timed_by(), own) {
+        match (self.timed_by(), self.spec_of(track_id)) {
             (Some(lead), Some(own)) => self.clock.shift_with(lead.track_id, own.timescale),
             _ => 0,
         }
@@ -2490,12 +2498,9 @@ impl ProgramSegmenter {
         reached: Option<i128>,
         clocked: bool,
     ) -> bool {
-        let spec = self
-            .published_tracks
-            .iter()
-            .find(|t| t.track_id == track_id);
+        let spec = self.spec_of(track_id).cloned();
         let dts = sample.timing.and_then(|t| t.dts());
-        let follows = self.followers.iter().any(|f| f.source_track_id == track_id);
+        let follows = self.is_followed(track_id);
         let (Some(spec), Some(dts), false) = (spec, dts, self.rebase.placed.contains(&track_id))
         else {
             return true;
@@ -2509,7 +2514,7 @@ impl ProgramSegmenter {
             Timescale::MICROS,
             Rounding::Nearest,
         );
-        let times = self.timed_by().is_some_and(|t| t.track_id == track_id);
+        let times = self.times(track_id);
         let zero_us = match (self.rebase.zero_us, reached) {
             (Some(zero_us), _) => zero_us,
             (None, Some(reached)) if clocked => {
@@ -2560,26 +2565,17 @@ impl ProgramSegmenter {
         resumes: Option<i64>,
         held: u64,
     ) -> transmux::Result<()> {
-        if let Some(follower) = self
-            .followers
-            .iter_mut()
-            .find(|f| f.source_track_id == track_id)
-        {
-            let ticks = match self.timescale_moves.get(&track_id) {
-                Some(&(from, to)) => rescale_i64(gap.ticks, from, to, Rounding::Nearest),
-                None => gap.ticks,
-            };
-            return follower.leave_gap(u64::try_from(ticks).unwrap_or(0));
+        let ticks = self.in_declared_ticks(track_id, gap.ticks);
+        let ticks = u64::try_from(ticks).unwrap_or(0);
+        let resumes = resumes.map(|at| self.in_declared_ticks(track_id, at));
+        let mut followers = self.followers.iter_mut();
+        if let Some(follower) = followers.find(|f| f.source_track_id == track_id) {
+            return follower.leave_gap(ticks);
         }
-        let declared = |ticks: i64| match self.timescale_moves.get(&track_id) {
-            Some(&(from, to)) => rescale_i64(ticks, from, to, Rounding::Nearest),
-            None => ticks,
-        };
-        let ticks = declared(gap.ticks);
         if let Some(lead) = self.timed_by().filter(|t| t.track_id == track_id) {
             let scale = lead.timescale;
             let moved = rescale_i64(gap.past_anchor, scale, PTS_TIMESCALE, Rounding::Nearest);
-            if let Some(resumes) = resumes.map(declared) {
+            if let Some(resumes) = resumes {
                 let late = self.seg.leave_out_late();
                 if late > 0 {
                     self.segment_earliest_pts.remove(&self.seg.open_segment());
@@ -2604,7 +2600,7 @@ impl ProgramSegmenter {
                 .entry(self.seg.open_segment())
                 .or_default() += moved;
         }
-        self.pass_time(track_id, u64::try_from(ticks).unwrap_or(0), held)
+        self.pass_time(track_id, ticks, held)
     }
 
     /// The track has no sample for `ticks` of its declared timescale, `held`
@@ -2671,11 +2667,7 @@ impl ProgramSegmenter {
         // report the source clock the SCTE-35 events are on, not the
         // segmenter's own restart-from-zero timeline.
         if let Some(pts) = sample.timing.and_then(|t| t.pts())
-            && let Some(timescale) = self
-                .published_tracks
-                .iter()
-                .find(|t| t.track_id == track_id)
-                .map(|t| t.timescale)
+            && let Some(timescale) = self.spec_of(track_id).map(|t| t.timescale)
             && timescale.get() > 0
         {
             let now_us = self.since_origin_us();
@@ -2709,11 +2701,7 @@ impl ProgramSegmenter {
             }
         }
         let leading_pts_90k = self.leads(track_id).then(|| {
-            let timescale = self
-                .published_tracks
-                .iter()
-                .find(|t| t.track_id == track_id)
-                .map(|t| t.timescale)?;
+            let timescale = self.spec_of(track_id)?.timescale;
             let pts = sample.timing.and_then(|t| t.pts())?;
             (timescale.get() > 0).then(|| rescale_to_90k(pts, timescale))
         });
@@ -2795,17 +2783,7 @@ impl ProgramSegmenter {
     }
 
     fn decoded_at_us(&self, track_id: TrackId, sample: &Sample) -> Option<i128> {
-        let spec = self
-            .published_tracks
-            .iter()
-            .find(|t| t.track_id == track_id)?;
-        let dts = sample.timing.and_then(|t| t.dts())?;
-        Some(rescale(
-            i128::from(dts),
-            spec.timescale,
-            Timescale::MICROS,
-            Rounding::Nearest,
-        ))
+        self.in_us(track_id, sample.timing.and_then(|t| t.dts())?)
     }
 
     /// A sample the start gate drops: sound is kept while it may be timed
