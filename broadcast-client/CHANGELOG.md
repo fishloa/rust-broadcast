@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A TS source (UDP, RTP, HTTP, SRT) whose pictures are further apart than the start timeout is no longer restarted at every start timeout (#5388): the flush at the timeout that yields a sample has started the source, and the connection goes on; before, the same step aborted it and the session ended as complete, so such a source gave one picture per cycle. A flush that yields nothing still fails the attempt, and a finite source still ends once.
 - The UDP/RTP pulls wake for the packet the reorder buffer releases next, not for the oldest arrival (`rtp-packet` `Ingest::next_deadline`, #5387).
 - HLS, DASH and Smooth resend their parked requests at every `Session::set_credentials`, and a new password starts the retry count afresh, also when the request that waited belonged to an audio playlist a selection replaced meanwhile (#5334).
 - A session sends no `Action::Close` for a connection the host never opened (#5334).

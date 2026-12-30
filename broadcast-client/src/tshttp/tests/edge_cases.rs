@@ -162,7 +162,7 @@ fn held_prefix() -> &'static [u8] {
 }
 
 #[test]
-fn stall_reconnect_flushes_held_samples_before_aborting() {
+fn a_flush_at_the_start_timeout_that_yields_a_sample_has_started_the_source() {
     let mut c = TsHttpClient::with_seed(
         "u",
         crate::test_support::ts_http_config(),
@@ -176,10 +176,13 @@ fn stall_reconnect_flushes_held_samples_before_aborting() {
     let flushed = events(&mut c)
         .iter()
         .any(|e| matches!(e, Event::Demux(ev) if matches!(ev.as_ref(), transmux::DemuxEvent::Sample { .. })));
-    assert!(
-        flushed,
-        "the held sample is flushed before the stall reconnect"
-    );
+    assert!(flushed, "the held sample is flushed at the start timeout");
     let actions: Vec<Action> = std::iter::from_fn(|| c.poll()).collect();
-    assert!(actions.contains(&Action::Abort), "{actions:?}");
+    assert!(!actions.contains(&Action::Abort), "{actions:?}");
+    assert!(
+        !actions
+            .iter()
+            .any(|a| matches!(a, Action::Reconnect { .. })),
+        "{actions:?}"
+    );
 }

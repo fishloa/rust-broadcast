@@ -446,10 +446,7 @@ impl TsHttpPolicy {
         }
         if self.start_due(now) {
             self.flush_via(&mut flush, now);
-            if matches!(self.phase, Phase::Playing) {
-                self.actions.push_back(Action::Abort);
-                self.played_ended(now, LossCause::Ended);
-            } else {
+            if !matches!(self.phase, Phase::Playing) {
                 self.actions.push_back(Action::Abort);
                 self.fail_before_playing(now, LossCause::NoMedia);
             }
