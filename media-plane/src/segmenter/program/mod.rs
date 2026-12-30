@@ -1117,10 +1117,10 @@ pub struct ProgramSegmenter {
     /// had none for longer than a part target: when that ended and how long
     /// it was.
     heard: BTreeMap<TrackId, (stage::Instant, Option<(stage::Instant, Duration)>)>,
-    /// The time for which the source had nothing before the segment that the
-    /// last break opens ([`Self::hole_before_break`]), until that segment is
-    /// queued.
-    hole_ns: u64,
+    /// The breaks whose segments are not queued yet: the number of the
+    /// segment each opens, and the time for which the source had nothing
+    /// before it ([`Self::hole_before_break`]).
+    breaks: BTreeMap<u32, Duration>,
     /// Each segment's earliest presentation time among the leading track's
     /// samples, on the source's 90 kHz clock: the segment's start on the source
     /// clock that [`SegmentWriter::note_segment_start`] reports for it.
@@ -1840,7 +1840,7 @@ impl ProgramSegmenter {
             held_over: None,
             usual_lag_us: None,
             heard: BTreeMap::new(),
-            hole_ns: 0,
+            breaks: BTreeMap::new(),
             segment_earliest_pts: BTreeMap::new(),
             clock: clock::ProgramClock::default(),
             rebase: Rebase::at(0),
@@ -2753,21 +2753,16 @@ impl ProgramSegmenter {
     /// render the mark on the segment *after* the break from their own input,
     /// so nothing is also stamped on the segment that closes at the seam.
     fn record_break(&mut self, hole: Duration) {
-        *self
-            .without_media
-            .entry(self.seg.open_segment())
-            .or_default() += hole;
         if let Err(e) = self.seg.discontinuity() {
             tracing::warn!(error = %e, "segmenter refused the timeline discontinuity");
         }
-        let nanos = u64::try_from(hole.as_nanos()).unwrap_or(u64::MAX);
-        self.hole_ns = self.hole_ns.saturating_add(nanos);
+        let opened = self.seg.open_segment();
+        *self.breaks.entry(opened).or_default() += hole;
         if let Some(zero_us) = &mut self.rebase.zero_us {
-            *zero_us -= i128::from(nanos / 1000);
+            *zero_us -= i128::try_from(hole.as_micros()).unwrap_or(i128::MAX);
         }
         if let AnySegmenter::Fmp4(seg) = &mut self.seg {
             seg.start_later(hole);
-            let (_, opened) = seg.next_sequence_numbers();
             self.opened_by_break.insert(opened);
             self.mark_renditions(opened, hole);
         }
@@ -3308,13 +3303,17 @@ impl ProgramSegmenter {
     /// its duration.
     pub(crate) fn queue_segment(&mut self, segment: ReadySegment) {
         let duration = segment.duration;
-        if segment.discontinuous {
-            let hole_ns = std::mem::take(&mut self.hole_ns);
-            self.next_timeline_ns = self.next_timeline_ns.saturating_add(hole_ns);
-            if let Some(anchor) = &mut self.anchor {
-                anchor.timeline_ns = anchor.timeline_ns.saturating_add(hole_ns);
-            }
+        let number = segment.segment_seq.value();
+        let later = self.breaks.split_off(&number.saturating_add(1));
+        let before: Duration = std::mem::replace(&mut self.breaks, later)
+            .into_values()
+            .sum();
+        let hole_ns = u64::try_from(before.as_nanos()).unwrap_or(u64::MAX);
+        self.next_timeline_ns = self.next_timeline_ns.saturating_add(hole_ns);
+        if let Some(anchor) = &mut self.anchor {
+            anchor.timeline_ns = anchor.timeline_ns.saturating_add(hole_ns);
         }
+        let break_after = self.breaks.get(&number.saturating_add(1)).copied();
         let start_ns = self.next_timeline_ns;
         // Tell the trunk where this segment starts on the media (90 kHz)
         // clock, so `Trunk::events_in_segment` can attribute inband SCTE-35
@@ -3373,7 +3372,8 @@ impl ProgramSegmenter {
             broadcast_core::stage::Instant::from_nanos(start_ns),
             discontinuous,
         )
-        .with_time_without_media(without_media);
+        .with_time_without_media(without_media)
+        .with_break_after(break_after);
         self.publish_without_blocking(PendingPublish::Segment(entry), self.now);
     }
 

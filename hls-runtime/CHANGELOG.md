@@ -8,6 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 ### Fixed
 
+- LL-HLS: `EXT-X-DISCONTINUITY` for the segment after a break stands in the first playlist that lists the segment before it closed, before the preload hint, and the open segment's `EXT-X-PROGRAM-DATE-TIME` has the time without media from its first part on. The tag came with the segment's first part, after its number was already hinted, and the date changed when the segment closed; hls.js 1.6 kept what it first saw and stopped (#5267).
 - A segment without bytes (the time of a source dropout) is not served: its request is not found instead of an empty 200, and the parts the `Trunk` holds for it are not offered as `EXT-X-PART` under its `EXT-X-GAP` (RFC 8216bis section 4.4.4.7).
 - A part without bytes (time without media inside a segment, as an audio rendition lists it while its sound is lost) is listed with `GAP=YES` and its request is not found (RFC 8216bis section 4.4.4.9); it was listed as a part with media and served as an empty 200 (#5310).
 - Playlist Delta Update: a delta request is answered with the whole playlist, without `EXT-X-SKIP`, when no segment lies beyond the Skip Boundary (it was `SKIPPED-SEGMENTS=0`, which Apple's players refuse with -12642 "EXT-X-SKIP too close to live edge"). A segment is omitted when its end, not its start, is further from the end of the last segment than the boundary, so a segment that reaches into the boundary stays (RFC 8216bis section 6.2.5.1) (#5355).

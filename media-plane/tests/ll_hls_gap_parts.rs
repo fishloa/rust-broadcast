@@ -244,7 +244,7 @@ struct SeenSegment {
     starts: Duration,
     duration: Duration,
     discontinuous: bool,
-    without_media: Duration,
+    break_after: Option<Duration>,
     video: Vec<Vec<u8>>,
     audio: Vec<Vec<u8>>,
 }
@@ -334,7 +334,7 @@ fn serve_arrivals(
                 starts: Duration::from_nanos(entry.timeline_position.as_nanos()),
                 duration: entry.duration,
                 discontinuous: entry.discontinuous,
-                without_media: entry.without_media,
+                break_after: entry.break_after,
                 video,
                 audio,
             });
@@ -373,7 +373,7 @@ fn serve_arrivals(
                 starts: Duration::from_nanos(entry.timeline_position.as_nanos()),
                 duration: entry.duration,
                 discontinuous: entry.discontinuous,
-                without_media: entry.without_media,
+                break_after: entry.break_after,
                 video: Vec::new(),
                 audio: payloads(&entry.bytes, audio_init.as_deref().unwrap_or(&[])).1,
             })
@@ -949,10 +949,11 @@ fn the_timeline_goes_on_after_a_hole_as_much_later_as_it_lasted() {
             for output in OUTPUTS {
                 let served = serve_arrivals(output, &source, 0.0, arrivals.clone());
                 let before = breaks(&served.segments).first().map(|(before, _)| *before);
-                let stated = before.map(|before| before.without_media.as_secs_f64());
+                let stated = before.and_then(|before| before.break_after);
+                let stated = stated.map(|hole| hole.as_secs_f64());
                 assert!(
                     stated.is_some_and(|stated| (stated - lost_s).abs() < 0.1),
-                    "{output:?} {what}: the segment before the break states {stated:?} s without media"
+                    "{output:?} {what}: the segment before the break states a break after {stated:?} s"
                 );
                 for segments in [&served.segments, &served.rendition] {
                     let Some((before, after)) = breaks(segments).first().copied() else {

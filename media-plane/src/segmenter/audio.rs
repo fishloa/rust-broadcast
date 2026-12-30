@@ -540,14 +540,16 @@ impl AudioFollower {
             .saturating_add(nanos(broke.unwrap_or_default()));
         self.next_timeline_ns = start_ns.saturating_add(nanos(duration));
         let discontinuous = broke.is_some() | std::mem::take(&mut self.first_discontinuous);
+        let break_after = self.breaks.get(&seq.saturating_add(1)).copied();
+        let entry = SegmentEntry::new(
+            bytes,
+            SegmentSeq::new(seq),
+            duration,
+            stage::Instant::from_nanos(start_ns),
+            discontinuous,
+        );
         self.pending
-            .push_back(PendingPublish::Segment(SegmentEntry::new(
-                bytes,
-                SegmentSeq::new(seq),
-                duration,
-                stage::Instant::from_nanos(start_ns),
-                discontinuous,
-            )));
+            .push_back(PendingPublish::Segment(entry.with_break_after(break_after)));
     }
 
     fn drain(&mut self) {

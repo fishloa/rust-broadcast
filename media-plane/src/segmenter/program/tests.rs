@@ -152,7 +152,7 @@ pub(crate) mod segmenter_tests {
             held_over: None,
             usual_lag_us: None,
             heard: BTreeMap::new(),
-            hole_ns: 0,
+            breaks: BTreeMap::new(),
             segment_earliest_pts: Default::default(),
             clock: Default::default(),
             rebase: Rebase::at(0),

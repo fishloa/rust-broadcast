@@ -1256,6 +1256,69 @@ fn just_closed_segment_final_part_still_serves() {
     );
 }
 
+/// A segment that a break closes says so when it is published
+/// (`SegmentEntry::break_after`): the playlist that first lists it closed has
+/// `#EXT-X-DISCONTINUITY` before the hint of the next segment's first part,
+/// and the tag stays where it is when that part comes. A client that has
+/// seen the next segment's number without the tag does not take it later
+/// (#5267).
+#[test]
+fn a_break_after_a_segment_is_stated_with_the_segment() {
+    let (_trunk, origin, writer) = make_origin();
+    let playlist = || match resolve_now(
+        &origin,
+        HlsRequest::Playlist {
+            track_id: DEFAULT_TRACK_ID,
+            query: BlockingQuery::default(),
+        },
+    ) {
+        EgressResponse::Ready {
+            body: HlsBody::Playlist(m),
+            ..
+        } => m,
+        other => panic!("expected Ready(Playlist), got {other:?}"),
+    };
+    let after_the_segment = |body: &str| -> Vec<String> {
+        let lines = body.lines().skip_while(|line| *line != "seg-1-7-1.m4s");
+        lines.skip(1).map(str::to_owned).collect()
+    };
+    part(&writer, 1, 0, true);
+    let closed = SegmentEntry::new(
+        Bytes::from(vec![1; 8]),
+        SegmentSeq::new(1),
+        Duration::from_secs(1),
+        stage::Instant::from_nanos(0),
+        false,
+    );
+    writer
+        .publish_segment(closed.with_break_after(Some(Duration::from_secs(5))))
+        .unwrap();
+    assert_eq!(
+        after_the_segment(&playlist()),
+        [
+            "#EXT-X-DISCONTINUITY",
+            "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"part-1-7-2.0.m4s\"",
+        ]
+    );
+
+    let first = PartEntry::new(
+        Bytes::from(vec![0; 4]),
+        SegmentSeq::new(2),
+        PartIndex::new(0),
+        Duration::from_millis(500),
+        true,
+    );
+    writer.publish_part(first.with_discontinuous(true));
+    assert_eq!(
+        after_the_segment(&playlist()),
+        [
+            "#EXT-X-DISCONTINUITY",
+            "#EXT-X-PART:DURATION=0.5,URI=\"part-1-7-2.0.m4s\",INDEPENDENT=YES",
+            "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"part-1-7-2.1.m4s\"",
+        ]
+    );
+}
+
 /// A part without bytes is time without media: the playlist lists it with
 /// `GAP=YES` (RFC 8216bis §4.4.4.9), in a closed segment and in the open
 /// one, and a request for it is not found (#5310).

@@ -368,6 +368,8 @@ struct WindowSegment {
     bytes: Bytes,
     duration: Duration,
     discontinuous: bool,
+    /// `SegmentEntry::break_after`.
+    break_after: Option<Duration>,
     /// Byte length of the leading I-frame slice of this segment's first
     /// video sample, when the segment is usable in an I-frame playlist;
     /// `None` otherwise (audio-first, non-sync first sample, parse failure,
@@ -630,6 +632,7 @@ impl Window {
             bytes: entry.bytes,
             duration: entry.duration,
             discontinuous,
+            break_after: entry.break_after,
             start: timed_metadata::MediaTime::from_90khz_ticks(
                 u64::try_from(u128::from(entry.timeline_position.as_nanos()) / NANOS_PER_PTS_TICK)
                     .unwrap_or(u64::MAX),
@@ -4114,6 +4117,17 @@ impl HlsOrigin {
     ) -> Option<OpenSegment> {
         let ext = self.container.segment_extension();
         let (open_seq, open_parts, has_open_parts) = (edge.seq, &edge.parts[..], edge.open);
+        let last = window.segments.back();
+        let follows =
+            |s: &&WindowSegment| s.sequence_number.value().saturating_add(1) >= open_seq.value();
+        let broke = last.filter(follows).and_then(|s| s.break_after);
+        if !has_open_parts {
+            return broke.filter(|_| self.part_target.is_some()).map(|_| {
+                let mut open = OpenSegment::new(Vec::new());
+                open.discontinuous = true;
+                open
+            });
+        }
         has_open_parts.then(|| {
             // The open segment is cut against the init generation that covers its
             // sequence number (`#EXT-X-MAP` carries forward, so this repeats the
@@ -4125,17 +4139,20 @@ impl HlsOrigin {
                     .map(|p| self.part_spec(track_id, p, ext))
                     .collect(),
             );
-            open.discontinuous = open_parts.first().is_some_and(|p| p.discontinuous);
+            open.discontinuous =
+                broke.is_some() || open_parts.first().is_some_and(|p| p.discontinuous);
             if let Some(map) = self.map_for(track_id, open_gen) {
                 open = open.with_map(map);
             }
             // Open (in-progress) segment PDT. The arrival path uses the last
-            // closed segment's start + its duration (B2a); with no closed
-            // segment yet it is omitted. The explicit-anchor path is handled
-            // inside `segment_pdt` via `segment_start_time(open_seq)`.
-            let open_start = window.segments.back().map(|s| {
+            // closed segment's start + its duration (B2a), and the time
+            // without media after it when the timeline breaks there; with no
+            // closed segment yet it is omitted. The explicit-anchor path is
+            // handled inside `segment_pdt` via `segment_start_time(open_seq)`.
+            let open_start = last.map(|s| {
+                let lasts = s.duration.saturating_add(broke.unwrap_or_default());
                 timed_metadata::MediaTime::from_90khz_ticks(s.start.ticks_90khz().saturating_add(
-                    u64::try_from(s.duration.as_nanos() / NANOS_PER_PTS_TICK).unwrap_or(u64::MAX),
+                    u64::try_from(lasts.as_nanos() / NANOS_PER_PTS_TICK).unwrap_or(u64::MAX),
                 ))
             });
             open.program_date_time = match open_start {
