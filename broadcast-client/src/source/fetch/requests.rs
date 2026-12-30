@@ -21,7 +21,7 @@ use crate::events::{Action, ErrorKind, Event, Status};
 use crate::source::fetch::BodyLimits;
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::inflight::{
-    Head, HeadRoute, InFlight, Outbox, PurposeKind, Req, ResponseHead, Timeouts,
+    Head, HeadRoute, InFlight, Outbox, PurposeKind, Req, ResponseHead, RouteLimits, Timeouts,
 };
 use crate::source::fetch::resume::{HeadOutcome, Stash, accept_head};
 use crate::source::fetch::retry::{RefusedCapture, retry_after};
@@ -50,7 +50,7 @@ pub(crate) struct Settings {
     pub(crate) segment_timeout: Duration,
     pub(crate) aux_timeout: Duration,
     pub(crate) segment_inactivity: Duration,
-    pub(crate) max_redirects: u32,
+    pub(crate) route: RouteLimits,
     pub(crate) max_retry_after: Duration,
     pub(crate) max_refused_reason_bytes: usize,
     pub(crate) parked_segments: usize,
@@ -68,7 +68,7 @@ impl Settings {
             segment_timeout: whole_micros(config.segment_timeout),
             aux_timeout: whole_micros(config.dash.utc_timeout),
             segment_inactivity: config.segment_inactivity_timeout,
-            max_redirects: config.max_redirects,
+            route: RouteLimits::from_config(config),
             max_retry_after: config.ts_http.max_retry_after,
             max_refused_reason_bytes: config.ts_http.max_refused_reason_bytes,
             parked_segments: config.parked_segments,
@@ -85,7 +85,7 @@ pub(crate) struct Requests<P: PurposeKind<Facts = X> + PartialEq, X> {
     parked: Vec<Req<P, X>>,
     refused_captures: BTreeMap<ConnId, RefusedCapture>,
     oversize_reported: BTreeSet<&'static str>,
-    max_redirects: u32,
+    route: RouteLimits,
     max_retry_after: Duration,
     max_refused_reason_bytes: usize,
     body_limits: BodyLimits,
@@ -114,7 +114,7 @@ impl<P: PurposeKind<Facts = X> + PartialEq, X> Requests<P, X> {
             parked: Vec::new(),
             refused_captures: BTreeMap::new(),
             oversize_reported: BTreeSet::new(),
-            max_redirects: settings.max_redirects,
+            route: settings.route,
             max_retry_after: settings.max_retry_after,
             max_refused_reason_bytes: settings.max_refused_reason_bytes,
             body_limits: settings.body_limits,
@@ -252,7 +252,7 @@ impl<P: PurposeKind<Facts = X> + PartialEq, X> Requests<P, X> {
         match crate::source::fetch::inflight::route_head(
             req,
             head,
-            self.max_redirects,
+            self.route,
             auth,
             outbox,
             &mut self.parked,

@@ -18,8 +18,8 @@ use crate::playout::Source as Playout;
 use crate::source::api::{Cx, Said, Source};
 use crate::source::fetch::conn::{ConnAlloc, ConnLease};
 use crate::source::fetch::inflight::{
-    HeadRoute, Outbox, ResponseHead, Routed, STATUS_PROXY_AUTH_REQUIRED, STATUS_UNAUTHORIZED,
-    route_head,
+    HeadRoute, Outbox, ResponseHead, RouteLimits, Routed, STATUS_PROXY_AUTH_REQUIRED,
+    STATUS_UNAUTHORIZED, route_head,
 };
 use crate::source::ts_http::TsHttpSource;
 use crate::source::ts_http_hold::StreamKind;
@@ -129,6 +129,12 @@ impl Routed for Request {
     fn mark_stale_replayed(&mut self) {
         self.stale_replayed = true;
     }
+    fn replays(&self) -> u32 {
+        self.replays
+    }
+    fn count_replay(&mut self) {
+        self.replays = self.replays.saturating_add(1);
+    }
 }
 
 pub(crate) struct TsHttpPull {
@@ -139,8 +145,7 @@ pub(crate) struct TsHttpPull {
     refused: Option<ConnLease>,
     waits_for_credentials: bool,
     said: VecDeque<Said>,
-    max_redirects: u32,
-    max_unauthenticated_replays: u32,
+    route: RouteLimits,
 }
 
 impl TsHttpPull {
@@ -152,8 +157,7 @@ impl TsHttpPull {
             refused: None,
             waits_for_credentials: false,
             said: VecDeque::new(),
-            max_redirects: config.max_redirects,
-            max_unauthenticated_replays: config.max_unauthenticated_replays,
+            route: RouteLimits::from_config(config),
         }
     }
 
@@ -164,10 +168,6 @@ impl TsHttpPull {
     fn send(&mut self, mut request: Request, cx: &mut Cx<'_>) {
         let headers = crate::headers::to_header_map(&cx.auth.request_headers(&request.url, cx.now));
         request.authed = broadcast_auth::carries_credentials(&headers);
-        if !request.authed && request.replays > self.max_unauthenticated_replays {
-            self.failed(cx);
-            return;
-        }
         let lease = self.conns.lease();
         self.act(Action::HttpRequest {
             conn: lease.id(),
@@ -231,7 +231,7 @@ impl Source for TsHttpPull {
                 status,
                 headers,
             },
-            self.max_redirects,
+            self.route,
             cx.auth,
             Outbox {
                 actions: &mut actions,
@@ -242,12 +242,7 @@ impl Source for TsHttpPull {
         self.said.extend(actions.into_iter().map(Said::Do));
         self.said.extend(events.into_iter().map(Said::Event));
         match route {
-            HeadRoute::Send(mut request) => {
-                if status.is_client_error() {
-                    request.replays = request.replays.saturating_add(1);
-                }
-                self.send(request, cx);
-            }
+            HeadRoute::Send(request) => self.send(request, cx),
             HeadRoute::RedirectsExhausted(_) => self.failed(cx),
             HeadRoute::Parked => {
                 self.waits_for_credentials = true;
