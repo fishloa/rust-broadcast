@@ -386,18 +386,6 @@ pub fn model_ticks(samples: &[&Sent], mut previous_dts: Option<i64>) -> u64 {
     total
 }
 
-pub fn presented_span(samples: &[&Sent]) -> Option<u64> {
-    let mut run: Vec<(i64, u32)> = samples
-        .iter()
-        .map(|s| (s.pts, s.duration.unwrap_or(0)))
-        .collect();
-    run.sort_unstable();
-    let contiguous = run
-        .windows(2)
-        .all(|w| i128::from(w[0].0) + i128::from(w[0].1) == i128::from(w[1].0));
-    contiguous.then(|| run.iter().map(|p| u64::from(p.1)).sum())
-}
-
 /// Each track's span over `ids`, each sample measured from the previous one of
 /// its own track, unless a break naming that track (or every track) came
 /// between them (`opens_timeline` holds the ids of those samples): then it

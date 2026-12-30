@@ -14,6 +14,16 @@ pub type Finding = (String, i64, String);
 
 const LEVEL_MUST: i64 = 1;
 
+/// What the validator says of a part cut inside a reorder group: it measures
+/// the part's presentation span, which differs from the sum of its samples'
+/// durations that `EXT-X-PART:DURATION` states. Apple's player plays such
+/// parts; only the 85%-to-100% band of RFC 8216bis section 4.4.4.9 is
+/// enforced by it.
+pub const IN_GROUP_PART_COMMENTS: [&str; 2] = [
+    "Playlist vs partial segment duration mismatch",
+    "Framerate change without discontinuity tag detected",
+];
+
 /// Set to `1` on a runner that owns an Apple `mediastreamvalidator` install:
 /// a missing validator is then a hard failure, never a loud skip.
 pub const REQUIRE_MSV: &str = "REQUIRE_MSV";

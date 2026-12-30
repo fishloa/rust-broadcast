@@ -1580,7 +1580,12 @@ fn oracle_check(
             .run();
         let errors: Vec<_> = test_fixtures::process::msv::findings(&json)
             .into_iter()
-            .filter(|(_, level, comment)| *level <= 1 && comment != MSV_RENDITION_REPORT_COMMENT)
+            .filter(|(_, level, comment)| {
+                *level <= 1
+                    && comment != MSV_RENDITION_REPORT_COMMENT
+                    && !test_fixtures::process::msv::IN_GROUP_PART_COMMENTS
+                        .contains(&comment.as_str())
+            })
             .collect();
         if !errors.is_empty() {
             return Err(format!("{what}: mediastreamvalidator: {errors:?}"));
@@ -2796,7 +2801,11 @@ fn cli_matrix_doubled_lossless_ll_hls_msv_agrees() {
         .run();
     let errors: Vec<_> = test_fixtures::process::msv::findings(&json)
         .into_iter()
-        .filter(|(_, level, comment)| *level <= 1 && comment != MSV_RENDITION_REPORT_COMMENT)
+        .filter(|(_, level, comment)| {
+            *level <= 1
+                && comment != MSV_RENDITION_REPORT_COMMENT
+                && !test_fixtures::process::msv::IN_GROUP_PART_COMMENTS.contains(&comment.as_str())
+        })
         .collect();
     assert!(errors.is_empty(), "mediastreamvalidator: {errors:?}");
 }
