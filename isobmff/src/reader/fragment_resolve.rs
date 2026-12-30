@@ -605,6 +605,13 @@ impl Reader {
             })
     }
 
+    fn default_sample_duration(&self, track_id: TrackId) -> u32 {
+        self.trex
+            .iter()
+            .find(|trex| trex.track_id == track_id)
+            .map_or(0, |trex| trex.default_sample_duration)
+    }
+
     fn cursor_slot(cursors: &[(usize, u64, u32)], index: usize) -> Option<(u64, u32)> {
         cursors
             .iter()
@@ -779,6 +786,18 @@ impl Reader {
                     });
                 };
                 decode_time = next_time;
+            }
+            if traf.tfhd.flags & TFHD_DURATION_IS_EMPTY != 0 {
+                let empty = traf
+                    .tfhd
+                    .default_sample_duration
+                    .unwrap_or_else(|| self.default_sample_duration(track_id));
+                decode_time =
+                    decode_time
+                        .checked_add(u64::from(empty))
+                        .ok_or(Error::ArithmeticOverflow {
+                            what: WHAT_DECODE_TIME_OVERFLOW,
+                        })?;
             }
             match cursors.iter_mut().find(|slot| slot.0 == index) {
                 Some(slot) => {

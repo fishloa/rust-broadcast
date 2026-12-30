@@ -537,8 +537,29 @@ fn a_caller_can_build_a_fragment_without_the_buffering_writer() {
     assert_eq!(fragment.bytes.len(), fragment.moof_len + 8 + 5);
 }
 
+/// The fragment with its `tfdt`s dropped and the `data_offset`s kept true.
+fn without_tfdt(fragment: &[u8], moof_len: usize) -> Vec<u8> {
+    let mut moof = parse_moof(&fragment[..moof_len]);
+    for traf in &mut moof.traf {
+        traf.tfdt = None;
+    }
+    let shrunk = moof.serialized_len();
+    let mut offset = i32::try_from(shrunk + 8).expect("offset");
+    for traf in &mut moof.traf {
+        for run in &mut traf.trun {
+            run.data_offset = Some(offset);
+            offset += 3;
+        }
+    }
+    let mut out = vec![0u8; moof.serialized_len()];
+    moof.serialize_into(&mut out).expect("moof");
+    out.extend_from_slice(&fragment[moof_len..]);
+    out
+}
+
 /// Two tracks; the second is empty for 30 ticks in a fragment of empty tracks
-/// only, and the reader puts its next sample after that time.
+/// only, and the reader puts the next sample after that time, also when the
+/// fragment that follows states no `tfdt`.
 #[test]
 fn the_reader_keeps_the_time_of_empty_tracks() {
     let timescale = broadcast_core::timescale::Timescale::try_new(1000).expect("timescale");
@@ -583,7 +604,11 @@ fn the_reader_keeps_the_time_of_empty_tracks() {
         (3, [samples(1, 40), samples(2, 40)]),
     ] {
         let fragment = fragmented_segment_parts(&parts, &options(sequence)).expect("fragment");
-        out.extend_from_slice(&fragment.bytes);
+        if sequence == 3 {
+            out.extend_from_slice(&without_tfdt(&fragment.bytes, fragment.moof_len));
+        } else {
+            out.extend_from_slice(&fragment.bytes);
+        }
     }
 
     let mut reader = Reader::new(
