@@ -290,14 +290,14 @@ fn iframe_rendition_reports_keep_one_primary_and_each_other_sibling() {
     );
 }
 
-/// RFC 8216bis §6.2.5.1: seven 4 s segments are 28 s; the first one's
-/// distance from the end (28 s) exceeds the 24 s Skip Boundary, the second's
-/// (24 s) does not — exactly one segment is omitted.
+/// RFC 8216bis §6.2.5.1: eight 4 s segments are 32 s; the first one's end is 28 s from
+/// the end of the last segment, further than the 24 s Skip Boundary, the second's (24 s)
+/// is not — exactly one segment is omitted.
 #[test]
 fn the_skip_boundary_omits_exactly_one_segment() {
     let (trunk, writer) = trunk_with(8);
     let origin = origin_for(&trunk, 8, true, "media.m3u8");
-    for seq in 1..=7 {
+    for seq in 1..=8 {
         publish(&writer, seq, 4, false, &[u8::try_from(seq).unwrap(); 8]);
     }
     let body = playlist(&origin, Some(SkipDirective::Yes));
@@ -336,7 +336,7 @@ fn v2_keeps_the_daterange_on_the_first_kept_segment() {
         event.clone(),
         EventAnchor::Media(MediaTime::from_90khz_ticks(4 * PTS_TICKS_PER_SEC)),
     );
-    for seq in 1..=7 {
+    for seq in 1..=8 {
         publish(&writer, seq, 4, false, &[u8::try_from(seq).unwrap(); 8]);
     }
 
@@ -384,8 +384,9 @@ fn v2_keeps_a_daterange_with_unknown_duration() {
             "seq {seq}: the range has no end and stays listed: {body}"
         );
         let body = playlist(&origin, Some(SkipDirective::V2));
-        assert!(
-            body.contains("RECENTLY-REMOVED-DATERANGES=\"\""),
+        assert_eq!(
+            body.matches("RECENTLY-REMOVED-DATERANGES=").count(),
+            body.matches("RECENTLY-REMOVED-DATERANGES=\"\"").count(),
             "seq {seq}: nothing has left the playlist: {body}"
         );
     }
@@ -423,7 +424,7 @@ fn a_daterange_with_unknown_duration_is_never_removed() {
     };
     assert_eq!(removed(&[1, 3], 1..=11), "", "unknown duration never ends");
     assert_eq!(removed(&[1, 5], 1..=11), "", "unknown duration never ends");
-    assert_eq!(removed(&[4], 5..=11), "", "never in the playlist");
+    assert_eq!(removed(&[3], 4..=11), "", "never in the playlist");
 }
 
 fn publish_part(writer: &SegmentWriter, seq: u32, idx: u32) {

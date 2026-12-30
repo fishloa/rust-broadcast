@@ -1626,7 +1626,10 @@ async fn split_audio_delta_playlist_keeps_rendition_reports() {
     );
     let text = String::from_utf8(rig.ok("media.m3u8?_HLS_skip=YES").await).expect("utf8");
     let pl = MediaPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse delta");
-    assert!(pl.skip.is_some(), "delta skip info present");
+    assert!(
+        pl.skip.is_none(),
+        "france2 is shorter than the Skip Boundary, the answer is whole: {text}"
+    );
     assert_eq!(pl.rendition_reports.len(), 3, "{text}");
 }
 

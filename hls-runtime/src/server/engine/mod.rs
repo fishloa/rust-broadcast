@@ -3874,32 +3874,26 @@ impl HlsOrigin {
         } else {
             None
         };
-        let playlist_has_endlist = false;
-        let skip_accepted = skip.is_some() && skip_boundary.is_some() && !playlist_has_endlist;
-        // RFC 8216bis §6.2.5.1: count the leading segments whose distance
-        // (from their start to the end of the last segment) exceeds the Skip
-        // Boundary; never skip every segment in the window.
-        let omitted = if skip_accepted {
-            let durations: Vec<f64> = window
-                .segments
-                .iter()
-                .map(|s| s.duration.as_secs_f64())
-                .collect();
-            let total: f64 = durations.iter().sum();
-            let mut prefix = 0.0_f64;
-            let mut count = 0usize;
-            for d in &durations {
-                let distance = total - prefix;
-                if distance > skip_boundary.unwrap_or(f64::INFINITY) {
-                    count += 1;
-                    prefix += d;
-                } else {
-                    break;
-                }
+        // RFC 8216bis §6.2.5.1: a segment is replaced when it is further from
+        // the end of the last segment than the boundary, that is when its own
+        // end is; a segment that reaches into the boundary stays.
+        let omitted = match (skip, skip_boundary) {
+            (Some(_), Some(boundary)) => {
+                let mut behind_end: f64 = window
+                    .segments
+                    .iter()
+                    .map(|s| s.duration.as_secs_f64())
+                    .sum();
+                window
+                    .segments
+                    .iter()
+                    .take_while(|s| {
+                        behind_end -= s.duration.as_secs_f64();
+                        behind_end > boundary
+                    })
+                    .count()
             }
-            count.min(durations.len().saturating_sub(1))
-        } else {
-            0
+            _ => 0,
         };
         (skip_boundary, omitted)
     }
@@ -3928,7 +3922,6 @@ impl HlsOrigin {
         let target_duration = self.published_target_duration_u32(&window);
         let (skip_boundary, omitted) =
             Self::skip_boundary_and_omitted(&window, edge.low_latency, target_duration, skip);
-        let skip_accepted = skip.is_some() && skip_boundary.is_some();
 
         let closed_parts = self.closed_segment_parts(track_id, &window, &edge, target_duration);
         let any_closed_parts = closed_parts.iter().any(|parts| !parts.is_empty());
@@ -3947,7 +3940,7 @@ impl HlsOrigin {
             omitted,
             skip,
         );
-        let skip_info = skip_accepted.then(|| {
+        let skip_info = (omitted > 0).then(|| {
             let mut info = broadcast_hls::SkipInfo::new(omitted as u64);
             if skip == Some(SkipDirective::V2) {
                 info.states_removed_dateranges = true;
