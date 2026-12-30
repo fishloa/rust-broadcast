@@ -300,6 +300,12 @@ impl MediaClock {
         self.last_dts = self.last_dts.map(|dts| dts.saturating_add(shift));
     }
 
+    /// Forget the `dts` baseline: the next sample opens a new timeline and is
+    /// not measured against the one before it. The position goes on.
+    pub(crate) fn restart(&mut self) {
+        self.last_dts = None;
+    }
+
     /// The `dts` baseline the next [`tick`](Self::tick) would measure from.
     pub const fn last_dts(&self) -> Option<i64> {
         self.last_dts
@@ -367,30 +373,97 @@ pub(crate) fn test_pending_limits() -> PendingLimits {
     }
 }
 
-/// One track's un-cut samples with a running byte count, so the byte bound
+/// One track's un-cut samples, with the track's one [`MediaClock`].
+///
+/// The clock walks every sample as it is pushed, and the buffer remembers the
+/// position after each one. A span is the difference of two positions:
+/// [`start`](Self::start) is the position of the front sample, `end_of(n)`
+/// the position after the first `n`, and [`end`](Self::end) the position
+/// after the last. Draining moves `start` on, so what was flushed is never
+/// walked again. The byte count is kept in step as well, so the byte bound
 /// costs nothing per push.
 #[derive(Debug, Default)]
 pub(crate) struct PendingBuf {
     samples: Vec<Sample>,
+    ends: Vec<u64>,
     bytes: usize,
+    start: u64,
+    clock: MediaClock,
+    end_dts: Option<i64>,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the segmenters move onto it in the next commits")
+)]
 impl PendingBuf {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// Begin the timeline at `base` ticks; only before the first sample.
+    pub(crate) fn start_at(&mut self, base: u64) {
+        self.clock = MediaClock::new();
+        self.clock.advance(base);
+        self.start = base;
     }
 
     pub(crate) fn len_bytes(&self) -> usize {
         self.bytes
     }
 
+    /// Position of the front sample: the ticks everything before it spans.
+    pub(crate) fn start(&self) -> u64 {
+        self.start
+    }
+
+    /// Position after the last sample pushed.
+    pub(crate) fn end(&self) -> u64 {
+        self.clock.position()
+    }
+
+    /// Position after the first `n` samples (`start` for `0`).
+    pub(crate) fn end_of(&self, n: usize) -> u64 {
+        n.checked_sub(1).map_or(self.start, |last| self.ends[last])
+    }
+
+    /// Ticks the first `n` samples span.
+    pub(crate) fn span(&self, n: usize) -> u64 {
+        self.end_of(n).saturating_sub(self.start)
+    }
+
+    /// Where the track's media ends on the samples' own `dts` line: the `dts`
+    /// of the last sample with one, plus its duration and the gaps left
+    /// after it. `None` before a sample with a `dts`. It outlives `drain`
+    /// and `clear`, and it can run ahead of [`end`](Self::end): a picture
+    /// lost without a stated gap leaves the position behind the `dts`.
+    pub(crate) fn end_dts(&self) -> Option<i64> {
+        self.end_dts
+    }
+
+    /// The next sample opens a new timeline: it is not measured against the
+    /// `dts` before it, and the position goes on from where it is.
+    pub(crate) fn restart(&mut self) {
+        self.clock.restart();
+    }
+
     pub(crate) fn push(&mut self, sample: Sample) {
+        let timing = sample.timing;
+        let lasts = i64::from(timing.and_then(|t| t.duration()).unwrap_or(0));
+        self.end_dts = match timing.and_then(|t| t.dts()) {
+            Some(dts) => Some(dts.saturating_add(lasts)),
+            None => self.end_dts.map(|end| end.saturating_add(lasts)),
+        };
+        self.clock.tick(&sample);
+        self.ends.push(self.clock.position());
         self.bytes = self.bytes.saturating_add(sample.data.len());
         self.samples.push(sample);
     }
 
-    /// Lengthen the sample at `index` by `ticks`; `false`, and nothing done,
-    /// when there is none or its duration could not state it.
+    /// Lengthen the sample at `index` by `ticks`, and everything after it
+    /// with it (the end of the media on the `dts` line moves only when it was
+    /// the last); `false`, and nothing done, when there is none or its
+    /// duration could not state it.
     #[cfg(feature = "hls")]
     pub(crate) fn lengthen(&mut self, index: usize, ticks: u64) -> bool {
         let Some(timing) = self.samples.get_mut(index).and_then(|s| s.timing.as_mut()) else {
@@ -401,17 +474,45 @@ impl PendingBuf {
             return false;
         };
         *timing = timing.with_duration(lasts);
+        self.ends[index..]
+            .iter_mut()
+            .for_each(|end| *end = end.saturating_add(ticks));
+        self.clock.advance(ticks);
+        if index + 1 == self.samples.len() {
+            self.shift_end_dts(ticks);
+        }
         true
+    }
+
+    /// Move the whole timeline on by `gap` ticks, for a gap no sample can
+    /// state.
+    #[cfg(feature = "hls")]
+    pub(crate) fn skip(&mut self, gap: u64) {
+        self.start = self.start.saturating_add(gap);
+        self.ends
+            .iter_mut()
+            .for_each(|end| *end = end.saturating_add(gap));
+        self.clock.advance(gap);
+        self.shift_end_dts(gap);
+    }
+
+    fn shift_end_dts(&mut self, ticks: u64) {
+        let shift = i64::try_from(ticks).unwrap_or(i64::MAX);
+        self.end_dts = self.end_dts.map(|end| end.saturating_add(shift));
     }
 
     pub(crate) fn drain(&mut self, range: core::ops::RangeTo<usize>) {
         let dropped: usize = self.samples[range].iter().map(|s| s.data.len()).sum();
         self.bytes = self.bytes.saturating_sub(dropped);
+        self.start = self.end_of(range.end);
+        self.ends.drain(range);
         self.samples.drain(range);
     }
 
     pub(crate) fn clear(&mut self) {
+        self.start = self.clock.position();
         self.bytes = 0;
+        self.ends.clear();
         self.samples.clear();
     }
 
@@ -1104,5 +1205,193 @@ mod target_ticks_tests {
         )
         .expect("segmenter");
         assert_eq!(seg.target_ticks, case::TICKS);
+    }
+}
+
+#[cfg(test)]
+mod pending_buf_tests {
+    use super::*;
+
+    fn lasting(dts: i64, duration: Option<u32>) -> Sample {
+        Sample::new(vec![0; 3], Some(dts), Some(dts), duration, true).expect("valid timing")
+    }
+
+    fn filled() -> PendingBuf {
+        let mut buf = PendingBuf::new();
+        for index in 0..4 {
+            buf.push(lasting(index * 10, Some(10)));
+        }
+        buf
+    }
+
+    #[test]
+    fn positions_are_differences_of_ends() {
+        let buf = filled();
+        assert_eq!((buf.start(), buf.end()), (0, 40));
+        assert_eq!([0, 1, 2, 4].map(|n| buf.end_of(n)), [0, 10, 20, 40]);
+        assert_eq!(buf.span(3), 30);
+        assert_eq!(buf.len_bytes(), 12);
+    }
+
+    #[test]
+    fn start_at_begins_the_timeline_there() {
+        let mut buf = PendingBuf::new();
+        buf.start_at(500);
+        buf.push(lasting(0, Some(10)));
+        assert_eq!((buf.start(), buf.end_of(1), buf.span(1)), (500, 510, 10));
+    }
+
+    #[test]
+    fn drain_moves_the_start_and_never_walks_again() {
+        let mut buf = filled();
+        buf.drain(..3);
+        assert_eq!((buf.start(), buf.end(), buf.span(1)), (30, 40, 10));
+        assert_eq!(buf.len(), 1);
+        assert_eq!(buf.len_bytes(), 3);
+        buf.push(lasting(40, Some(10)));
+        assert_eq!((buf.end_of(1), buf.end_of(2)), (40, 50));
+    }
+
+    #[test]
+    fn clear_starts_at_the_end() {
+        let mut buf = filled();
+        buf.clear();
+        assert_eq!(
+            (buf.start(), buf.end(), buf.len(), buf.len_bytes()),
+            (40, 40, 0, 0)
+        );
+    }
+
+    #[test]
+    fn lengthen_moves_the_ends_after_the_sample_and_the_clock() {
+        let mut buf = filled();
+        assert!(buf.lengthen(1, 5));
+        assert_eq!(
+            [buf.end_of(1), buf.end_of(2), buf.end_of(3), buf.end()],
+            [10, 25, 35, 45]
+        );
+    }
+
+    #[test]
+    fn a_gap_counts_once_without_durations() {
+        let mut buf = PendingBuf::new();
+        buf.push(lasting(0, None));
+        buf.push(lasting(100, None));
+        assert!(buf.lengthen(1, 900));
+        buf.push(lasting(1100, None));
+        assert_eq!(buf.end_of(3), 1100);
+    }
+
+    #[test]
+    fn a_sample_that_cannot_be_lengthened_leaves_everything() {
+        let mut buf = PendingBuf::new();
+        assert!(!buf.lengthen(0, 5));
+        buf.push(lasting(0, None));
+        assert!(!buf.lengthen(0, 0));
+        assert_eq!(buf.end(), 0);
+    }
+
+    #[test]
+    fn skip_moves_start_ends_and_clock() {
+        let mut buf = filled();
+        buf.skip(7);
+        assert_eq!((buf.start(), buf.end_of(1), buf.end()), (7, 17, 47));
+        assert_eq!(buf.span(2), 20);
+        buf.push(lasting(40, Some(10)));
+        assert_eq!(buf.end(), 57);
+    }
+
+    #[test]
+    fn end_dts_is_the_last_dts_plus_its_duration() {
+        let mut buf = PendingBuf::new();
+        assert_eq!(buf.end_dts(), None);
+        buf.push(lasting(1000, Some(200)));
+        buf.push(lasting(1200, Some(200)));
+        assert_eq!(buf.end_dts(), Some(1400));
+    }
+
+    #[test]
+    fn end_dts_keeps_a_lost_picture_the_position_does_not() {
+        let mut buf = PendingBuf::new();
+        for dts in [
+            0, 200, 400, 600, 800, 1000, 1200, 1400, 1600, 1800, 2000, 2400, 2600, 2800, 3000,
+            3200, 3400, 3600, 3800, 4000, 4200, 4400, 4600,
+        ] {
+            buf.push(lasting(dts, Some(200)));
+        }
+        assert_eq!(buf.end_dts(), Some(4800));
+        assert_eq!(buf.end(), 4600);
+    }
+
+    #[test]
+    fn end_dts_survives_drain_and_clear() {
+        let mut buf = filled();
+        buf.drain(..4);
+        assert_eq!(buf.end_dts(), Some(40));
+        buf.push(lasting(40, Some(10)));
+        buf.clear();
+        assert_eq!(buf.end_dts(), Some(50));
+    }
+
+    #[test]
+    fn end_dts_moves_with_a_gap_and_a_lengthened_last_sample_only() {
+        let mut buf = filled();
+        assert!(buf.lengthen(3, 5));
+        assert_eq!(buf.end_dts(), Some(45));
+        assert!(buf.lengthen(1, 7));
+        assert_eq!(buf.end_dts(), Some(45));
+        buf.skip(9);
+        assert_eq!(buf.end_dts(), Some(54));
+    }
+
+    #[test]
+    fn a_sample_without_dts_extends_the_end_by_its_duration() {
+        let mut buf = PendingBuf::new();
+        buf.push(Sample::from_raw(vec![0], None, None, Some(10)).expect("valid timing"));
+        assert_eq!(buf.end_dts(), None);
+        buf.push(lasting(100, Some(10)));
+        buf.push(Sample::from_raw(vec![0], None, None, Some(10)).expect("valid timing"));
+        assert_eq!(buf.end_dts(), Some(120));
+    }
+
+    #[test]
+    fn restart_drops_the_baseline_and_keeps_the_position() {
+        let mut buf = PendingBuf::new();
+        buf.push(lasting(1000, None));
+        buf.push(lasting(1100, None));
+        buf.restart();
+        buf.push(lasting(5000, None));
+        buf.push(lasting(5100, None));
+        assert_eq!(
+            [buf.end_of(1), buf.end_of(2), buf.end_of(3), buf.end_of(4)],
+            [0, 100, 100, 200]
+        );
+    }
+
+    #[test]
+    fn lengthen_in_the_middle_moves_only_the_ends_from_it() {
+        let mut buf = filled();
+        assert!(buf.lengthen(2, 3));
+        assert_eq!([1, 2, 3, 4].map(|n| buf.end_of(n)), [10, 20, 33, 43]);
+        assert_eq!(buf.end(), 43);
+    }
+
+    #[test]
+    fn an_empty_buffer_lengthens_nothing_and_skips_its_start() {
+        let mut buf = PendingBuf::new();
+        assert!(!buf.lengthen(0, 5));
+        buf.skip(5);
+        assert_eq!(
+            (buf.start(), buf.end(), buf.end_of(0), buf.end_dts()),
+            (5, 5, 5, None)
+        );
+    }
+
+    #[test]
+    fn the_gap_after_an_empty_buffer_moves_the_next_start() {
+        let mut buf = PendingBuf::new();
+        buf.skip(900);
+        buf.push(lasting(900, Some(10)));
+        assert_eq!((buf.start(), buf.end_of(1)), (900, 910));
     }
 }
