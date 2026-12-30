@@ -983,7 +983,7 @@ async fn old_a_period_replaced_before_its_first_segment_closes() {
 }
 
 #[tokio::test]
-#[ignore = "old fault: a segment lost in a reconnect counts as one target, however long it was"]
+#[ignore = "#5392, old fault: a segment lost in a reconnect counts as one target, however long it was"]
 async fn old_a_lost_segment_counts_as_a_whole_target() {
     holds(RECONNECTS, |rule| rule == Rule::OldLostSegment).await;
 }
