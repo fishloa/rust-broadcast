@@ -1111,6 +1111,12 @@ pub struct ProgramSegmenter {
     /// ticks, of the timescale it is segmented in, that the parts do not
     /// count for it, until the track's next sample.
     held_over: Option<(TrackId, u64, i64)>,
+    /// [`Self::lag_us`] when the first segment was queued.
+    usual_lag_us: Option<i128>,
+    /// The time for which the source had nothing before the segment that the
+    /// last break opens ([`Self::hole_before_break`]), until that segment is
+    /// queued.
+    hole_ns: u64,
     /// Each segment's earliest presentation time among the leading track's
     /// samples, on the source's 90 kHz clock: the segment's start on the source
     /// clock that [`SegmentWriter::note_segment_start`] reports for it.
@@ -1199,8 +1205,9 @@ struct Waiting {
     /// The ticks it lasts beyond a part, which are time without its track's
     /// media.
     holds: u32,
-    /// Its times stepped and the step is taken out of the timeline.
-    broke: bool,
+    /// Its times stepped and the step is taken out of the timeline: the time
+    /// for which the source had nothing before it.
+    broke: Option<Duration>,
     /// How much of the gap before it the sample before it lasts through, in
     /// the ticks the segmenter has the track in.
     held: u64,
@@ -1823,6 +1830,8 @@ impl ProgramSegmenter {
             anchor_seen: None,
             returning: Vec::new(),
             held_over: None,
+            usual_lag_us: None,
+            hole_ns: 0,
             segment_earliest_pts: BTreeMap::new(),
             clock: clock::ProgramClock::default(),
             rebase: Rebase::at(0),
@@ -2132,8 +2141,9 @@ impl ProgramSegmenter {
             clocked: placed.is_some(),
             held: 0,
             holds: held,
-            broke: false,
+            broke: None,
         };
+        let hole = self.hole_before_break();
         let own = |w: &&mut Waiting| w.track_id == track_id && w.stepped;
         if let Some(stepped) = self.stepped.iter_mut().find(own) {
             stepped.stepped = false;
@@ -2141,7 +2151,7 @@ impl ProgramSegmenter {
                 stepped.shift = waiting.shift;
                 stepped.gap = Some(gap);
             } else {
-                stepped.broke = true;
+                stepped.broke = Some(hole);
             }
         }
         if !waiting.stepped && self.went_on_without(&waiting) {
@@ -2579,7 +2589,7 @@ impl ProgramSegmenter {
         sample: Sample,
         shift: i64,
         holds: u32,
-        broke: bool,
+        broke: Option<Duration>,
     ) {
         let on_programme_time = |mut sample: Sample| {
             if let Some(timing) = &mut sample.timing {
@@ -2617,7 +2627,7 @@ impl ProgramSegmenter {
             let reported = leads && std::mem::take(&mut self.reported_break);
             let re_anchor = match self.anchor {
                 None => true,
-                Some(_) => leads && (reported || broke),
+                Some(_) => leads && (reported || broke.is_some()),
             };
             self.timeline.record(track_id, &sample, None, now_us);
             if re_anchor {
@@ -2636,7 +2646,7 @@ impl ProgramSegmenter {
                     // start really was before the jump); the new one
                     // takes effect at the next segment boundary
                     // (item 5).
-                    self.record_break();
+                    self.record_break(broke.unwrap_or_default());
                     self.pending_anchor = Some(fresh);
                 }
             }
@@ -2707,14 +2717,20 @@ impl ProgramSegmenter {
     /// (RFC 8216 §4.3.2.3 for HLS, a new `Period` for DASH). Both segmenters
     /// render the mark on the segment *after* the break from their own input,
     /// so nothing is also stamped on the segment that closes at the seam.
-    fn record_break(&mut self) {
+    fn record_break(&mut self, hole: Duration) {
         if let Err(e) = self.seg.discontinuity() {
             tracing::warn!(error = %e, "segmenter refused the timeline discontinuity");
         }
-        if let AnySegmenter::Fmp4(seg) = &self.seg {
+        let nanos = u64::try_from(hole.as_nanos()).unwrap_or(u64::MAX);
+        self.hole_ns = self.hole_ns.saturating_add(nanos);
+        if let Some(zero_us) = &mut self.rebase.zero_us {
+            *zero_us -= i128::from(nanos / 1000);
+        }
+        if let AnySegmenter::Fmp4(seg) = &mut self.seg {
+            seg.start_later(hole);
             let (_, opened) = seg.next_sequence_numbers();
             self.opened_by_break.insert(opened);
-            self.mark_renditions(opened);
+            self.mark_renditions(opened, hole);
         }
         // The manifest discontinuity the players see is the same event in the
         // segmenter's own vocabulary; `pump` turns this into the report a host
@@ -3179,13 +3195,34 @@ impl ProgramSegmenter {
         }
     }
 
-    fn mark_renditions(&mut self, seq: u32) {
+    /// The segment `seq` starts after a break and `hole` later, in every
+    /// rendition.
+    fn mark_renditions(&mut self, seq: u32, hole: Duration) {
         for follower in &mut self.followers {
-            follower.mark_discontinuous(seq);
+            follower.mark_discontinuous(seq, hole);
         }
         for follower in &mut self.subtitle_followers {
-            follower.mark_discontinuous(seq);
+            follower.mark_discontinuous(seq, hole);
         }
+    }
+
+    /// How far the timeline of the track that leads is behind the arrival of
+    /// its media, in microseconds.
+    fn lag_us(&self) -> Option<i128> {
+        let media_us = self.clock.end_us(self.leading_track()?)? - self.rebase.zero_us?;
+        Some(i128::from(self.since_origin_us()) - media_us)
+    }
+
+    /// The time for which the source had nothing before the sample that came
+    /// last: how much further behind its arrival the timeline is than it was
+    /// at the start. Less than the clock takes for a step is none.
+    fn hole_before_break(&self) -> Duration {
+        let more_us = self
+            .lag_us()
+            .zip(self.usual_lag_us)
+            .map(|(lag, usual)| lag - usual);
+        let more_us = more_us.filter(|more_us| *more_us > clock::STEP_US);
+        Duration::from_micros(more_us.and_then(|us| u64::try_from(us).ok()).unwrap_or(0))
     }
 
     fn remember_leader_duration(&mut self, seq: u32, duration: Duration) {
@@ -3225,6 +3262,13 @@ impl ProgramSegmenter {
     /// its duration.
     pub(crate) fn queue_segment(&mut self, segment: ReadySegment) {
         let duration = segment.duration;
+        if segment.discontinuous {
+            let hole_ns = std::mem::take(&mut self.hole_ns);
+            self.next_timeline_ns = self.next_timeline_ns.saturating_add(hole_ns);
+            if let Some(anchor) = &mut self.anchor {
+                anchor.timeline_ns = anchor.timeline_ns.saturating_add(hole_ns);
+            }
+        }
         let start_ns = self.next_timeline_ns;
         // Tell the trunk where this segment starts on the media (90 kHz)
         // clock, so `Trunk::events_in_segment` can attribute inband SCTE-35
@@ -3269,6 +3313,7 @@ impl ProgramSegmenter {
         self.next_timeline_ns = self
             .next_timeline_ns
             .saturating_add(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
+        self.usual_lag_us = self.usual_lag_us.or_else(|| self.lag_us());
         let discontinuous =
             segment.discontinuous | std::mem::take(&mut self.mark_next_discontinuous);
         let without_media = self

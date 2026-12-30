@@ -240,6 +240,8 @@ struct SeenPart {
 
 struct SeenSegment {
     sequence: u32,
+    /// Where it starts on its trunk's timeline.
+    starts: Duration,
     duration: Duration,
     discontinuous: bool,
     video: Vec<Vec<u8>>,
@@ -328,6 +330,7 @@ fn serve_arrivals(
             let (video, audio) = payloads(&entry.bytes, &init);
             closed.push(SeenSegment {
                 sequence: entry.sequence_number.value(),
+                starts: Duration::from_nanos(entry.timeline_position.as_nanos()),
                 duration: entry.duration,
                 discontinuous: entry.discontinuous,
                 video,
@@ -365,6 +368,7 @@ fn serve_arrivals(
         out.into_iter()
             .map(|entry| SeenSegment {
                 sequence: entry.sequence_number.value(),
+                starts: Duration::from_nanos(entry.timeline_position.as_nanos()),
                 duration: entry.duration,
                 discontinuous: entry.discontinuous,
                 video: Vec::new(),
@@ -829,10 +833,32 @@ fn one_behind(mut all: Arrivals) -> Arrivals {
     all
 }
 
+fn sound_late(mut all: Arrivals, by_s: f64) -> Arrivals {
+    for sound in all.iter_mut().filter(|a| a.1 != VIDEO) {
+        sound.0 += by_s;
+    }
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    all
+}
+
+/// Every sample arrives when the stretch of `batch_s` seconds that it is in
+/// ends, as from a source that is fetched in pieces.
+fn in_batches(mut all: Arrivals, batch_s: f64) -> Arrivals {
+    for arrival in &mut all {
+        arrival.0 = ((arrival.0 / batch_s).floor() + 1.0) * batch_s;
+    }
+    all
+}
+
 /// The segments that follow a break, each with the one before it.
 fn breaks(segments: &[SeenSegment]) -> Vec<(&SeenSegment, &SeenSegment)> {
     let pairs = segments.windows(2).map(|pair| (&pair[0], &pair[1]));
     pairs.filter(|(_, after)| after.discontinuous).collect()
+}
+
+/// The time between two segments that neither states, in seconds.
+fn hole_between(before: &SeenSegment, after: &SeenSegment) -> f64 {
+    after.starts.as_secs_f64() - (before.starts + before.duration).as_secs_f64()
 }
 
 const HOLES_S: [f64; 3] = [2.0, 5.0, 6.0];
@@ -907,4 +933,151 @@ fn a_hole_in_every_track_is_a_break() {
             }
         }
     }
+}
+
+/// After a hole in every track the timeline goes on as much later as the
+/// hole lasted, in the audio rendition as in the main trunk: a segment's
+/// place stays the time of its media (issue #5267).
+#[test]
+fn the_timeline_goes_on_after_a_hole_as_much_later_as_it_lasted() {
+    let media = source(LENGTH_S);
+    for lost_s in HOLES_S {
+        for (what, source, arrivals) in with_a_hole(&media, lost_s) {
+            for output in OUTPUTS {
+                let served = serve_arrivals(output, &source, 0.0, arrivals.clone());
+                for segments in [&served.segments, &served.rendition] {
+                    let Some((before, after)) = breaks(segments).first().copied() else {
+                        assert!(segments.is_empty(), "{output:?} {what}: no break");
+                        continue;
+                    };
+                    let hole_s = hole_between(before, after);
+                    assert!(
+                        (hole_s - lost_s).abs() < 0.1,
+                        "{output:?} {what}: segment {} starts {hole_s} s after the one before it ends",
+                        after.sequence
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// `sample` with its times moved by `ticks`.
+fn moved(mut sample: Sample, ticks: i64) -> Sample {
+    let timing = sample.timing.expect("timed");
+    let at = |time: Option<i64>| time.map(|time| time + ticks);
+    let placed = Sample::new(
+        vec![0u8],
+        at(timing.dts()),
+        at(timing.pts()),
+        timing.duration(),
+        true,
+    );
+    sample.timing = placed.expect("timing").timing;
+    sample
+}
+
+/// A source whose clock jumps while its samples keep coming (a jump ahead, a
+/// file that starts again): the break is stated and no time is left out,
+/// however the samples are delivered.
+#[test]
+fn a_break_without_an_outage_leaves_no_hole() {
+    let media = source(LENGTH_S);
+    for jump_s in [100.0, -15.0] {
+        let jump = |(at, index, sample): (f64, usize, Sample)| {
+            let spec = &media.tracks[index].spec;
+            if seconds(&sample, spec) < 1.0 + GAP_AT_S {
+                return (at, index, sample);
+            }
+            let ticks = (jump_s * f64::from(spec.timescale.get())) as i64;
+            (at, index, moved(sample, ticks))
+        };
+        let jumped: Arrivals = arrivals(&media, 0.0).into_iter().map(jump).collect();
+        let deliveries = [
+            ("on time", jumped.clone()),
+            ("one behind", one_behind(jumped.clone())),
+            ("sound late", sound_late(jumped, 0.3)),
+        ];
+        for (how, delivered) in deliveries {
+            for output in OUTPUTS {
+                let served = serve_arrivals(output, &media, 0.0, delivered.clone());
+                let what = format!("{output:?}, a jump of {jump_s} s, {how}");
+                for segments in [&served.segments, &served.rendition] {
+                    let found = breaks(segments);
+                    assert_eq!(
+                        found.len().min(1),
+                        segments.len().min(1),
+                        "{what}: no break"
+                    );
+                    for (before, after) in found {
+                        let hole_s = hole_between(before, after);
+                        assert_eq!(hole_s, 0.0, "{what}: before segment {}", after.sequence);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A source that is fetched in pieces delivers a piece at once, so arrival
+/// tells when a hole ends only to within one piece. Each outage is stated
+/// that closely, and the error of one does not add to the next: after ten
+/// outages a segment is still within one piece of its media's time.
+#[test]
+fn a_source_fetched_in_pieces_states_each_outage_to_within_one_piece() {
+    const OUTAGES: u32 = 10;
+    const OUTAGE_S: f64 = 5.0;
+    const EVERY_S: f64 = 13.0;
+    let from_s = |n: u32| HOLE_FROM_S - 11.0 + EVERY_S * f64::from(n);
+    let mut media = source(from_s(OUTAGES));
+    for n in 0..OUTAGES {
+        media = without(&media, from_s(n), OUTAGE_S);
+    }
+    for piece_s in [2.0, 6.0] {
+        let delivered = in_batches(arrivals(&media, 0.0), piece_s);
+        let served = serve_arrivals(Output::Fmp4, &media, 0.0, delivered);
+        let found = breaks(&served.segments);
+        let errors: Vec<f64> = (0..OUTAGES)
+            .zip(&found)
+            .map(|(n, (_, after))| after.starts.as_secs_f64() - (from_s(n) + OUTAGE_S - 1.0))
+            .collect();
+        assert_eq!(
+            errors.len(),
+            OUTAGES as usize,
+            "pieces of {piece_s} s: {} breaks",
+            found.len()
+        );
+        assert!(
+            errors.iter().all(|error| error.abs() < piece_s),
+            "pieces of {piece_s} s: segments start {errors:.2?} s from their media's time"
+        );
+    }
+}
+
+/// A programme of one track has no other track to tell a jump of the clock
+/// from an outage by: the jump rule does, by the time the step took to
+/// arrive. A jump is a break and takes no time; an outage is none.
+#[test]
+fn the_jump_rule_decides_for_one_track_alone() {
+    const STEP_S: f64 = 6.0;
+    let mut media = source(LENGTH_S);
+    media.tracks.truncate(1);
+    let after_an_outage = arrivals(&without(&media, HOLE_FROM_S, STEP_S), 0.0);
+    let step = |(at, index, sample): (f64, usize, Sample)| {
+        let spec = &media.tracks[index].spec;
+        if seconds(&sample, spec) < HOLE_FROM_S {
+            return (at, index, sample);
+        }
+        let ticks = (STEP_S * f64::from(spec.timescale.get())) as i64;
+        (at, index, moved(sample, ticks))
+    };
+    let at_once: Arrivals = arrivals(&media, 0.0).into_iter().map(step).collect();
+
+    let served = serve_arrivals(Output::Fmp4, &media, 0.0, at_once);
+    let found = breaks(&served.segments);
+    assert_eq!(found.len(), 1, "a jump: {} breaks", found.len());
+    assert_eq!(hole_between(found[0].0, found[0].1), 0.0, "a jump");
+
+    let served = serve_arrivals(Output::Fmp4, &media, 0.0, after_an_outage);
+    assert_eq!(breaks(&served.segments).len(), 0, "an outage");
 }

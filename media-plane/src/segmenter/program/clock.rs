@@ -318,6 +318,12 @@ impl ProgramClock {
         i64::try_from(shift).unwrap_or(0)
     }
 
+    /// Where `id` ends on the programme's timeline, in microseconds.
+    pub(super) fn end_us(&self, id: TrackId) -> Option<i128> {
+        let track = self.tracks.get(&id)?;
+        Some(track.us(track.end?.saturating_sub(track.off)))
+    }
+
     /// The earliest time of the programme at which one of its tracks goes on, in microseconds.
     pub(super) fn frontier_us(&self) -> Option<i128> {
         let ends = self.tracks.values().filter_map(|t| Some((t, t.end?)));

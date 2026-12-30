@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `LlHlsSegmenter::held_ticks`: what `push_held` would return for a sample, for a caller that places the sample before it pushes it (#5267).
+- `LlHlsSegmenter::start_later`: after a discontinuity every track's decode clock goes on later by a time for which the source had nothing, which no part and no segment states (#5267).
 - `LlHlsSegmenter::push_held`: push a sample that may last longer than a part, a picture that is held while the other tracks go on. A sample of the track that cuts the parts that lasts longer than the part target in force is written with its whole duration and counted as one tick; the call returns the rest, which the caller states as time without that track's media (`lead_until_anchor`, `leave_gap`) before the track's next sample, so that the parts of that time state the part target and hold what the other tracks have. `flush` does so itself for a last sample (#5310).
 
 - `rtp_sdp::media_sections` (`MediaSections`, `ServedSection`, `SkippedSection`, `NotServed`): one reading of the media sections of a parsed SDP for the ports a receiver feeds, up to its track limit; a section on a port not received or in an RTP mode not read is itemised, one over the limit is counted, and a codec not played or an unparsable payload type is left out silently (#5338).

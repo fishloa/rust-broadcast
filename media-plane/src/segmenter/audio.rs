@@ -19,14 +19,14 @@
 //! (RFC 8216bis §4.4.4.9: renditions carry matching media sequence numbers and
 //! parts).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
 use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage;
-use broadcast_core::timescale::cmp_ticks;
+use broadcast_core::timescale::{Rounding, Timescale, cmp_ticks, rescale_u64};
 use transmux::audio_profile::AudioTrackSelector;
 use transmux::ll_hls::{LlHlsSegmenter, PartCutReady, PartInfo, SegmentInfo};
 
@@ -143,13 +143,13 @@ pub struct AudioFollower {
     origin: Option<(i64, broadcast_core::timescale::Timescale)>,
     /// See [`Self::set_origin`].
     zero_us: Option<i64>,
-    timescale: broadcast_core::timescale::Timescale,
+    timescale: Timescale,
     cuts: VecDeque<LeaderPart>,
     newest_dts: Option<i64>,
     next_seq: u32,
     next_timeline_ns: u64,
     first_discontinuous: bool,
-    breaks: BTreeSet<u32>,
+    breaks: BTreeMap<u32, Duration>,
     target_duration: Duration,
     part_target: Duration,
     /// The leader's own part target, once it has handed one over: a follower
@@ -169,7 +169,7 @@ pub struct AudioFollower {
 fn part_target_for_frame_ms(
     part_target: Duration,
     frame_ticks: u32,
-    timescale: broadcast_core::timescale::Timescale,
+    timescale: Timescale,
 ) -> Option<u32> {
     if frame_ticks == 0 {
         return None;
@@ -238,7 +238,7 @@ impl AudioFollower {
             next_seq,
             next_timeline_ns: 0,
             first_discontinuous: false,
-            breaks: BTreeSet::new(),
+            breaks: BTreeMap::new(),
             target_duration,
             part_target,
             leader_part_target: None,
@@ -355,8 +355,16 @@ impl AudioFollower {
     /// The leader marked its segment `seq` discontinuous: the rendition's
     /// segment of the same number is marked too (RFC 8216bis section 6.2.4:
     /// matching discontinuities in every rendition).
-    pub(crate) fn mark_discontinuous(&mut self, seq: u32) {
-        self.breaks.insert(seq);
+    ///
+    /// `hole` is the time since the segment before it for which the source
+    /// had nothing: the rendition's timeline is that much later from there.
+    pub(crate) fn mark_discontinuous(&mut self, seq: u32, hole: Duration) {
+        self.breaks.insert(seq, hole);
+        let nanos = u64::try_from(hole.as_nanos()).unwrap_or(u64::MAX);
+        let ticks = rescale_u64(nanos, Timescale::NANOS, self.timescale, Rounding::Nearest);
+        if let Err(e) = self.leave_gap(ticks) {
+            tracing::warn!(error = %e, "rendition refused the time before a break");
+        }
     }
 
     /// Feeds one source audio sample. Samples before the shared origin are
@@ -517,19 +525,21 @@ impl AudioFollower {
     }
 
     fn queue_part(&mut self, part: PartInfo) {
-        let discontinuous = part.part_index.value() == 0 && self.breaks.contains(&part.segment_seq);
+        let discontinuous =
+            part.part_index.value() == 0 && self.breaks.contains_key(&part.segment_seq);
         self.pending.push_back(PendingPublish::Part(
             part_entry(part).with_discontinuous(discontinuous),
         ));
     }
 
     fn queue_segment(&mut self, bytes: Vec<u8>, seq: u32, duration: Duration) {
-        let start_ns = self.next_timeline_ns;
-        self.next_timeline_ns = self
+        let broke = self.breaks.remove(&seq);
+        let nanos = |time: Duration| u64::try_from(time.as_nanos()).unwrap_or(u64::MAX);
+        let start_ns = self
             .next_timeline_ns
-            .saturating_add(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
-        let discontinuous =
-            self.breaks.remove(&seq) | std::mem::take(&mut self.first_discontinuous);
+            .saturating_add(nanos(broke.unwrap_or_default()));
+        self.next_timeline_ns = start_ns.saturating_add(nanos(duration));
+        let discontinuous = broke.is_some() | std::mem::take(&mut self.first_discontinuous);
         self.pending
             .push_back(PendingPublish::Segment(SegmentEntry::new(
                 bytes,

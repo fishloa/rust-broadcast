@@ -150,6 +150,8 @@ pub(crate) mod segmenter_tests {
             anchor_seen: None,
             returning: Vec::new(),
             held_over: None,
+            usual_lag_us: None,
+            hole_ns: 0,
             segment_earliest_pts: Default::default(),
             clock: Default::default(),
             rebase: Rebase::at(0),

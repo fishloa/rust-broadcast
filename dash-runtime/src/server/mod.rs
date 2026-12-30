@@ -831,6 +831,13 @@ impl DashState {
             self.rates.measure(&entry.bytes, entry.duration);
             let init_generation = generation_of(entry.sequence_number);
             let timeline_position_ns = entry.timeline_position.as_nanos();
+            if let Some(before) = kept.back().filter(|_| entry.discontinuous) {
+                let lasted = Duration::try_from_secs_f64(before.duration_secs).unwrap_or_default();
+                let ended =
+                    Duration::from_nanos(before.timeline_position_ns).saturating_add(lasted);
+                let starts = Duration::from_nanos(timeline_position_ns);
+                period.time_without_media(starts.saturating_sub(ended));
+            }
             kept.push_back(DashWindowSegment {
                 segment_seq: entry.sequence_number,
                 duration_secs: entry.duration.as_secs_f64(),

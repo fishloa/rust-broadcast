@@ -36,7 +36,7 @@
 //! of the range, and again, with its original start, in every following part
 //! and segment until it closes, when its real end is used.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -510,7 +510,7 @@ pub struct SubtitleFollower {
     pending_since: Option<stage::Instant>,
     next_timeline_ns: u64,
     first_discontinuous: bool,
-    breaks: BTreeSet<u32>,
+    breaks: BTreeMap<u32, Duration>,
     publish: PublishQueueLimits,
     damage: Vec<Damage>,
 }
@@ -539,7 +539,7 @@ impl SubtitleFollower {
             pending_since: None,
             next_timeline_ns: 0,
             first_discontinuous: false,
-            breaks: BTreeSet::new(),
+            breaks: BTreeMap::new(),
             publish,
             damage: Vec::new(),
         })
@@ -572,8 +572,11 @@ impl SubtitleFollower {
     /// The leader marked its segment `seq` discontinuous: the rendition's
     /// segment of the same number is marked too (RFC 8216bis section 6.2.4:
     /// matching discontinuities in every rendition).
-    pub(crate) fn mark_discontinuous(&mut self, seq: u32) {
-        self.breaks.insert(seq);
+    ///
+    /// `hole` is the time since the segment before it for which the source
+    /// had nothing: the rendition's timeline is that much later from there.
+    pub(crate) fn mark_discontinuous(&mut self, seq: u32, hole: Duration) {
+        self.breaks.insert(seq, hole);
     }
 
     /// The leader's segment `seq` lasts `time` longer than its media.
@@ -619,7 +622,8 @@ impl SubtitleFollower {
             match item {
                 Ready::Part(part) => {
                     let seq = u32::try_from(part.msn.value()).unwrap_or(u32::MAX);
-                    let discontinuous = part.part_index.value() == 0 && self.breaks.contains(&seq);
+                    let discontinuous =
+                        part.part_index.value() == 0 && self.breaks.contains_key(&seq);
                     self.pending.push_back(PendingPublish::Part(
                         PartEntry::new(
                             part.body.into_bytes(),
@@ -633,10 +637,14 @@ impl SubtitleFollower {
                 }
                 Ready::Segment(segment) => {
                     let seq = u32::try_from(segment.msn.value()).unwrap_or(u32::MAX);
+                    let broke = self.breaks.remove(&seq);
                     let discontinuous =
-                        self.breaks.remove(&seq) | std::mem::take(&mut self.first_discontinuous);
-                    let start_ns = self.next_timeline_ns;
-                    self.next_timeline_ns = self.next_timeline_ns.saturating_add(
+                        broke.is_some() | std::mem::take(&mut self.first_discontinuous);
+                    let hole = broke.unwrap_or_default();
+                    let start_ns = self
+                        .next_timeline_ns
+                        .saturating_add(u64::try_from(hole.as_nanos()).unwrap_or(u64::MAX));
+                    self.next_timeline_ns = start_ns.saturating_add(
                         u64::try_from(segment.duration.as_nanos()).unwrap_or(u64::MAX),
                     );
                     self.pending
@@ -1271,7 +1279,7 @@ mod tests {
             .into_iter()
             .collect();
         let none = LeaderDurations::new();
-        follower.mark_discontinuous(2);
+        follower.mark_discontinuous(2, Duration::ZERO);
         follower.on_part_cuts(&[part(MediaSequence::new(1), 0, CUT_START)], &none);
         follower.on_part_cuts(
             &[part(MediaSequence::new(2), 0, CUT_START + SEG_TICKS)],

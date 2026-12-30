@@ -1792,6 +1792,25 @@ impl LlHlsSegmenter {
         self.segment_from = self.stated_end;
     }
 
+    /// Every track's decode clock goes on `by` later: time for which the
+    /// source had nothing, which no part and no segment states. Call after a
+    /// [`MuxInput::Discontinuity`] with no named track, before the next
+    /// sample.
+    pub fn start_later(&mut self, by: Duration) {
+        for t in &mut self.tracks {
+            let nanos = u64::try_from(by.as_nanos()).unwrap_or(u64::MAX);
+            let scale = t.spec.timescale;
+            t.pending.skip(rescale_u64(
+                nanos,
+                Timescale::NANOS,
+                scale,
+                Rounding::Nearest,
+            ));
+        }
+        self.stated_end = self.tracks[self.anchor].part_base_decode();
+        self.segment_from = self.stated_end;
+    }
+
     /// Align a follower's timeline with its leader's (issue #1428 slice 2b).
     ///
     /// The first segment each track emits in follower mode starts its
