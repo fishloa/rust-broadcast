@@ -8,6 +8,8 @@ All notable changes to dash-runtime will be documented in this file.
 - `server`: the MPD of a window states each segment as it is: a `SegmentTimeline` (`S@t` the earliest presentation time, `S@d` the segment's own duration, a hole in the next `S@t`), `startNumber` the oldest segment of the Period. Breaking: `render_mpd_at` takes the `publishTime` as `published`, `assemble_mpd` takes `published` for the window; `PeriodAnchor`, `PeriodCursor`, `PeriodPlan` and `DashWindowSegment` changed for it; `start_number`, `publish_time` and `publish_timestamp` are gone; `TrackRates::measure` takes the spans of the segment.
 - `server`: a Period without a closed segment, and a track without a sample in it, state nothing (no `@duration` form); `DashServing::open_segment` and `OpenSegment` let a `DashFlavour::LowLatency` MPD list the segment being cut, last, when it belongs to the Period.
 
+- `server`: `timeShiftBufferDepth` is the window's capacity in target durations until the window is full, then its real span (it grew with each segment, and a player that joined early took the list's end for the live edge); a standard MPD states `minimumUpdatePeriod="PT0S"` (it may change at any time), a low-latency one each part; a low-latency MPD states a `suggestedPresentationDelay` of the stated length of the segment under way plus the lead, which grows with a longer open segment (a player that takes the end of the list plus `availabilityTimeOffset` as its live edge sits 2 to 4.7 s behind, not 1.5 s).
+
 ### Fixed
 
 - `server`: the MPD of a stream whose key frames are not at the target duration lists the segments the origin serves, at their own times (it stated the target for each, so players stalled or asked for segments that did not exist).
