@@ -1531,6 +1531,110 @@ mod rtsp_version_tests {
         );
     }
 
+    fn h264_frame(seq: u16, timestamp: u32, nal: &[u8]) -> Vec<u8> {
+        const PT_H264_DYNAMIC: u8 = 96;
+        const SSRC: u32 = 0xCAFE_BABE;
+        let wire = rtp_packet::RtpPacket {
+            marker: true,
+            payload_type: PT_H264_DYNAMIC,
+            sequence_number: seq.into(),
+            timestamp,
+            ssrc: SSRC.into(),
+            csrc: Vec::new(),
+            extension: None,
+            padding: None,
+            payload: nal,
+        };
+        let mut pkt = vec![0u8; broadcast_core::Serialize::serialized_len(&wire)];
+        broadcast_core::Serialize::serialize_into(&wire, &mut pkt).expect("serialize RTP");
+        rtsp_runtime::interleaved::InterleavedFrame::new(0, pkt)
+            .to_bytes()
+            .expect("serialize interleaved frame")
+    }
+
+    /// A server that resets the connection on the RTSP/2.0 probe, then plays RTSP/1.0 on the
+    /// next connection (with three frames when `media`) and closes it cleanly.
+    async fn resetting_server(media: bool) -> std::net::SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let (mut probe, _) = listener.accept().await.expect("accept probe");
+            let mut chunk = [0u8; 2048];
+            let _ = probe.read(&mut chunk).await;
+            socket2::SockRef::from(&probe)
+                .set_linger(Some(Duration::ZERO))
+                .expect("linger");
+            drop(probe);
+            let (mut sock, _) = listener.accept().await.expect("accept play");
+            let mut buf = Vec::new();
+            loop {
+                let Ok(n) = sock.read(&mut chunk).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                while let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&buf[..pos]).to_string();
+                    buf.drain(..pos + 4);
+                    let method = head.split_whitespace().next().unwrap_or("").to_string();
+                    let cseq: u32 = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("CSeq:"))
+                        .and_then(|v| v.trim().parse().ok())
+                        .unwrap_or(0);
+                    let wire = reply("RTSP/1.0", cseq, &method);
+                    sock.write_all(wire.as_bytes()).await.expect("reply");
+                    if method == "PLAY" {
+                        if media {
+                            let aus: [(u32, [u8; 3]); 3] = [
+                                (1000, [0x65, 0xAA, 0xBB]),
+                                (4000, [0x41, 0xAA, 0xBB]),
+                                (7000, [0x41, 0xCC, 0xDD]),
+                            ];
+                            for (i, (ts, nal)) in aus.into_iter().enumerate() {
+                                let frame = h264_frame(1 + i as u16, ts, &nal);
+                                sock.write_all(&frame).await.expect("frame");
+                            }
+                        }
+                        let _ = sock.shutdown().await;
+                        return;
+                    }
+                }
+            }
+        });
+        address
+    }
+
+    async fn reset_probe_verdict(media: bool) -> String {
+        let address = resetting_server(media).await;
+        let (_handle, _cancel, task) = open(
+            &format!("rtsp://{address}/live"),
+            RtspInputVersion::Auto,
+        )
+        .await;
+        tokio::time::timeout(Duration::from_secs(10), task)
+            .await
+            .expect("the attempt ends")
+            .expect("task")
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn a_reset_probe_is_not_blamed_when_the_1_0_connection_ends_cleanly() {
+        let reason = reset_probe_verdict(true).await;
+        assert!(reason.contains("session ended"), "{reason}");
+    }
+
+    #[tokio::test]
+    async fn a_reset_probe_is_not_blamed_when_the_1_0_connection_ends_before_media() {
+        let reason = reset_probe_verdict(false).await;
+        assert!(!reason.contains("reset"), "{reason}");
+    }
+
     #[tokio::test]
     async fn auto_plays_1_0_on_the_same_connection_when_the_probe_is_answered_in_1_0() {
         let server = Server::start(
