@@ -1904,11 +1904,11 @@ fn a_picture_that_crosses_the_part_target_is_made_up_by_the_next_part() {
 }
 
 /// Pictures of 500 ms at a 500 ms part target, one of them lasting through a
-/// hole of 172 ms: no run of pictures makes up for it, so one part of its
-/// segment is over the target (the last one), the segments start where the
-/// time before them was stated, and the segments after it are clean.
+/// hole of 172 ms: a picture longer than the target fits no part, so the part
+/// that holds it states its own time, over the target, and every other part
+/// states the target.
 #[test]
-fn a_hole_that_no_picture_makes_up_for_stays_in_its_segment() {
+fn a_picture_longer_than_the_part_target_states_its_own_time() {
     const PICTURE: u32 = 45_000;
     const HOLE: u32 = 15_480;
     let mut durations = [PICTURE; 24];
@@ -1916,22 +1916,24 @@ fn a_hole_that_no_picture_makes_up_for_stays_in_its_segment() {
     let target = Duration::from_millis(500);
     let (_, parts, segments) = cut_pictures(&durations, 4, target);
     assert_segments_start_where_stated("a 172 ms hole", &parts, &segments);
-    let over: Vec<(u32, u32)> = parts
-        .iter()
-        .filter(|p| p.duration > target)
-        .map(|p| (p.segment_seq, p.part_index.value()))
-        .collect();
-    assert_eq!(over.len(), 1, "{over:?}");
-    let last = segments
-        .iter()
-        .find(|s| s.segment_seq == over[0].0)
-        .expect("its segment");
-    assert_eq!(over[0].1 + 1, last.part_count, "the segment's last part");
+    let stated: Vec<Duration> = parts.iter().map(|p| p.duration).collect();
+    let mut expected = [target; 24];
+    expected[5] = Duration::from_millis(672);
+    assert_eq!(stated, expected);
+}
+
+/// Pictures of 500 ms at a 250 ms part target: no part states the target and
+/// leaves the rest of its picture to the next one, which no picture makes up
+/// for.
+#[test]
+fn pictures_longer_than_the_part_target_state_their_own_time() {
+    let (_, parts, segments) = cut_pictures(&[45_000; 12], 4, Duration::from_millis(250));
+    assert_segments_start_where_stated("500 ms pictures", &parts, &segments);
+    assert_eq!(parts.len(), 12);
     assert!(
         parts
             .iter()
-            .filter(|p| p.segment_seq != over[0].0)
-            .all(|p| p.duration == target)
+            .all(|p| p.duration == Duration::from_millis(500))
     );
 }
 
