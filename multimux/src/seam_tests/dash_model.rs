@@ -527,7 +527,8 @@ impl Run {
         for offer in &view.offers {
             for entry in &offer.entries {
                 if !window.contains(&entry.number) {
-                    self.judge_open(offer, entry, low_latency, clock, &mut note);
+                    self.judge_open(offer, entry, low_latency, clock, &mut note)
+                        .await;
                 }
             }
             self.judge_told(offer, low_latency, &window, &mut note);
@@ -653,7 +654,7 @@ impl Run {
     }
 
     /// An entry that is no closed segment is the one under way, and only `ll_dash` has it.
-    fn judge_open(
+    async fn judge_open(
         &self,
         offer: &Offer,
         entry: &Entry,
@@ -680,6 +681,17 @@ impl Run {
             note(
                 Rule::NotYet,
                 format!("{} at {} has no part", what(), entry.end - offer.ahead),
+            );
+        } else if let Ok((status, _)) = tokio::time::timeout(
+            Duration::from_millis(50),
+            crate::testutil::get_bytes(&self.app, &format!("/cam/{}", offer.url(entry.number))),
+        )
+        .await
+            && status != StatusCode::OK
+        {
+            note(
+                Rule::Served,
+                format!("{} answers {status}", offer.url(entry.number)),
             );
         }
     }
