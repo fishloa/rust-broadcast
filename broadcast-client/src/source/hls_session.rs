@@ -14,7 +14,8 @@ use url::Url;
 use crate::ConnId;
 use crate::error::{Error, TransportError};
 use crate::events::{Action, Config, Event, Status};
-use crate::playout::Source;
+use crate::playout::Liveness;
+use crate::source::api::{Cx, Said, Source};
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::hls::{HlsSource, Role};
 use broadcast_auth::AuthState;
@@ -92,11 +93,11 @@ impl HlsSession {
         })
     }
 
-    pub(crate) fn playout_source(&self) -> Source {
+    pub(crate) fn playout_source(&self) -> Liveness {
         if self.main.endlist_seen() {
-            Source::Vod
+            Liveness::Vod
         } else {
-            Source::Live {
+            Liveness::Live {
                 target_duration_secs: self.main.target_duration_secs(),
             }
         }
@@ -336,9 +337,7 @@ fn is_fatal_error(event: &Event) -> bool {
     matches!(event, Event::Error { fatal: true, .. })
 }
 
-use crate::source::api::{Cx, Said, Source as Pulled};
-
-impl Pulled for HlsSession {
+impl Source for HlsSession {
     fn on_response(
         &mut self,
         conn: ConnId,

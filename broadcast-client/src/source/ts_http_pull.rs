@@ -12,7 +12,7 @@ use broadcast_core::stage::Instant;
 use crate::ConnId;
 use crate::error::TransportError;
 use crate::events::{Action, Event, Status};
-use crate::playout::Source as Playout;
+use crate::playout::Liveness;
 use crate::source::api::{Cx, Said, Source};
 use crate::source::fetch::conn::{ConnAlloc, ConnLease};
 use crate::source::fetch::inflight::{
@@ -63,7 +63,7 @@ impl TsFeed {
             return true;
         };
         if matches!(event, Event::Finite { .. }) {
-            said.push_back(Said::Playout(Playout::Vod));
+            said.push_back(Said::Playout(Liveness::Vod));
         }
         said.push_back(match event {
             Event::Status(Status::Establishing) => Said::Connected,

@@ -354,7 +354,7 @@ impl Session {
             track_timescales: alloc::collections::BTreeMap::new(),
         };
         if pull == Pull::Segments {
-            session.on_said(Said::Playout(crate::playout::Source::Live {
+            session.on_said(Said::Playout(crate::playout::Liveness::Live {
                 target_duration_secs: None,
             }));
         }
@@ -597,12 +597,7 @@ impl Session {
         let turned = pause || self.read_ahead.resume_due(now);
         if turned {
             self.read_ahead.set_paused(pause);
-            let cx = &mut Cx {
-                now,
-                auth: &mut self.auth,
-                wall: self.wall.as_ref(),
-            };
-            self.source.source().set_read_paused(pause, cx);
+            self.ask(now, |source, cx| source.set_read_paused(pause, cx));
         }
         let wake = self.read_ahead.next_deadline(now);
         if wake != self.read_ahead_wake {
@@ -1062,25 +1057,24 @@ impl Session {
             return;
         }
         self.now = now;
+        self.ask(now, input);
+        self.listen();
+    }
+
+    fn ask<T>(&mut self, now: Instant, input: impl FnOnce(&mut dyn Source, &mut Cx<'_>) -> T) -> T {
         let cx = &mut Cx {
             now,
             auth: &mut self.auth,
             wall: self.wall.as_ref(),
         };
-        input(self.source.source(), cx);
-        self.listen();
+        input(self.source.source(), cx)
     }
 
     /// Hear the source out. It does its next step only when asked again, so what it said before
     /// is settled first, and nothing follows the report that ended the session.
     fn listen(&mut self) {
         while !self.closed {
-            let cx = &mut Cx {
-                now: self.now,
-                auth: &mut self.auth,
-                wall: self.wall.as_ref(),
-            };
-            if let Some(said) = self.source.source().next(cx) {
+            if let Some(said) = self.ask(self.now, |source, cx| source.next(cx)) {
                 self.on_said(said);
                 continue;
             }

@@ -20,6 +20,7 @@ use core::time::Duration;
 use http::{HeaderMap, StatusCode};
 
 use crate::bounds::RtmpPlayBounds;
+use crate::source::api::{Cx, Out, Said, Source};
 use crate::source::fetch::conn::{ConnAlloc, ConnLease};
 use crate::tshttp::TsHttpConfig as TsConfig;
 use crate::tshttp::TsHttpPolicy;
@@ -474,8 +475,6 @@ impl RtmpSource {
     }
 }
 
-use crate::source::api::{Cx, Out, Said, Source};
-
 impl Source for RtmpSource {
     fn on_connected(&mut self, conn: ConnId, cx: &mut Cx<'_>) {
         let now = cx.now;
@@ -605,9 +604,9 @@ impl Source for RtmpSource {
 mod tests {
     use super::*;
     use crate::source::api::Probe;
-    use buffering_runtime::Hint;
     use crate::source::wake::WakeSlot;
     use crate::tshttp::Event as TsEvent;
+    use buffering_runtime::Hint;
     use test_harness::collect::Collected as Media;
     use transmux::EventProvenance;
 

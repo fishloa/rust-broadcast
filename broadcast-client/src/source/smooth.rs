@@ -17,7 +17,8 @@ use url::Url;
 use crate::ConnId;
 use crate::error::{Error, TransportError};
 use crate::events::{Action as HostAction, Config, ErrorKind, Event, Status};
-use crate::playout::Source;
+use crate::playout::Liveness;
+use crate::source::api::{Cx, Said, Source};
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::deadline;
 use crate::source::fetch::inflight::{PurposeKind, Req, TimeoutClass};
@@ -155,13 +156,13 @@ impl SmoothSource {
         Ok(source)
     }
 
-    pub(crate) fn playout_source(&self) -> Source {
+    pub(crate) fn playout_source(&self) -> Liveness {
         if self.client.is_live() {
-            Source::Live {
+            Liveness::Live {
                 target_duration_secs: None,
             }
         } else {
-            Source::Vod
+            Liveness::Vod
         }
     }
 
@@ -349,9 +350,7 @@ impl SmoothSource {
     }
 }
 
-use crate::source::api::{Cx, Said, Source as Pulled};
-
-impl Pulled for SmoothSource {
+impl Source for SmoothSource {
     fn on_response(
         &mut self,
         conn: ConnId,

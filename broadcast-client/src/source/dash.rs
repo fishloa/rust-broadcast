@@ -31,7 +31,8 @@ use url::Url;
 use crate::ConnId;
 use crate::error::{Error, TransportError};
 use crate::events::{Action, Config, ErrorKind, Event, ReadAhead, Status};
-use crate::playout::Source;
+use crate::playout::Liveness;
+use crate::source::api::{Cx, Said, Source};
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::deadline;
 use crate::source::fetch::inflight::{PurposeKind, TimeoutClass};
@@ -319,11 +320,11 @@ impl DashSource {
         Ok(source)
     }
 
-    pub(crate) fn playout_source(&self) -> Source {
+    pub(crate) fn playout_source(&self) -> Liveness {
         if self.client.is_static() == Some(true) {
-            Source::Vod
+            Liveness::Vod
         } else {
-            Source::Live {
+            Liveness::Live {
                 target_duration_secs: self
                     .client
                     .max_segment_duration_secs()
@@ -1231,9 +1232,7 @@ fn is_credential_header(name: &str) -> bool {
         .any(|credential| name.eq_ignore_ascii_case(credential))
 }
 
-use crate::source::api::{Cx, Said, Source as Pulled};
-
-impl Pulled for DashSource {
+impl Source for DashSource {
     fn on_response(
         &mut self,
         conn: ConnId,

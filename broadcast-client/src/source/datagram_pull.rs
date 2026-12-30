@@ -6,7 +6,6 @@ use alloc::vec::Vec;
 
 use http::{HeaderMap, StatusCode};
 
-
 use crate::ConnId;
 use crate::error::TransportError;
 use crate::events::{Action, ErrorKind, Event};

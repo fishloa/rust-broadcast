@@ -13,7 +13,7 @@ use buffering_runtime::Hint;
 use crate::ConnId;
 use crate::error::{Error, TransportError};
 use crate::events::{Action, Event, Status};
-use crate::playout::Source as Playout;
+use crate::playout::Liveness;
 use crate::source::ts_http_hold::StreamKind;
 use crate::source::wake::WakeSlot;
 
@@ -29,7 +29,7 @@ pub(crate) enum Said {
     /// A new connection carries the media from here on.
     Connected,
     /// The media is a file or segments: the playout gate serves it, not the buffer controller.
-    Playout(Playout),
+    Playout(Liveness),
     /// Bytes of the media requests in flight.
     InFlight(u64),
     /// The media starts over at the caller's wish.
@@ -79,11 +79,16 @@ pub(crate) trait Source: Send {
     fn on_deadline(&mut self, cx: &mut Cx<'_>);
     fn on_credentials(&mut self, _cx: &mut Cx<'_>) {}
     fn reconnect(&mut self, _cx: &mut Cx<'_>) {}
+    /// The read-ahead gate closed or opened. A source that reads from a connection says
+    /// `Action::PauseRead` or `Action::ResumeRead` for it (none when it has no connection); a
+    /// source that pulls segments holds or issues its media requests.
     fn set_read_paused(&mut self, _paused: bool, _cx: &mut Cx<'_>) {}
     /// What is sent before the session closes the connections.
     fn farewell(&mut self, _now: Instant) -> Vec<Action> {
         Vec::new()
     }
+    /// What the source says next, one step per call, until `None`: the session hears each step
+    /// before asking again, and after a report its policy refused asks no more.
     fn next(&mut self, cx: &mut Cx<'_>) -> Option<Said>;
     fn select_variant(&mut self, _index: usize, _cx: &mut Cx<'_>) -> Result<(), Error> {
         Err(Error::NotHls)
@@ -131,7 +136,7 @@ impl Out {
 #[derive(Default)]
 pub(crate) struct Told {
     read: Option<Said>,
-    playout: Option<Playout>,
+    playout: Option<Liveness>,
     in_flight: u64,
 }
 
@@ -149,7 +154,7 @@ impl Told {
     /// The next thing a pull says: its playout and what is in flight before its events.
     pub(crate) fn next(
         &mut self,
-        playout: Playout,
+        playout: Liveness,
         in_flight: u64,
         actions: &mut VecDeque<Action>,
         events: &mut VecDeque<Event>,

@@ -141,7 +141,7 @@ impl PlayoutConfig {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Source {
+pub(crate) enum Liveness {
     Vod,
     Live { target_duration_secs: Option<u32> },
 }
@@ -169,7 +169,7 @@ struct Obs {
 pub(crate) struct Playout {
     config: PlayoutConfig,
     engaged: bool,
-    source: Source,
+    source: Liveness,
     infos: BTreeMap<TrackId, TrackInfo>,
     rendered: BTreeSet<TrackId>,
     rendered_explicit: bool,
@@ -188,7 +188,7 @@ impl Playout {
         Self {
             config,
             engaged: false,
-            source: Source::Vod,
+            source: Liveness::Vod,
             infos: BTreeMap::new(),
             rendered: BTreeSet::new(),
             rendered_explicit: false,
@@ -203,7 +203,7 @@ impl Playout {
         }
     }
 
-    pub(crate) fn engage(&mut self, source: Source) {
+    pub(crate) fn engage(&mut self, source: Liveness) {
         self.engaged = true;
         self.source = source;
     }
@@ -341,8 +341,8 @@ impl Playout {
 
     fn start_lead(&self) -> LeadTicks {
         match self.source {
-            Source::Vod => LeadTicks::from(self.config.vod_start_lead),
-            Source::Live {
+            Liveness::Vod => LeadTicks::from(self.config.vod_start_lead),
+            Liveness::Live {
                 target_duration_secs,
             } => target_duration_secs.map_or(LeadTicks::from(self.config.live_start_lead), |td| {
                 let cap = u64::from(td)
@@ -478,7 +478,7 @@ mod tests {
             .find(|t| t.spec.config.audio_sample_rate().is_some())
             .unwrap();
         let mut p = Playout::new(crate::test_support::playout_config());
-        p.engage(Source::Vod);
+        p.engage(Liveness::Vod);
         p.on_tracks(std::slice::from_ref(&track.spec));
         let mut s = track.samples[0].clone();
         if let Some(t) = s.timing.as_mut() {
@@ -560,7 +560,7 @@ mod tests {
             resume_lead: Some(Duration::ZERO),
             ..crate::test_support::playout_config()
         });
-        p.engage(Source::Vod);
+        p.engage(Liveness::Vod);
         p.on_tracks(std::slice::from_ref(&spec));
         p.on_sample(
             spec.track_id,
@@ -592,7 +592,7 @@ mod tests {
         let (spec, samples) = audio_track();
         let mut never =
             Playout::new(crate::test_support::playout_config().with_vod_start_lead(Duration::MAX));
-        never.engage(Source::Vod);
+        never.engage(Liveness::Vod);
         never.on_tracks(std::slice::from_ref(&spec));
         never.on_sample(
             spec.track_id,
@@ -606,7 +606,7 @@ mod tests {
         assert_eq!(buffer_events(&mut never), vec![]);
         let mut at_once =
             Playout::new(crate::test_support::playout_config().with_vod_start_lead(Duration::ZERO));
-        at_once.engage(Source::Vod);
+        at_once.engage(Liveness::Vod);
         at_once.on_tracks(std::slice::from_ref(&spec));
         at_once.on_sample(
             spec.track_id,
@@ -625,7 +625,7 @@ mod tests {
         let video = video_spec();
         let mut p = Playout::new(crate::test_support::playout_config());
         p.set_rendered(Some(&[audio.track_id]));
-        p.engage(Source::Vod);
+        p.engage(Liveness::Vod);
         p.on_tracks(&[video, audio.clone()]);
         assert_eq!(p.rendered, BTreeSet::from([audio.track_id]));
     }
@@ -635,7 +635,7 @@ mod tests {
         let (audio, samples) = audio_track();
         let video = video_spec();
         let mut p = Playout::new(crate::test_support::playout_config());
-        p.engage(Source::Vod);
+        p.engage(Liveness::Vod);
         p.on_tracks(&[video.clone(), audio.clone()]);
         p.on_sample(
             audio.track_id,
@@ -652,7 +652,7 @@ mod tests {
     #[test]
     fn disengage_stops_gating_and_forgets_progress() {
         let mut p = Playout::new(crate::test_support::playout_config());
-        p.engage(Source::Vod);
+        p.engage(Liveness::Vod);
         p.on_ended();
         assert!(p.ended);
         p.disengage();
@@ -666,7 +666,7 @@ mod tests {
     fn a_negative_unrolled_timeline_starts_relative_to_its_first_sample() {
         let (spec, samples) = audio_track();
         let mut p = Playout::new(crate::test_support::playout_config());
-        p.engage(Source::Vod);
+        p.engage(Liveness::Vod);
         p.on_tracks(std::slice::from_ref(&spec));
         let negative = |index: i64| one_second_sample(&samples[0], &spec, index - NEGATIVE_SECONDS);
         p.on_sample(spec.track_id, &negative(0), None);
@@ -695,7 +695,7 @@ mod tests {
         spec.timescale = Timescale::new(27_000).expect("a non-zero timescale");
         let mut p =
             Playout::new(crate::test_support::playout_config().with_vod_start_lead(Duration::ZERO));
-        p.engage(Source::Vod);
+        p.engage(Liveness::Vod);
         p.on_tracks(std::slice::from_ref(&spec));
         let timescale = i64::from(spec.timescale.get());
         let start = i64::try_from(PCR_WRAP_27MHZ / 27).expect("a 27 kHz PTS fits") - 4 * timescale;
@@ -725,10 +725,10 @@ mod tests {
         s
     }
 
-    fn both_sources() -> [Source; 2] {
+    fn both_livenesses() -> [Liveness; 2] {
         [
-            Source::Vod,
-            Source::Live {
+            Liveness::Vod,
+            Liveness::Live {
                 target_duration_secs: None,
             },
         ]
@@ -740,7 +740,7 @@ mod tests {
         let video = video_spec();
         let low = with_id(&audio, LOW_AUDIO_ID);
         let high = with_id(&audio, HIGH_AUDIO_ID);
-        for source in both_sources() {
+        for source in both_livenesses() {
             let mut p = Playout::new(crate::test_support::playout_config());
             p.engage(source);
             p.on_tracks(&[high.clone(), video.clone()]);
@@ -756,7 +756,7 @@ mod tests {
         let video = video_spec();
         let low = with_id(&audio, LOW_AUDIO_ID);
         let high = with_id(&audio, HIGH_AUDIO_ID);
-        for source in both_sources() {
+        for source in both_livenesses() {
             let mut p = Playout::new(crate::test_support::playout_config());
             p.engage(source);
             p.on_tracks(&[high.clone(), video.clone(), low.clone()]);
@@ -783,7 +783,7 @@ mod tests {
     fn unwrapped_pts_beyond_33bit_behaves_normally() {
         let (spec, samples) = audio_track();
         let mut p = Playout::new(crate::test_support::playout_config());
-        p.engage(Source::Vod);
+        p.engage(Liveness::Vod);
         p.on_tracks(std::slice::from_ref(&spec));
         let ts = i64::from(spec.timescale.get());
         let base: i64 = 1 << 33;
@@ -871,7 +871,7 @@ mod tests {
             pause_lead: Duration::ZERO,
             ..crate::test_support::playout_config()
         });
-        p.engage(Source::Vod);
+        p.engage(Liveness::Vod);
         p.on_tracks(std::slice::from_ref(&spec));
         p.on_sample(spec.track_id, &sample_at_ticks(&samples[0], 0, 27), None);
         assert!(matches!(
@@ -908,7 +908,7 @@ mod tests {
         let mut p = Playout::new(crate::test_support::playout_config());
         p.on_sample(spec.track_id, &first, None);
         assert!(p.obs.is_empty(), "a disengaged gate records nothing");
-        p.engage(Source::Vod);
+        p.engage(Liveness::Vod);
         p.on_tracks(std::slice::from_ref(&spec));
         p.on_ended();
         p.on_sample(spec.track_id, &first, None);
@@ -920,7 +920,7 @@ mod tests {
         let (audio, samples) = audio_track();
         let video = video_spec();
         let mut p = Playout::new(crate::test_support::playout_config());
-        p.engage(Source::Vod);
+        p.engage(Liveness::Vod);
         p.on_tracks(&[video, audio.clone()]);
         p.on_sample(
             audio.track_id,
