@@ -245,8 +245,19 @@ where
 /// dts delta only fills the gap `duration` leaves. When neither is available
 /// the increment is `0` — a track in that state is not
 /// [`is_anchor_capable`], and the anchor role is refused at construction.
+///
+/// The clock also holds the track's **position**: the ticks elapsed since it
+/// began, the sum of every increment [`tick`](Self::tick) returned plus every
+/// [`advance`](Self::advance). A span (a segment, a part) is the difference of
+/// two positions, read where it is needed. When a stated `duration` and the
+/// next `dts` disagree, the position follows the rule above: the `duration`
+/// wins whenever it is non-zero, so a `dts` jump past or behind it moves
+/// nothing; only a missing or zero `duration` lets the `dts` delta count, and
+/// a `dts` going back counts as `0`. The position never moves backwards.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MediaClock {
+    /// Ticks elapsed since the clock began; saturates at `u64::MAX`.
+    position: u64,
     /// `dts` of the most recent sample that carried one — deliberately *not*
     /// reset at a segment/part boundary, so the first sample of a new window
     /// can still take its delta from the last sample of the previous one.
@@ -256,7 +267,10 @@ pub struct MediaClock {
 impl MediaClock {
     /// A clock that has not yet seen a sample.
     pub const fn new() -> Self {
-        Self { last_dts: None }
+        Self {
+            position: 0,
+            last_dts: None,
+        }
     }
 
     /// A clock resumed at `last_dts` — the `dts` of the last sample some
@@ -264,7 +278,22 @@ impl MediaClock {
     /// scan (e.g. deciding a segment split point without draining) take its
     /// first dts delta from the correct baseline instead of losing it.
     pub const fn resumed_at(last_dts: Option<i64>) -> Self {
-        Self { last_dts }
+        Self {
+            position: 0,
+            last_dts,
+        }
+    }
+
+    /// Ticks elapsed since the clock began (a resumed clock begins at `0`).
+    pub const fn position(&self) -> u64 {
+        self.position
+    }
+
+    /// Move the position on by `ticks` without a sample: a gap in the track,
+    /// or a last sample whose span is lengthened. The `dts` baseline is
+    /// untouched.
+    pub fn advance(&mut self, ticks: u64) {
+        self.position = self.position.saturating_add(ticks);
     }
 
     /// The `dts` baseline the next [`tick`](Self::tick) would measure from.
@@ -286,6 +315,7 @@ impl MediaClock {
         if sample.timing.and_then(|t| t.dts()).is_some() {
             self.last_dts = sample.timing.and_then(|t| t.dts());
         }
+        self.advance(increment);
         increment
     }
 }
@@ -857,6 +887,81 @@ mod last_dts_tests {
         let mut clock = MediaClock::new();
         assert_eq!(clock.tick(&dts_only(100)), 0);
         assert_eq!(clock.last_dts(), Some(100));
+    }
+
+    fn timed(dts: Option<i64>, duration: Option<u32>) -> Sample {
+        Sample::new(Vec::new(), dts, None, duration, false).expect("valid timing")
+    }
+
+    #[test]
+    fn position_sums_the_increments() {
+        let mut clock = MediaClock::new();
+        assert_eq!(clock.position(), 0);
+        clock.tick(&timed(Some(0), Some(10)));
+        clock.tick(&timed(Some(10), Some(20)));
+        assert_eq!(clock.position(), 30);
+    }
+
+    #[test]
+    fn advance_moves_the_position_not_the_baseline() {
+        let mut clock = MediaClock::resumed_at(Some(50));
+        clock.advance(7);
+        assert_eq!(clock.position(), 7);
+        assert_eq!(clock.last_dts(), Some(50));
+        clock.advance(u64::MAX);
+        assert_eq!(clock.position(), u64::MAX);
+    }
+
+    #[test]
+    fn a_gap_in_dts_counts_when_no_duration_is_stated() {
+        let mut clock = MediaClock::new();
+        clock.tick(&timed(Some(0), None));
+        clock.tick(&timed(Some(1000), None));
+        assert_eq!(clock.position(), 1000);
+    }
+
+    #[test]
+    fn the_duration_wins_over_a_disagreeing_dts() {
+        let mut clock = MediaClock::new();
+        clock.tick(&timed(Some(0), Some(10)));
+        assert_eq!(clock.tick(&timed(Some(500), Some(10))), 10);
+        assert_eq!(clock.position(), 20);
+        assert_eq!(clock.last_dts(), Some(500));
+    }
+
+    #[test]
+    fn zero_duration_falls_back_to_the_dts_delta() {
+        let mut clock = MediaClock::new();
+        clock.tick(&timed(Some(100), Some(0)));
+        assert_eq!(clock.tick(&timed(Some(140), Some(0))), 40);
+        assert_eq!(clock.position(), 40);
+    }
+
+    #[test]
+    fn missing_dts_and_duration_adds_nothing_and_keeps_the_baseline() {
+        let mut clock = MediaClock::resumed_at(Some(100));
+        assert_eq!(clock.tick(&timed(None, None)), 0);
+        assert_eq!(clock.position(), 0);
+        assert_eq!(clock.last_dts(), Some(100));
+    }
+
+    #[test]
+    fn dts_going_back_adds_nothing_and_moves_the_baseline() {
+        let mut clock = MediaClock::resumed_at(Some(100));
+        assert_eq!(clock.tick(&timed(Some(90), None)), 0);
+        assert_eq!(clock.position(), 0);
+        assert_eq!(clock.last_dts(), Some(90));
+        assert_eq!(clock.tick(&timed(Some(95), None)), 5);
+        assert_eq!(clock.position(), 5);
+    }
+
+    #[test]
+    fn a_copy_scans_without_moving_the_original() {
+        let clock = MediaClock::new();
+        let mut scan = clock;
+        scan.tick(&timed(Some(0), Some(10)));
+        assert_eq!(clock.position(), 0);
+        assert_eq!(scan.position(), 10);
     }
 
     #[test]
