@@ -120,11 +120,22 @@ impl Out {
 /// What a pull of segments last said about its playout and its requests.
 #[derive(Default)]
 pub(crate) struct Told {
+    read: Option<Said>,
     playout: Option<Playout>,
     in_flight: u64,
 }
 
 impl Told {
+    /// Bytes of a response body arrived: said before anything else, none of them media.
+    pub(crate) fn read(&mut self, payload: usize) {
+        self.read = Some(Said::Bytes { payload, media: 0 });
+    }
+
+    /// The pull restarted its playlists: said before anything else.
+    pub(crate) fn restarted(&mut self) {
+        self.read = Some(Said::Restarted);
+    }
+
     /// The next thing a pull says: its playout and what is in flight before its events.
     pub(crate) fn next(
         &mut self,
@@ -133,6 +144,9 @@ impl Told {
         actions: &mut VecDeque<Action>,
         events: &mut VecDeque<Event>,
     ) -> Option<Said> {
+        if let Some(read) = self.read.take() {
+            return Some(read);
+        }
         if self.playout != Some(playout) {
             self.playout = Some(playout);
             return Some(Said::Playout(playout));

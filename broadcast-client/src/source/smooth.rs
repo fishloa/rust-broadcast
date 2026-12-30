@@ -105,7 +105,6 @@ fn fatal_error_kind(error: &SmoothError) -> (ErrorKind, bool) {
 }
 
 pub(crate) struct SmoothSource {
-    read: Option<Said>,
     told: crate::source::api::Told,
     client: SmoothClient,
     read_paused: bool,
@@ -136,7 +135,6 @@ impl SmoothSource {
         settings.body_limits.segment = config.smooth.max_fragment_bytes;
         settings.announce_establishing = false;
         let mut source = Self {
-            read: None,
             told: crate::source::api::Told::default(),
             client: SmoothClient::new(engine_config(url, config)?),
             read_paused: false,
@@ -374,10 +372,7 @@ impl Pulled for SmoothSource {
     }
 
     fn on_data(&mut self, conn: ConnId, bytes: &[u8], cx: &mut Cx<'_>) {
-        self.read = Some(Said::Bytes {
-            payload: bytes.len(),
-            media: 0,
-        });
+        self.told.read(bytes.len());
         let (now, auth) = (cx.now, &mut *cx.auth);
         if let Some(outcome) = self.requests.on_data(conn, bytes, now) {
             self.outcome(auth, outcome, now);
@@ -427,9 +422,6 @@ impl Pulled for SmoothSource {
     }
 
     fn next(&mut self, _cx: &mut Cx<'_>) -> Option<Said> {
-        if let Some(read) = self.read.take() {
-            return Some(read);
-        }
         let (playout, in_flight) = (self.playout_source(), self.media_bytes_in_flight());
         self.told.next(
             playout,

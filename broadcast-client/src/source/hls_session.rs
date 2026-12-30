@@ -55,7 +55,6 @@ pub(crate) struct HlsSession {
     discontinuity_seen: Option<DiscontinuitySeen>,
     actions: VecDeque<Action>,
     events: VecDeque<Event>,
-    read: Option<Said>,
     told: crate::source::api::Told,
 }
 
@@ -89,7 +88,6 @@ impl HlsSession {
             discontinuity_seen: None,
             actions: VecDeque::new(),
             events: VecDeque::new(),
-            read: None,
             told: crate::source::api::Told::default(),
         })
     }
@@ -359,10 +357,7 @@ impl Pulled for HlsSession {
     }
 
     fn on_data(&mut self, conn: ConnId, bytes: &[u8], cx: &mut Cx<'_>) {
-        self.read = Some(Said::Bytes {
-            payload: bytes.len(),
-            media: 0,
-        });
+        self.told.read(bytes.len());
         let (now, auth) = (cx.now, &mut *cx.auth);
         match self.audio.as_mut().filter(|a| a.source.owns(conn)) {
             Some(a) => a.source.on_data(conn, bytes, now, auth),
@@ -423,9 +418,6 @@ impl Pulled for HlsSession {
     }
 
     fn next(&mut self, _cx: &mut Cx<'_>) -> Option<Said> {
-        if let Some(read) = self.read.take() {
-            return Some(read);
-        }
         let (playout, in_flight) = (self.playout_source(), self.media_bytes_in_flight());
         self.told
             .next(playout, in_flight, &mut self.actions, &mut self.events)
@@ -450,7 +442,7 @@ impl Pulled for HlsSession {
         }
         self.apply_audio(now, auth);
         self.collect(now, auth);
-        self.read = Some(Said::Restarted);
+        self.told.restarted();
         Ok(())
     }
 

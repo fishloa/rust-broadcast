@@ -177,7 +177,6 @@ struct Known {
 }
 
 pub(crate) struct DashSource {
-    read: Option<Said>,
     told: crate::source::api::Told,
     client: DashClient,
     mpd_url: Url,
@@ -271,7 +270,6 @@ impl DashSource {
             .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
         let settings = Settings::from_config(config);
         let mut source = Self {
-            read: None,
             told: crate::source::api::Told::default(),
             client,
             mpd_url: url.clone(),
@@ -1261,10 +1259,7 @@ impl Pulled for DashSource {
     }
 
     fn on_data(&mut self, conn: ConnId, bytes: &[u8], cx: &mut Cx<'_>) {
-        self.read = Some(Said::Bytes {
-            payload: bytes.len(),
-            media: 0,
-        });
+        self.told.read(bytes.len());
         let (now, auth) = (cx.now, &mut *cx.auth);
         if self.fatal {
             return;
@@ -1350,9 +1345,6 @@ impl Pulled for DashSource {
     }
 
     fn next(&mut self, _cx: &mut Cx<'_>) -> Option<Said> {
-        if let Some(read) = self.read.take() {
-            return Some(read);
-        }
         let (playout, in_flight) = (self.playout_source(), self.media_bytes_in_flight());
         self.told.next(
             playout,
