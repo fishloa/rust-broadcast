@@ -1140,6 +1140,7 @@ fn rejoin_from_player_still_works() {
 const RTP_TS_RANGE: std::ops::Range<usize> = 4..8;
 const RTSP_FRAME_US: u64 = 10_000;
 const RTSP_VIDEO_AU: usize = 30;
+const PAUSE_FRAME_AFTER_JUMP: usize = 138;
 const RTSP_VIDEO_TIMESCALE: u32 = 90_000;
 
 fn rtp_ts(p: &[u8]) -> u32 {
@@ -1373,6 +1374,46 @@ fn rtsp_jump_detected() {
     }
     let off = play_rtsp(&fix, &plan, split, LONG_PAUSE_US, rtsp_config(None));
     assert!(off.discontinuities().is_empty());
+}
+
+/// The delivered frame after which the session first asks the host to stop reading, from
+/// `after` on.
+fn first_pause_after(plan: &RtspPlan, fix: &MediaFixture, after: usize, config: Config) -> usize {
+    let mut host = rtsp_host::Host::new(BASE_URL, config, Server::new(&fix.sdp));
+    host.connect();
+    for (f, frame) in plan.frames.iter().enumerate() {
+        host.now = f as u64 * RTSP_FRAME_US + if f >= after { LONG_PAUSE_US } else { 0 };
+        host.deliver(frame);
+        host.drain();
+        if f >= after && host.count_actions(|a| matches!(a, Action::PauseRead { .. })) > 0 {
+            return f;
+        }
+    }
+    panic!("the session never paused reading");
+}
+
+#[test]
+fn rtsp_read_ahead_counts_the_jump_sample_in_the_new_timeline() {
+    let fix = MediaFixture::load();
+    let video = stream_of_kind(&fix, RtpMediaKind::H264);
+    let clean = rtsp_plan(&fix, &[]);
+    let split = first_frame_of_au(&clean, &fix, video, RTSP_VIDEO_AU);
+    let plan = rtsp_plan(
+        &fix,
+        &[RtpMod {
+            stream: video,
+            from_au: RTSP_VIDEO_AU,
+            delta_ticks: us_to_ticks(FAR_JUMP_US, RTSP_VIDEO_TIMESCALE),
+        }],
+    );
+    let mut config = rtsp_config(Some(default_jump()));
+    config.ts_http = config
+        .ts_http
+        .with_read_ahead(broadcast_client::ReadAhead::time(
+            std::time::Duration::from_millis(500),
+        ));
+    let paused = first_pause_after(&plan, &fix, split, config);
+    assert_eq!(paused, PAUSE_FRAME_AFTER_JUMP);
 }
 
 fn media_with(extra_video: usize, extra_audio: usize) -> MediaFixture {
