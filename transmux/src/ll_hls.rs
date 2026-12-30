@@ -3516,6 +3516,25 @@ mod discontinuity_tests {
     }
 
     #[test]
+    fn leading_ends_where_the_dts_say_after_a_picture_lost_without_a_gap() {
+        let mut seg = two_track_segmenter();
+        let (video, sound) = (TrackId::new(1), TrackId::new(2));
+        for dts in (0..4800).step_by(200) {
+            if dts != 2200 {
+                seg.push(video, lasting(dts, 200, dts % 1000 == 0))
+                    .expect("push");
+            }
+            seg.push(sound, lasting(dts, 200, true)).expect("push");
+        }
+        seg.lead_until_anchor(7000).expect("lead");
+        assert_eq!(
+            seg.led_ticks(),
+            2200,
+            "from the end of the last picture at 4800 to 7000"
+        );
+    }
+
+    #[test]
     fn a_picture_longer_than_a_part_is_led_in_parts_of_the_part_target() {
         let mut seg = settled_two_tracks(4000);
         let (video, sound) = (TrackId::new(1), TrackId::new(2));
