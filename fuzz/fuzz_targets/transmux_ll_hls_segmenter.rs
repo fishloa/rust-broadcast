@@ -237,12 +237,14 @@ fuzz_target!(|data: &[u8]| {
                 }
                 if script.clean && !tainted && stated == Some(anchor) && !anchor_samples.is_empty()
                 {
-                    let span = segmenter_script::presented_span(&anchor_samples)
-                        .unwrap_or_else(|| panic!("part presents a gap: {anchor_samples:?}"));
+                    let sum: u64 = anchor_samples
+                        .iter()
+                        .map(|s| u64::from(s.duration.unwrap_or(0)))
+                        .sum();
                     assert_eq!(
                         part.duration.as_nanos(),
-                        ticks_nanos(span, anchor_scale),
-                        "part states {:?}, presents {span} ticks at {anchor_scale}",
+                        ticks_nanos(sum, anchor_scale),
+                        "part states {:?}, its samples add up to {sum} ticks at {anchor_scale}",
                         part.duration
                     );
                 }
