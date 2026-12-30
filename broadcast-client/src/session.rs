@@ -154,7 +154,7 @@ fn build_source(
     config: &Config,
     now: Instant,
     seed: u64,
-    auth: &AuthState,
+    auth: &mut AuthState,
 ) -> Result<Src, Error> {
     let ts = || {
         TsHttpSource::with_seed(
@@ -219,7 +219,11 @@ fn build_source(
             )?);
             let mut source = Src::Rtsp(rtsp);
             if let Src::Rtsp(r) = &mut source {
-                r.on_credentials(now, auth);
+                r.on_credentials(&mut Cx {
+                    now,
+                    auth,
+                    wall: None,
+                });
             }
             source
         }
@@ -337,7 +341,7 @@ impl Session {
         // The retry jitter is seeded from the open instant, so two sessions opened at one instant
         // behave identically and a caller's replay is reproducible.
         let jitter_seed = now.as_micros();
-        let source = build_source(kind, &url, &config, now, jitter_seed, &auth)?;
+        let source = build_source(kind, &url, &config, now, jitter_seed, &mut auth)?;
         Ok(Self {
             closed: false,
             now,

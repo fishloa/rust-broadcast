@@ -165,7 +165,8 @@ struct Live {
     /// A 401 replay was made on this connection (the engine's or the source's); a second stale
     /// challenge is not answered again.
     stale_replayed: bool,
-    /// Bytes of interleaved media since [`RtspSource::take_media_bytes`].
+    /// Bytes of interleaved media since the session last asked: what the read-ahead gate counts,
+    /// without the answers, keep-alives and RTCP that share the connection.
     media_bytes: usize,
     /// The engine's next deadline, as last reported to the host: the engine's own timers are
     /// re-read only after it was driven, not on every poll.
@@ -350,23 +351,6 @@ impl RtspSource {
         Ok(me)
     }
 
-    pub(crate) fn take_actions(&mut self) -> VecDeque<Action> {
-        core::mem::take(&mut self.actions)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
-        core::mem::take(&mut self.events)
-    }
-
-    /// The media bytes received since the last call: what the read-ahead gate counts, without the
-    /// answers, keep-alives and RTCP that share the connection.
-    pub(crate) fn take_media_bytes(&mut self) -> usize {
-        self.live
-            .as_mut()
-            .map_or(0, |live| core::mem::take(&mut live.media_bytes))
-    }
-
     pub(crate) fn loss_events(&self) -> u64 {
         self.loss_events
     }
@@ -393,30 +377,6 @@ impl RtspSource {
         self.live.as_ref().map(Live::conn_id)
     }
 
-    /// Hold or release the stall timers because the host stopped or resumed
-    /// reading this connection for the read-ahead gate. While held no stall
-    /// notice, no no-data starvation and no stall reconnect can fire;
-    /// releasing restarts them cleanly from `now`.
-    pub(crate) fn set_read_paused(&mut self, paused: bool, now: Instant) {
-        let Some(live) = self.live.as_mut() else {
-            return;
-        };
-        if live.read_paused == paused {
-            return;
-        }
-        live.read_paused = paused;
-        if !paused {
-            live.last_byte_at = now;
-            live.last_sample_at = now;
-            live.notices.reset();
-            live.starved_data_fired = false;
-            live.starved_nodata_fired = false;
-            live.stalled = false;
-        }
-        live.conn.set_reading(!paused, now);
-        self.refresh_wake();
-    }
-
     /// The tracks of the live connection (empty when there is none).
     fn tracks(&self) -> &[TrackInit] {
         self.live.as_ref().map_or(&[], |l| &l.tracks)
@@ -430,142 +390,6 @@ impl RtspSource {
         self.live.as_mut().and_then(|l| l.plan.as_mut())
     }
 
-    pub(crate) fn poll(&mut self, now: Instant, auth: &AuthState) {
-        if self.standby == Standby::Closed {
-            return;
-        }
-        self.reconnect_if_due(now, auth);
-        self.run_timers(now, auth);
-        self.reconnect_if_due(now, auth);
-    }
-
-    pub(crate) fn on_connected(&mut self, conn: ConnId, now: Instant) {
-        let Some(live) = self.live.as_mut() else {
-            return;
-        };
-        if live.id != conn || live.phase != Phase::Connecting {
-            return;
-        }
-        self.connections = self.connections.saturating_add(1);
-        self.events.push_back(Event::Status(Status::Establishing));
-        live.connected_at = now;
-        live.last_byte_at = now;
-        live.last_sample_at = now;
-        if live.conn.host_describes() == Some(true) {
-            if !self.send(Req::Describe, now) {
-                self.fail_connection(now, LossCause::Transport);
-                return;
-            }
-        } else {
-            live.phase = Phase::Awaiting(Req::Describe);
-        }
-        self.pump(conn, now, None);
-    }
-
-    /// Whether a protocol error ended the live connection and the next connection's media will
-    /// be preceded by [`Event::Discontinuity`].
-    pub(crate) fn on_data(
-        &mut self,
-        conn: ConnId,
-        bytes: &[u8],
-        now: Instant,
-        auth: &mut AuthState,
-    ) -> bool {
-        let Some(live) = self.live.as_mut() else {
-            return false;
-        };
-        if live.id != conn {
-            return false;
-        }
-        live.conn.on_data(bytes, now);
-        self.pump(conn, now, Some(auth));
-        if self.conn() != Some(conn) {
-            return self.discontinuity_pending;
-        }
-        false
-    }
-
-    /// Whether the live connection ended and the next connection's media will be preceded by
-    /// [`Event::Discontinuity`].
-    pub(crate) fn on_closed(&mut self, conn: ConnId, now: Instant) -> bool {
-        let Some(live) = self.live.as_mut() else {
-            return false;
-        };
-        if live.id != conn {
-            return false;
-        }
-        live.conn.on_closed(now);
-        self.pump_with(conn, now, None, true);
-        if self.conn() != Some(conn) {
-            return self.discontinuity_pending;
-        }
-        let Some(live) = self.live.as_ref() else {
-            return false;
-        };
-        match live.phase {
-            Phase::WaitingAuth(req) => {
-                self.live = None;
-                self.standby = Standby::WaitingAuth(req);
-                false
-            }
-            Phase::Connecting | Phase::Awaiting(_) | Phase::Playing => {
-                self.flush_depacketiser(now);
-                let ended = self.end_of();
-                self.live = None;
-                self.after_connection_end(ended, now);
-                self.discontinuity_pending
-            }
-        }
-    }
-
-    pub(crate) fn on_credentials(&mut self, now: Instant, auth: &AuthState) {
-        if let Some(live) = self.live.as_mut() {
-            live.stale_replayed = false;
-        }
-        if let Some(creds) = auth
-            .credentials()
-            .filter(|_| self.credentials_in_scope)
-            .cloned()
-        {
-            if let Some(live) = self.live.as_mut() {
-                live.conn.set_credentials(creds, self.challenge.as_deref());
-            }
-            self.refresh_wake();
-        }
-        let Some(live) = self.live.as_mut() else {
-            if let Standby::WaitingAuth(_) = self.standby {
-                self.start_connect(now, Some(auth));
-            }
-            return;
-        };
-        let Phase::WaitingAuth(req) = live.phase else {
-            return;
-        };
-        live.connected_at = now;
-        self.retry.on_connected(now);
-        live.last_byte_at = now;
-        live.last_sample_at = now;
-        if !self.send(req, now) {
-            self.fail_connection(now, LossCause::Transport);
-        }
-    }
-
-    pub(crate) fn reconnect(&mut self, now: Instant) {
-        let Some(live) = self.live.as_ref() else {
-            return;
-        };
-        match live.phase {
-            Phase::WaitingAuth(_) => {}
-            Phase::Connecting | Phase::Awaiting(_) | Phase::Playing => {
-                let ended = self.end_of();
-                self.discontinuity_pending |= ended.played;
-                self.flush_depacketiser(now);
-                self.drop_connection(true, now);
-                self.backoff_after_played(ended.connected_at, now);
-            }
-        }
-    }
-
     pub(crate) fn close(&mut self) {
         if self.standby == Standby::Closed {
             return;
@@ -573,15 +397,6 @@ impl RtspSource {
         let now = self.live.as_ref().map_or(Instant::ZERO, |l| l.last_byte_at);
         self.drop_connection(true, now);
         self.standby = Standby::Closed;
-    }
-
-    pub(crate) fn sync_wake(&mut self, now: Instant) {
-        let Some(deadline) = self.next_deadline() else {
-            return;
-        };
-        if let Some(wake) = self.wake.arm(now, deadline) {
-            self.actions.push_back(wake);
-        }
     }
 
     /// The next instant this source has to act on: the retry backoff's due time,
@@ -1891,26 +1706,74 @@ use buffering_runtime::Hint;
 
 impl Source for RtspSource {
     fn on_connected(&mut self, conn: ConnId, cx: &mut Cx<'_>) {
-        RtspSource::on_connected(self, conn, cx.now);
+        let now = cx.now;
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        if live.id != conn || live.phase != Phase::Connecting {
+            return;
+        }
+        self.connections = self.connections.saturating_add(1);
+        self.events.push_back(Event::Status(Status::Establishing));
+        live.connected_at = now;
+        live.last_byte_at = now;
+        live.last_sample_at = now;
+        if live.conn.host_describes() == Some(true) {
+            if !self.send(Req::Describe, now) {
+                self.fail_connection(now, LossCause::Transport);
+                return;
+            }
+        } else {
+            live.phase = Phase::Awaiting(Req::Describe);
+        }
+        self.pump(conn, now, None);
     }
 
     fn on_data(&mut self, conn: ConnId, bytes: &[u8], cx: &mut Cx<'_>) {
-        let lost = RtspSource::on_data(self, conn, bytes, cx.now, cx.auth);
-        self.read = Some(Said::Bytes {
-            payload: bytes.len(),
-            media: self.take_media_bytes(),
-        });
+        let now = cx.now;
         let len = bytes.len();
         self.after.extend((len > 0).then(|| Said::Chunk {
             len,
             pcrs: Vec::new(),
         }));
-        self.after
-            .extend(lost.then_some(Said::Hint(Hint::SourceError)));
+        if let Some(live) = self.live.as_mut().filter(|live| live.id == conn) {
+            live.conn.on_data(bytes, now);
+            self.pump(conn, now, Some(&mut *cx.auth));
+            if self.conn() != Some(conn) && self.discontinuity_pending {
+                self.after.push_back(Said::Hint(Hint::SourceError));
+            }
+        }
+        let media = self
+            .live
+            .as_mut()
+            .map_or(0, |live| core::mem::take(&mut live.media_bytes));
+        self.read = Some(Said::Bytes {
+            payload: len,
+            media,
+        });
     }
 
     fn on_closed(&mut self, conn: ConnId, error: Option<&TransportError>, cx: &mut Cx<'_>) {
-        if RtspSource::on_closed(self, conn, cx.now) {
+        let now = cx.now;
+        let Some(live) = self.live.as_mut().filter(|live| live.id == conn) else {
+            return;
+        };
+        live.conn.on_closed(now);
+        self.pump_with(conn, now, None, true);
+        let discontinuity = if self.conn() != Some(conn) {
+            self.discontinuity_pending
+        } else if let Some(Phase::WaitingAuth(req)) = self.live.as_ref().map(|live| live.phase) {
+            self.live = None;
+            self.standby = Standby::WaitingAuth(req);
+            false
+        } else {
+            self.flush_depacketiser(now);
+            let ended = self.end_of();
+            self.live = None;
+            self.after_connection_end(ended, now);
+            self.discontinuity_pending
+        };
+        if discontinuity {
             self.after.push_back(Said::Hint(if error.is_some() {
                 Hint::SourceError
             } else {
@@ -1920,19 +1783,84 @@ impl Source for RtspSource {
     }
 
     fn on_deadline(&mut self, cx: &mut Cx<'_>) {
-        self.poll(cx.now, cx.auth);
+        let (now, auth) = (cx.now, &*cx.auth);
+        if self.standby == Standby::Closed {
+            return;
+        }
+        self.reconnect_if_due(now, auth);
+        self.run_timers(now, auth);
+        self.reconnect_if_due(now, auth);
     }
 
     fn on_credentials(&mut self, cx: &mut Cx<'_>) {
-        RtspSource::on_credentials(self, cx.now, cx.auth);
+        let (now, auth) = (cx.now, &*cx.auth);
+        if let Some(live) = self.live.as_mut() {
+            live.stale_replayed = false;
+        }
+        if let Some(creds) = auth
+            .credentials()
+            .filter(|_| self.credentials_in_scope)
+            .cloned()
+        {
+            if let Some(live) = self.live.as_mut() {
+                live.conn.set_credentials(creds, self.challenge.as_deref());
+            }
+            self.refresh_wake();
+        }
+        let Some(live) = self.live.as_mut() else {
+            if let Standby::WaitingAuth(_) = self.standby {
+                self.start_connect(now, Some(auth));
+            }
+            return;
+        };
+        let Phase::WaitingAuth(req) = live.phase else {
+            return;
+        };
+        live.connected_at = now;
+        self.retry.on_connected(now);
+        live.last_byte_at = now;
+        live.last_sample_at = now;
+        if !self.send(req, now) {
+            self.fail_connection(now, LossCause::Transport);
+        }
     }
 
     fn reconnect(&mut self, cx: &mut Cx<'_>) {
-        RtspSource::reconnect(self, cx.now);
+        let now = cx.now;
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        match live.phase {
+            Phase::WaitingAuth(_) => {}
+            Phase::Connecting | Phase::Awaiting(_) | Phase::Playing => {
+                let ended = self.end_of();
+                self.discontinuity_pending |= ended.played;
+                self.flush_depacketiser(now);
+                self.drop_connection(true, now);
+                self.backoff_after_played(ended.connected_at, now);
+            }
+        }
     }
 
     fn set_read_paused(&mut self, paused: bool, cx: &mut Cx<'_>) {
-        RtspSource::set_read_paused(self, paused, cx.now);
+        let now = cx.now;
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        if live.read_paused == paused {
+            return;
+        }
+        live.read_paused = paused;
+        if !paused {
+            live.last_byte_at = now;
+            live.last_sample_at = now;
+            live.notices.reset();
+            live.starved_data_fired = false;
+            live.starved_nodata_fired = false;
+            live.stalled = false;
+        }
+        live.conn.set_reading(!paused, now);
+        self.refresh_wake();
         if let Some(conn) = self.conn() {
             self.actions.push_back(if paused {
                 Action::PauseRead { conn }
@@ -1945,7 +1873,7 @@ impl Source for RtspSource {
     fn farewell(&mut self, _now: Instant) -> Vec<Action> {
         self.actions.clear();
         self.close();
-        self.take_actions().into()
+        core::mem::take(&mut self.actions).into()
     }
 
     fn next(&mut self, cx: &mut Cx<'_>) -> Option<Said> {
@@ -1958,7 +1886,11 @@ impl Source for RtspSource {
                 event => Said::Event(event),
             });
         }
-        self.sync_wake(cx.now);
+        if let Some(deadline) = self.next_deadline()
+            && let Some(wake) = self.wake.arm(cx.now, deadline)
+        {
+            self.actions.push_back(wake);
+        }
         let action = self.actions.pop_front().map(Said::Do);
         action.or_else(|| self.after.pop_front())
     }
@@ -1967,13 +1899,29 @@ impl Source for RtspSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::source::api::Probe;
     use core::time::Duration;
+
+    trait Taken {
+        fn take_actions(&mut self) -> VecDeque<Action>;
+        fn take_events(&mut self) -> VecDeque<Event>;
+    }
+
+    impl Taken for RtspSource {
+        fn take_actions(&mut self) -> VecDeque<Action> {
+            core::mem::take(&mut self.actions)
+        }
+
+        fn take_events(&mut self) -> VecDeque<Event> {
+            core::mem::take(&mut self.events)
+        }
+    }
 
     /// A source whose first connection is up under `conn` (a 1.0 engine, connected), in `phase`.
     fn connected_source(url: &Url) -> RtspSource {
         let mut source = rtsp_source(url);
         source.take_actions();
-        source.on_connected(ConnId::new(1), Instant::ZERO);
+        source.on_connected(ConnId::new(1), &mut Probe::new().at(Instant::ZERO));
         source
     }
 
@@ -2000,7 +1948,10 @@ mod tests {
         let url = Url::parse("rtsp://cam.test/live/").unwrap();
         let mut source = rtsp_source(&url);
         source.take_actions();
-        source.on_connected(ConnId::new(1), Instant::from_micros(u64::MAX));
+        source.on_connected(
+            ConnId::new(1),
+            &mut Probe::new().at(Instant::from_micros(u64::MAX)),
+        );
         source.take_actions();
         if let Some(live) = source.live.as_mut() {
             live.seen_first_sample = true;
@@ -2147,17 +2098,17 @@ mod tests {
         let mut source = rtsp_source(&url);
         source.take_actions();
         let conn = source.conn().expect("a connecting socket");
-        source.on_connected(ConnId::new(conn.0 + 1), Instant::ZERO);
+        source.on_connected(ConnId::new(conn.0 + 1), &mut Probe::new().at(Instant::ZERO));
         assert!(
             source.take_actions().is_empty(),
             "another connection's event must not start a handshake"
         );
-        source.on_connected(conn, Instant::ZERO);
+        source.on_connected(conn, &mut Probe::new().at(Instant::ZERO));
         assert!(
             !source.take_actions().is_empty(),
             "the connecting socket sends DESCRIBE"
         );
-        source.on_connected(conn, Instant::ZERO);
+        source.on_connected(conn, &mut Probe::new().at(Instant::ZERO));
         assert!(
             source.take_actions().is_empty(),
             "an established connection ignores a repeat on_connected"
@@ -2207,7 +2158,7 @@ mod tests {
                 .set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"), None);
         }
         let conn = source.conn().expect("a connecting socket");
-        source.on_connected(conn, Instant::ZERO);
+        source.on_connected(conn, &mut Probe::new().at(Instant::ZERO));
         source.take_actions();
         let mut auth = AuthState::new(
             url.clone(),
@@ -2220,13 +2171,29 @@ mod tests {
                 "RTSP/1.0 401 Unauthorized\r\nCSeq: {cseq}\r\nWWW-Authenticate: Digest realm=\"cam\", nonce=\"n{cseq}\", qop=\"auth\", stale=true\r\n\r\n"
             )
         };
-        source.on_data(conn, stale(1).as_bytes(), Instant::ZERO, &mut auth);
+        source.on_data(
+            conn,
+            stale(1).as_bytes(),
+            &mut Cx {
+                now: Instant::ZERO,
+                auth: &mut auth,
+                wall: None,
+            },
+        );
         assert_eq!(
             source.take_actions().len(),
             1,
             "the one configured replay is written"
         );
-        source.on_data(conn, stale(2).as_bytes(), Instant::ZERO, &mut auth);
+        source.on_data(
+            conn,
+            stale(2).as_bytes(),
+            &mut Cx {
+                now: Instant::ZERO,
+                auth: &mut auth,
+                wall: None,
+            },
+        );
         assert!(
             source.take_actions().is_empty(),
             "a spent lineage is not replayed again by the auth state"
@@ -2250,7 +2217,15 @@ mod tests {
             crate::test_support::DEFAULT_AUTH_LIMITS,
         );
         let ping = b"GET_PARAMETER rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 5\r\n\r\n";
-        source.on_data(conn, ping, Instant::ZERO, &mut auth);
+        source.on_data(
+            conn,
+            ping,
+            &mut Cx {
+                now: Instant::ZERO,
+                auth: &mut auth,
+                wall: None,
+            },
+        );
         let actions = Vec::from(source.take_actions());
         let [Action::Send { bytes, .. }] = actions.as_slice() else {
             panic!("expected one answer, got {actions:?}");
