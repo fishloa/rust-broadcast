@@ -201,6 +201,7 @@ struct Segment {
     /// Where it starts on the trunk's timeline.
     starts: Duration,
     duration: Duration,
+    discontinuous: bool,
     bytes: Vec<u8>,
     parts: Vec<Part>,
 }
@@ -267,6 +268,7 @@ impl Playlist {
                 number: entry.sequence_number.value(),
                 starts: Duration::from_nanos(entry.timeline_position.as_nanos()),
                 duration: entry.duration,
+                discontinuous: entry.discontinuous,
                 bytes: entry.bytes.to_vec(),
                 parts: parts.iter().map(part).collect(),
             });
@@ -767,4 +769,200 @@ fn late_pictures_after_a_track_change_state_no_time_twice() {
         stated <= length + picture,
         "{stated:?} stated for {length:?} of media"
     );
+}
+
+/// Pictures that come `apart_ms` after one another, each lasting until the
+/// next and arriving `at_its_end` (as from TS, where the next one tells how
+/// long it lasts) or at its start, beside sound without a hole.
+fn slow_pictures(apart_ms: &[i64], length_ms: i64, at_its_end: bool) -> Vec<Arrival> {
+    let sound = source(length_ms, 1, 0).into_iter().filter(|a| !a.video);
+    let mut starts_ms = 0;
+    let lasting = apart_ms.iter().cycle().map_while(|lasts| {
+        let picture = (starts_ms, (length_ms - starts_ms).min(*lasts));
+        starts_ms += lasts;
+        (picture.1 > 0).then_some(picture)
+    });
+    let pictures = lasting.map(|(starts_ms, lasts)| Arrival {
+        at_ms: starts_ms + if at_its_end { lasts } else { 0 },
+        video: true,
+        dts: VIDEO_SCALE + starts_ms * VIDEO_SCALE / 1000,
+        duration: (lasts * VIDEO_SCALE / 1000) as u32,
+        sync: true,
+    });
+    let mut all: Vec<Arrival> = pictures.chain(sound).collect();
+    all.sort_by_key(|a| a.at_ms);
+    all
+}
+
+/// Every track's samples are served at their own times, and a playlist of
+/// sound alone has each part where it puts it: counted from the first part,
+/// no further than a part lasts.
+fn check_places(case: &str, playlist: &Playlist, arrivals: &[Arrival], broken: &mut Vec<String>) {
+    let at = |t: &InPart| {
+        let first = &arrivals[*t.samples.first()? as usize];
+        let scale = if t.video { VIDEO_SCALE } else { AUDIO_SCALE };
+        Some((first.dts - scale) as f64 / scale as f64)
+    };
+    let sound_alone = tracks(playlist).all(|t| !t.video);
+    let mut apart: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+    for segment in &playlist.segments {
+        let mut place = segment.starts.as_secs_f64();
+        for part in &segment.parts {
+            for track in &part.tracks {
+                let what = match track.video {
+                    true => "pictures from their times",
+                    false => "sound from its times",
+                };
+                if let Some(at) = at(track) {
+                    apart.entry(what).or_default().push(track.starts - at);
+                }
+                if sound_alone {
+                    let from_place = apart.entry("sound from its place").or_default();
+                    from_place.push(track.starts - place);
+                }
+            }
+            place += part.duration.as_secs_f64();
+        }
+    }
+    for (what, apart) in apart {
+        let from_first = apart.iter().map(|a| a - apart[0]);
+        let furthest = from_first.fold(0.0, |f: f64, a| if a.abs() > f.abs() { a } else { f });
+        if furthest.abs() > PART_TARGET.as_secs_f64() {
+            broken.push(format!("{case}: {what} {furthest:.3} s"));
+        }
+    }
+}
+
+/// While one track has media without a hole, no time is taken out of the
+/// timeline and nothing is a break, however far apart the pictures of
+/// another are and however late they come: the sound's parts lie where the
+/// playlist puts them.
+#[test]
+fn sound_without_a_hole_keeps_the_time_whatever_the_pictures_do() {
+    const SCREEN: &[i64] = &[33, 15_000, 400, 5000, 33, 33, 7000, 1000, 120, 12_000, 2500];
+    let mut broken = Vec::new();
+    for (name, apart_ms, length_ms) in [
+        ("a screen", SCREEN, 120_000),
+        ("a picture every 5 s", &[5000][..], 60_000),
+    ] {
+        for at_its_end in [true, false] {
+            for split in [false, true] {
+                let arrivals = slow_pictures(apart_ms, length_ms, at_its_end);
+                let served = serve(split, &arrivals);
+                let case = format!("{name}, at its end {at_its_end}, separate audio {split}");
+                for playlist in [Some(&served.main), served.rendition.as_ref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    check_places(&case, playlist, &arrivals, &mut broken);
+                    let breaks = playlist.segments.iter().filter(|s| s.discontinuous).count();
+                    let stated: Duration = playlist.segments.iter().map(|s| s.duration).sum();
+                    let stated = stated.as_secs_f64();
+                    let media = length_ms as f64 / 1000.0;
+                    if breaks > 0 {
+                        broken.push(format!("{case}: {breaks} breaks"));
+                    }
+                    let frame = AUDIO_FRAME as f64 / AUDIO_SCALE as f64;
+                    if (stated - media).abs() > PART_TARGET.as_secs_f64() + frame {
+                        broken.push(format!("{case}: {stated:.3} s stated for {media:.3} s"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
+}
+
+/// The sound of `source` arrives `lag_ms` after its time.
+fn late_sound(source: &[Arrival], lag_ms: i64) -> Vec<Arrival> {
+    let mut out = source.to_vec();
+    for a in out.iter_mut().filter(|a| !a.video) {
+        a.at_ms += lag_ms;
+    }
+    out.sort_by_key(|a| a.at_ms);
+    out
+}
+
+/// Time is taken out of the timeline where no track has media, and only
+/// there: what one track has while another is silent is led by it, and the
+/// break is where the last track ended, however late the sound comes and
+/// whichever way the pictures say how long they last.
+#[test]
+fn time_is_taken_out_only_where_no_track_has_media() {
+    const LENGTH_MS: i64 = 24_000;
+    let holes = [
+        ("both lose 5 s", 8000, Some(8000), 13_000),
+        ("the pictures alone lose 15 s", 5000, None, 20_000),
+    ];
+    let mut broken = Vec::new();
+    for (name, pictures_from, sound_from, back) in holes {
+        for (in_ts, lag_ms, split) in [
+            (false, 0, false),
+            (false, 0, true),
+            (true, 0, false),
+            (true, 0, true),
+            (false, 300, false),
+            (true, 300, true),
+            (false, 2000, true),
+            (true, 2000, false),
+        ] {
+            // A sound playlist of its own is not where it is put after a hole of every track
+            // in a source whose pictures come one behind (#5267).
+            if in_ts && split && sound_from.is_some() {
+                continue;
+            }
+            let whole = source(LENGTH_MS, 25, 0);
+            let mut arrivals = lose(&whole, true, pictures_from, back);
+            if let Some(from) = sound_from {
+                arrivals = lose(&arrivals, false, from, back);
+            }
+            arrivals = late_sound(&arrivals, lag_ms);
+            if in_ts {
+                arrivals = one_behind(&arrivals);
+            }
+            let served = serve(split, &arrivals);
+            let case = format!("{name}, in TS {in_ts}, sound {lag_ms} ms late, split {split}");
+            let silent_from = sound_from.map(|from| from.max(pictures_from));
+            let out = silent_from.map_or(0.0, |from| (back - from) as f64 / 1000.0);
+            let part = PART_TARGET.as_secs_f64();
+            for playlist in [Some(&served.main), served.rendition.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                let Some(first) = playlist.segments.first() else {
+                    broken.push(format!("{case}: nothing served"));
+                    continue;
+                };
+                check_places(&case, playlist, &arrivals, &mut broken);
+                let breaks: Vec<&Segment> = playlist
+                    .segments
+                    .iter()
+                    .filter(|s| s.discontinuous)
+                    .collect();
+                if breaks.len() != usize::from(silent_from.is_some()) {
+                    broken.push(format!("{case}: {} breaks", breaks.len()));
+                }
+                let stated: Duration = playlist.segments.iter().map(|s| s.duration).sum();
+                let media = LENGTH_MS as f64 / 1000.0 - out;
+                if (stated.as_secs_f64() - media).abs() > part {
+                    broken.push(format!("{case}: {stated:.3?} stated for {media:.3} s"));
+                }
+                for after in breaks {
+                    let before = playlist.segments.iter().filter(|s| s.number < after.number);
+                    let before: Duration = before.map(|s| s.duration).sum();
+                    let ended = silent_from.unwrap_or(0) as f64 / 1000.0;
+                    if (before.as_secs_f64() - ended).abs() > part {
+                        broken.push(format!(
+                            "{case}: break after {before:.3?}, not {ended:.3} s"
+                        ));
+                    }
+                    let later = (after.starts - first.starts).as_secs_f64();
+                    if (later - back as f64 / 1000.0).abs() > part {
+                        broken.push(format!("{case}: goes on at {later:.3} s"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
 }

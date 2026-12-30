@@ -1202,6 +1202,8 @@ struct Waiting {
     stepped: bool,
     /// The clock places its track.
     clocked: bool,
+    /// No time is missing before it ([`clock::Placed::follows`]).
+    follows: bool,
     /// The ticks it lasts beyond a part, which are time without its track's
     /// media.
     holds: u32,
@@ -2139,6 +2141,7 @@ impl ProgramSegmenter {
             reached,
             stepped: placed.is_some_and(|placed| placed.stepped),
             clocked: placed.is_some(),
+            follows: placed.is_some_and(|placed| placed.follows),
             held: 0,
             holds: held,
             broke: None,
@@ -2396,6 +2399,7 @@ impl ProgramSegmenter {
             gap,
             reached,
             clocked,
+            follows,
             held,
             holds,
             broke,
@@ -2417,7 +2421,7 @@ impl ProgramSegmenter {
             tracing::warn!(error = %e, %track_id, "segmenter refused a gap in a track");
         }
         let outage = broke.filter(|hole| !hole.is_zero());
-        let led = gap.is_some_and(|gap| gap.ticks > 0);
+        let led = follows || gap.is_some_and(|gap| gap.ticks > 0);
         self.ingest_placed(track_id, sample, shift, holds, outage, led);
     }
 

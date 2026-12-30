@@ -14,7 +14,8 @@
 //! track that is before its place leaves the difference out ([`Gap`]), which is known at its next
 //! sample that goes on without a step: one wrong time stamp steps back first and leaves nothing
 //! out. The caller keeps a sample that stepped ([`Placed::stepped`]) until then, so that the gap
-//! goes before it.
+//! goes before it. After a sample that is held, the next one is expected later and is no wrong
+//! time stamp: what it leaves out on the timeline its track stays on is known at once.
 
 use std::collections::BTreeMap;
 
@@ -54,6 +55,10 @@ pub(super) struct Placed {
     pub(super) gap: Option<Gap>,
     /// The sample is not where its track ended: where it goes is known at the track's next one.
     pub(super) stepped: bool,
+    /// The sample is where its track ended, and the track it is compared with has media
+    /// without a step, on the same timeline, for all the time that the sample before it lasts:
+    /// no time is missing before it.
+    pub(super) follows: bool,
 }
 
 /// The distances of a track from the one it is compared with, lately.
@@ -122,8 +127,12 @@ struct Track {
     is_video: bool,
     /// Where the last sample ends on the source's timeline; `None` before the first.
     end: Option<i64>,
+    /// Where the last sample starts on the source's timeline.
+    began: i64,
     /// Whether the last sample states a duration.
     measured: bool,
+    /// The last sample lasts longer than the clock was told: the next one is expected later.
+    held: bool,
     /// The source's time of the programme's start on the first epoch.
     base: i64,
     /// The source's time of the programme's start as the track is served.
@@ -151,7 +160,9 @@ impl Track {
             timescale,
             is_video,
             end: None,
+            began: 0,
             measured: false,
+            held: false,
             base: 0,
             off: 0,
             epoch: 0,
@@ -205,6 +216,7 @@ impl Track {
         };
         Self {
             timescale,
+            began: moved(self.began),
             end: self.end.map(moved),
             base: moved(self.base),
             off: moved(self.off),
@@ -399,12 +411,14 @@ impl ProgramClock {
         let mut track = self.tracks.get(&id)?.clone();
         let mut gap = None;
         let mut stepped = false;
+        let mut follows = false;
         let Some(at) = sample.timing.and_then(|t| t.dts()) else {
             let shift = track.off;
             return Some(Placed {
                 shift,
                 gap,
                 stepped,
+                follows,
             });
         };
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0) - held;
@@ -423,9 +437,18 @@ impl ProgramClock {
                 if track.us(step).abs() <= STEP_US {
                     track.off = track.off.saturating_add(lost);
                     gap = self.settle(&mut track, whole, other);
+                    let since_us = track.plain_us(track.began);
+                    let whole_us = track.us(whole);
+                    let has_it = |o: &Other| {
+                        o.epoch == track.epoch
+                            && o.source_end_us >= whole_us
+                            && o.stepped.is_none_or(|(from_us, _)| from_us < since_us)
+                    };
+                    follows = other.is_some_and(|o| has_it(&o));
                 } else {
                     let alone = other.is_none() && step > 0 && !jump && !track.reported;
                     let was = (track.plain_us(end), track.us(step));
+                    let on = track.epoch;
                     if alone {
                         track.off = track.off.saturating_add(step);
                     } else {
@@ -434,11 +457,14 @@ impl ProgramClock {
                             .flatten();
                         self.step(&mut track, end, step, other, ahead);
                     }
-                    stepped = true;
                     if step > 0 {
                         track.stepped = Some(was);
                     }
                     track.off = track.off.saturating_add(lost);
+                    if track.held && !alone && track.epoch == on {
+                        gap = self.leave_out(&mut track);
+                    }
+                    stepped = gap.is_none();
                 }
             }
             Some(_) => {}
@@ -446,6 +472,8 @@ impl ProgramClock {
         track.reported = false;
         track.dropped = None;
         track.measured = lasts > 0;
+        track.held = held > 0;
+        track.began = at;
         track.end = Some(at.saturating_add(i64::from(lasts)));
         self.samples = self.samples.saturating_add(1);
         track.seen = self.samples;
@@ -463,6 +491,7 @@ impl ProgramClock {
             shift,
             gap,
             stepped,
+            follows,
         })
     }
 
