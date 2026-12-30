@@ -540,6 +540,11 @@ pub struct LlHlsSegmenter {
     /// The media of the parts of the open follower segment that state their
     /// own, in the anchor's ticks.
     follower_segment_media: u64,
+    /// [`Self::end_of_media`] was called.
+    ended: bool,
+    /// The time without media that the open follower segment has still to
+    /// state ([`Self::state_without_media`]).
+    without_media: Duration,
     /// The open follower segment's parts without media that no part with
     /// media follows yet: a segment of nothing else lists no part.
     gap_parts: Vec<PartInfo>,
@@ -710,6 +715,8 @@ impl LlHlsSegmenter {
             plan_states: Vec::new(),
             follower_segment_states: Duration::ZERO,
             follower_segment_media: 0,
+            ended: false,
+            without_media: Duration::ZERO,
             gap_parts: Vec::new(),
             part_deferred: false,
             segment_part_bytes: Vec::new(),
@@ -1248,6 +1255,13 @@ impl LlHlsSegmenter {
         self.try_emit_inc_parts()
     }
 
+    /// No sample comes after those pushed. A follower's last part with media
+    /// then states what the leader's does also where its media ends before:
+    /// there is no hole that the media comes back from.
+    pub fn end_of_media(&mut self) {
+        self.ended = true;
+    }
+
     fn cut_on_its_own(&self) -> bool {
         let cut = |t: &TrackState| t.part_start > 0 || t.seg_base_decode() > 0;
         !self.ready.is_empty() || self.tracks.iter().any(cut)
@@ -1314,7 +1328,11 @@ impl LlHlsSegmenter {
             .collect();
         let Some(first_ti) = active.iter().position(|&a| a) else {
             if let Some(states) = states {
-                self.hold_part_without_media(states, segment_seq);
+                if self.without_media.saturating_add(states) > self.part_target() {
+                    self.state_without_media(segment_seq);
+                }
+                self.without_media = self.without_media.saturating_add(states);
+                self.state_without_media(segment_seq);
             }
             return Ok(false);
         };
@@ -1322,6 +1340,7 @@ impl LlHlsSegmenter {
             t.take_gaps(e);
         }
         self.apply_follower_origin(&active);
+        self.state_without_media(segment_seq);
 
         let frags: Vec<FragmentTrackData<'_>> = self
             .tracks
@@ -1346,7 +1365,14 @@ impl LlHlsSegmenter {
             .is_some_and(|f| f.samples.iter().any(|s| s.flags.is_sync));
         self.record_part_bytes(&bytes);
         let media = self.tracks[first_ti].part_start..take_ends[first_ti];
-        let duration = self.state_follower_part(first_ti, media, states);
+        let lasts = states
+            .filter(|_| independent)
+            .zip(end)
+            .and_then(|(states, end)| self.lasts_before_a_hole(first_ti, &media, states, end));
+        if let Some((states, lasts)) = states.zip(lasts) {
+            self.without_media = states.saturating_sub(lasts);
+        }
+        let duration = self.state_follower_part(first_ti, media, lasts.or(states));
 
         for (t, &e) in self.tracks.iter_mut().zip(&take_ends) {
             t.part_start = e;
@@ -1386,10 +1412,37 @@ impl LlHlsSegmenter {
         ticks_duration(ticks, scale)
     }
 
-    /// Hold a part of the open follower segment that stands for `duration`
-    /// of time without media, until a part with media follows it or the
-    /// segment closes with media in it.
-    fn hold_part_without_media(&mut self, duration: Duration, segment_seq: u32) {
+    /// How long the media `pending[media]` of `track` lasts, where it ends
+    /// more than a sample before the part that `states` its time and the
+    /// track has none for a part target behind the part's `end`: such a part
+    /// states its media, and the rest is without. A client waits for the
+    /// media that a part states (hls.js asks for the part again).
+    fn lasts_before_a_hole(
+        &self,
+        track: usize,
+        media: &core::ops::Range<usize>,
+        states: Duration,
+        (end, end_scale): (i64, Timescale),
+    ) -> Option<Duration> {
+        let t = &self.tracks[track];
+        let scale = t.spec.timescale;
+        let goes_on = rescale_i64(end, end_scale, scale, Rounding::Ceil)
+            .saturating_add(ticks_to_i64(self.part_target_in(scale)));
+        let next = t.pending.get(media.end).map(follower_dts);
+        let sample = ticks_duration(t.span(media.end.saturating_sub(1)..media.end), scale);
+        let lasts = ticks_duration(t.span(media.clone()), scale);
+        let ends_before = !lasts.is_zero() && lasts.saturating_add(sample) < states;
+        (ends_before && next.map_or(!self.ended, |next| next >= goes_on)).then_some(lasts)
+    }
+
+    /// Put the time without media that is still to be stated in a part of its
+    /// own, held until a part with media follows it or the segment closes
+    /// with media in it.
+    fn state_without_media(&mut self, segment_seq: u32) {
+        let duration = core::mem::take(&mut self.without_media);
+        if duration.is_zero() {
+            return;
+        }
         self.follower_segment_states = self.follower_segment_states.saturating_add(duration);
         self.gap_parts.push(PartInfo {
             bytes: Vec::new(),
@@ -1484,6 +1537,7 @@ impl LlHlsSegmenter {
                 None => t.pending.len(),
             })
             .collect();
+        self.state_without_media(plan.segment_seq);
         let part_count = self.inc_part_count;
         self.incremental = false;
         self.inc_next_part = 0;

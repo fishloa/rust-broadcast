@@ -503,6 +503,7 @@ impl AudioFollower {
     /// Close the trailing segment at end of stream and pad the playlist with
     /// gaps up to the leader's last segment.
     pub fn finish(&mut self, leaders: &LeaderDurations) {
+        self.seg.end_of_media();
         self.release_cuts(true);
         if let Err(e) = self.seg.flush() {
             tracing::warn!(error = %e, "audio follower flush failed");

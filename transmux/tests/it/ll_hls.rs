@@ -3320,8 +3320,9 @@ fn a_follower_part_after_a_silent_segment_does_not_span_the_silence() {
 
 /// A follower that loses 1.05 s of sound inside a leader segment lists a part
 /// without media for each leader part it has no sample in (RFC 8216bis
-/// section 4.4.4.9, `GAP`), and every part states what the leader's does: its
-/// parts are numbered without a hole and add up to each segment. The lost
+/// section 4.4.4.9, `GAP`) and for the rest of the one in which the sound ends;
+/// every other part states what the leader's does: the parts are numbered
+/// without a hole and add up to each segment. The lost
 /// time was in the segment and in no part (#5310).
 #[test]
 fn a_follower_that_loses_sound_inside_a_segment_lists_parts_without_media() {
@@ -3387,10 +3388,12 @@ fn a_follower_that_loses_sound_inside_a_segment_lists_parts_without_media() {
         .filter(|p| p.bytes.is_empty())
         .map(|p| p.duration)
         .sum();
-    assert_eq!(
-        without_media,
-        Duration::from_millis(800),
-        "the leader's four parts from 1.4 s to 2.2 s, in which no sample starts"
+    let five_frames = Duration::from_secs(5 * 1024) / 48_000;
+    let rest = Duration::from_millis(200) - five_frames;
+    assert!(
+        without_media.abs_diff(rest + Duration::from_millis(800)) < Duration::from_nanos(2),
+        "{without_media:?}: behind the sound that ends in the part from 1.2 s, and the leader's \
+         four parts from 1.4 s to 2.2 s, in which no sample starts"
     );
     let stated: Duration = segments.iter().map(|s| s.duration).sum();
     assert_eq!(

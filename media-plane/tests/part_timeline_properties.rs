@@ -492,8 +492,9 @@ fn check_time(
     }
 }
 
-/// The sound's playlist states, part by part, what the main one states;
-/// where one of the two lists no part (a segment without media), their
+/// The sound's playlist states, part by part, what the main one states, but
+/// for the part in which the sound ends, which the parts without media behind
+/// it make up for; where one of the two lists no part (a segment without media), their
 /// segments last the same. Its last segment ends with the sound it has left,
 /// which states itself.
 fn check_same_parts(
@@ -508,16 +509,28 @@ fn check_same_parts(
         let Some(of_main) = main.segments.iter().find(|s| s.number == segment.number) else {
             continue;
         };
-        let stated = |s: &Segment| {
-            s.parts
-                .iter()
-                .map(|p| (p.index, p.duration))
-                .collect::<Vec<_>>()
+        let stated = |s: &Segment| s.parts.iter().map(|p| p.duration).collect::<Vec<_>>();
+        let ends = |s: &Segment| {
+            let mut end = Duration::ZERO;
+            let of_part = |p: &Part| {
+                end += p.duration;
+                end
+            };
+            s.parts.iter().map(of_part).collect::<Vec<_>>()
+        };
+        let sound_ends_in = |index: usize| {
+            let media = |i: usize| segment.parts.get(i).map(|p| !p.tracks.is_empty());
+            media(index) == Some(true) && media(index + 1) == Some(false)
         };
         let without_parts = segment.parts.is_empty() || of_main.parts.is_empty();
-        let same = match without_parts {
-            true => segment.duration.abs_diff(of_main.duration) < Duration::from_micros(1),
-            false => stated(segment) == stated(of_main),
+        let same = if without_parts {
+            segment.duration.abs_diff(of_main.duration) < Duration::from_micros(1)
+        } else {
+            let own = ends(segment);
+            let shared = |end: &Duration| own.iter().any(|e| e.abs_diff(*end).as_micros() < 1);
+            let mut of_main = ends(of_main).into_iter().enumerate();
+            (0..=1).contains(&(own.len() as i64 - of_main.len() as i64))
+                && of_main.all(|(index, end)| shared(&end) || sound_ends_in(index))
         };
         if !same {
             let detail = format!(
@@ -1350,4 +1363,34 @@ fn a_hole_in_the_pictures_is_one_and_holds_no_media_of_another_time() {
     let count = broken.len();
     broken.truncate(12);
     assert!(broken.is_empty(), "{count}\n{}", broken.join("\n"));
+}
+
+/// The part in which the sound ends lasts as long as its sound, and the
+/// time behind it is stated without media: a client waits for the sound that
+/// a part states (hls.js asked for the part again and again).
+#[test]
+fn the_part_in_which_the_sound_ends_states_no_more() {
+    let frame = AUDIO_FRAME as f64 / AUDIO_SCALE as f64;
+    let mut broken = Vec::new();
+    for length_ms in [1480, 5000] {
+        for picture in 0..25 {
+            let at_ms = FIRST_LOSS_MS + picture * PICTURE_MS;
+            let served = serve(true, &faulty(Fault::SoundLost, 25, 0, at_ms, length_ms));
+            let rendition = served.rendition.expect("the sound's playlist");
+            let parts = rendition.segments.iter().flat_map(|s| &s.parts);
+            for part in parts {
+                let Some(sound) = part.tracks.first() else {
+                    continue;
+                };
+                let (stated, holds) = (part.duration.as_secs_f64(), sound.ends - sound.starts);
+                let ends_ms = (sound.ends * 1000.0) as i64;
+                if (at_ms - 1..at_ms + 23).contains(&ends_ms) && stated - holds > frame + 0.001 {
+                    broken.push(format!(
+                        "{length_ms} ms lost at {at_ms} ms: {stated:.3} s stated, {holds:.3} s held"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
 }
