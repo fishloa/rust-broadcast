@@ -191,6 +191,11 @@ impl Track {
         self.us(at.saturating_sub(self.base))
     }
 
+    /// Where the track ends on the programme's timeline, in microseconds.
+    fn end_us(&self) -> Option<i128> {
+        Some(self.us(self.end?.saturating_sub(self.off)))
+    }
+
     /// The epoch shift under which the track is served where it is.
     fn served_us(&self) -> i128 {
         self.plain_us(self.off)
@@ -332,14 +337,12 @@ impl ProgramClock {
 
     /// Where `id` ends on the programme's timeline, in microseconds.
     pub(super) fn end_us(&self, id: TrackId) -> Option<i128> {
-        let track = self.tracks.get(&id)?;
-        Some(track.us(track.end?.saturating_sub(track.off)))
+        self.tracks.get(&id)?.end_us()
     }
 
     /// The earliest time of the programme at which one of its tracks goes on, in microseconds.
     pub(super) fn frontier_us(&self) -> Option<i128> {
-        let ends = self.tracks.values().filter_map(|t| Some((t, t.end?)));
-        ends.map(|(t, end)| t.us(end.saturating_sub(t.off))).min()
+        self.tracks.values().filter_map(Track::end_us).min()
     }
 
     /// Where `id` would be on the programme's timeline, in its ticks, if it were as far behind
@@ -350,8 +353,7 @@ impl ProgramClock {
         let ahead_us = self.beside_us(id)?;
         let usual_us = own.window.spans().map(|(low, _)| low).min()?;
         let due_us = ahead_us + usual_us.min(0);
-        let at_us = own.us(own.end?.saturating_sub(own.off));
-        (at_us < due_us - more_us).then(|| own.ticks(due_us, Rounding::Floor))
+        (own.end_us()? < due_us - more_us).then(|| own.ticks(due_us, Rounding::Floor))
     }
 
     /// Where the track furthest ahead on the epoch of `id`, other than `id`, is on the
@@ -360,8 +362,7 @@ impl ProgramClock {
         let own = self.tracks.get(&id)?;
         let others = self.tracks.iter().filter(|(other, _)| **other != id);
         let beside = others.filter(|(_, t)| t.epoch == own.epoch);
-        let at_us = |t: &Track| Some(t.us(t.end?.saturating_sub(t.off)));
-        beside.filter_map(|(_, t)| at_us(t)).max()
+        beside.filter_map(|(_, t)| t.end_us()).max()
     }
 
     /// The track that `id` is compared with: one of the other kind, else of its own; among them
