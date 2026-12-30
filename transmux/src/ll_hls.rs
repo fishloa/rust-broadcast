@@ -436,10 +436,10 @@ pub struct LlHlsSegmenter {
     stated_beside: Duration,
     /// The open segment holds nothing but parts cut without the anchor.
     led_segment: bool,
-    /// Up to where the segmenter before this one stated time, on the clock
-    /// of the anchor's samples: taken up by the anchor's first sample, which
-    /// may be late for that time.
-    stated_until: Option<(i64, Timescale)>,
+    /// Where the anchor of the segmenter before this one ended, on the clock
+    /// of its samples in this anchor's ticks: where this anchor's media ends
+    /// until it has a sample.
+    resumed_end: Option<i64>,
     /// The open segment did not start at a key frame of the anchor: it ends at
     /// the first one.
     off_key: bool,
@@ -519,7 +519,16 @@ pub struct LlHlsSegmenter {
 pub struct Resume {
     next_seq: u32,
     current_segment: u32,
-    stated_until: Option<(i64, Timescale)>,
+    stated: Option<Stated>,
+}
+
+/// Where a segmenter's anchor ended on the clock of its samples, and the
+/// time its parts stated beyond that, in ticks of `scale`.
+#[derive(Debug, Clone, Copy)]
+struct Stated {
+    anchor_end: i64,
+    led: u64,
+    scale: Timescale,
 }
 
 impl Resume {
@@ -529,7 +538,7 @@ impl Resume {
         Self {
             next_seq,
             current_segment,
-            stated_until: None,
+            stated: None,
         }
     }
 
@@ -646,7 +655,7 @@ impl LlHlsSegmenter {
             segment_from: 0,
             stated_beside: Duration::ZERO,
             led_segment: false,
-            stated_until: None,
+            resumed_end: None,
             off_key: false,
             next_seq: 1,
             current_segment: 1,
@@ -713,13 +722,14 @@ impl LlHlsSegmenter {
     #[doc(hidden)]
     pub fn resume(&self) -> Resume {
         let scale = self.tracks[self.anchor].spec.timescale;
-        let led = ticks_to_i64(self.led_ticks());
         Resume {
             next_seq: self.next_seq,
             current_segment: self.current_segment,
-            stated_until: self
-                .anchor_end_dts()
-                .map(|end| (end.saturating_add(led), scale)),
+            stated: self.anchor_end_dts().map(|anchor_end| Stated {
+                anchor_end,
+                led: self.led_ticks(),
+                scale,
+            }),
         }
     }
 
@@ -746,7 +756,19 @@ impl LlHlsSegmenter {
         )?;
         seg.next_seq = resume.next_seq;
         seg.current_segment = resume.current_segment;
-        seg.stated_until = resume.stated_until;
+        if let Some(stated) = resume.stated {
+            let scale = seg.tracks[seg.anchor].spec.timescale;
+            let end = rescale_i64(stated.anchor_end, stated.scale, scale, Rounding::Floor);
+            seg.resumed_end = Some(end);
+            seg.stated_end = broadcast_core::timescale::rescale_u64(
+                stated.led,
+                stated.scale,
+                scale,
+                Rounding::Floor,
+            );
+            seg.segment_from = seg.stated_end;
+            seg.led_segment = seg.stated_end > 0;
+        }
         // Restart the part counter at 0 (the new segment being built is
         // fresh), but the segment *number* resumes from where the old
         // segmenter's `current_segment` was (it was already incremented
@@ -811,17 +833,6 @@ impl LlHlsSegmenter {
             return self.try_emit_inc_parts();
         }
 
-        if idx == self.anchor
-            && let Some(dts) = sample.timing.and_then(|t| t.dts())
-            && let Some((until, scale)) = self.stated_until.take()
-        {
-            let anchor_scale = self.tracks[self.anchor].spec.timescale;
-            let until = rescale_i64(until, scale, anchor_scale, Rounding::Floor);
-            let stated = u64::try_from(until.saturating_sub(dts)).unwrap_or(0);
-            self.stated_end = self.stated_end.saturating_add(stated);
-            self.segment_from = self.stated_end;
-            self.led_segment = stated > 0;
-        }
         let elapsed = self.tracks[idx].pending.would_add(&sample);
         if idx == self.anchor {
             self.held = 0;
@@ -1471,6 +1482,8 @@ impl LlHlsSegmenter {
         }
         if self.tracks.iter().any(|t| !t.pending.is_empty()) {
             self.finish_segment()?;
+        } else if self.led_segment && self.next_part_index > 0 {
+            self.close_led_segment()?;
         }
         Ok(())
     }
@@ -1719,15 +1732,19 @@ impl LlHlsSegmenter {
             .iter()
             .position(|t| t.spec.track_id == track_id)
             .ok_or(Error::UnannouncedTrack { track: track_id })?;
-        let track = &mut self.tracks[index];
-        if track.started {
+        if self.tracks[index].started {
             return Err(Error::TrackAlreadyStarted { track: track_id });
         }
-        track.pending.start_at(base);
         if index == self.anchor {
-            self.stated_end = base;
-            self.segment_from = base;
+            if let Some(end) = self.resumed_end {
+                self.lead_until_anchor(end.saturating_add(ticks_to_i64(base)))?;
+            }
+            if self.stated_end < base {
+                self.stated_end = base;
+                self.segment_from = base;
+            }
         }
+        self.tracks[index].pending.start_at(base);
         Ok(())
     }
 
@@ -1949,7 +1966,10 @@ impl LlHlsSegmenter {
 
     /// Where the anchor's pushed media ends on the clock of its samples.
     fn anchor_end_dts(&self) -> Option<i64> {
-        self.tracks[self.anchor].pending.end_dts()
+        self.tracks[self.anchor]
+            .pending
+            .end_dts()
+            .or(self.resumed_end)
     }
 
     /// Where the anchor's pushed media ends on its decode timeline.

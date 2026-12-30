@@ -31,6 +31,7 @@ use test_harness::values::nz;
 use transmux::{Sample, TrackSpec};
 
 const VIDEO: usize = 0;
+const RETURNED_TRACK: u32 = 77;
 const FPS: i64 = 25;
 const AUDIO_SAMPLES_PER_FRAME: i64 = 1024;
 const GAP_AT_S: f64 = 20.0;
@@ -670,5 +671,85 @@ fn a_source_in_pieces_is_cut_the_same_however_late_its_video_comes() {
         let late = arrivals_without(&media, late_s, true);
         let served = serve_arrivals(Output::InPieces, &media, late_s, late);
         assert!(cuts(&served) == in_time, "video {late_s} s late");
+    }
+}
+
+/// What the video playlist and the audio rendition's playlist state for each
+/// segment number when the video ends for `lost_s` seconds and returns as a
+/// track of its own, which builds the segmenter and its rendition anew.
+fn stated_when_video_returns(
+    media: &Collected,
+    lost_s: f64,
+) -> (
+    std::collections::BTreeMap<u32, Duration>,
+    std::collections::BTreeMap<u32, Duration>,
+) {
+    let (main, writer) = trunk();
+    let (audio, _audio_writer) = trunk();
+    let mut specs: Vec<TrackSpec> = media.tracks.iter().map(|t| t.spec.clone()).collect();
+    writer.set_tracks(specs.clone());
+    let siblings = AudioTrunk(Arc::clone(&audio));
+    let mut cursor = main.subscribe_segments();
+    let mut audio_cursor = audio.subscribe_segments();
+    let (segmenter, _) = ProgramSegmenter::try_new_with_siblings(
+        &main,
+        config(Output::SplitAudio),
+        &siblings,
+        Instant::ZERO,
+    );
+    let mut segmenter = segmenter.expect("a segmenter");
+    let returned = TrackId::new(RETURNED_TRACK);
+    let mut now = Instant::ZERO;
+    for (at, index, sample) in arrivals(media, lost_s) {
+        now = Instant::from_micros((at.max(0.0) * 1e6) as u64);
+        let after = seconds(&sample, &media.tracks[index].spec) >= 1.0 + GAP_AT_S + lost_s;
+        if index == VIDEO && after && specs[VIDEO].track_id != returned {
+            segmenter.pump(ProgramId::new(0), &main, &mut Vec::new(), &siblings, now);
+            specs[VIDEO].track_id = returned;
+            writer.set_tracks(specs.clone());
+        }
+        writer.publish(specs[index].track_id, RetentionClass::Timed, sample);
+        segmenter.pump(ProgramId::new(0), &main, &mut Vec::new(), &siblings, now);
+    }
+    segmenter.flush(now);
+    let stated = |cursor: &mut media_plane::trunk::SegmentCursor| {
+        let mut out = std::collections::BTreeMap::new();
+        while let Some(item) = cursor.poll() {
+            if let SegmentCursorItem::Segment(entry) = item {
+                out.insert(entry.sequence_number.value(), entry.duration);
+            }
+        }
+        out
+    };
+    (stated(&mut cursor), stated(&mut audio_cursor))
+}
+
+/// #5368: a segmenter built anew for a video track that returns goes on from
+/// the time the one before it stated, and states the rest up to the new
+/// track's first picture without it. Both playlists then state the same time
+/// up to every segment number, to within the sound the rendition holds past
+/// the leader's last cut when it is built anew: less than a part and a frame.
+#[test]
+fn the_two_playlists_state_the_same_time_when_the_video_returns() {
+    let media = source(LENGTH_S);
+    let rate = f64::from(media.tracks[1].spec.timescale.get());
+    let frame = Duration::from_secs_f64(AUDIO_SAMPLES_PER_FRAME as f64 / rate);
+    for lost_s in [2.3, 15.0] {
+        let (video, sound) = stated_when_video_returns(&media, lost_s);
+        let common: Vec<u32> = sound
+            .keys()
+            .filter(|n| video.contains_key(n))
+            .copied()
+            .collect();
+        assert!(common.len() > 20, "{lost_s}: segments of both: {common:?}");
+        let (mut of_video, mut of_sound) = (Duration::ZERO, Duration::ZERO);
+        for number in &common[..common.len() - 1] {
+            of_video += video[number];
+            of_sound += sound[number];
+            assert!(
+                of_video.abs_diff(of_sound) <= PART_TARGET + frame,
+                "{lost_s} s without video: up to segment {number} the video states {of_video:?}, the sound {of_sound:?}"
+            );
+        }
     }
 }
