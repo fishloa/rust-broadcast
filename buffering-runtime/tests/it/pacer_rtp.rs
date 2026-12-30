@@ -1779,3 +1779,36 @@ fn a_step_of_exactly_half_the_wrap_reanchors_either_way() {
         );
     }
 }
+
+#[test]
+fn a_distance_beyond_half_the_wrap_is_a_lag_not_a_target_hours_ahead() {
+    let config = cfg()
+        .with_max_anchor_offset(Duration::from_secs(34_000))
+        .unwrap()
+        .with_pcr_step_max(Duration::from_secs(20_000))
+        .unwrap()
+        .with_behind_threshold(Duration::from_secs(30_000))
+        .unwrap();
+    let mut core = PacerCore::new(config, PacerClock::rtp(RATE)).unwrap();
+    let now = instant(100_000 * NS_PER_S);
+    let back = 1_800_000_000u32;
+    core.observe(Reading::rtp(0, RATE, now)).unwrap();
+    let first = core
+        .observe(Reading::rtp(0u32.wrapping_sub(back), RATE, now))
+        .unwrap();
+    assert_eq!(first.at(), Some(now));
+    let second = core
+        .observe(Reading::rtp(0u32.wrapping_sub(2 * back), RATE, now))
+        .unwrap();
+    assert!(
+        matches!(
+            second.event(),
+            Some(PacerEvent::Reanchored(
+                ReanchorCause::OffsetBeyondCap { .. }
+            ))
+        ),
+        "{:?}",
+        second.event()
+    );
+    assert_eq!(second.at(), Some(now));
+}
