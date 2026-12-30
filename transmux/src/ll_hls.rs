@@ -581,13 +581,6 @@ impl Resume {
         }
     }
 
-    /// The same from segment `number` at the earliest.
-    #[must_use]
-    pub fn from_segment(mut self, number: u32) -> Self {
-        self.current_segment = self.current_segment.max(number);
-        self
-    }
-
     /// The number of the segment to build.
     pub fn current_segment(&self) -> u32 {
         self.current_segment
@@ -2178,7 +2171,8 @@ impl LlHlsSegmenter {
     /// samples in its ticks, after `gap` ticks without any: the parts cut
     /// without it ([`Self::lead_without_anchor`]) reach up to there, the last
     /// one shorter than the part target, and their segment ends, with it
-    /// where it would be a segment of its own. Nothing is cut before the
+    /// where it would be a segment of its own. A last one in which no other
+    /// track has media is not cut: the anchor's next part states that time. Nothing is cut before the
     /// anchor's first sample: a gap it starts with counts in its first
     /// segment. Call before [`Self::leave_gap`] for the anchor.
     ///
@@ -2200,8 +2194,11 @@ impl LlHlsSegmenter {
                 self.close_full_led_segment()?;
             }
             let take_ends = self.ends_before(reach);
-            let independent = self.any_sync(&take_ends);
-            self.publish_led_part(&take_ends, stated_end, reach, independent)?;
+            let from: Vec<usize> = self.tracks.iter().map(|t| t.part_start).collect();
+            if self.other_tracks_have_media(&from, &take_ends) {
+                let independent = self.any_sync(&take_ends);
+                self.publish_led_part(&take_ends, stated_end, reach, independent)?;
+            }
         }
         self.close_full_led_segment()?;
         self.end_led_segment();
@@ -3651,9 +3648,14 @@ mod discontinuity_tests {
         seg.lead_until_anchor(7000).expect("lead");
         assert_eq!(
             seg.led_ticks(),
-            2200,
-            "from the end of the last picture at 4800 to 7000"
+            2000,
+            "whole parts from the end of the last picture at 4800; the rest up to 7000 has no media"
         );
+        seg.leave_gap(video, 2200).expect("gap");
+        seg.push(video, lasting(7000, 200, true)).expect("push");
+        seg.flush().expect("flush");
+        let stated: Duration = segments(&mut seg).iter().map(|s| s.duration).sum();
+        assert_eq!(stated, Duration::from_secs(7), "the rest is stated too");
     }
 
     #[test]

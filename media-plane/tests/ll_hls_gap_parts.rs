@@ -1063,11 +1063,11 @@ fn a_source_fetched_in_pieces_states_each_outage_to_within_one_piece() {
     }
 }
 
-/// A programme of one track breaks at a step of its times as one of more
-/// tracks does: after an outage the time that passed is the hole, at a jump
-/// of the clock there is none. A picture that lasts for seconds is no step.
+/// A programme of one track has no other track to tell a jump of the clock
+/// from lost media by: the jump rule does. A jump is a break and takes no
+/// time; lost media is none, nor is a picture that lasts for seconds.
 #[test]
-fn one_track_alone_breaks_at_a_step_and_not_at_a_long_picture() {
+fn one_track_alone_breaks_at_a_jump_only() {
     const STEP_S: f64 = 6.0;
     let mut media = source(LENGTH_S);
     media.tracks.truncate(1);
@@ -1081,31 +1081,18 @@ fn one_track_alone_breaks_at_a_step_and_not_at_a_long_picture() {
         (at, index, moved(sample, ticks(STEP_S)))
     };
     let at_once: Arrivals = arrivals(&media, 0.0).into_iter().map(step).collect();
-    for (what, all, hole_s) in [
-        ("a jump", at_once, 0.0),
-        ("an outage", after_an_outage, STEP_S),
-    ] {
-        let served = serve_arrivals(Output::Fmp4, &media, 0.0, all);
-        let found = breaks(&served.segments);
-        assert_eq!(found.len(), 1, "{what}: {} breaks", found.len());
-        let stated = hole_between(found[0].0, found[0].1);
-        assert!(
-            (stated - hole_s).abs() < 0.1,
-            "{what}: a hole of {stated} s"
-        );
-    }
+
+    let served = serve_arrivals(Output::Fmp4, &media, 0.0, at_once);
+    let found = breaks(&served.segments);
+    assert_eq!(found.len(), 1, "a jump: {} breaks", found.len());
+    assert_eq!(hole_between(found[0].0, found[0].1), 0.0, "a jump");
+
+    let served = serve_arrivals(Output::Fmp4, &media, 0.0, after_an_outage);
+    assert_eq!(breaks(&served.segments).len(), 0, "an outage");
 
     for every_s in [1.0, 5.0] {
-        let mut stills = media.clone();
+        let mut stills = slow(&media, every_s);
         let samples = &mut stills.tracks[VIDEO].samples;
-        let mut next = 0;
-        samples.retain(|s| {
-            let kept = s.flags.is_sync && dts(s) >= next;
-            if kept {
-                next = dts(s) + ticks(every_s);
-            }
-            kept
-        });
         let starts: Vec<i64> = samples.iter().map(dts).collect();
         for (still, until) in samples.iter_mut().zip(&starts[1..]) {
             let lasts = u32::try_from(until - dts(still)).ok();
@@ -1125,6 +1112,40 @@ fn one_track_alone_breaks_at_a_step_and_not_at_a_long_picture() {
         );
         let found = breaks(&served.segments).len();
         assert_eq!(found, 0, "a still every {every_s} s: {found} breaks");
+    }
+}
+
+/// `media` with only those key pictures that are `every_s` seconds apart or
+/// more, each as long as the source says.
+fn slow(media: &Collected, every_s: f64) -> Collected {
+    let mut out = media.clone();
+    let spec = out.tracks[VIDEO].spec.clone();
+    let mut next = f64::MIN;
+    out.tracks[VIDEO].samples.retain(|s| {
+        let kept = s.flags.is_sync && seconds(s, &spec) >= next;
+        if kept {
+            next = seconds(s, &spec) + every_s;
+        }
+        kept
+    });
+    out
+}
+
+/// A camera that sends a picture a second, each stated to last a twenty-fifth
+/// (RTSP, RTMP): the time between two pictures is no outage, with sound
+/// beside them or without.
+#[test]
+fn pictures_a_second_apart_with_short_durations_are_no_breaks() {
+    let both = slow(&source(LENGTH_S), 1.0);
+    let mut pictures = both.clone();
+    pictures.tracks.truncate(1);
+    for (what, media) in [("pictures alone", pictures), ("with sound", both)] {
+        for output in OUTPUTS {
+            let served = serve_arrivals(output, &media, 0.0, arrivals(&media, 0.0));
+            assert!(!served.segments.is_empty(), "{output:?} {what}: served");
+            let found = breaks(&served.segments).len();
+            assert_eq!(found, 0, "{output:?} {what}: {found} breaks");
+        }
     }
 }
 

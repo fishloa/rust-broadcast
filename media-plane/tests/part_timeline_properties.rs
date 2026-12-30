@@ -662,6 +662,16 @@ fn a_playlist_states_what_it_serves_whatever_the_source_does() {
                     check_same_parts(&served.main, rendition, &mut found);
                 }
                 check_samples(&served, arrivals.len(), &mut found);
+                if !split {
+                    let empty = served.main.segments.iter().filter(|s| s.bytes.is_empty());
+                    found.extend(empty.map(|segment| {
+                        let detail = format!("segment {}", segment.number);
+                        (
+                            "muxed: no segment without media while the programme has tracks",
+                            detail,
+                        )
+                    }));
+                }
                 runs += 1;
                 for (property, detail) in found {
                     let case = format!(

@@ -2130,8 +2130,7 @@ impl ProgramSegmenter {
         let jump = self.leads(track_id)
             && (self.timeline).is_jump(track_id, &sample, None, self.since_origin_us());
         let held = self.held_beyond_a_part(track_id, &sample);
-        let short_us = i128::try_from(self.config.part_target.as_micros()).unwrap_or(0);
-        let placed = self.clock.before(track_id, &sample, held, jump, short_us);
+        let placed = self.clock.before(track_id, &sample, held, jump);
         let mut waiting = Waiting {
             track_id,
             sample,
@@ -2151,7 +2150,7 @@ impl ProgramSegmenter {
             if let Some(gap) = waiting.gap.take() {
                 stepped.shift = waiting.shift;
                 stepped.gap = Some(gap);
-            } else {
+            } else if !waiting.stepped {
                 stepped.broke = Some(hole);
             }
         }
@@ -2417,13 +2416,9 @@ impl ProgramSegmenter {
         {
             tracing::warn!(error = %e, %track_id, "segmenter refused a gap in a track");
         }
-        let jumped = gap.is_none()
-            && self.leads(track_id)
-            && (self.timeline).is_jump(track_id, &sample, None, self.since_origin_us());
-        let broke = broke
-            .filter(|hole| !hole.is_zero())
-            .or(jumped.then_some(Duration::ZERO));
-        self.ingest_placed(track_id, sample, shift, holds, broke);
+        let outage = broke.filter(|hole| !hole.is_zero());
+        let led = gap.is_some_and(|gap| gap.ticks > 0);
+        self.ingest_placed(track_id, sample, shift, holds, outage, led);
     }
 
     fn learn_tracks(&mut self) {
@@ -2590,13 +2585,17 @@ impl ProgramSegmenter {
 
     /// Anchor the media timeline on `sample` and push it through the
     /// segmenter, its times moved by `shift` onto the programme's timeline.
+    /// `outage` is the time for which no track had a sample before it; `led`,
+    /// that another track had samples for the time before it, which is then
+    /// no jump.
     fn ingest_placed(
         &mut self,
         track_id: TrackId,
         sample: Sample,
         shift: i64,
         holds: u32,
-        broke: Option<Duration>,
+        outage: Option<Duration>,
+        led: bool,
     ) {
         let on_programme_time = |mut sample: Sample| {
             if let Some(timing) = &mut sample.timing {
@@ -2632,9 +2631,10 @@ impl ProgramSegmenter {
             let now_us = self.since_origin_us();
             let leads = self.leads(track_id);
             let reported = leads && std::mem::take(&mut self.reported_break);
+            let jumped = !led && self.timeline.is_jump(track_id, &sample, None, now_us);
             let re_anchor = match self.anchor {
                 None => true,
-                Some(_) => leads && (reported || broke.is_some()),
+                Some(_) => leads && (reported || jumped || outage.is_some()),
             };
             self.timeline.record(track_id, &sample, None, now_us);
             if re_anchor {
@@ -2653,7 +2653,7 @@ impl ProgramSegmenter {
                     // start really was before the jump); the new one
                     // takes effect at the next segment boundary
                     // (item 5).
-                    self.record_break(broke.unwrap_or_default());
+                    self.record_break(outage.unwrap_or_default());
                     self.pending_anchor = Some(fresh);
                 }
             }
@@ -2967,7 +2967,8 @@ impl ProgramSegmenter {
                         .collect();
                     let mut resume = old_seg.resume();
                     if let Some(gap) = self.gap {
-                        resume = resume.from_segment(gap.resume_segment.value());
+                        let segment = resume.current_segment().max(gap.resume_segment.value());
+                        resume = transmux::ll_hls::Resume::numbered(resume.next_seq(), segment);
                     }
                     let leader_parts = leader_parts(old_seg);
                     self.note_leader_segments(&segments);
