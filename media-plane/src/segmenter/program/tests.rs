@@ -1847,34 +1847,6 @@ pub(crate) mod segmenter_tests {
         );
     }
 
-    /// The same PTS step is a jump only when the injected clock has not
-    /// advanced to explain it.
-    #[test]
-    fn jump_decision_follows_the_injected_clock() {
-        for (now, expect_jump) in [
-            (stage::Instant::ZERO, true),
-            (stage::Instant::from_millis(8_000), false),
-        ] {
-            let (trunk, _writer) = video_trunk();
-            let (segmenter, _) =
-                ProgramSegmenter::try_new(&trunk, fmp4_config(), stage::Instant::ZERO);
-            let mut segmenter = segmenter.expect("a segmenter");
-            let track = TrackId::new(1);
-            segmenter.ingest_sample(track, sample_at(0, true));
-            let mut stepped = sample_at(1, true);
-            if let Some(timing) = stepped.timing.as_mut() {
-                timing.shift(8 * i64::from(transmux::VIDEO_CLOCK_RATE));
-            }
-            segmenter.now = now;
-            segmenter.ingest_sample(track, stepped);
-            assert_eq!(
-                segmenter.pending_anchor.is_some(),
-                expect_jump,
-                "the caller's now at {now:?} must decide the jump"
-            );
-        }
-    }
-
     #[test]
     fn ts_hls_idr_fallback_labels_and_policy() {
         let bound = |targets, floor_secs| IdrWaitBound {

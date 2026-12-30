@@ -241,6 +241,7 @@ struct SeenPart {
 struct SeenSegment {
     sequence: u32,
     duration: Duration,
+    discontinuous: bool,
     video: Vec<Vec<u8>>,
     audio: Vec<Vec<u8>>,
 }
@@ -328,6 +329,7 @@ fn serve_arrivals(
             closed.push(SeenSegment {
                 sequence: entry.sequence_number.value(),
                 duration: entry.duration,
+                discontinuous: entry.discontinuous,
                 video,
                 audio,
             });
@@ -364,6 +366,7 @@ fn serve_arrivals(
             .map(|entry| SeenSegment {
                 sequence: entry.sequence_number.value(),
                 duration: entry.duration,
+                discontinuous: entry.discontinuous,
                 video: Vec::new(),
                 audio: payloads(&entry.bytes, audio_init.as_deref().unwrap_or(&[])).1,
             })
@@ -800,41 +803,108 @@ fn through_ts_without(media: &Collected, lost_s: f64) -> Collected {
     received
 }
 
-/// A source that loses its pictures and its sound together, through MPEG-TS:
-/// the time lost is in segments without media, no part is longer than the
-/// part target and none but a segment's last shorter than 85% of it, no
-/// segment longer than the target (issue #5267; RFC 8216bis section 4.4.4.9,
+/// `media` without the samples of `lost_s` seconds from `from_s` on, in every
+/// track.
+fn without(media: &Collected, from_s: f64, lost_s: f64) -> Collected {
+    let mut out = media.clone();
+    for track in &mut out.tracks {
+        let spec = track.spec.clone();
+        let lost = |s: &Sample| (from_s..from_s + lost_s).contains(&seconds(s, &spec));
+        track.samples.retain(|s| !lost(s));
+    }
+    out
+}
+
+type Arrivals = Vec<(f64, usize, Sample)>;
+
+/// Each picture arrives when the next one does, as from an MPEG-TS
+/// demultiplexer.
+fn one_behind(mut all: Arrivals) -> Arrivals {
+    let times: Vec<f64> = all.iter().filter(|a| a.1 == VIDEO).map(|a| a.0).collect();
+    let pictures = all.iter_mut().filter(|a| a.1 == VIDEO);
+    for (picture, next) in pictures.zip(&times[1..]) {
+        picture.0 = *next;
+    }
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    all
+}
+
+/// The segments that follow a break, each with the one before it.
+fn breaks(segments: &[SeenSegment]) -> Vec<(&SeenSegment, &SeenSegment)> {
+    let pairs = segments.windows(2).map(|pair| (&pair[0], &pair[1]));
+    pairs.filter(|(_, after)| after.discontinuous).collect()
+}
+
+const HOLES_S: [f64; 3] = [2.0, 5.0, 6.0];
+/// A hole in the source that starts in the middle of a group of pictures.
+const HOLE_FROM_S: f64 = 1.36 + GAP_AT_S;
+
+/// The sources with a hole of `lost_s` in both tracks, and what delivers
+/// them: as the source has it and through MPEG-TS, each on time and with
+/// every picture one behind.
+fn with_a_hole(media: &Collected, lost_s: f64) -> Vec<(String, Collected, Arrivals)> {
+    let plain = without(media, HOLE_FROM_S, lost_s);
+    let through_ts = through_ts_without(media, lost_s);
+    let mut out = Vec::new();
+    for (name, source) in [("plain", plain), ("through MPEG-TS", through_ts)] {
+        let on_time = arrivals(&source, 0.0);
+        let behind = one_behind(on_time.clone());
+        out.push((format!("{name}, {lost_s} s lost"), source.clone(), on_time));
+        out.push((
+            format!("{name}, {lost_s} s lost, one behind"),
+            source,
+            behind,
+        ));
+    }
+    out
+}
+
+/// A source that loses its pictures and its sound together: the segment
+/// ends at its last media and the next one follows a break, however long the
+/// hole is and however the samples are delivered. No segment is without
+/// media, no part is longer than the part target and none but a segment's
+/// last shorter than 85% of it, no segment longer than the target (issue
+/// #5267; RFC 8216bis section 4.4.4.9,
 /// `private/specs-verified/hls/ietf/rfc8216bis-low-latency.md`).
 #[test]
-fn a_hole_in_both_tracks_of_a_ts_source_is_time_without_media() {
+fn a_hole_in_every_track_is_a_break() {
     let media = source(LENGTH_S);
-    for lost_s in [2.0_f64, 5.0] {
-        let received = through_ts_without(&media, lost_s);
-        for output in OUTPUTS {
-            let served = serve_arrivals(output, &received, 0.0, arrivals(&received, 0.0));
-            let what = format!("{lost_s} s lost in both tracks");
-            assert_within_the_targets(&served, output, &what);
-            for (seq, parts) in &served.parts {
-                let before_the_last = parts.split_last().map_or(&[][..], |(_, rest)| rest);
-                for part in before_the_last {
-                    assert!(
-                        part.duration * 100 >= PART_TARGET * 85,
-                        "{output:?} {what}: segment {seq} has a part of {:?} before its last",
-                        part.duration
-                    );
+    for lost_s in HOLES_S {
+        for (what, source, arrivals) in with_a_hole(&media, lost_s) {
+            for output in OUTPUTS {
+                let served = serve_arrivals(output, &source, 0.0, arrivals.clone());
+                assert_within_the_targets(&served, output, &what);
+                for (seq, parts) in &served.parts {
+                    let before_the_last = parts.split_last().map_or(&[][..], |(_, rest)| rest);
+                    for part in before_the_last {
+                        assert!(
+                            part.duration * 100 >= PART_TARGET * 85,
+                            "{output:?} {what}: segment {seq} has a part of {:?} before its last",
+                            part.duration
+                        );
+                    }
                 }
+                let broken: Vec<u32> = breaks(&served.segments)
+                    .iter()
+                    .map(|(_, after)| after.sequence)
+                    .collect();
+                assert_eq!(
+                    broken.len(),
+                    1,
+                    "{output:?} {what}: breaks before {broken:?}"
+                );
+                let empty = |s: &&SeenSegment| s.video.is_empty() && s.audio.is_empty();
+                let without_media: Vec<u32> = served
+                    .segments
+                    .iter()
+                    .filter(empty)
+                    .map(|s| s.sequence)
+                    .collect();
+                assert!(
+                    without_media.is_empty(),
+                    "{output:?} {what}: segments {without_media:?} are without media"
+                );
             }
-            let without_media: Duration = served
-                .segments
-                .iter()
-                .filter(|s| s.video.is_empty() && s.audio.is_empty())
-                .map(|s| s.duration)
-                .sum();
-            let lost = Duration::from_secs_f64(lost_s);
-            assert!(
-                without_media.abs_diff(lost) < PART_TARGET,
-                "{output:?} {what}: {without_media:?} in segments without media"
-            );
         }
     }
 }

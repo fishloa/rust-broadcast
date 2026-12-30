@@ -198,6 +198,8 @@ struct Part {
 
 struct Segment {
     number: u32,
+    /// Where it starts on the trunk's timeline.
+    starts: Duration,
     duration: Duration,
     bytes: Vec<u8>,
     parts: Vec<Part>,
@@ -263,6 +265,7 @@ impl Playlist {
             };
             self.segments.push(Segment {
                 number: entry.sequence_number.value(),
+                starts: Duration::from_nanos(entry.timeline_position.as_nanos()),
                 duration: entry.duration,
                 bytes: entry.bytes.to_vec(),
                 parts: parts.iter().map(part).collect(),
@@ -346,10 +349,12 @@ const FORWARD: &str = "decode times never go back";
 const NUMBERED: &str = "a segment lists every part it ever listed, numbered from 0 without holes";
 const WITHIN_TARGET: &str =
     "an EXTINF rounds to the target duration at most, but where a segment waits for its key frame";
-const PART_WITHIN_TARGET: &str = "no part with sound in it lasts longer than the part target";
+const PART_WITHIN_TARGET: &str =
+    "no part lasts longer than the part target, but one whose only picture does in the part";
 /// The sound's own playlist does not state the time for which the sound is
 /// lost: no part of it can (as before #5310).
-const ON_TIME: &str = "a playlist states the time from its first sample to its last";
+const ON_TIME: &str =
+    "a playlist's segments lie on the trunk's timeline from its first sample to its last";
 const SAME_PARTS: &str =
     "a part of the sound's playlist states what the same part of the main one states";
 const EVERY_SAMPLE: &str = "every sample of the source is served once";
@@ -413,8 +418,11 @@ fn check(playlist: &Playlist, waiting: &BTreeSet<u32>, found: &mut Vec<(&'static
         }
         for part in &segment.parts {
             let index = part.index;
-            let sound = part.tracks.iter().find(|t| !t.video);
-            if part.duration > playlist.part_target && sound.is_some() {
+            let target = playlist.part_target;
+            let outlasts =
+                |t: &InPart| t.samples.len() == 1 && t.ends - t.starts > target.as_secs_f64();
+            let one_long_picture = part.tracks.iter().any(|t| t.video && outlasts(t));
+            if part.duration > target && !one_long_picture {
                 let lasts = part.duration;
                 found.push((PART_WITHIN_TARGET, format!("part {n}.{index}: {lasts:?}")));
             }
@@ -450,11 +458,11 @@ fn check_time(
     found: &mut Vec<(&'static str, String)>,
 ) {
     let frame = AUDIO_FRAME as f64 / AUDIO_SCALE as f64 + 0.001;
-    let stated: f64 = playlist
-        .segments
-        .iter()
-        .map(|s| s.duration.as_secs_f64())
-        .sum();
+    let ends = playlist.segments.last().map(|s| s.starts + s.duration);
+    let starts = playlist.segments.first().map(|s| s.starts);
+    let stated = ends
+        .zip(starts)
+        .map_or(0.0, |(ends, starts)| (ends - starts).as_secs_f64());
     let (least, most) = (*media.start(), *media.end());
     if stated < least - frame || stated > most + frame {
         let detail = format!("{stated:.3} s stated, {least:.3} to {most:.3} s of media");
@@ -522,12 +530,29 @@ fn check_samples(served: &Served, arrivals: usize, found: &mut Vec<(&'static str
     }
 }
 
+/// The pictures as an MPEG-TS demultiplexer hands them on: each one when the
+/// next has come, lasting until that one.
+fn one_behind(source: &[Arrival]) -> Vec<Arrival> {
+    let mut out = source.to_vec();
+    let pictures: Vec<usize> = (0..out.len()).filter(|&i| out[i].video).collect();
+    for pair in pictures.windows(2) {
+        let next = out[pair[1]].clone();
+        let picture = &mut out[pair[0]];
+        picture.duration = (next.dts - picture.dts) as u32;
+        picture.at_ms = next.at_ms;
+    }
+    out.sort_by_key(|a| a.at_ms);
+    out
+}
+
 /// What the source does from `at_ms` on, for `length_ms`.
 #[derive(Clone, Copy, Debug)]
 enum Fault {
     /// The source is whole.
     None,
     VideoLost,
+    /// The video is lost in a source that comes through MPEG-TS.
+    VideoLostInTs,
     SoundLost,
     BothLost,
     PictureHeld,
@@ -556,6 +581,7 @@ fn faulty(fault: Fault, gop: i64, sound_lag_ms: i64, at_ms: i64, length_ms: i64)
     match fault {
         Fault::None => whole,
         Fault::VideoLost => lose(&whole, true, at_ms, to_ms),
+        Fault::VideoLostInTs => one_behind(&lose(&whole, true, at_ms, to_ms)),
         Fault::SoundLost => lose(&whole, false, at_ms, to_ms),
         Fault::BothLost => lose(&lose(&whole, true, at_ms, to_ms), false, at_ms, to_ms),
         Fault::PictureHeld => hold_picture(&whole, at_ms, to_ms),
@@ -587,6 +613,15 @@ fn a_playlist_states_what_it_serves_whatever_the_source_does() {
         (Fault::BothLost, 25, 0, 1480),
         (Fault::PictureHeld, 5, 0, 600),
         (Fault::PictureHeld, 25, 0, 1480),
+        (Fault::PictureHeld, 25, 0, 5000),
+        (Fault::PictureHeld, 50, 0, 5000),
+        (Fault::VideoLost, 50, 0, 5000),
+        (Fault::VideoLostInTs, 25, 300, 1480),
+        (Fault::VideoLostInTs, 25, 0, 5000),
+        (Fault::VideoLostInTs, 25, 400, 5080),
+        (Fault::VideoLostInTs, 25, 300, 6200),
+        (Fault::BothLost, 50, 0, 5000),
+        (Fault::BothLost, 25, 300, 2000),
         (Fault::VideoLate, 25, 0, 120),
         (Fault::VideoLate, 25, 0, 960),
         (Fault::VideoLate, 25, 0, 2000),

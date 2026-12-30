@@ -945,6 +945,27 @@ impl LlHlsSegmenter {
     /// # Errors
     /// As [`Self::push`].
     pub fn push_held(&mut self, track_id: TrackId, mut sample: Sample) -> Result<u64> {
+        let held = self.held_ticks(track_id, &sample);
+        if held == 0 {
+            self.push(track_id, sample)?;
+            return Ok(0);
+        }
+        if let Some(timing) = &mut sample.timing {
+            *timing = timing.with_duration(NonZeroU32::MIN);
+        }
+        let usual = self.anchor_last_frame;
+        self.push(track_id, sample)?;
+        self.anchor_last_frame = usual;
+        let t = &self.tracks[self.anchor];
+        if t.part_start < t.pending.len() {
+            self.held = held;
+        }
+        Ok(held)
+    }
+
+    /// What [`Self::push_held`] would return for `sample` now.
+    #[must_use]
+    pub fn held_ticks(&self, track_id: TrackId, sample: &Sample) -> u64 {
         let settled = !self.frame_probe.is_measuring();
         let anchors = self
             .tracks
@@ -955,21 +976,9 @@ impl LlHlsSegmenter {
             .and_then(|t| t.duration())
             .map_or(0, u64::from);
         if self.external_cuts || !settled || !anchors || lasts <= self.part_target_ticks {
-            self.push(track_id, sample)?;
-            return Ok(0);
+            return 0;
         }
-        if let Some(timing) = &mut sample.timing {
-            *timing = timing.with_duration(NonZeroU32::MIN);
-        }
-        let held = lasts - u64::from(NonZeroU32::MIN.get());
-        let usual = self.anchor_last_frame;
-        self.push(track_id, sample)?;
-        self.anchor_last_frame = usual;
-        let t = &self.tracks[self.anchor];
-        if t.part_start < t.pending.len() {
-            self.held = held;
-        }
-        Ok(held)
+        lasts - u64::from(NonZeroU32::MIN.get())
     }
 
     /// Say that the track has no media for `ticks` of its timescale after the
@@ -3055,6 +3064,7 @@ impl Stage for LlHlsSegmenter {
                     self.tracks[index].pending.restart();
                 }
                 self.pending_discontinuity = true;
+                self.opened = Opened::OffKey;
                 Ok(())
             }
             MuxInput::Discontinuity { track: Some(track) } => {

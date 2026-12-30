@@ -383,7 +383,13 @@ impl ProgramClock {
     /// Where `sample` of `id` goes. `None` for a track that has no place of its own. `jump` is
     /// what the programme's jump rule says of the sample, which decides for a track that has no
     /// other to be compared with.
-    pub(super) fn before(&mut self, id: TrackId, sample: &Sample, jump: bool) -> Option<Placed> {
+    pub(super) fn before(
+        &mut self,
+        id: TrackId,
+        sample: &Sample,
+        held: u32,
+        jump: bool,
+    ) -> Option<Placed> {
         let mut track = self.tracks.get(&id)?.clone();
         let mut gap = None;
         let mut stepped = false;
@@ -395,7 +401,7 @@ impl ProgramClock {
                 stepped,
             });
         };
-        let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
+        let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0) - held;
         let other = self.other(id);
         match track.end {
             None => self.start(&mut track, at, other),
@@ -699,7 +705,7 @@ mod tests {
             let sample = Sample::new(vec![0], Some(dts), Some(dts), lasts, true).expect("timing");
             let placed = self
                 .clock
-                .before(TrackId::new(id), &sample, self.jump)
+                .before(TrackId::new(id), &sample, 0, self.jump)
                 .expect("a place");
             assert!(!(placed.stepped && placed.gap.is_some()));
             self.placed.insert(id, (dts - placed.shift) * 1_000 / scale);

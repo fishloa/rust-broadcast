@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- LL-HLS: a segment that a discontinuity opens ends at its first key frame, as one that starts off a key frame does. It ran on to the first key frame past the target, 1.96 s at a target of 1 s (#5267).
 - LL-HLS: the last picture of a stream, when it lasts longer than a part, makes no parts after it. In a playlist with video alone those parts were empty and not listed, so the parts of the last segment added up to less than its EXTINF (#5310).
 - LL-HLS: a picture longer than its neighbours no longer puts a part outside 85% to 100% of the part target where the pictures leave no cut in that band (40 ms pictures and one of 120 ms gave 0.40 s or 0.52 s at 0.5 s, which Apple's players refuse). The part takes the picture that crosses the target and states the target; the next part states the rest together with its own media, and a follower is cut at the stated time. Such a part is published when the next picture of its segment is there. Nothing is carried over a segment: the segment's last parts state what is left, so a segment states its own media as before. Where a cut in the band exists, parts and segments are byte for byte as before (#5377).
 - LL-HLS: a segmenter built to go on after another (`resume`, `with_part_target_at`) starts from the time that one stated, also beyond its last picture, and states the rest up to the first picture of a track that starts later (`set_start_decode_time`) in parts without it. The first part used to state all the time since the old track's last picture again: a video that came back as a new track after 2.3 s stated 62 s for 60 s of media. `flush` closes a segment that holds nothing but parts cut without the video; its parts were left without a segment (#5368).
@@ -36,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `LlHlsSegmenter::held_ticks`: what `push_held` would return for a sample, for a caller that places the sample before it pushes it (#5267).
 - `LlHlsSegmenter::push_held`: push a sample that may last longer than a part, a picture that is held while the other tracks go on. A sample of the track that cuts the parts that lasts longer than the part target in force is written with its whole duration and counted as one tick; the call returns the rest, which the caller states as time without that track's media (`lead_until_anchor`, `leave_gap`) before the track's next sample, so that the parts of that time state the part target and hold what the other tracks have. `flush` does so itself for a last sample (#5310).
 
 - `rtp_sdp::media_sections` (`MediaSections`, `ServedSection`, `SkippedSection`, `NotServed`): one reading of the media sections of a parsed SDP for the ports a receiver feeds, up to its track limit; a section on a port not received or in an RTP mode not read is itemised, one over the limit is counted, and a codec not played or an unparsable payload type is left out silently (#5338).
