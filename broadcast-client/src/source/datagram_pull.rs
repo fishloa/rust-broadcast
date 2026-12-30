@@ -6,7 +6,6 @@ use alloc::vec::Vec;
 
 use http::{HeaderMap, StatusCode};
 
-use buffering_runtime::Hint;
 
 use crate::ConnId;
 use crate::error::TransportError;
@@ -153,10 +152,7 @@ impl DatagramPull {
         };
         self.said
             .push_back(Said::Do(Action::Close { conn: lease.id() }));
-        self.said.push_back(Said::Hint(match error {
-            Some(_) => Hint::SourceError,
-            None => Hint::SourceEnded,
-        }));
+        self.said.push_back(Said::ended(error));
         self.rearm = true;
         self.feed.ts.on_closed(error, cx.now);
     }

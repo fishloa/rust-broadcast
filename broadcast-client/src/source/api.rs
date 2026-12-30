@@ -54,6 +54,16 @@ pub(crate) enum Said {
     Hint(Hint),
 }
 
+impl Said {
+    /// The connection ended: with a transport error it failed, without one it finished.
+    pub(crate) fn ended(error: Option<&TransportError>) -> Self {
+        Self::Hint(match error {
+            Some(_) => Hint::SourceError,
+            None => Hint::SourceEnded,
+        })
+    }
+}
+
 pub(crate) trait Source: Send {
     fn on_connected(&mut self, _conn: ConnId, _cx: &mut Cx<'_>) {}
     fn on_response(

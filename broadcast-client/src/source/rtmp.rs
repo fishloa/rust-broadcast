@@ -475,7 +475,6 @@ impl RtmpSource {
 }
 
 use crate::source::api::{Cx, Out, Said, Source};
-use buffering_runtime::Hint;
 
 impl Source for RtmpSource {
     fn on_connected(&mut self, conn: ConnId, cx: &mut Cx<'_>) {
@@ -555,11 +554,7 @@ impl Source for RtmpSource {
         }
         self.pump_policy(now);
         if self.connection_count > 0 {
-            self.out.after.push_back(Said::Hint(if error.is_some() {
-                Hint::SourceError
-            } else {
-                Hint::SourceEnded
-            }));
+            self.out.after.push_back(Said::ended(error));
         }
     }
 
@@ -610,6 +605,7 @@ impl Source for RtmpSource {
 mod tests {
     use super::*;
     use crate::source::api::Probe;
+    use buffering_runtime::Hint;
     use crate::source::wake::WakeSlot;
     use crate::tshttp::Event as TsEvent;
     use test_harness::collect::Collected as Media;

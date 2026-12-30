@@ -1769,11 +1769,7 @@ impl Source for RtspSource {
             self.discontinuity_pending
         };
         if discontinuity {
-            self.out.after.push_back(Said::Hint(if error.is_some() {
-                Hint::SourceError
-            } else {
-                Hint::SourceEnded
-            }));
+            self.out.after.push_back(Said::ended(error));
         }
     }
 

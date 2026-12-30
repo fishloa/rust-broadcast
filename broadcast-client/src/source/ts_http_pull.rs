@@ -265,10 +265,7 @@ impl Source for TsHttpPull {
             .take_if(|(lease, _)| lease.id() == conn)
             .is_some()
         {
-            self.said.push_back(Said::Hint(match error {
-                Some(_) => Hint::SourceError,
-                None => Hint::SourceEnded,
-            }));
+            self.said.push_back(Said::ended(error));
             self.feed.ts.set_read_paused(false, cx.now);
             self.feed.ts.on_closed(error, cx.now);
         }
