@@ -1987,7 +1987,7 @@ impl LlHlsSegmenter {
             let scale = t.spec.timescale;
             let take_ends = self.ends_before(next);
             let from: Vec<usize> = self.tracks.iter().map(|t| t.part_start).collect();
-            let short = step < self.part_target_ticks && self.next_part_index > 0;
+            let short = step < self.part_target_ticks && self.next_part_index > 0 && unparted == 0;
             if short && !self.other_tracks_have_media(&from, &take_ends) {
                 self.close_led_segment()?;
                 continue;
@@ -2049,7 +2049,7 @@ impl LlHlsSegmenter {
             .saturating_add(ticks_to_i64(pushed_end));
         let reach = u64::try_from(reach).unwrap_or(0);
         let rest = reach.saturating_sub(stated_end);
-        if rest.saturating_add(self.anchor_last_frame) > self.part_target_ticks {
+        if rest > 0 && self.led() > 0 {
             if !self.rounds_as_the_target(rest) {
                 self.close_full_led_segment()?;
             }
@@ -3460,6 +3460,32 @@ mod discontinuity_tests {
         assert_eq!(without_media, 0, "no track had started");
         let stated: Duration = segments.iter().map(|s| s.duration).sum();
         assert_eq!(stated, Duration::from_millis(2600), "the gap counts");
+    }
+
+    #[test]
+    fn the_pictures_before_a_gap_stay_in_their_segment() {
+        let mut seg = two_track_segmenter();
+        let (video, sound) = (TrackId::new(1), TrackId::new(2));
+        for dts in (0..4600).step_by(200) {
+            seg.push(video, lasting(dts, 200, dts % 1000 == 0))
+                .expect("push");
+            seg.push(sound, lasting(dts, 200, true)).expect("push");
+        }
+        seg.push(video, lasting(4600, 200, false)).expect("push");
+        seg.lead_until_anchor(7000, 2200).expect("lead");
+        seg.leave_gap(video, 2200).expect("gap");
+        for dts in (7000..9000).step_by(200) {
+            seg.push(video, lasting(dts, 200, dts % 1000 == 0))
+                .expect("push");
+        }
+        seg.flush().expect("flush");
+        let segments: Vec<Duration> = segments(&mut seg).iter().map(|s| s.duration).collect();
+        assert_eq!(
+            segments[4],
+            Duration::from_secs(1),
+            "the segment the gap begins in holds its last pictures: {segments:?}"
+        );
+        assert_eq!(segments.iter().sum::<Duration>(), Duration::from_secs(9));
     }
 
     #[test]
