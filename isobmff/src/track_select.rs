@@ -152,13 +152,17 @@ pub fn segment_track_spans(segment: &[u8], limits: &Limits) -> Result<Vec<(Track
                         lasting += sample.sample_duration.map_or(default, u64::from);
                     }
                     let at = match spans.iter().position(|(id, _)| *id == track) {
-                        Some(at) => at,
+                        Some(at) => {
+                            let span = &mut spans[at].1;
+                            span.shown = shown.map_or(span.shown, |first| span.shown.min(first));
+                            at
+                        }
                         None => {
                             spans.push((
                                 track,
                                 TrackSpan {
                                     start: decoded,
-                                    shown: u64::MAX,
+                                    shown: shown.unwrap_or(decoded),
                                     duration: 0,
                                     bytes: 0,
                                 },
@@ -167,7 +171,6 @@ pub fn segment_track_spans(segment: &[u8], limits: &Limits) -> Result<Vec<(Track
                         }
                     };
                     spans[at].1.duration += lasting;
-                    spans[at].1.shown = spans[at].1.shown.min(shown.unwrap_or(u64::MAX));
                     if seen.contains(&track) {
                         continue;
                     }
@@ -184,9 +187,6 @@ pub fn segment_track_spans(segment: &[u8], limits: &Limits) -> Result<Vec<(Track
         }
     }
     for (_, span) in &mut spans {
-        if span.shown == u64::MAX {
-            span.shown = span.start;
-        }
         if span.bytes > 0 {
             span.bytes += shared;
         }

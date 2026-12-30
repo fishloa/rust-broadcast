@@ -901,9 +901,8 @@ impl DashState {
         lock(&self.period).clone()
     }
 
-    /// The Period this program's first segment will open or join, for an MPD
-    /// rendered before any segment closed: a continued program's next number
-    /// and media start are its epoch's.
+    /// The Period this program's first segment will open or join: a continued program's next
+    /// number and media start are its epoch's.
     pub fn first_period(&self, generation: Generation) -> PeriodAnchor {
         lock(&self.period).anchor_for(generation, &self.program_start(), false)
     }
@@ -1452,10 +1451,10 @@ impl PeriodDocument {
 ///
 /// `SegmentTemplate@startNumber` is the number of the first of `segments`, and
 /// its `SegmentTimeline` states each of them as it is (§5.3.9.6). `anchor`
-/// fixes `@presentationTimeOffset`. A Period with no segment yet states one
-/// nominal `@duration`.
+/// fixes `@presentationTimeOffset`.
 ///
-/// `Ok(None)` when no spec is representable or the packager refuses the track.
+/// `Ok(None)` when no spec is representable, the packager refuses the track, or no track has a
+/// sample in `segments`.
 /// `Err(DurationError)` when a duration is zero or rounds to zero ticks.
 pub fn render_period_document(
     segments: &[DashWindowSegment],
@@ -1517,9 +1516,15 @@ fn ticks_of(
     }
 }
 
-/// The segments of `run` as `track` states them: the number of leading segments without it,
-/// one `(start, duration)` for each segment from the first that has it to the last, and whether
-/// that is the newest segment of `run`. A segment holds
+/// What a track states of a run: the number of leading segments left out, one `(start, duration)`
+/// for each segment stated, and whether the last of them is the newest segment of the run.
+struct Timeline {
+    skipped: usize,
+    parts: Vec<(u64, u64)>,
+    to_the_newest: bool,
+}
+
+/// The segments of `run` as `track` states them. A segment holds
 /// its own duration; a segment without the track keeps its number and lasts as the segment
 /// does, and time without media shows as the step to the next start. A segment that lasts
 /// nothing, or starts before the one before it ends, cannot be stated: the list begins after
@@ -1529,7 +1534,7 @@ fn track_timeline(
     track: &TrackId,
     timescale: broadcast_core::timescale::Timescale,
     max_entries: usize,
-) -> Result<(usize, Vec<(u64, u64)>, bool), DurationError> {
+) -> Timeline {
     let mut skipped = 0;
     let mut parts: Vec<(u64, u64)> = Vec::new();
     let (mut end, mut decoded_end) = (0, 0);
@@ -1572,7 +1577,11 @@ fn track_timeline(
     parts.truncate(stated);
     let dropped = parts.len().saturating_sub(max_entries);
     parts.drain(..dropped);
-    Ok((skipped + dropped, parts, to_the_newest))
+    Timeline {
+        skipped: skipped + dropped,
+        parts,
+        to_the_newest,
+    }
 }
 
 /// The `S` entries that state `parts`: a start only where it is not the end of the entry
@@ -1616,14 +1625,18 @@ fn render_representation(
     let target_duration_secs = target_duration.as_secs_f64();
     let flavour = period.flavour();
     let part_target = period.part_target();
-    let (skipped, mut parts, to_the_newest) = track_timeline(
+    let Timeline {
+        skipped,
+        mut parts,
+        to_the_newest,
+    } = track_timeline(
         run,
         source_track,
         timescale,
         limits
             .max_timeline_entries
             .saturating_sub(usize::from(open.is_some())),
-    )?;
+    );
     let Some(&(start, lasted)) = parts.last() else {
         return Ok(None);
     };

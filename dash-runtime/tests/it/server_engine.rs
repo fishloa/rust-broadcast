@@ -1363,7 +1363,7 @@ fn open_for(
 ) -> OpenSegment {
     let newest = state.window_segments().pop().expect("a closed segment");
     let at = Duration::from_nanos(newest.end_ns());
-    let seq = u32::try_from(newest.segment_seq.value() + 1).expect("fits");
+    let seq = newest.segment_seq.value() + 1;
     let spans =
         isobmff::track_select::segment_track_spans(&entry_at(seq, at, at, held).bytes, &limits())
             .expect("spans");
