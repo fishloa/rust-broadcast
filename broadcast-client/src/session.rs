@@ -1027,10 +1027,11 @@ impl Session {
 
     /// `conn` is over. Whether the session held it.
     fn gone(&mut self, conn: ConnId) -> bool {
-        if self.read_ahead.is_on_connection() {
+        let held = self.open.remove(&conn);
+        if held && self.read_ahead.is_on_connection() {
             self.forget_read_ahead();
         }
-        self.open.remove(&conn)
+        held
     }
 
     fn forget_read_ahead(&mut self) {
