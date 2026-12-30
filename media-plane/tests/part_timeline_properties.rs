@@ -342,15 +342,35 @@ const ADD_UP: &str = "the parts of a segment add up to its EXTINF";
 const SAME_BYTES: &str = "a segment is the bytes of its parts";
 const FORWARD: &str = "decode times never go back";
 const NUMBERED: &str = "a segment lists every part it ever listed, numbered from 0 without holes";
-const WITHIN_TARGET: &str = "an EXTINF rounds to the target duration at most";
+const WITHIN_TARGET: &str =
+    "an EXTINF rounds to the target duration at most, but where a segment waits for its key frame";
 const PART_WITHIN_TARGET: &str = "no part with sound in it lasts longer than the part target";
-const ON_TIME: &str = "a playlist states as much time as the media it serves lasts";
+/// The sound's own playlist does not state the time for which the sound is
+/// lost: no part of it can (as before #5310).
+const ON_TIME: &str = "a playlist states the time from its first sample to its last";
 const EVERY_SAMPLE: &str = "every sample of the source is served once";
 
-fn check(playlist: &Playlist, found: &mut Vec<(&'static str, String)>) {
-    let sound_frame = AUDIO_FRAME as f64 / AUDIO_SCALE as f64;
+/// The segments that wait for their key frame, as with a long GOP, and
+/// that `EXT-X-TARGETDURATION` follows: they hold video for all of their
+/// time and no key frame from the target on.
+fn waiting_for_a_key_frame(playlist: &Playlist, arrivals: &[Arrival]) -> BTreeSet<u32> {
+    let waits = |segment: &&Segment| {
+        let video = || {
+            let tracks = segment.parts.iter().flat_map(|p| &p.tracks);
+            tracks.filter(|t| t.video)
+        };
+        let lasts: f64 = video().map(|t| t.ends - t.starts).sum();
+        let from_the_target = (TARGET.as_millis() as i64 / PICTURE_MS) as usize;
+        let late = video().flat_map(|t| &t.samples).skip(from_the_target);
+        let key_frames = late.filter(|id| arrivals[**id as usize].sync).count();
+        key_frames == 0 && lasts + 0.001 >= segment.duration.as_secs_f64()
+    };
+    let waiting = playlist.segments.iter().filter(waits);
+    waiting.map(|s| s.number).collect()
+}
+
+fn check(playlist: &Playlist, waiting: &BTreeSet<u32>, found: &mut Vec<(&'static str, String)>) {
     let mut last_start = [f64::MIN; 2];
-    let mut stated = 0.0;
     for segment in &playlist.segments {
         let n = segment.number;
         let indexes: Vec<u32> = segment.parts.iter().map(|p| p.index).collect();
@@ -366,7 +386,7 @@ fn check(playlist: &Playlist, found: &mut Vec<(&'static str, String)>) {
             ));
         }
         let rounded = (segment.duration + Duration::from_millis(500)).as_secs();
-        if rounded > TARGET.as_secs() {
+        if rounded > TARGET.as_secs() && !waiting.contains(&n) {
             found.push((
                 WITHIN_TARGET,
                 format!("segment {n}: {:?}", segment.duration),
@@ -404,18 +424,33 @@ fn check(playlist: &Playlist, found: &mut Vec<(&'static str, String)>) {
                 *last = track.starts;
             }
         }
-        stated += segment.duration.as_secs_f64();
     }
-    let parts = || playlist.segments.iter().flat_map(|s| &s.parts);
-    let tracks = || parts().flat_map(|p| &p.tracks);
-    let starts = tracks().map(|t| t.starts).fold(f64::MAX, f64::min);
-    let ends = tracks().map(|t| t.ends).fold(f64::MIN, f64::max);
-    if tracks().next().is_some() && (stated - (ends - starts)).abs() > sound_frame + 0.001 {
-        let media = ends - starts;
-        found.push((
-            ON_TIME,
-            format!("{stated:.3} s stated, {media:.3} s of media"),
-        ));
+}
+
+fn tracks(playlist: &Playlist) -> impl Iterator<Item = &InPart> {
+    let parts = playlist.segments.iter().flat_map(|s| &s.parts);
+    parts.flat_map(|p| &p.tracks)
+}
+
+/// From the playlist's first sample to its last, in seconds.
+fn spans(playlist: &Playlist) -> f64 {
+    let starts = tracks(playlist).map(|t| t.starts).fold(f64::MAX, f64::min);
+    let ends = tracks(playlist).map(|t| t.ends).fold(f64::MIN, f64::max);
+    (ends - starts).max(0.0)
+}
+
+/// The playlist states `least` seconds at least and no more than it spans.
+fn check_time(playlist: &Playlist, least: f64, found: &mut Vec<(&'static str, String)>) {
+    let frame = AUDIO_FRAME as f64 / AUDIO_SCALE as f64 + 0.001;
+    let stated: f64 = playlist
+        .segments
+        .iter()
+        .map(|s| s.duration.as_secs_f64())
+        .sum();
+    let spans = spans(playlist);
+    if stated < least - frame || stated > spans + frame {
+        let detail = format!("{stated:.3} s stated, {least:.3} to {spans:.3} s of media");
+        found.push((ON_TIME, detail));
     }
 }
 
@@ -498,9 +533,13 @@ fn a_playlist_states_what_it_serves_whatever_the_source_does() {
                 let arrivals = faulty(fault, gop, at_ms, length_ms);
                 let served = serve(split, &arrivals);
                 let mut found = Vec::new();
-                check(&served.main, &mut found);
+                let waiting = waiting_for_a_key_frame(&served.main, &arrivals);
+                check(&served.main, &waiting, &mut found);
+                check_time(&served.main, spans(&served.main), &mut found);
                 if let Some(rendition) = &served.rendition {
-                    check(rendition, &mut found);
+                    check(rendition, &waiting, &mut found);
+                    let holds = tracks(rendition).map(|t| t.ends - t.starts).sum();
+                    check_time(rendition, holds, &mut found);
                 }
                 check_samples(&served, arrivals.len(), &mut found);
                 runs += 1;
