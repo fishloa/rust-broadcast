@@ -468,18 +468,19 @@ struct TrackState {
     spec: TrackSpec,
     /// Samples buffered for the current (not-yet-cut) segment, in decode order.
     pending: PendingBuf,
-    /// Decode time of the first *pending* sample = the elapsed media time of every
-    /// sample already emitted in earlier segments (media-timescale ticks). This is
-    /// the `base_media_decode_time` (`tfdt`) of the next segment for this track.
+    /// Decode time of the first *pending* sample = the clock's position at the
+    /// last cut (media-timescale ticks). This is the `base_media_decode_time`
+    /// (`tfdt`) of the next segment for this track.
     base_decode: u64,
-    /// Advances `base_decode` past each sample as it is flushed into a
-    /// segment. A *separate* [`MediaClock`] from the anchor's: this one walks
-    /// each track's samples once at cut time, the anchor's walks the anchor's
-    /// once at push time, and each needs its own `last_dts` baseline. Without
-    /// it `base_decode` would be a plain `duration` sum and would stay at `0`
-    /// forever on a `duration: Some(0)` stream, so every segment's `tfdt`
-    /// would collapse to the same value (see [`MediaClock`]).
-    flush_clock: MediaClock,
+    /// Walks every sample pushed on this track; the pending span is its
+    /// position minus `base_decode`.
+    clock: MediaClock,
+}
+
+impl TrackState {
+    fn pending_ticks(&self) -> u64 {
+        self.clock.position().saturating_sub(self.base_decode)
+    }
 }
 
 /// A stateful CMAF segmenter. Build it from the same [`TrackSpec`]s used for the
@@ -538,12 +539,6 @@ pub struct Segmenter {
     anchor: usize,
     /// Target segment duration in the *anchor track's* media timescale.
     target_ticks: u64,
-    /// Buffered duration of the anchor's `pending` samples (media-timescale ticks).
-    anchor_pending_dur: u64,
-    /// Anchor-progress clock: advances `anchor_pending_dur` from each anchor
-    /// sample's `duration`, or from its `dts` delta when `duration` is absent
-    /// or zero (see [`MediaClock`]).
-    anchor_clock: MediaClock,
     /// `sequence_number` of the next media segment (`moof` `mfhd`), 1-based.
     next_seq: u32,
     /// Media segments finished but not yet polled by the caller, in playlist
@@ -614,7 +609,7 @@ impl Segmenter {
                 started: false,
                 pending: PendingBuf::new(),
                 base_decode: 0,
-                flush_clock: MediaClock::new(),
+                clock: MediaClock::new(),
             })
             .collect();
 
@@ -623,8 +618,6 @@ impl Segmenter {
             movie_timescale,
             anchor,
             target_ticks,
-            anchor_pending_dur: 0,
-            anchor_clock: MediaClock::new(),
             next_seq: 1,
             ready: VecDeque::new(),
             pending_discontinuity: false,
@@ -651,6 +644,7 @@ impl Segmenter {
             return Err(Error::TrackAlreadyStarted { track: track_id });
         }
         t.base_decode = base;
+        t.clock.advance(base);
         Ok(())
     }
 
@@ -692,7 +686,7 @@ impl Segmenter {
         // Cut before buffering when the anchor hits a keyframe past the target.
         let cut_now = idx == self.anchor
             && sample.flags.is_sync
-            && self.anchor_pending_dur >= self.target_ticks
+            && self.tracks[self.anchor].pending_ticks() >= self.target_ticks
             && !self.tracks[self.anchor].pending.is_empty();
         // `cut_segment` mutates nothing on failure (both builders it calls
         // return before any state change), so a failed cut — reachable since
@@ -713,9 +707,7 @@ impl Segmenter {
             ));
         }
 
-        if idx == self.anchor {
-            self.anchor_pending_dur += self.anchor_clock.tick(&sample);
-        }
+        self.tracks[idx].clock.tick(&sample);
         self.tracks[idx].pending.push(sample);
         cut_result
     }
@@ -766,17 +758,13 @@ impl Segmenter {
             .tracks
             .iter()
             .filter(|t| !t.pending.is_empty())
-            .map(|t| {
-                let mut clock = MediaClock::resumed_at(t.flush_clock.last_dts());
-                let duration: u64 = t.pending.iter().map(|s| clock.tick(s)).sum();
-                crate::mux_stage::TrackPart {
-                    track: t.spec.track_id,
-                    start: t.base_decode,
-                    duration,
-                    timescale: t.spec.timescale.get(),
-                    bytes: t.pending.iter().map(|s| s.data.len() as u64).sum(),
-                    samples: u32::try_from(t.pending.len()).unwrap_or(u32::MAX),
-                }
+            .map(|t| crate::mux_stage::TrackPart {
+                track: t.spec.track_id,
+                start: t.base_decode,
+                duration: t.pending_ticks(),
+                timescale: t.spec.timescale.get(),
+                bytes: t.pending.iter().map(|s| s.data.len() as u64).sum(),
+                samples: u32::try_from(t.pending.len()).unwrap_or(u32::MAX),
             })
             .collect();
         let spans: Vec<(MediaPreference, u64)> = self
@@ -802,16 +790,9 @@ impl Segmenter {
 
         self.next_seq += 1;
         for t in &mut self.tracks {
-            // Same duration-then-dts-delta rule as the anchor accumulator (see
-            // `MediaClock`): a plain `duration` sum would leave `base_decode`
-            // at 0 forever on a `duration: Some(0)` stream, collapsing every
-            // segment's `tfdt` onto the same decode time.
-            let clock = &mut t.flush_clock;
-            let dur: u64 = t.pending.iter().map(|s| clock.tick(s)).sum();
-            t.base_decode += dur;
+            t.base_decode = t.clock.position();
             t.pending.clear();
         }
-        self.anchor_pending_dur = 0;
         self.ready.push_back(SegmentOut {
             summary: SegmentSummary {
                 track,
