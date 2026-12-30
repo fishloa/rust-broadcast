@@ -1827,6 +1827,114 @@ fn a_first_sample_longer_than_the_part_target_is_its_own_part() {
     );
 }
 
+/// Video-only parts and segments of pictures that last `durations` (90 kHz
+/// ticks), a key frame every `gop`, in segments of 2 s.
+fn cut_pictures(
+    durations: &[u32],
+    gop: usize,
+    part_target: Duration,
+) -> (
+    LlHlsSegmenter,
+    Vec<transmux::ll_hls::PartInfo>,
+    Vec<transmux::ll_hls::SegmentInfo>,
+) {
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![video_track()],
+        timescale(90_000),
+        Duration::from_secs(2),
+        part_target,
+        test_harness::pending_limits(),
+    )
+    .expect("LL-HLS segmenter");
+    let mut dts = 0i64;
+    for (i, &lasts) in durations.iter().enumerate() {
+        seg.push(TrackId::new(1), timed_video(dts, lasts, i % gop == 0))
+            .unwrap();
+        dts += i64::from(lasts);
+    }
+    seg.flush().unwrap();
+    let (parts, segments) = (seg.take_ready_parts(), seg.take_ready_segments());
+    (seg, parts, segments)
+}
+
+/// Every segment's first part starts (`tfdt`) where the segments before it
+/// stated time up to: no media is left for a later segment to state.
+fn assert_segments_start_where_stated(
+    what: &str,
+    parts: &[transmux::ll_hls::PartInfo],
+    segments: &[transmux::ll_hls::SegmentInfo],
+) {
+    let mut stated = Duration::ZERO;
+    for segment in segments {
+        let first = parts
+            .iter()
+            .find(|p| p.segment_seq == segment.segment_seq)
+            .expect("a part");
+        let starts = part_tfdt_for(&first.bytes, 1).expect("tfdt");
+        let starts = Duration::from_nanos(starts * 1_000_000_000 / 90_000);
+        assert!(
+            starts.abs_diff(stated) < Duration::from_micros(20),
+            "{what}: segment {} starts at {starts:?}, {stated:?} stated before it",
+            segment.segment_seq
+        );
+        stated += segment.duration;
+    }
+}
+
+/// #5377: among 40 ms pictures one of 120 ms leaves no cut between 85% and
+/// 100% of the part target (0.40 s or 0.52 s at 0.5 s). The part takes the
+/// picture that crosses the target and states the target; the next part
+/// states the rest with its own media. Every part fits the band, the parts
+/// add up to their segment and no segment leaves media for the next to state.
+#[test]
+fn a_picture_that_crosses_the_part_target_is_made_up_by_the_next_part() {
+    const LONG_EVERY: usize = 74;
+    let durations: Vec<u32> = (1..=600)
+        .map(|i| if i % LONG_EVERY == 0 { 10_800 } else { 3_600 })
+        .collect();
+    for ms in [500, 334, 200] {
+        let what = format!("a 120 ms picture every {LONG_EVERY} at {ms} ms");
+        let (seg, parts, segments) = cut_pictures(&durations, 50, Duration::from_millis(ms));
+        test_harness::ll_hls::assert_parts_fit(&what, &parts, &segments, seg.part_target());
+        assert!(parts.iter().all(|p| p.finding.is_none()), "{what}");
+        assert_segments_start_where_stated(&what, &parts, &segments);
+        let pictures: usize = parts.iter().map(|p| part_sample_count(&p.bytes, 1)).sum();
+        assert_eq!(pictures, durations.len(), "{what}: every picture once");
+    }
+}
+
+/// Pictures of 500 ms at a 500 ms part target, one of them lasting through a
+/// hole of 172 ms: no run of pictures makes up for it, so one part of its
+/// segment is over the target (the last one), the segments start where the
+/// time before them was stated, and the segments after it are clean.
+#[test]
+fn a_hole_that_no_picture_makes_up_for_stays_in_its_segment() {
+    const PICTURE: u32 = 45_000;
+    const HOLE: u32 = 15_480;
+    let mut durations = [PICTURE; 24];
+    durations[5] += HOLE;
+    let target = Duration::from_millis(500);
+    let (_, parts, segments) = cut_pictures(&durations, 4, target);
+    assert_segments_start_where_stated("a 172 ms hole", &parts, &segments);
+    let over: Vec<(u32, u32)> = parts
+        .iter()
+        .filter(|p| p.duration > target)
+        .map(|p| (p.segment_seq, p.part_index.value()))
+        .collect();
+    assert_eq!(over.len(), 1, "{over:?}");
+    let last = segments
+        .iter()
+        .find(|s| s.segment_seq == over[0].0)
+        .expect("its segment");
+    assert_eq!(over[0].1 + 1, last.part_count, "the segment's last part");
+    assert!(
+        parts
+            .iter()
+            .filter(|p| p.segment_seq != over[0].0)
+            .all(|p| p.duration == target)
+    );
+}
+
 /// Fuzz target `transmux_ll_hls_segmenter` (#4986): a coarse anchor timescale
 /// floors the part target to whole ticks, so a 30 ms target on a 25 Hz track
 /// became one 40 ms tick and every 40 ms part passed as fitting. A part over

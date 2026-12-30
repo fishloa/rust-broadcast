@@ -2425,6 +2425,15 @@ impl LlHlsSegmenter {
         t.span(end..t.pending.len()) == 0
     }
 
+    /// Whether a part with `media` ticks of the anchor from its `part_start`
+    /// may state time only up to its budget's end and leave the rest of its
+    /// media to the parts after it: the rest is no more than a part target.
+    /// The picture that crosses the budget's end then goes into the part.
+    fn overhangs(&self, media: u64) -> bool {
+        let over = media.saturating_sub(self.part_budget());
+        over > 0 && over <= self.part_target_ticks
+    }
+
     /// Where the part that starts at the anchor's `part_start` ends (an index
     /// into the anchor's `pending`): the last reorder-closed boundary within
     /// `limit` that leaves the part at least 85% of the part budget, else the
@@ -2459,7 +2468,9 @@ impl LlHlsSegmenter {
             return PartEnd::At(limit.max(t.part_start + 1));
         }
         let span = limit.saturating_sub(t.part_start);
-        let floor = self.part_budget() * PART_MIN_PERCENT / PERCENT_SCALE;
+        let floor = (self.part_target_ticks * PART_MIN_PERCENT / PERCENT_SCALE)
+            .saturating_add(self.stated_end)
+            .saturating_sub(t.part_base_decode());
         let present = |s: &Sample| {
             s.timing
                 .and_then(|timing| timing.pts().or_else(|| timing.dts()))
@@ -2473,7 +2484,8 @@ impl LlHlsSegmenter {
         }
         let mut max_before: Option<i64> = None;
         let mut closed_in_band: Option<(usize, Option<i64>)> = None;
-        let mut last_fit: Option<usize> = None;
+        let mut last_fit: Option<(usize, u64)> = None;
+        let mut crossing: Option<(usize, u64)> = None;
         let mut above: Option<(usize, Option<i64>)> = None;
         let mut elapsed = 0u64;
         for (i, s) in window.iter().enumerate() {
@@ -2492,15 +2504,29 @@ impl LlHlsSegmenter {
                 continue;
             }
             if i < span {
-                last_fit = Some(i + 1);
+                last_fit = Some((i + 1, elapsed));
                 if closed && elapsed >= floor {
                     closed_in_band = Some((i + 1, max_before));
                 }
-            } else if closed && above.is_none() {
+                continue;
+            }
+            crossing = crossing.or(Some((i + 1, elapsed)));
+            if closed && above.is_none() {
                 above = Some((i + 1, max_before));
             }
         }
-        let Some((end, before)) = closed_in_band.or(last_fit.map(|end| (end, None))).or(above)
+        let in_band = last_fit.is_some_and(|(_, fits)| fits >= floor);
+        if let Some((end, _)) = crossing.filter(|&(_, lasts)| !in_band && self.overhangs(lasts)) {
+            if end < window.len() {
+                return PartEnd::At(t.part_start + end);
+            }
+            if !sealed {
+                return PartEnd::Wait;
+            }
+        }
+        let Some((end, before)) = closed_in_band
+            .or(last_fit.map(|(end, _)| (end, None)))
+            .or(above)
         else {
             return PartEnd::Wait;
         };
@@ -2722,7 +2748,16 @@ impl LlHlsSegmenter {
         let base = self.tracks[anchor].part_base_decode();
         let stated_before = self.stated_end;
         let paid = anchor_media_ticks.min(self.led());
-        let media_end = base.saturating_add(anchor_media_ticks).max(stated_before);
+        let leaves_media = take_ends[anchor] < self.tracks[anchor].pending.len();
+        let budget_end = if !final_part && leaves_media && self.overhangs(anchor_media_ticks) {
+            stated_before.saturating_add(self.part_target_ticks)
+        } else {
+            u64::MAX
+        };
+        let media_end = base
+            .saturating_add(anchor_media_ticks)
+            .max(stated_before)
+            .min(budget_end);
         let anchor_span_ticks = media_end - stated_before;
         // RFC 8216bis section 4.4.4.9: `EXT-X-PART` `DURATION` is the duration
         // of the Partial Segment. A non-final part in which the anchor
@@ -2747,9 +2782,9 @@ impl LlHlsSegmenter {
             let t = &self.tracks[leader];
             (leader, t.span(t.part_start..take_ends[leader]))
         } else {
-            self.stating_span(|i, t| {
-                let end = take_ends[i];
-                t.span(t.part_start..end)
+            self.stating_span(|i, t| match i == anchor {
+                true => anchor_span_ticks,
+                false => t.span(t.part_start..take_ends[i]),
             })
         };
         // A segment with no time lists no part: its samples go in the segment
