@@ -31,7 +31,8 @@ pub fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
 /// # Errors
 ///
 /// The platform verifier cannot be set up.
-pub fn platform_verifier() -> Result<Arc<dyn ServerCertVerifier>, rustls::Error> {
+pub fn platform_verifier()
+-> Result<Arc<dyn rustls::client::danger::ServerCertVerifier>, rustls::Error> {
     let platform = rustls_platform_verifier::Verifier::new(crypto_provider())?;
     Ok(Arc::new(OffRuntime(platform)))
 }
