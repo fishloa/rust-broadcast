@@ -523,7 +523,7 @@ pub(crate) struct ProgramServing {
 }
 
 /// The primary origin's settings every sibling origin repeats.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct SiblingParams {
     target_duration: Duration,
     part_target: Duration,
@@ -531,6 +531,7 @@ struct SiblingParams {
     continuation: hls_runtime::server::HlsContinuation,
     program_date_time: crate::config::ProgramDateTimeSource,
     hold_cold_playlist: bool,
+    dated_from: hls_runtime::server::ArrivalAnchor,
 }
 
 pub(crate) use crate::defaults::MAX_SUBTITLE_RENDITIONS;
@@ -640,7 +641,7 @@ impl ProgramServing {
     /// segment (see [`PeriodCursor`]).
     fn build_audio_siblings(
         route: &RouteHandle,
-        params: SiblingParams,
+        params: &SiblingParams,
         decls: &[hls_runtime::server::AudioRenditionDecl],
     ) -> Result<
         (Vec<AudioServing>, Vec<Arc<hls_runtime::server::HlsOrigin>>),
@@ -669,7 +670,7 @@ impl ProgramServing {
 
     fn build_dvr_slot(
         route: &RouteHandle,
-        params: SiblingParams,
+        params: &SiblingParams,
         program: ProgramId,
         archive: ArchiveUse,
         previous: Option<&ProgramContinuation>,
@@ -729,7 +730,7 @@ impl ProgramServing {
     }
 
     fn base_hls_config(
-        params: SiblingParams,
+        params: &SiblingParams,
         trunk: Arc<Trunk>,
         container: Container,
     ) -> HlsOriginConfig {
@@ -748,9 +749,10 @@ impl ProgramServing {
         .with_continuation(params.continuation)
         .with_hold_cold_playlist(params.hold_cold_playlist);
         if params.program_date_time == crate::config::ProgramDateTimeSource::Arrival {
-            config = config.with_program_date_time_arrival(Arc::new(|| {
-                jiff::Timestamp::now().as_millisecond()
-            }));
+            let now = Arc::new(|| jiff::Timestamp::now().as_millisecond());
+            config = config
+                .with_program_date_time_arrival(now)
+                .with_arrival_anchor(params.dated_from.clone());
         }
         if matches!(container, Container::Fmp4 | Container::WebVtt) {
             config = config.with_low_latency(params.part_target);
@@ -787,8 +789,9 @@ impl ProgramServing {
             continuation: hls_continuation,
             program_date_time,
             hold_cold_playlist,
+            dated_from: Default::default(),
         };
-        let mut builder = Self::base_hls_config(params, Arc::clone(&trunk), container);
+        let mut builder = Self::base_hls_config(&params, Arc::clone(&trunk), container);
         if let Some(declared) = declared_bandwidth_bps {
             builder = builder.with_declared_bandwidth_bps(declared);
         }
@@ -806,7 +809,7 @@ impl ProgramServing {
         let sibling_decls: &[hls_runtime::server::AudioRenditionDecl] =
             if split_audio { audio_renditions } else { &[] };
         let (audio_servings, sibling_origins) =
-            Self::build_audio_siblings(route, params, sibling_decls)?;
+            Self::build_audio_siblings(route, &params, sibling_decls)?;
 
         if !sibling_origins.is_empty() {
             builder = builder.with_audio_sibling_origins(sibling_origins);
@@ -844,7 +847,7 @@ impl ProgramServing {
         }
 
         let (slot, dvr_feed, dvr_final_polls) =
-            Self::build_dvr_slot(route, params, program, archive, previous, &trunk);
+            Self::build_dvr_slot(route, &params, program, archive, previous, &trunk);
 
         Ok(Arc::new(ProgramServing {
             warms,
@@ -885,14 +888,7 @@ impl ProgramServing {
             audio_rendition_servings: audio_servings,
             track_segments: Default::default(),
             subtitle_servings: Mutex::new(Vec::new()),
-            sibling_params: SiblingParams {
-                target_duration,
-                part_target,
-                window_segments,
-                continuation: hls_continuation,
-                program_date_time,
-                hold_cold_playlist,
-            },
+            sibling_params: params,
         }))
     }
 
@@ -1175,12 +1171,12 @@ impl ProgramServing {
         {
             return None;
         }
-        let params = self.sibling_params;
+        let params = self.sibling_params.clone();
         let mut built = Vec::with_capacity(decls.len());
         for (slot, (decl, identity)) in decls.iter().zip(identities).enumerate() {
             let trunk = Trunk::new(crate::source::live_trunk_config(params.window_segments));
             let builder =
-                ProgramServing::base_hls_config(params, Arc::clone(&trunk), Container::WebVtt)
+                ProgramServing::base_hls_config(&params, Arc::clone(&trunk), Container::WebVtt)
                     .with_playlist_uri(decl.uri.clone());
             let origin = match HlsOrigin::new(builder) {
                 Ok(origin) => Arc::new(origin),

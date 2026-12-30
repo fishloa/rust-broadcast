@@ -6,6 +6,10 @@ documented here. The format follows
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- `ArrivalAnchor` and `HlsOriginConfig::with_arrival_anchor`: the origins of one programme's renditions that are given clones of one anchor date their segments from it, so the same instant of the timeline has the same `EXT-X-PROGRAM-DATE-TIME` in every rendition. An origin without one keeps an anchor of its own, as before (#5267).
+
 ### Fixed
 
 - LL-HLS: `EXT-X-DISCONTINUITY` for the segment after a break stands in the first playlist that lists the segment before it closed, before the preload hint, and the open segment's `EXT-X-PROGRAM-DATE-TIME` has the time without media from its first part on. The tag came with the segment's first part, after its number was already hinted, and the date changed when the segment closed; hls.js 1.6 kept what it first saw and stopped (#5267).

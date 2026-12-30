@@ -56,13 +56,13 @@ pub use subtitle_decl::{SUBTITLE_PLAYLIST_EXTENSION, SUBTITLE_PLAYLIST_PREFIX};
 
 pub use continuation::{ContinuationError, HlsContinuation, MAX_MEDIA_SEQUENCE_OFFSET, OriginTail};
 pub use engine::{
-    AudioRenditionDecl, BLOCKING_RELOAD_TARGET_DURATIONS, BlockingQuery, CLOSED_CAPTIONS_GROUP_ID,
-    ClosedCaptionDecl, ClosedSegment, DEFAULT_TRACK_ID, HOLD_COLD_PLAYLIST_DEFAULT, HlsBody,
-    HlsMasterError, HlsOrigin, HlsOriginBuildError, HlsOriginConfig, HlsRequest, HttpPriority,
-    InProgressSegment, RenditionSibling, SUBTITLES_GROUP_ID, SkipDirective, SubtitleRenditionDecl,
-    master_playlist_m3u8, playlist_reload_timeout, validate_audio_renditions,
-    validate_audio_renditions_relaxed, validate_closed_caption_overrides,
-    validate_subtitle_renditions,
+    ArrivalAnchor, AudioRenditionDecl, BLOCKING_RELOAD_TARGET_DURATIONS, BlockingQuery,
+    CLOSED_CAPTIONS_GROUP_ID, ClosedCaptionDecl, ClosedSegment, DEFAULT_TRACK_ID,
+    HOLD_COLD_PLAYLIST_DEFAULT, HlsBody, HlsMasterError, HlsOrigin, HlsOriginBuildError,
+    HlsOriginConfig, HlsRequest, HttpPriority, InProgressSegment, RenditionSibling,
+    SUBTITLES_GROUP_ID, SkipDirective, SubtitleRenditionDecl, master_playlist_m3u8,
+    playlist_reload_timeout, validate_audio_renditions, validate_audio_renditions_relaxed,
+    validate_closed_caption_overrides, validate_subtitle_renditions,
 };
 pub use resource::{
     IFRAME_SEGMENT_PREFIX, INIT_EXTENSION, INIT_PREFIX, InitFile, PART_PREFIX, PartFile,

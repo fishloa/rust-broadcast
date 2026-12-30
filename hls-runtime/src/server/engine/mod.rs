@@ -393,6 +393,12 @@ struct WindowSegment {
     media_anchor: Option<timed_metadata::MediaTime>,
 }
 
+/// The date of one instant of a programme's timeline: `(timeline position,
+/// wall epoch ms)`, taken when the first segment of any origin that holds a
+/// clone arrives ([`HlsOriginConfig::with_arrival_anchor`]).
+#[derive(Clone, Debug, Default)]
+pub struct ArrivalAnchor(Arc<Mutex<Option<(timed_metadata::MediaTime, i64)>>>);
+
 /// One closed segment's identity/metadata as tracked by this origin's
 /// `Window` — [`HlsOrigin::closed_segments`]'s return shape. Deliberately
 /// excludes the segment's bytes: a caller merging this with another
@@ -1605,6 +1611,7 @@ pub struct HlsOriginConfig {
     max_frame_rate_millihertz: u32,
     ts_probe: transmux::TsDemuxLimits,
     arrival_clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
+    arrival_anchor: ArrivalAnchor,
     declared_bandwidth_bps: Option<u64>,
     audio_renditions: Vec<AudioRenditionDecl>,
     audio_sibling_origins: Vec<Arc<HlsOrigin>>,
@@ -1766,6 +1773,7 @@ impl HlsOriginConfig {
             max_frame_rate_millihertz,
             ts_probe,
             arrival_clock: None,
+            arrival_anchor: ArrivalAnchor::default(),
             declared_bandwidth_bps: None,
             audio_renditions: Vec::new(),
             audio_sibling_origins: Vec::new(),
@@ -1862,6 +1870,18 @@ impl HlsOriginConfig {
         clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     ) -> Self {
         self.arrival_clock = Some(clock);
+        self
+    }
+
+    /// The origins of one programme's renditions date their segments from
+    /// one anchor: give each of them a clone of the same [`ArrivalAnchor`].
+    /// The same instant of the programme's timeline then has the same
+    /// `EXT-X-PROGRAM-DATE-TIME` in every rendition, by which a client aligns
+    /// them (RFC 8216 section 4.3.2.6). Without it an origin has an anchor of
+    /// its own, taken when its own first segment arrives.
+    #[must_use]
+    pub fn with_arrival_anchor(mut self, anchor: ArrivalAnchor) -> Self {
+        self.arrival_anchor = anchor;
         self
     }
 
@@ -2087,12 +2107,11 @@ pub struct HlsOrigin {
     /// [`HlsOriginConfig::with_program_date_time_arrival`]). `None` => no arrival
     /// source.
     arrival_clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
-    /// Recorded origin: `(segment timeline start, wall epoch ms)`. Set
-    /// once, the first time a segment drains into the window while an arrival
-    /// clock is configured; never reset for the life of the origin.
-    /// Lock order: `window` -> `arrival_origin` (arrival_origin is never
-    /// taken before window).
-    arrival_origin: Mutex<Option<(timed_metadata::MediaTime, i64)>>,
+    /// Set once, the first time a segment drains into the window of an
+    /// origin that shares it while an arrival clock is configured; never
+    /// reset. Lock order: `window` -> `arrival_origin` (arrival_origin is
+    /// never taken before window).
+    arrival_origin: ArrivalAnchor,
     /// Operator-declared peak bitrate (see
     /// [`HlsOriginConfig::with_declared_bandwidth_bps`]) — `None` means none.
     declared_bandwidth_bps: Option<u64>,
@@ -2225,7 +2244,7 @@ impl HlsOrigin {
             ts_probe: config.ts_probe,
             max_cached_renders: config.max_cached_renders,
             arrival_clock: config.arrival_clock,
-            arrival_origin: Mutex::new(None),
+            arrival_origin: config.arrival_anchor,
             declared_bandwidth_bps: config.declared_bandwidth_bps,
             audio_renditions: config.audio_renditions,
             audio_sibling_origins: config.audio_sibling_origins,
@@ -3391,7 +3410,7 @@ impl HlsOrigin {
         // configured. "this segment ended about now, so it started
         // duration ago" (issue #1423 B2a).
         if self.arrival_clock.is_some() {
-            let mut origin = locked(&self.arrival_origin);
+            let mut origin = locked(&self.arrival_origin.0);
             if origin.is_none()
                 && let Some(clock) = &self.arrival_clock
                 && let Ok(ticks) = u64::try_from(
@@ -3522,7 +3541,7 @@ impl HlsOrigin {
             return Some(broadcast_hls::ProgramDateTime::from_timestamp(ts));
         }
         // (2) Arrival origin.
-        let origin = *locked(&self.arrival_origin);
+        let origin = *locked(&self.arrival_origin.0);
         if let Some((origin_start, origin_epoch_ms)) = origin {
             let delta_ms = (i128::from(start.ticks_90khz())
                 - i128::from(origin_start.ticks_90khz()))

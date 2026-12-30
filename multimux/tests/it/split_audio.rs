@@ -2569,6 +2569,9 @@ fn listed(playlist: &str) -> Vec<Listed> {
 /// unless it is independent or without media (RFC 8216bis §4.4.4.9;
 /// AVPlayer stops on a shorter one).
 ///
+/// A segment has the same date in the picture's playlist and the sound's, to
+/// within a frame of sound: a client aligns the two by their dates.
+///
 /// Each loss begins inside a segment: one that begins right after a segment
 /// has closed is only known when the hint of the next one is out.
 #[tokio::test]
@@ -2576,6 +2579,7 @@ async fn what_a_playlist_says_about_a_segment_never_changes() {
     const LOST_S: f64 = 3.0;
     const PLAYED_S: i64 = 16;
     const LOOPED_FRAMES: usize = 75;
+    const SOUND_FRAME_S: f64 = 0.024;
     let looped = |source: &Source| {
         let scale = source.spec.timescale.get();
         let step = match source.spec.config.audio_sample_rate() {
@@ -2740,6 +2744,15 @@ async fn what_a_playlist_says_about_a_segment_never_changes() {
                 broken.push(format!(
                     "{case}: {name} {number} is dated {since:.3} s after a segment of {lasted} s, discontinuous {}",
                     stated.discontinuous
+                ));
+            }
+        }
+        for (name, number) in said.keys() {
+            let apart = dated(name, *number).zip(dated("audio/a0.m3u8", *number));
+            let apart = apart.map_or(0.0, |(picture, sound)| sound - picture);
+            if apart.abs() > SOUND_FRAME_S {
+                broken.push(format!(
+                    "{case}: segment {number} is dated {apart:.3} s later in the sound's playlist"
                 ));
             }
         }
