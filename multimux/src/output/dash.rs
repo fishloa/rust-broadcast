@@ -205,31 +205,26 @@ fn render_mpd_at_with_flavour(
     };
     let window = serving.dash_window_segments();
     serving.estimate_rates();
-    dash_runtime::server::render_mpd_at(
-        route.name(),
-        serving.dash_state(),
-        &window,
-        origin,
-        published,
-        route.target_duration(),
-        route.part_target(),
-        MPD_MIN_BUFFER_TIME,
-        flavour,
-        Some(&context),
-        &broadcast_client::Config::for_profile(
-            broadcast_core::Profile::Server,
-            broadcast_client::SourceKind::Auto,
-        )
-        .dash_limits,
+    let limits = broadcast_client::Config::for_profile(
+        broadcast_core::Profile::Server,
+        broadcast_client::SourceKind::Auto,
     )
-    .unwrap_or_else(|error| {
+    .dash_limits;
+    let request = dash_runtime::server::MpdRequest::new(route.name(), &window, origin, &limits)
+        .with_published(published)
+        .with_target_duration(route.target_duration())
+        .with_part_target(route.part_target())
+        .with_min_buffer_time(MPD_MIN_BUFFER_TIME)
+        .with_flavour(flavour)
+        .with_serving(&context);
+    dash_runtime::server::render_mpd_at(serving.dash_state(), &request).unwrap_or_else(|error| {
         tracing::warn!(route = route.name(), %error, "DASH MPD refused");
         None
     })
 }
 
 /// This route's answer to `dash_runtime::server::DashServing`: the retained
-/// replaced programs and the program's own first Period.
+/// replaced programs and the segment the program is cutting.
 struct RouteDash<'a> {
     serving: &'a crate::route::ProgramServing,
     /// Held from before the window is read until the MPD is rendered.
@@ -967,7 +962,7 @@ mod tests {
         assert_eq!(period.id, "1", "{mpd}");
         assert_eq!(
             period.start_number,
-            new.window_segments(program)[0].public_seq,
+            new.window_segments(program)[0].place.number,
             "startNumber is the first new segment's number: {mpd}"
         );
         assert!(
@@ -1115,7 +1110,7 @@ mod tests {
         let first_new = new
             .window_segments(program)
             .first()
-            .map_or(5, |s| s.public_seq);
+            .map_or(5, |s| s.place.number);
         let skipped = first_new - 1;
         new.add_segment(
             program,

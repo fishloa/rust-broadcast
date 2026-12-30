@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use dash_runtime::ingest::{IngestMethod, IngestState, RequestMeta, classify};
 use dash_runtime::server::{
-    DashFlavour, DashState, FIRST_SEGMENT_NUMBER, PeriodCursor, PresentationEpoch, render_mpd_at,
+    DashState, FIRST_SEGMENT_NUMBER, MpdRequest, PeriodCursor, PresentationEpoch, render_mpd_at,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -41,19 +41,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_max_timeline_entries(100_000)
         .with_max_base_urls(64)
         .with_max_segment_urls(100_000);
-    let mpd = render_mpd_at(
-        "example",
-        &dash,
-        &[],
-        origin,
-        origin,
-        Duration::from_secs(2),
-        Duration::from_millis(500),
-        Duration::from_secs(4),
-        DashFlavour::Standard,
-        None,
-        &limits,
-    );
+    let request = MpdRequest::new("example", &[], origin, &limits)
+        .with_target_duration(Duration::from_secs(2))
+        .with_part_target(Duration::from_millis(500))
+        .with_min_buffer_time(Duration::from_secs(4));
+    let mpd = render_mpd_at(&dash, &request);
     println!(
         "origin MPD: {} bytes",
         mpd.expect("renderable").map_or(0, |m| m.len())

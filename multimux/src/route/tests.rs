@@ -3069,12 +3069,12 @@ mod program_registry_tests {
             let window = serving.dash_window_segments();
             assert_eq!(window.len(), trunks.len().min(RETAINED_WINDOW));
             for segment in &window {
-                let path = format!("/cam/seg-1-{}.m4s", segment.public_seq);
+                let path = format!("/cam/seg-1-{}.m4s", segment.place.number);
                 let (status, _) = crate::testutil::get_bytes(&app, &path).await;
                 assert_eq!(status, axum::http::StatusCode::OK, "{path}");
             }
             assert_eq!(live(&trunks), window.len());
-            let evicted = window[0].public_seq.checked_sub(2);
+            let evicted = window[0].place.number.checked_sub(2);
             if let Some(evicted) = evicted.filter(|n| *n > 0) {
                 let (status, _) =
                     crate::testutil::get_bytes(&app, &format!("/cam/seg-1-{evicted}.m4s")).await;
@@ -3121,7 +3121,7 @@ mod program_registry_tests {
             trunks.push(session(&next, 1));
             route.retire();
             route = next;
-            let first = route.window_segments(SPTS_PROGRAM_ID)[0].public_seq;
+            let first = route.window_segments(SPTS_PROGRAM_ID)[0].place.number;
             assert!(first > newest);
             newest = first;
         }
@@ -3147,7 +3147,7 @@ mod program_registry_tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(gone.strong_count(), 0);
         session(&new, 1);
-        assert_eq!(new.window_segments(SPTS_PROGRAM_ID)[0].public_seq, 4);
+        assert_eq!(new.window_segments(SPTS_PROGRAM_ID)[0].place.number, 4);
         let serving = new.serving(SPTS_PROGRAM_ID).expect("published");
         assert_eq!(serving.dash_window_segments().len(), 1);
     }

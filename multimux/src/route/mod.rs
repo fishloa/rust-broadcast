@@ -1420,13 +1420,13 @@ impl ProgramServing {
                 match tracks.iter_mut().find(|(id, _)| *id == track) {
                     Some((_, held)) => {
                         held.duration = held.duration.saturating_add(span.duration);
-                        held.bytes = held.bytes.saturating_add(span.bytes);
                     }
                     None => tracks.push((track, span)),
                 }
             }
         }
         Some(dash_runtime::server::OpenSegment::new(
+            self.epoch().seq_offset + u64::from(segment.value()),
             self.ll_hls.init_generation_for(segment),
             first.discontinuous,
             tracks,
@@ -1443,7 +1443,7 @@ impl ProgramServing {
         });
         let epoch = window.last().map_or_else(
             || self.epoch(),
-            |last| self.epoch().continued(last.public_seq, last.end_ns()),
+            |last| self.epoch().continued(last.place.number, last.end_ns()),
         );
         ProgramContinuation {
             window,

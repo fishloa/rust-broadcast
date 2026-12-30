@@ -18,10 +18,9 @@ use broadcast_core::ParseWith;
 use broadcast_core::ids::TrackId;
 use broadcast_core::units::NANOS_PER_SEC;
 use dash_runtime::server::{
-    DashFlavour, DashServing, DashState, DashWindowSegment, FIRST_SEGMENT_NUMBER, MpdStamp,
-    OpenSegment, PeriodAnchor, PeriodDocument, PresentationEpoch, assemble_mpd, first_period,
-    format_iso8601, period_plans, period_runs, render_mpd_at, render_period_document,
-    select_representable_track, xs_duration_secs,
+    DashFlavour, DashServing, DashState, DurationError, FIRST_SEGMENT_NUMBER, MpdRequest, MpdStamp,
+    OpenSegment, PresentationEpoch, format_iso8601, render_mpd_at, select_representable_track,
+    xs_duration_secs,
 };
 use jiff::Timestamp;
 use media_plane::ids::{Generation, SegmentSeq};
@@ -168,21 +167,43 @@ fn gap(seq: u32) -> SegmentCursorItem {
     SegmentCursorItem::Segment(entry(seq, TARGET, true))
 }
 
+/// Renders the window of `state` as `change` has it, every value the tests do not look at the same.
+fn try_render(
+    state: &DashState,
+    change: impl for<'a> Fn(MpdRequest<'a>) -> MpdRequest<'a>,
+) -> Result<Option<String>, DurationError> {
+    render_with(state, &test_harness::limits::dash(), None, change)
+}
+
+fn render_with(
+    state: &DashState,
+    limits: &broadcast_dash::limits::Limits,
+    serving: Option<&dyn DashServing>,
+    change: impl for<'a> Fn(MpdRequest<'a>) -> MpdRequest<'a>,
+) -> Result<Option<String>, DurationError> {
+    let window = state.window_segments();
+    let mut request = MpdRequest::new("cam", &window, origin(), limits)
+        .with_target_duration(TARGET)
+        .with_part_target(PART)
+        .with_min_buffer_time(Duration::from_secs(2));
+    request.serving = serving;
+    render_mpd_at(state, &change(request))
+}
+
 fn render(state: &DashState, flavour: DashFlavour) -> Option<String> {
-    render_mpd_at(
-        "cam",
+    try_render(state, |request| request.with_flavour(flavour)).expect("renderable")
+}
+
+/// [`render`] for an origin that answers `serving`.
+fn render_serving(state: &DashState, flavour: DashFlavour, serving: &dyn DashServing) -> String {
+    render_with(
         state,
-        &state.window_segments(),
-        origin(),
-        origin(),
-        TARGET,
-        PART,
-        core::time::Duration::from_secs(2),
-        flavour,
-        None,
         &test_harness::limits::dash(),
+        Some(serving),
+        |request| request.with_flavour(flavour),
     )
     .expect("renderable")
+    .expect("an MPD")
 }
 
 fn publish_time_of(mpd: &str) -> String {
@@ -289,31 +310,21 @@ fn xs_duration_secs_refuses_every_value_that_is_not_a_positive_finite_duration()
     }
 }
 
-/// A zero target duration is refused where it enters the library, rather
+/// A target or part target of zero, or none given, is refused with an error that names it, rather
 /// than panicking in a debug build or rendering `PT0S` in a release one.
 #[test]
-fn a_zero_target_duration_is_refused_with_a_typed_error() {
-    let error = PeriodDocument::new(
-        1,
-        1,
-        Generation::new(1),
-        origin(),
-        Duration::ZERO,
-        PART,
-        Duration::from_secs(2),
-        DashFlavour::Standard,
-    )
-    .expect_err("zero target duration");
-    assert!(
-        matches!(
-            error,
-            dash_runtime::server::DurationError::ZeroDuration {
-                field: "target_duration",
-                ..
-            }
-        ),
-        "{error:?}"
-    );
+fn a_zero_target_is_refused_with_a_typed_error() {
+    let state = state_with(&entries_lasting(&[TARGET]), 1);
+    let refused = |error: Result<Option<String>, DurationError>| match error {
+        Err(DurationError::ZeroDuration { field, .. }) => field,
+        other => panic!("{other:?}"),
+    };
+    let without_target = try_render(&state, |request| {
+        request.with_target_duration(Duration::ZERO)
+    });
+    assert_eq!(refused(without_target), "target_duration");
+    let without_part = try_render(&state, |request| request.with_part_target(Duration::ZERO));
+    assert_eq!(refused(without_part), "part_target");
 }
 
 /// A duration shorter than half a tick rounds to zero and is refused, not
@@ -326,78 +337,20 @@ fn a_target_duration_below_one_tick_is_refused() {
         open,
         tracks: false,
     };
-    let error = render_mpd_at(
-        "cam",
+    let error = render_with(
         &state,
-        &state.window_segments(),
-        origin(),
-        origin(),
-        Duration::from_nanos(5),
-        Duration::from_nanos(5),
-        Duration::from_secs(2),
-        DashFlavour::LowLatency,
-        Some(&serving),
         &test_harness::limits::dash(),
+        Some(&serving),
+        |request| {
+            request
+                .with_flavour(DashFlavour::LowLatency)
+                .with_target_duration(Duration::from_nanos(5))
+                .with_part_target(Duration::from_nanos(5))
+        },
     )
     .expect_err("zero ticks");
     assert!(
-        matches!(error, dash_runtime::server::DurationError::ZeroTicks { .. }),
-        "{error:?}"
-    );
-}
-
-/// The typed duration error reaches a caller that renders through `render_mpd_at`.
-#[test]
-fn render_mpd_at_reports_a_zero_target_duration_to_the_caller() {
-    let state = state_with(&entries_lasting(&[TARGET]), 1);
-    let error = render_mpd_at(
-        "zero",
-        &state,
-        &state.window_segments(),
-        origin(),
-        origin(),
-        Duration::ZERO,
-        PART,
-        Duration::from_secs(2),
-        DashFlavour::Standard,
-        None,
-        &test_harness::limits::dash(),
-    )
-    .expect_err("zero target duration");
-    assert!(
-        matches!(
-            error,
-            dash_runtime::server::DurationError::ZeroDuration {
-                field: "target_duration",
-                ..
-            }
-        ),
-        "{error:?}"
-    );
-}
-
-/// A zero part target is refused for the same reason.
-#[test]
-fn a_zero_part_target_is_refused_with_a_typed_error() {
-    let error = PeriodDocument::new(
-        1,
-        1,
-        Generation::new(1),
-        origin(),
-        TARGET,
-        Duration::ZERO,
-        Duration::from_secs(2),
-        DashFlavour::LowLatency,
-    )
-    .expect_err("zero part target");
-    assert!(
-        matches!(
-            error,
-            dash_runtime::server::DurationError::ZeroDuration {
-                field: "part_target",
-                ..
-            }
-        ),
+        matches!(error, DurationError::ZeroTicks { .. }),
         "{error:?}"
     );
 }
@@ -492,63 +445,38 @@ fn a_segment_marked_discontinuous_opens_a_new_period() {
 }
 
 #[test]
-fn period_runs_split_at_a_gap_and_at_a_period_change() {
-    let anchor = first_period(1);
-    let later = anchor.clone().with_ordinal(1);
-    let segment = |seq: u32, gap: bool, period: Option<PeriodAnchor>| {
-        let segment = DashWindowSegment::new(
-            SegmentSeq::new(seq),
-            4.0,
-            u64::from(seq - 1) * 4_000_000_000,
-            u64::from(seq),
-        )
-        .in_period(period, Generation::new(1))
-        .of_instance(1);
-        if gap { segment.as_gap() } else { segment }
-    };
-    let window = [
-        segment(1, false, Some(anchor.clone())),
-        segment(2, false, Some(anchor.clone())),
-        segment(3, true, Some(anchor.clone())),
-        segment(4, false, Some(later.clone())),
-    ];
-    let runs = period_runs(&window);
-    assert_eq!(runs.len(), 2);
-    assert_eq!(runs[0].segments.len(), 2);
-    assert!(runs[0].ended_by.is_some_and(|s| s.gap));
-    assert_eq!(runs[1].segments.len(), 1);
-    assert!(runs[1].ended_by.is_none());
-}
-
-#[test]
 fn plan_ids_and_starts_are_fixed_for_the_life_of_the_window() {
     let state = state(2);
     state.set_track_specs(vec![video_spec(1)]);
     drain(&state, vec![media(1)]);
     drain(&state, vec![gap(2)]);
     drain(&state, vec![media(3)]);
-    let plans = period_plans(&state, &state.window_segments(), None);
-    assert_eq!(plans.len(), 1, "the gap slid out of a 2-segment window");
-    assert_eq!(plans[0].anchor.first.number, 3);
     let mpd = render(&state, DashFlavour::Standard).expect("renders");
+    assert_eq!(
+        mpd.matches("<Period ").count(),
+        1,
+        "the gap slid out: {mpd}"
+    );
+    assert!(mpd.contains("<Period id=\"1\" start=\"PT8S\">"), "{mpd}");
     assert!(mpd.contains("startNumber=\"3\""), "{mpd}");
 }
 
 #[test]
 fn a_retained_program_keeps_its_period_listed() {
-    let tracks: Vec<(TrackId, isobmff::track_select::TrackSpan)> =
-        isobmff::track_select::segment_track_spans(&entry(1, TARGET, false).bytes, &limits())
-            .expect("spans");
-    let inherited = DashWindowSegment::new(SegmentSeq::new(1), 4.0, 0, 1)
-        .with_tracks(tracks)
-        .in_period(Some(first_period(1)), Generation::new(1))
-        .of_instance(9);
+    let replaced = DashState::new(
+        NonZeroUsize::new(8).expect("non-zero"),
+        PresentationEpoch::of(0, 0, FIRST_SEGMENT_NUMBER, origin()),
+        dash_runtime::server::PeriodCursor::default(),
+        9,
+        &[],
+    );
+    drain(&replaced, vec![media(1)]);
     let state = DashState::new(
         NonZeroUsize::new(8).expect("non-zero"),
         PresentationEpoch::of(0, 0, FIRST_SEGMENT_NUMBER, origin()).continued(1, 4_000_000_000),
         dash_runtime::server::PeriodCursor::default(),
         2,
-        std::slice::from_ref(&inherited),
+        &replaced.window_segments(),
     );
     state.set_track_specs(vec![video_spec(1)]);
 
@@ -563,22 +491,7 @@ fn a_retained_program_keeps_its_period_listed() {
         }
     }
 
-    let window = state.window_segments();
-    let mpd = render_mpd_at(
-        "cam",
-        &state,
-        &window,
-        origin(),
-        origin(),
-        TARGET,
-        PART,
-        core::time::Duration::from_secs(2),
-        DashFlavour::Standard,
-        Some(&Retained),
-        &test_harness::limits::dash(),
-    )
-    .expect("renders")
-    .expect("MPD");
+    let mpd = render_serving(&state, DashFlavour::Standard, &Retained);
     assert!(mpd.contains("init-$RepresentationID$-9-1.mp4"), "{mpd}");
     assert!(
         !mpd.contains("init-$RepresentationID$-2-1.mp4"),
@@ -638,11 +551,8 @@ fn presentation_time_offset_is_the_period_starts_media_time() {
             SegmentCursorItem::Segment(discontinuous_entry(2, Duration::from_secs(4))),
         ],
     );
-    let window = state.window_segments();
-    let plans = period_plans(&state, &window, None);
-    assert_eq!(plans.len(), 2, "the discontinuity opens a second Period");
-    assert_eq!(plans[1].anchor.first.position_ns, 4_000_000_000);
     let mpd = render(&state, DashFlavour::Standard).expect("renders");
+    assert!(mpd.contains("<Period id=\"1\" start=\"PT4S\">"), "{mpd}");
     assert!(
         mpd.contains("presentationTimeOffset=\"360000\""),
         "the second Period's offset is 4 s in 90 kHz ticks: {mpd}"
@@ -727,74 +637,6 @@ fn xs_duration_secs_rejects_invalid_inputs_and_renders_valid_ones() {
 }
 
 #[test]
-fn assembled_periods_keep_the_presentation_level_attributes() {
-    let state = state(4);
-    state.set_track_specs(vec![video_spec(1)]);
-    drain(&state, vec![media(1)]);
-    let xml = render_period_document(
-        &state.window_segments(),
-        &state.track_specs(),
-        &first_period(1),
-        PeriodDocument::new(
-            1,
-            1,
-            Generation::new(1),
-            origin(),
-            TARGET,
-            PART,
-            core::time::Duration::from_secs(2),
-            DashFlavour::Standard,
-        )
-        .expect("valid period"),
-        &test_harness::limits::dash(),
-    )
-    .expect("renderable")
-    .expect("MPD");
-    let template = broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
-        .expect("parses");
-    let min_buffer_time = template.min_buffer_time;
-    let period = template.periods.first().expect("one Period").clone();
-    let assembled =
-        assemble_mpd(&template, vec![period], origin(), origin(), TARGET).expect("assembles");
-    assert_eq!(
-        broadcast_dash::Mpd::parse_with(assembled.as_bytes(), &test_harness::limits::dash())
-            .expect("parses")
-            .min_buffer_time,
-        min_buffer_time
-    );
-}
-
-#[test]
-fn the_route_serves_the_presentation_origin_after_construction_not_at_it() {
-    // `availabilityStartTime` is the epoch's presentation origin (when the
-    // program's first Trunk was minted, #1187), never a later or earlier
-    // clock: every render takes it as the `origin` argument.
-    let state = state(4);
-    state.set_track_specs(vec![video_spec(1)]);
-    drain(&state, vec![media(1)]);
-    let later = whole_second(origin().as_second() + 60);
-    let mpd = render_mpd_at(
-        "cam",
-        &state,
-        &state.window_segments(),
-        later,
-        later,
-        TARGET,
-        PART,
-        core::time::Duration::from_secs(2),
-        DashFlavour::Standard,
-        None,
-        &test_harness::limits::dash(),
-    )
-    .expect("renders")
-    .expect("MPD");
-    assert!(
-        mpd.contains("availabilityStartTime=\"2023-11-14T22:14:20Z\""),
-        "the origin the caller passes is the one rendered: {mpd}"
-    );
-}
-
-#[test]
 fn no_clock_is_read_and_every_instant_is_a_parameter() {
     // The final revision: the same window renders the same bytes whatever the
     // wall clock says, because the only clock the engine uses is `origin`.
@@ -865,21 +707,12 @@ fn availability_start_time_is_the_presentation_origin() {
     state.set_track_specs(vec![video_spec(1)]);
     drain(&state, vec![media(1)]);
     let at = |origin: Timestamp| {
-        render_mpd_at(
-            "cam",
-            &state,
-            &state.window_segments(),
-            origin,
-            origin,
-            TARGET,
-            PART,
-            core::time::Duration::from_secs(2),
-            DashFlavour::Standard,
-            None,
-            &test_harness::limits::dash(),
-        )
-        .expect("renders")
-        .expect("MPD")
+        try_render(&state, |mut request| {
+            request.origin = origin;
+            request
+        })
+        .expect("renderable")
+        .expect("an MPD")
     };
     let first = at(whole_second(1_700_000_000));
     assert!(
@@ -894,26 +727,11 @@ fn availability_start_time_is_the_presentation_origin() {
 }
 
 #[test]
-fn a_period_document_for_an_opaque_track_is_none_not_an_error() {
+fn a_window_of_an_opaque_track_is_no_mpd_and_no_error() {
     let state = state(1);
-    let document = render_period_document(
-        &state.window_segments(),
-        &[teletext_spec(1)],
-        &first_period(1),
-        PeriodDocument::new(
-            1,
-            1,
-            Generation::new(1),
-            origin(),
-            TARGET,
-            PART,
-            Duration::from_secs(2),
-            DashFlavour::Standard,
-        )
-        .expect("nonzero durations"),
-        &test_harness::limits::dash(),
-    );
-    assert_eq!(document, Ok(None));
+    state.set_track_specs(vec![teletext_spec(1)]);
+    drain(&state, vec![media(1)]);
+    assert_eq!(render(&state, DashFlavour::Standard), None);
 }
 
 fn mpd_of(xml: &str) -> broadcast_dash::Mpd {
@@ -931,20 +749,16 @@ fn template_of(
         .expect("a SegmentTemplate")
 }
 
+/// The number, `S@t` and `S@d` of every segment `template` states.
+fn numbered(template: &broadcast_dash::SegmentTemplate) -> Vec<(u64, u64, u64)> {
+    let listed = test_harness::dash::timeline::listed_segments(template).into_iter();
+    listed.map(|s| (s.number, s.t, s.d)).collect()
+}
+
 /// The `(t, d)` of every segment a `SegmentTimeline` states.
 fn stated(template: &broadcast_dash::SegmentTemplate) -> Vec<(u64, u64)> {
-    let timeline = template.multi.timeline.as_ref().expect("a SegmentTimeline");
-    let mut at = 0;
-    let mut out = Vec::new();
-    for entry in &timeline.entries {
-        at = entry.t.unwrap_or(at);
-        let d = entry.d.expect("a duration");
-        for _ in 0..=entry.r {
-            out.push((at, d));
-            at += d;
-        }
-    }
-    out
+    let numbered = numbered(template).into_iter();
+    numbered.map(|(_, t, d)| (t, d)).collect()
 }
 
 /// What the fragments of `window`'s segments say, one `(tfdt, spacing)` per
@@ -1260,22 +1074,7 @@ fn sound_states_its_own_times() {
             .map(SegmentCursorItem::Segment)
             .collect(),
     );
-    let serving = ServedByTrack;
-    let xml = render_mpd_at(
-        "cam",
-        &state,
-        &state.window_segments(),
-        origin(),
-        origin(),
-        TARGET,
-        PART,
-        Duration::from_secs(2),
-        DashFlavour::Standard,
-        Some(&serving),
-        &test_harness::limits::dash(),
-    )
-    .expect("renders")
-    .expect("an MPD");
+    let xml = render_serving(&state, DashFlavour::Standard, &ServedByTrack);
     let mpd = mpd_of(&xml);
     let sets = &mpd.periods[0].adaptation_sets;
     assert_eq!(sets.len(), 2, "{xml}");
@@ -1341,12 +1140,12 @@ fn open_for(
     let spans =
         isobmff::track_select::segment_track_spans(&entry_at(seq, at, at, held).bytes, &limits())
             .expect("spans");
-    OpenSegment::new(generation, discontinuous, spans)
+    OpenSegment::new(newest.place.number + 1, generation, discontinuous, spans)
 }
 
 fn render_cutting(state: &DashState, flavour: DashFlavour, held: Duration) -> String {
     let open = open_for(state, held, Generation::new(1), false);
-    render_cutting_open(state, flavour, open, false).expect("an MPD")
+    render_cutting_open(state, flavour, open, false)
 }
 
 fn render_cutting_open(
@@ -1354,33 +1153,13 @@ fn render_cutting_open(
     flavour: DashFlavour,
     open: OpenSegment,
     tracks: bool,
-) -> Option<String> {
-    let serving = Cutting { open, tracks };
-    render_mpd_at(
-        "cam",
-        state,
-        &state.window_segments(),
-        origin(),
-        origin(),
-        TARGET,
-        PART,
-        Duration::from_secs(2),
-        flavour,
-        Some(&serving),
-        &test_harness::limits::dash(),
-    )
-    .expect("renderable")
+) -> String {
+    render_serving(state, flavour, &Cutting { open, tracks })
 }
 
+/// The segments the first `Representation` of `xml` lists.
 fn listed(xml: &str) -> Vec<(u64, u64, u64)> {
-    let mpd = mpd_of(xml);
-    let template = template_of(&mpd.periods[0].adaptation_sets[0].representations[0]);
-    let first = template.multi.start_number.expect("startNumber");
-    stated(template)
-        .into_iter()
-        .zip(first..)
-        .map(|((t, d), number)| (number, t, d))
-        .collect()
+    representations(xml).remove(0)
 }
 
 /// A low-latency MPD lists the segment under way last, as long as the target or, when it
@@ -1434,21 +1213,13 @@ fn the_segment_under_way_starts_at_the_end_of_two_thousand_closed_ones() {
     assert_eq!(segments[2000].1, ticks(total), "{xml}");
 }
 
+/// The segments each `Representation` of the first Period of `xml` lists.
 fn representations(xml: &str) -> Vec<Vec<(u64, u64, u64)>> {
-    let mpd = mpd_of(xml);
-    mpd.periods[0]
+    mpd_of(xml).periods[0]
         .adaptation_sets
         .iter()
         .flat_map(|set| &set.representations)
-        .map(|representation| {
-            let template = template_of(representation);
-            let first = template.multi.start_number.expect("startNumber");
-            stated(template)
-                .into_iter()
-                .zip(first..)
-                .map(|((t, d), number)| (number, t, d))
-                .collect()
-        })
+        .map(|representation| numbered(template_of(representation)))
         .collect()
 }
 
@@ -1462,11 +1233,9 @@ fn presented(xml: &str) -> Vec<(u64, f64)> {
     let offset = template.multi.base.presentation_time_offset.unwrap_or(0);
     let start = period.start.unwrap_or_default().as_secs_f64();
     let scale = f64::from(TIMESCALE);
-    let first = template.multi.start_number.expect("startNumber");
-    stated(template)
+    numbered(template)
         .into_iter()
-        .zip(first..)
-        .map(|((t, _), number)| (number, start + (t as f64 - offset as f64) / scale))
+        .map(|(number, t, _)| (number, start + (t as f64 - offset as f64) / scale))
         .collect()
 }
 
@@ -1566,21 +1335,7 @@ fn the_first_mpd_after_the_window_slid_presents_each_segment_where_it_is() {
 fn no_mpd_states_a_period_without_a_closed_segment() {
     let state = state(8);
     state.set_track_specs(vec![video_spec(1)]);
-    let xml = render_mpd_at(
-        "cam",
-        &state,
-        &state.window_segments(),
-        origin(),
-        origin(),
-        TARGET,
-        PART,
-        Duration::from_secs(2),
-        DashFlavour::Standard,
-        None,
-        &test_harness::limits::dash(),
-    )
-    .expect("renderable");
-    assert_eq!(xml, None);
+    assert_eq!(render(&state, DashFlavour::Standard), None);
 }
 
 /// A track with no sample in the listed segments has no timeline to state, so its set is left
@@ -1589,22 +1344,7 @@ fn no_mpd_states_a_period_without_a_closed_segment() {
 fn a_track_without_a_sample_in_the_period_is_left_out() {
     let entries = [1, 2, 3].map(|seq| two_track_segment(seq, 4 * u64::from(seq - 1), false));
     let state = two_track_state(&entries);
-    let serving = ServedByTrack;
-    let xml = render_mpd_at(
-        "cam",
-        &state,
-        &state.window_segments(),
-        origin(),
-        origin(),
-        TARGET,
-        PART,
-        Duration::from_secs(2),
-        DashFlavour::Standard,
-        Some(&serving),
-        &test_harness::limits::dash(),
-    )
-    .expect("renderable")
-    .expect("an MPD");
+    let xml = render_serving(&state, DashFlavour::Standard, &ServedByTrack);
     let mpd = mpd_of(&xml);
     assert_eq!(mpd.periods[0].adaptation_sets.len(), 1, "{xml}");
     assert!(!xml.contains("<SegmentTemplate duration"), "{xml}");
@@ -1626,8 +1366,8 @@ fn the_open_segment_is_numbered_after_the_newest_closed_one_in_every_track() {
         &limits(),
     )
     .expect("spans");
-    let open = OpenSegment::new(Generation::new(1), false, spans);
-    let xml = render_cutting_open(&state, DashFlavour::LowLatency, open, true).expect("an MPD");
+    let open = OpenSegment::new(4, Generation::new(1), false, spans);
+    let xml = render_cutting_open(&state, DashFlavour::LowLatency, open, true);
     let numbers: Vec<u64> = representations(&xml)
         .iter()
         .map(|listed| listed.last().expect("listed").0)
@@ -1635,19 +1375,22 @@ fn the_open_segment_is_numbered_after_the_newest_closed_one_in_every_track() {
     assert_eq!(numbers, [4, 2], "{xml}");
 }
 
-/// A segment under way that belongs to another init generation, or opens a new timeline, is
-/// not listed after the closed segments of the Period before it.
+/// A segment under way that belongs to another init generation, opens a new timeline or does not
+/// follow the newest closed segment (one closed after the window was read) is not listed.
 #[test]
 fn the_open_segment_is_listed_only_where_it_belongs() {
     let state = state_with(&entries_lasting(&[TARGET; 3]), 8);
     let held = Duration::from_millis(500);
+    let mut closed_meanwhile = open_for(&state, held, Generation::new(1), false);
+    closed_meanwhile.number += 1;
     for (open, listed) in [
         (open_for(&state, held, Generation::new(1), false), 4),
+        (closed_meanwhile, 3),
         (open_for(&state, held, Generation::new(2), false), 3),
         (open_for(&state, held, Generation::new(1), true), 3),
     ] {
         let said = format!("{open:?}");
-        let xml = render_cutting_open(&state, DashFlavour::LowLatency, open, false).expect("MPD");
+        let xml = render_cutting_open(&state, DashFlavour::LowLatency, open, false);
         assert_eq!(representations(&xml)[0].len(), listed, "{said}: {xml}");
     }
 }
@@ -1713,21 +1456,9 @@ fn a_timeline_over_the_limit_states_the_newest_segments() {
     let lasting = millis(&(0..40).map(|i| 1000 + i * 37).collect::<Vec<_>>());
     let state = state_with(&entries_lasting(&lasting), 64);
     let limits = test_harness::limits::dash().with_max_timeline_entries(10);
-    let xml = render_mpd_at(
-        "cam",
-        &state,
-        &state.window_segments(),
-        origin(),
-        origin(),
-        TARGET,
-        PART,
-        Duration::from_secs(2),
-        DashFlavour::Standard,
-        None,
-        &limits,
-    )
-    .expect("renderable")
-    .expect("an MPD");
+    let xml = render_with(&state, &limits, None, |request| request)
+        .expect("renderable")
+        .expect("an MPD");
     let numbers: Vec<u64> = representations(&xml)[0]
         .iter()
         .map(|(n, _, _)| *n)
@@ -1740,21 +1471,9 @@ fn a_timeline_over_the_limit_states_the_newest_segments() {
 fn publish_time_is_the_callers() {
     let state = state_with(&entries_lasting(&[TARGET; 2]), 4);
     let published = whole_second(origin().as_second() + 7);
-    let xml = render_mpd_at(
-        "cam",
-        &state,
-        &state.window_segments(),
-        origin(),
-        published,
-        TARGET,
-        PART,
-        Duration::from_secs(2),
-        DashFlavour::Standard,
-        None,
-        &test_harness::limits::dash(),
-    )
-    .expect("renderable")
-    .expect("an MPD");
+    let xml = try_render(&state, |request| request.with_published(published))
+        .expect("renderable")
+        .expect("an MPD");
     assert_eq!(publish_time_of(&xml), "2023-11-14T22:13:27Z", "{xml}");
 }
 
@@ -1764,22 +1483,7 @@ fn a_tick_of_overlap_in_a_track_keeps_its_older_segments() {
     let entries = [(1, 0), (2, 0), (3, -273_i64), (4, 0)]
         .map(|(seq, shift)| two_track_segment_shifted(seq, 4 * u64::from(seq - 1), Some(shift)));
     let state = two_track_state(&entries);
-    let serving = ServedByTrack;
-    let xml = render_mpd_at(
-        "cam",
-        &state,
-        &state.window_segments(),
-        origin(),
-        origin(),
-        TARGET,
-        PART,
-        Duration::from_secs(2),
-        DashFlavour::Standard,
-        Some(&serving),
-        &test_harness::limits::dash(),
-    )
-    .expect("renderable")
-    .expect("an MPD");
+    let xml = render_serving(&state, DashFlavour::Standard, &ServedByTrack);
     for set in representations(&xml) {
         assert_eq!(set.first().map(|(number, ..)| *number), Some(1), "{xml}");
         assert_eq!(set.len(), 4, "{xml}");
@@ -1803,8 +1507,8 @@ fn the_segment_under_way_is_stated_for_each_track_by_what_it_holds_of_it() {
     .expect("spans");
     spans[0].1.duration = 9 * u64::from(TIMESCALE);
     spans[1].1.duration = 44_100;
-    let open = OpenSegment::new(Generation::new(1), false, spans);
-    let xml = render_cutting_open(&state, DashFlavour::LowLatency, open, true).expect("an MPD");
+    let open = OpenSegment::new(4, Generation::new(1), false, spans);
+    let xml = render_cutting_open(&state, DashFlavour::LowLatency, open, true);
     let open_of = |listed: &Vec<(u64, u64, u64)>| listed.last().expect("listed").2;
     let [video, sound]: [Vec<(u64, u64, u64)>; 2] =
         representations(&xml).try_into().expect("two tracks");
@@ -1813,29 +1517,65 @@ fn the_segment_under_way_is_stated_for_each_track_by_what_it_holds_of_it() {
 }
 
 /// While the window is not full its depth is what it will hold, not the little it holds now: a
-/// player that read the span would see a live edge older than the clock. Once it slides, the depth
-/// is the span of the segments listed.
+/// player that read the span would see a live edge older than the clock. Segments longer than the
+/// target can span more than that before the window is full; once it is, the depth is their span.
 #[test]
-fn the_buffer_depth_is_the_windows_capacity_until_it_is_full_and_then_its_span() {
+fn the_buffer_depth_covers_the_segments_listed_and_a_window_still_filling() {
     let lasting = millis(&[5000, 10_000, 4000, 5000, 1920]);
-    for (closed, depth) in [
-        (1, TARGET * 8),
-        (3, TARGET * 8),
-        (5, lasting[2..].iter().sum()),
+    let long = millis(&[12_000; 4]);
+    for (closed, capacity, depth) in [
+        (&lasting[..1], 8, TARGET * 8),
+        (&lasting[..3], 8, TARGET * 8),
+        (&long[..], 5, TARGET * 12),
+        (&lasting[..], 3, lasting[2..].iter().sum()),
     ] {
-        let state = state_with(
-            &entries_lasting(&lasting[..closed]),
-            3 + 5 * usize::from(closed < 5),
-        );
+        let state = state_with(&entries_lasting(closed), capacity);
         for flavour in [DashFlavour::Standard, DashFlavour::LowLatency] {
             let xml = render(&state, flavour).expect("renders");
             assert_eq!(
                 mpd_of(&xml).time_shift_buffer_depth,
                 Some(depth),
-                "{closed} closed: {xml}"
+                "{closed:?} closed, window of {capacity}: {xml}"
             );
         }
     }
+}
+
+/// A player may not be asked to stay further behind than the buffer reaches.
+#[test]
+fn the_buffer_depth_covers_the_suggested_delay() {
+    let state = state_with(&entries_lasting(&[TARGET]), 1);
+    let xml = render_cutting(&state, DashFlavour::LowLatency, Duration::from_secs(30));
+    let mpd = mpd_of(&xml);
+    assert_eq!(
+        mpd.suggested_presentation_delay,
+        Some(Duration::from_secs(34))
+    );
+    assert_eq!(
+        mpd.time_shift_buffer_depth, mpd.suggested_presentation_delay,
+        "{xml}"
+    );
+}
+
+/// A replaced program whose segments have expired leaves a short window behind, not one that is
+/// filling for the first time.
+#[test]
+fn a_window_that_lost_its_replaced_segments_is_not_filling_again() {
+    let state = DashState::new(
+        NonZeroUsize::new(8).expect("non-zero"),
+        PresentationEpoch::of(0, 0, FIRST_SEGMENT_NUMBER, origin()).continued(20, 80_000_000_000),
+        dash_runtime::server::PeriodCursor::default(),
+        2,
+        &[],
+    );
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1), media(2)]);
+    let xml = render(&state, DashFlavour::Standard).expect("renders");
+    assert_eq!(
+        mpd_of(&xml).time_shift_buffer_depth,
+        Some(TARGET * 2),
+        "{xml}"
+    );
 }
 
 /// A list of closed segments says nothing about the next one: the only update period that is

@@ -315,6 +315,40 @@ mod tests {
         );
     }
 
+    /// The part ring holds 64 parts. Once the first part of the segment being cut has left it, the
+    /// segment cannot be fetched whole, so it is no longer listed.
+    #[test]
+    fn an_open_segment_whose_first_part_has_left_the_part_ring_is_not_listed() {
+        const PARTS_HELD: u32 = 64;
+        let program = crate::route::SPTS_PROGRAM_ID;
+        let part_target = Duration::from_millis(500);
+        let route = RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(Duration::from_secs(4))
+                .with_part_target(part_target),
+        );
+        route.publish_new_program(program);
+        route.set_track_specs(program, vec![video_spec(TrackId::new(1))]);
+        route
+            .add_segment(program, seg(1, Duration::from_secs(4)))
+            .expect("add_segment");
+        let listed_after = |index: u32| {
+            let at = Duration::from_secs(4) + part_target * index;
+            let bytes = crate::testutil::video_segment(2, at, part_target);
+            let index = broadcast_hls::PartIndex::new(index);
+            route.add_part(program, PartInfo::new(bytes, part_target, 2, index));
+            let mpd = render_ll_dash_mpd(&route).expect("renders");
+            listed_by_period(&mpd)[0]
+                .iter()
+                .map(|(number, _)| *number)
+                .collect::<Vec<_>>()
+        };
+        for index in 0..PARTS_HELD {
+            assert_eq!(listed_after(index), [1, 2], "part {index}");
+        }
+        assert_eq!(listed_after(PARTS_HELD), [1]);
+    }
+
     #[test]
     fn render_ll_dash_mpd_lists_the_segments_the_window_holds() {
         let route = RouteHandle::new(

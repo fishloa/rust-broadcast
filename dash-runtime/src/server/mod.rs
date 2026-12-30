@@ -5,13 +5,11 @@
 //! # Sans-IO shape
 //!
 //! Nothing here is async, opens a socket or reads a clock. A caller drains its
-//! segment window into a [`DashState`], assembles the periods with
-//! [`period_plans`]/[`render_period_document`] and places them in one MPD with
-//! [`assemble_mpd`], passing the presentation `origin` (the wall-clock instant
-//! the presentation began) to every render so a golden can freeze
-//! `MPD@availabilityStartTime`. An adapter (an HTTP origin's DASH route) keeps
-//! only the glue: resolve the program, call [`render_mpd_at`], turn `None`
-//! into its own error status.
+//! segments into a [`DashState`] and renders the window with [`render_mpd_at`]
+//! from an [`MpdRequest`], which carries every instant the MPD states: the
+//! presentation's start and the time of the render. An adapter (an HTTP
+//! origin's DASH route) keeps only the glue: resolve the program, render, turn
+//! `None` into its own error status.
 //!
 //! # Periods
 //!
@@ -34,7 +32,7 @@ use std::time::Duration;
 use broadcast_core::ParseWith;
 use broadcast_core::ids::TrackId;
 use broadcast_core::impl_spec_display;
-use broadcast_core::units::NANOS_PER_SEC;
+use broadcast_core::timescale::{Rounding, Timescale, from_duration, to_duration};
 use broadcast_dash::duration::xs_duration;
 use broadcast_dash::xs_datetime::DateTimeError;
 use broadcast_dash::xs_datetime::format_xs_datetime;
@@ -64,9 +62,8 @@ const LATENCY_TARGET_PARTS: u64 = 3;
 /// The init generation a fresh program numbers its first init segment with.
 const FIRST_INIT_GENERATION: Generation = Generation::new(1);
 
-/// `SegmentTemplate@startNumber` of a presentation whose program never
-/// recorded an epoch: a `Trunk` numbers its segments from `1` and never
-/// renumbers.
+/// The first public number of a presentation that starts afresh: a `Trunk`
+/// numbers its segments from `1` and never renumbers.
 pub const FIRST_SEGMENT_NUMBER: u64 = 1;
 
 /// The `track_id` every rendered `Representation` carries (see
@@ -94,15 +91,15 @@ const MIN_DURATION_SECS: f64 = 0.001;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[non_exhaustive]
 pub enum DashFlavour {
-    /// Standard DASH: no low-latency signalling, refreshed once per whole
-    /// segment (`minimumUpdatePeriod` at the segment target).
+    /// Standard DASH: the closed segments, no low-latency signalling, and
+    /// `minimumUpdatePeriod="PT0S"`: a new MPD may come at any time.
     Standard,
-    /// Low-latency DASH: adds only the LL fields on top of the same MPD — a
-    /// `ServiceDescription`/`Latency` target derived from the part target,
-    /// per-segment `availabilityTimeOffset` (segment target minus chunk) with
-    /// `availabilityTimeComplete="false"`, and `minimumUpdatePeriod` at the
-    /// chunk interval so a client refreshes the MPD as chunks land rather
-    /// than once per segment.
+    /// Low-latency DASH: the same MPD with the segment being cut listed last,
+    /// a `ServiceDescription`/`Latency` target derived from the part target,
+    /// `availabilityTimeOffset` (segment target minus part target) with
+    /// `availabilityTimeComplete="false"`, `minimumUpdatePeriod` at the part
+    /// target, and a `suggestedPresentationDelay` of the length stated for the
+    /// segment being cut plus that offset.
     LowLatency,
 }
 
@@ -127,14 +124,8 @@ pub struct DashWindowSegment {
     pub segment_seq: SegmentSeq,
     /// The segment's duration, as seconds.
     pub duration_secs: f64,
-    /// This segment's absolute start on the program's own monotonic timeline,
-    /// in nanoseconds: `0` for the program's first segment, never reset as the
-    /// window slides.
-    pub timeline_position_ns: u64,
-    /// The number a resource route and an HLS playlist show this segment
-    /// under: the program's number plus the offset carried over from a program
-    /// a reconnect replaced, so it keeps counting up across a reconnect.
-    pub public_seq: u64,
+    /// Its public number, its start on the program's timeline and its tracks.
+    pub place: SegmentPlace,
     /// The segment is a gap placeholder (no media bytes): it ends a DASH
     /// Period.
     pub gap: bool,
@@ -148,90 +139,33 @@ pub struct DashWindowSegment {
     /// the program that cut this segment: this program's own, or a
     /// predecessor's whose segments are still in the DASH window.
     pub instance: u64,
-    /// Where each track's samples in the segment start and how long they last,
-    /// in the track's own timescale: what the MPD's `SegmentTimeline` states.
-    pub tracks: Arc<[(TrackId, TrackSpan)]>,
 }
 
 impl DashWindowSegment {
-    /// The segment's number and position on its program's timeline, every
-    /// other field its default: a gap placeholder cut before any Period
-    /// opened, which the caller then completes with [`Self::in_period`].
-    pub fn new(
-        segment_seq: SegmentSeq,
-        duration_secs: f64,
-        timeline_position_ns: u64,
-        public_seq: u64,
-    ) -> Self {
-        DashWindowSegment {
-            segment_seq,
-            duration_secs,
-            timeline_position_ns,
-            public_seq,
-            gap: false,
-            init_generation: Generation::new(1),
-            period: None,
-            instance: 0,
-            tracks: Arc::default(),
-        }
-    }
-
     /// Where this segment ends on the program's timeline, nanoseconds.
     pub fn end_ns(&self) -> u64 {
         let lasting = Duration::try_from_secs_f64(self.duration_secs).unwrap_or(Duration::ZERO);
-        self.timeline_position_ns
+        self.place
+            .position_ns
             .saturating_add(u64::try_from(lasting.as_nanos()).unwrap_or(u64::MAX))
-    }
-
-    /// This segment's tracks start and last as `tracks` says.
-    pub fn with_tracks(mut self, tracks: impl Into<Arc<[(TrackId, TrackSpan)]>>) -> Self {
-        self.tracks = tracks.into();
-        self
-    }
-
-    /// This segment as cut under `init_generation`, listed in `period`.
-    pub fn in_period(mut self, period: Option<PeriodAnchor>, init_generation: Generation) -> Self {
-        self.period = period;
-        self.init_generation = init_generation;
-        self
-    }
-
-    /// This segment as a gap placeholder.
-    pub fn as_gap(mut self) -> Self {
-        self.gap = true;
-        self
-    }
-
-    /// This segment as cut by the origin `instance`.
-    pub fn of_instance(mut self, instance: u64) -> Self {
-        self.instance = instance;
-        self
     }
 }
 
-/// Where a segment stands: its public number, its start on the program's
-/// timeline and where each track's samples in it start.
+/// Where a segment stands on the presentation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SegmentPlace {
-    /// The segment's public number.
+    /// The number a resource route and an HLS playlist show the segment
+    /// under: the program's number plus the offset carried over from a program
+    /// a reconnect replaced, so it keeps counting up across a reconnect.
     pub number: u64,
-    /// The segment's start on the program's timeline, nanoseconds.
+    /// The segment's start on the program's own monotonic timeline, in
+    /// nanoseconds: `0` for the program's first segment, never reset as the
+    /// window slides.
     pub position_ns: u64,
-    /// The segment's tracks, as in [`DashWindowSegment::tracks`].
+    /// Where each track's samples in the segment start and how long they last,
+    /// in the track's own timescale: what the MPD's `SegmentTimeline` states.
     pub tracks: Arc<[(TrackId, TrackSpan)]>,
-}
-
-impl SegmentPlace {
-    /// The place of a segment about which only its number and position are
-    /// known.
-    pub fn at(number: u64, position_ns: u64) -> Self {
-        SegmentPlace {
-            number,
-            position_ns,
-            tracks: Arc::default(),
-        }
-    }
 }
 
 /// The identity of one DASH Period, fixed when the Period opens and never
@@ -257,39 +191,13 @@ pub struct PeriodAnchor {
     pub asset: Option<u64>,
 }
 
-impl PeriodAnchor {
-    /// The presentation's first Period: [`first_period`]'s value.
-    pub fn first(first_number: u64) -> Self {
-        PeriodAnchor {
-            ordinal: 0,
-            first: SegmentPlace::at(first_number, 0),
-            connected_to: None,
-            asset: None,
-        }
-    }
-
-    /// This Period with `ordinal` as its `Period@id`, keeping everything else.
-    pub fn with_ordinal(self, ordinal: u64) -> Self {
-        PeriodAnchor { ordinal, ..self }
-    }
-}
-
-/// The presentation's first Period: `id="0"`, at the first number the
-/// presentation ever served.
-pub fn first_period(first_number: u64) -> PeriodAnchor {
-    PeriodAnchor::first(first_number)
-}
-
 impl PresentationEpoch {
-    /// The epoch a program publishes under: its own public numbers before its
-    /// first segment, its media timeline start, the presentation's first
-    /// public number (`startNumber`) and the presentation's start, all taken
-    /// from the program the caller published.
+    /// The epoch a program publishes under: the public numbers before its
+    /// first segment, its media timeline start, the first public number the
+    /// presentation ever served and the presentation's start.
     ///
-    /// `startNumber` comes from the caller's epoch, never from
-    /// [`Self::first`]: a program whose numbering begins above
-    /// [`FIRST_SEGMENT_NUMBER`] (a DVR archive floor, a replacement's
-    /// carried-over numbering) advertises that number.
+    /// `first_number` is above [`FIRST_SEGMENT_NUMBER`] for a presentation
+    /// whose numbering begins higher (a DVR archive floor).
     pub const fn of(
         seq_offset: u64,
         media_start_ns: u64,
@@ -369,11 +277,11 @@ impl EpochError {
 impl PresentationEpoch {
     /// The epoch of the programme that publishes with public numbers after `seq_offset`.
     ///
-    /// Without a `previous` epoch this is the presentation's first programme: `startNumber` is
-    /// its first public number (`seq_offset + 1`, so an archive floor above 0 is advertised),
+    /// Without a `previous` epoch this is the presentation's first programme: the presentation's
+    /// first number is its own (`seq_offset + 1`, so an archive floor above 0 counts),
     /// its media timeline starts at 0 and `first_origin` (the caller's wall clock reading) is
-    /// the presentation's start. With one, `startNumber` and the start are the presentation's
-    /// own, and the media timeline starts where `previous` ends: `previous` stands for the point
+    /// the presentation's start. With one, the first number and the start are the
+    /// presentation's own, and the media timeline starts where `previous` ends: `previous` stands for the point
     /// the numbering and the timeline have reached (its first number and start, or, once
     /// continued with [`Self::continued`], the end of its last segment), plus one
     /// `target_duration` for each number the successor skips.
@@ -459,7 +367,7 @@ impl PeriodCursor {
     /// the skipped segment; DASH-IF IOP 4.3 4.11.4.2). A segment the
     /// segmenter marked discontinuous also opens a new Period: the source
     /// timeline broke.
-    pub fn anchor_for(
+    fn anchor_for(
         &self,
         generation: Generation,
         segment: &SegmentPlace,
@@ -482,7 +390,7 @@ impl PeriodCursor {
 
     /// Take one drained segment: a media segment adopts the Period it belongs
     /// in, a gap placeholder only records what came before it.
-    pub fn advance(
+    fn advance(
         &mut self,
         gap: bool,
         generation: Generation,
@@ -512,77 +420,49 @@ impl PeriodCursor {
                 .map(|(gap, _, number)| (gap, FIRST_INIT_GENERATION, number)),
         }
     }
-
-    /// The Period now open, if one opened.
-    pub fn anchor(&self) -> Option<PeriodAnchor> {
-        self.anchor.clone()
-    }
 }
 
 /// One `Period` element's plan: the Period's identity and the track specs its
 /// `Representation` is selected from.
-#[derive(Debug, Clone)]
-#[non_exhaustive]
-pub struct PeriodPlan {
-    /// The Period's identity.
-    pub anchor: PeriodAnchor,
+struct PeriodPlan<'a> {
+    anchor: PeriodAnchor,
     /// The origin instance (`HlsOrigin::instance`) whose init segment the
-    /// Period names, and its generation there.
-    pub instance: u64,
+    /// Period names.
+    instance: u64,
     /// The init generation the Period's last segment was cut under.
-    pub init_generation: Generation,
-    /// The segment being cut, when it belongs to this Period: after its last closed segment,
-    /// under the same init generation, on the same media timeline.
-    pub open: Option<OpenSegment>,
-    /// The track specs the Period describes.
-    pub specs: Vec<TrackSpec>,
-    /// The segments of the window the Period lists.
-    pub segments: Vec<DashWindowSegment>,
+    init_generation: Generation,
+    /// The segment being cut, when it belongs to this Period: the next after its last closed
+    /// segment, under the same init generation, on the same media timeline.
+    open: Option<OpenSegment>,
+    specs: Vec<TrackSpec>,
+    /// The segments of the window the Period lists, at least one.
+    segments: &'a [DashWindowSegment],
     /// Where the Period's last listed segment ends, when a later Period or a
     /// gap follows: `@duration` ends there.
-    pub end_ns: Option<u64>,
+    end_ns: Option<u64>,
 }
 
-/// One Period of the MPD: a run of consecutive media segments of one Period,
-/// closed by the gap placeholder or the first segment of the next Period that
-/// follows it (if any).
-#[derive(Debug, Clone, Copy)]
-#[non_exhaustive]
-pub struct PeriodRun<'a> {
-    /// The run's media segments.
-    pub segments: &'a [DashWindowSegment],
-    /// The gap placeholder or the first segment of the next Period that closed
-    /// the run, if any.
-    pub ended_by: Option<&'a DashWindowSegment>,
+/// One Period of the MPD: a run of consecutive media segments of one Period.
+struct PeriodRun<'a> {
+    segments: &'a [DashWindowSegment],
+    /// A gap placeholder or the first segment of the next Period follows it.
+    ended: bool,
 }
 
 /// Split `window` into the runs that each become one Period: a run ends at a
 /// gap placeholder (which belongs to no Period) and where the next Period
 /// opens (an init generation change, see [`PeriodAnchor`]).
-pub fn period_runs(window: &[DashWindowSegment]) -> Vec<PeriodRun<'_>> {
-    let mut runs = Vec::new();
-    let mut start = 0;
-    for (at, segment) in window.iter().enumerate() {
-        let period_boundary = at > 0 && at > start && segment.period != window[at - 1].period;
-        if segment.gap || period_boundary {
-            if start < at {
-                runs.push(PeriodRun {
-                    segments: &window[start..at],
-                    ended_by: Some(segment),
-                });
-            }
-            if segment.gap {
-                start = at + 1;
-            } else {
-                start = at;
-            }
-        }
-    }
-    if start < window.len() {
-        runs.push(PeriodRun {
-            segments: &window[start..],
-            ended_by: None,
-        });
+fn period_runs(window: &[DashWindowSegment]) -> Vec<PeriodRun<'_>> {
+    let mut runs: Vec<PeriodRun<'_>> = window
+        .chunk_by(|one, next| one.gap == next.gap && one.period == next.period)
+        .filter(|run| !run[0].gap)
+        .map(|segments| PeriodRun {
+            segments,
+            ended: true,
+        })
+        .collect();
+    if let (Some(last), Some(newest)) = (runs.last_mut(), window.last()) {
+        last.ended = newest.gap;
     }
     runs
 }
@@ -658,6 +538,8 @@ pub trait DashServing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OpenSegment {
+    /// Its public number, see [`SegmentPlace::number`].
+    pub number: u64,
     /// The init generation it is cut under.
     pub generation: Generation,
     /// It opens a new media timeline.
@@ -667,13 +549,15 @@ pub struct OpenSegment {
 }
 
 impl OpenSegment {
-    /// A segment cut under `generation` that holds `tracks`.
+    /// The segment `number`, cut under `generation`, that holds `tracks`.
     pub fn new(
+        number: u64,
         generation: Generation,
         discontinuous: bool,
         tracks: impl Into<Arc<[(TrackId, TrackSpan)]>>,
     ) -> Self {
         OpenSegment {
+            number,
             generation,
             discontinuous,
             tracks: tracks.into(),
@@ -710,8 +594,7 @@ pub struct PresentationEpoch {
     /// Where this program's media timeline starts: the end of the last segment of the program it
     /// continues. `0` for the first program.
     pub media_start_ns: u64,
-    /// The first public number the presentation ever served:
-    /// `SegmentTemplate@startNumber`.
+    /// The first public number the presentation ever served.
     pub first_number: u64,
     /// The presentation's start: `MPD@availabilityStartTime`, which an update
     /// of a dynamic MPD must not change (ETSI TS 103 285 4.8.3).
@@ -851,29 +734,26 @@ impl DashState {
             if kept.len() == self.capacity {
                 kept.pop_front();
             }
-            let public_seq = self
-                .epoch
-                .seq_offset
-                .saturating_add(u64::from(entry.sequence_number.value()));
             let gap = entry.bytes.is_empty();
             let init_generation = generation_of(entry.sequence_number);
             let spans = segment_track_spans(&entry.bytes, limits).unwrap_or_default();
             self.rates.measure(&entry.bytes, entry.duration, &spans);
             let place = SegmentPlace {
-                number: public_seq,
+                number: self
+                    .epoch
+                    .seq_offset
+                    .saturating_add(u64::from(entry.sequence_number.value())),
                 position_ns: entry.timeline_position.as_nanos(),
                 tracks: spans.into(),
             };
             kept.push_back(DashWindowSegment {
                 segment_seq: entry.sequence_number,
                 duration_secs: entry.duration.as_secs_f64(),
-                timeline_position_ns: place.position_ns,
-                public_seq,
                 gap,
                 init_generation,
                 period: period.advance(gap, init_generation, &place, entry.discontinuous),
+                place,
                 instance: self.instance,
-                tracks: place.tracks,
             });
         }
         if let Some(oldest) = kept.iter().find(|s| s.instance == self.instance) {
@@ -941,19 +821,102 @@ struct MpdCache {
     entries: HashMap<DashFlavour, Arc<OnceLock<Option<String>>>>,
 }
 
-/// Keeps an unrepresentable Period a missing MPD, not a caller error.
-fn period_or_none(
-    result: Result<Option<String>, DurationError>,
-) -> Result<Option<String>, DurationError> {
-    match result {
-        Ok(value) => Ok(value),
-        Err(DurationError::Unrepresentable) => Ok(None),
-        Err(error) => Err(error),
+/// What an MPD is rendered from, beside the program's [`DashState`].
+///
+/// The target and the part target have no default: [`render_mpd_at`] refuses a request without
+/// them.
+#[derive(Clone, Copy)]
+#[non_exhaustive]
+pub struct MpdRequest<'a> {
+    /// The presentation's name, which its `AssetIdentifier` carries.
+    pub name: &'a str,
+    /// The segments to list, oldest first ([`DashState::window_segments`]).
+    pub window: &'a [DashWindowSegment],
+    /// The limits the MPD keeps to.
+    pub limits: &'a broadcast_dash::limits::Limits,
+    /// The presentation's start: `MPD@availabilityStartTime`.
+    pub origin: Timestamp,
+    /// The time of the render: `MPD@publishTime`.
+    pub published: Timestamp,
+    /// The configured target of a full segment.
+    pub target_duration: Duration,
+    /// The configured target of a part.
+    pub part_target: Duration,
+    /// `MPD@minBufferTime`.
+    pub min_buffer_time: Duration,
+    /// The flavour to render.
+    pub flavour: DashFlavour,
+    /// What the origin serves beside the program's own closed segments.
+    pub serving: Option<&'a dyn DashServing>,
+}
+
+impl<'a> MpdRequest<'a> {
+    /// The standard MPD of `window`, rendered at the presentation's start `origin`.
+    #[must_use]
+    pub const fn new(
+        name: &'a str,
+        window: &'a [DashWindowSegment],
+        origin: Timestamp,
+        limits: &'a broadcast_dash::limits::Limits,
+    ) -> Self {
+        MpdRequest {
+            name,
+            window,
+            limits,
+            origin,
+            published: origin,
+            target_duration: Duration::ZERO,
+            part_target: Duration::ZERO,
+            min_buffer_time: Duration::ZERO,
+            flavour: DashFlavour::Standard,
+            serving: None,
+        }
+    }
+
+    /// Sets [`Self::published`].
+    #[must_use]
+    pub const fn with_published(mut self, published: Timestamp) -> Self {
+        self.published = published;
+        self
+    }
+
+    /// Sets [`Self::target_duration`].
+    #[must_use]
+    pub const fn with_target_duration(mut self, target_duration: Duration) -> Self {
+        self.target_duration = target_duration;
+        self
+    }
+
+    /// Sets [`Self::part_target`].
+    #[must_use]
+    pub const fn with_part_target(mut self, part_target: Duration) -> Self {
+        self.part_target = part_target;
+        self
+    }
+
+    /// Sets [`Self::min_buffer_time`].
+    #[must_use]
+    pub const fn with_min_buffer_time(mut self, min_buffer_time: Duration) -> Self {
+        self.min_buffer_time = min_buffer_time;
+        self
+    }
+
+    /// Sets [`Self::flavour`].
+    #[must_use]
+    pub const fn with_flavour(mut self, flavour: DashFlavour) -> Self {
+        self.flavour = flavour;
+        self
+    }
+
+    /// Sets [`Self::serving`].
+    #[must_use]
+    pub const fn with_serving(mut self, serving: &'a dyn DashServing) -> Self {
+        self.serving = Some(serving);
+        self
     }
 }
 
-/// Render the MPD for a program's window, with the presentation `origin` for
-/// `availabilityStartTime` so a golden can freeze the wall-clock value.
+/// Render the MPD of a program's window.
 ///
 /// Each run of media segments of one Period is its own `Period` element
 /// (ISO/IEC 23009-1 §5.3.2). A Period opens at the first segment after a gap
@@ -965,7 +928,9 @@ fn period_or_none(
 /// segment's own media time and `S@d` its real duration, addressed by
 /// `$Number$` from the window's oldest segment of the Period (§5.3.9.6), so the
 /// MPD is true whatever the key frame spacing makes the segments last.
-/// `timeShiftBufferDepth` is the time the window spans.
+/// `timeShiftBufferDepth` is the time the listed segments span and, until the
+/// window has filled once, at least the capacity of the window in target
+/// durations; it is never less than the `suggestedPresentationDelay`.
 ///
 /// A Period is identified by its [`PeriodAnchor`], fixed when it opened, so an
 /// MPD update never changes it (§5.4.1):
@@ -1004,84 +969,27 @@ fn period_or_none(
 ///
 /// `Err(DurationError)` when a duration the MPD needs is zero or invalid.
 /// `Ok(None)` if no track in the window's specs is representable (nothing
-/// recorded yet, or every recorded track is opaque) or a Period cannot be
-/// rendered.
+/// recorded yet, or every recorded track is opaque), no segment has closed or
+/// a Period cannot be rendered.
 pub fn render_mpd_at(
-    name: &str,
     state: &DashState,
-    window: &[DashWindowSegment],
-    origin: Timestamp,
-    published: Timestamp,
-    target_duration: Duration,
-    part_target: Duration,
-    min_buffer_time: Duration,
-    flavour: DashFlavour,
-    serving: Option<&dyn DashServing>,
-    limits: &broadcast_dash::limits::Limits,
+    request: &MpdRequest<'_>,
 ) -> Result<Option<String>, DurationError> {
-    period_or_none(render_periods(
-        name,
-        state,
-        window,
-        origin,
-        published,
-        target_duration,
-        part_target,
-        min_buffer_time,
-        flavour,
-        serving,
-        limits,
-    ))
-}
-
-fn render_periods(
-    name: &str,
-    state: &DashState,
-    window: &[DashWindowSegment],
-    origin: Timestamp,
-    published: Timestamp,
-    target_duration: Duration,
-    part_target: Duration,
-    min_buffer_time: Duration,
-    flavour: DashFlavour,
-    serving: Option<&dyn DashServing>,
-    limits: &broadcast_dash::limits::Limits,
-) -> Result<Option<String>, DurationError> {
-    let plans = period_plans(state, window, serving);
-    let serves_tracks = serving.is_some_and(DashServing::serves_tracks);
+    for (field, duration) in [
+        ("target_duration", request.target_duration),
+        ("part_target", request.part_target),
+    ] {
+        if duration.is_zero() {
+            return Err(DurationError::ZeroDuration { field });
+        }
+    }
+    let plans = period_plans(state, request);
     let mut template: Option<Mpd> = None;
     let mut periods: Vec<Period> = Vec::new();
     let mut rendered: Vec<u64> = Vec::new();
     let mut delay = None;
     for plan in &plans {
-        let start_number = plan
-            .segments
-            .first()
-            .map_or(plan.anchor.first.number, |segment| segment.public_seq);
-        let open = plan
-            .open
-            .as_ref()
-            .filter(|_| flavour == DashFlavour::LowLatency);
-        let Some(mut parsed) = tracks::render_period(
-            &plan.segments,
-            &plan.specs,
-            &state.rates,
-            &plan.anchor,
-            PeriodDocument::new(
-                start_number,
-                plan.instance,
-                plan.init_generation,
-                origin,
-                target_duration,
-                part_target,
-                min_buffer_time,
-                flavour,
-            )?
-            .with_serves_tracks(serves_tracks),
-            open,
-            limits,
-        )?
-        else {
+        let Some(mut parsed) = tracks::render_period(request, plan, &state.rates)? else {
             continue;
         };
         if parsed.periods.is_empty() {
@@ -1105,7 +1013,7 @@ fn render_periods(
         if let Some(asset) = asset {
             let mut identifier = Descriptor::default();
             identifier.scheme_id_uri = ASSET_ID_SCHEME.to_owned();
-            identifier.value = Some(format!("{name}/{asset}"));
+            identifier.value = Some(format!("{}/{asset}", request.name));
             period.asset_identifier = Some(identifier);
         }
         if let Some(previous) = plan.anchor.connected_to
@@ -1125,95 +1033,75 @@ fn render_periods(
     let Some(mut template) = template else {
         return Ok(None);
     };
+    template.kind = PresentationType::Dynamic;
+    template.availability_start_time = Some(request.origin);
+    template.publish_time = Some(request.published);
     template.suggested_presentation_delay = delay;
-    Ok(assemble_mpd(
-        &template,
-        periods,
-        origin,
-        published,
-        time_shift_buffer_depth(window, state.capacity(), target_duration).max(target_duration),
-    ))
+    template.time_shift_buffer_depth =
+        Some(time_shift_buffer_depth(state, request).max(delay.unwrap_or_default()));
+    template.periods = periods;
+    Ok(template.to_xml().ok())
 }
 
-/// How far back a player may seek: what the window holds once it is full, the time it will hold
-/// until then (a player that read the little there is would take a live edge older than the
-/// clock).
-fn time_shift_buffer_depth(
-    window: &[DashWindowSegment],
-    capacity: usize,
-    target_duration: Duration,
-) -> Duration {
-    match (window.first(), window.last()) {
-        (Some(first), Some(last)) if window.len() >= capacity => {
-            Duration::from_nanos(last.end_ns().saturating_sub(first.timeline_position_ns))
-        }
-        _ => target_duration.saturating_mul(u32::try_from(capacity).unwrap_or(u32::MAX)),
+/// How far back a player may seek: the time the segments of `window` span and, until the
+/// presentation has published a window of segments, at least the time the window will hold (a player
+/// that read the little there is would take a live edge older than the clock).
+fn time_shift_buffer_depth(state: &DashState, request: &MpdRequest<'_>) -> Duration {
+    let target = request.target_duration;
+    let (Some(first), Some(last)) = (request.window.first(), request.window.last()) else {
+        return target;
+    };
+    let span = Duration::from_nanos(last.end_ns().saturating_sub(first.place.position_ns));
+    let published = (last.place.number + 1).saturating_sub(state.epoch.first_number);
+    if published >= state.capacity as u64 {
+        return span.max(target);
     }
+    let capacity = u32::try_from(state.capacity).unwrap_or(u32::MAX);
+    span.max(target.saturating_mul(capacity))
 }
 
-/// The plans, one per Period element, of `window`.
-pub fn period_plans(
-    state: &DashState,
-    window: &[DashWindowSegment],
-    serving: Option<&dyn DashServing>,
-) -> Vec<PeriodPlan> {
-    let runs = period_runs(window);
-    let first = first_period(state.epoch.first_number);
-    let mut plans: Vec<PeriodPlan> = Vec::new();
-    for run in &runs {
-        let head = &run.segments[0];
+/// The plans, one per Period element, of the window.
+fn period_plans<'a>(state: &DashState, request: &MpdRequest<'a>) -> Vec<PeriodPlan<'a>> {
+    let mut plans = Vec::new();
+    for run in period_runs(request.window) {
+        let [head, ..] = run.segments else { continue };
         let Some(last) = run.segments.last() else {
             continue;
         };
-        let specs = if last.instance == state.instance {
-            if run.ended_by.is_some() {
-                state.track_specs_at(head.segment_seq)
-            } else {
-                state.track_specs()
-            }
+        let Some(anchor) = head.period.clone() else {
+            continue;
+        };
+        let own = last.instance == state.instance;
+        let specs = if own && run.ended {
+            state.track_specs_at(head.segment_seq)
+        } else if own {
+            state.track_specs()
         } else {
-            serving
+            request
+                .serving
                 .and_then(|s| s.retained_track_specs_at(last.instance, last.segment_seq))
                 .unwrap_or_default()
         };
+        let follows = |open: &OpenSegment| {
+            Some(open.number) == last.place.number.checked_add(1)
+                && open.generation == last.init_generation
+                && !open.discontinuous
+        };
         plans.push(PeriodPlan {
-            anchor: head.period.clone().unwrap_or_else(|| first.clone()),
+            anchor,
             instance: last.instance,
             init_generation: last.init_generation,
-            open: serving
-                .filter(|_| run.ended_by.is_none() && last.instance == state.instance)
+            open: request
+                .serving
+                .filter(|_| own && !run.ended && request.flavour == DashFlavour::LowLatency)
                 .and_then(DashServing::open_segment)
-                .filter(|open| open.generation == last.init_generation && !open.discontinuous),
+                .filter(follows),
             specs,
-            segments: run.segments.to_vec(),
-            end_ns: run.ended_by.map(|_| last.end_ns()),
+            segments: run.segments,
+            end_ns: run.ended.then(|| last.end_ns()),
         });
     }
     plans
-}
-
-/// Assemble the MPD document holding `periods`, with the presentation `origin`
-/// as `availabilityStartTime`, `published` as `publishTime` and
-/// `time_shift_buffer_depth` as the depth of the buffer.
-///
-/// `template` is the document the periods were taken out of: its MPD-level
-/// attributes (the `minBufferTime` every dynamic MPD declares, the
-/// low-latency `ServiceDescription`) belong to the presentation, not to one
-/// Period.
-pub fn assemble_mpd(
-    template: &Mpd,
-    periods: Vec<Period>,
-    origin: Timestamp,
-    published: Timestamp,
-    time_shift_buffer_depth: Duration,
-) -> Option<String> {
-    let mut mpd = template.clone();
-    mpd.kind = PresentationType::Dynamic;
-    mpd.availability_start_time = Some(origin);
-    mpd.time_shift_buffer_depth = Some(time_shift_buffer_depth);
-    mpd.publish_time = Some(published);
-    mpd.periods = periods;
-    mpd.to_xml().ok()
 }
 
 /// Format `t` as an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`), the
@@ -1249,10 +1137,6 @@ pub enum DurationError {
         /// The named field the caller left at zero.
         field: &'static str,
     },
-    /// The Period cannot be represented with the caller's track specs,
-    /// limits or sequence bounds.
-    #[error("the DASH period cannot be represented")]
-    Unrepresentable,
     /// A positive duration rounds to zero ticks at the selected timescale.
     #[error("target duration is shorter than one tick at the selected timescale")]
     #[non_exhaustive]
@@ -1282,159 +1166,6 @@ pub fn xs_duration_secs(secs: f64) -> Result<String, DurationError> {
     Ok(xs_duration(d))
 }
 
-/// What one `Period` element is rendered from, beside the segments the
-/// window holds and the track specs it describes.
-#[derive(Clone, Copy, Debug)]
-#[non_exhaustive]
-pub struct PeriodDocument {
-    /// The Period's `SegmentTemplate@startNumber`.
-    start_number: u64,
-    /// The origin instance whose init segment the Period names.
-    instance: u64,
-    /// The init generation the Period's last segment was cut under.
-    init_generation: Generation,
-    /// The presentation start.
-    origin: Timestamp,
-    /// The configured target full-segment duration.
-    target_duration: Duration,
-    /// The configured part target.
-    part_target: Duration,
-    /// `MPD@minBufferTime` the document declares: the caller's number.
-    min_buffer_time: Duration,
-    /// The flavour to render.
-    flavour: DashFlavour,
-    /// The origin serves the tracks of a multiplexed segment one by one.
-    serves_tracks: bool,
-}
-
-impl PeriodDocument {
-    /// A Period document rendered in `flavour`, from a presentation starting at
-    /// `origin`, its segments cut by `instance` under `init_generation`, its
-    /// `SegmentTemplate@startNumber` `start_number`.
-    pub fn new(
-        start_number: u64,
-        instance: u64,
-        init_generation: Generation,
-        origin: Timestamp,
-        target_duration: Duration,
-        part_target: Duration,
-        min_buffer_time: Duration,
-        flavour: DashFlavour,
-    ) -> Result<Self, DurationError> {
-        if target_duration.is_zero() {
-            return Err(DurationError::ZeroDuration {
-                field: "target_duration",
-            });
-        }
-        if part_target.is_zero() {
-            return Err(DurationError::ZeroDuration {
-                field: "part_target",
-            });
-        }
-        Ok(Self {
-            start_number,
-            instance,
-            init_generation,
-            origin,
-            target_duration,
-            part_target,
-            min_buffer_time,
-            flavour,
-            serves_tracks: false,
-        })
-    }
-
-    /// Sets whether the origin serves one track of a multiplexed segment, see
-    /// [`DashServing::serves_tracks`].
-    #[must_use]
-    pub const fn with_serves_tracks(mut self, serves_tracks: bool) -> Self {
-        self.serves_tracks = serves_tracks;
-        self
-    }
-
-    /// The Period's `SegmentTemplate@startNumber`.
-    #[must_use]
-    pub const fn start_number(&self) -> u64 {
-        self.start_number
-    }
-
-    /// The origin instance whose init segment the Period names.
-    #[must_use]
-    pub const fn instance(&self) -> u64 {
-        self.instance
-    }
-
-    /// The init generation the Period's last segment was cut under.
-    #[must_use]
-    pub const fn init_generation(&self) -> Generation {
-        self.init_generation
-    }
-
-    /// The presentation start.
-    #[must_use]
-    pub const fn origin(&self) -> Timestamp {
-        self.origin
-    }
-
-    /// The configured target full-segment duration.
-    #[must_use]
-    pub const fn target_duration(&self) -> Duration {
-        self.target_duration
-    }
-
-    /// The configured part target.
-    #[must_use]
-    pub const fn part_target(&self) -> Duration {
-        self.part_target
-    }
-
-    /// `MPD@minBufferTime` the document declares.
-    #[must_use]
-    pub const fn min_buffer_time(&self) -> Duration {
-        self.min_buffer_time
-    }
-
-    /// The flavour to render.
-    #[must_use]
-    pub const fn flavour(&self) -> DashFlavour {
-        self.flavour
-    }
-}
-
-/// One `Period`'s MPD document, from `specs` and the `segments` of the window
-/// the Period lists.
-///
-/// `@id` is forced to [`DEFAULT_REPRESENTATION_TRACK`] regardless of which track
-/// the source numbered it (see [`select_representable_track`]), so the media
-/// and init templates name the same `init-<id>-….mp4`/`seg-<id>-<N>.m4s`
-/// resources however the source numbers its tracks.
-///
-/// `SegmentTemplate@startNumber` is the number of the first of `segments`, and
-/// its `SegmentTimeline` states each of them as it is (§5.3.9.6). `anchor`
-/// fixes `@presentationTimeOffset`.
-///
-/// `Ok(None)` when no spec is representable, the packager refuses the track, or no track has a
-/// sample in `segments`.
-/// `Err(DurationError)` when a duration is zero or rounds to zero ticks.
-pub fn render_period_document(
-    segments: &[DashWindowSegment],
-    specs: &[TrackSpec],
-    anchor: &PeriodAnchor,
-    period: PeriodDocument,
-    limits: &broadcast_dash::limits::Limits,
-) -> Result<Option<String>, DurationError> {
-    Ok(tracks::render_period(
-        segments,
-        specs,
-        &TrackRates::default(),
-        anchor,
-        period,
-        None,
-        limits,
-    )?
-    .and_then(|mpd| mpd.to_xml().ok()))
-}
-
 /// One `Representation`: its track, how its resources are named and its rate.
 struct Described {
     spec: TrackSpec,
@@ -1458,24 +1189,6 @@ fn lasting_of_open_segment(held: Duration, target: Duration, part: Duration) -> 
     target.max(covered)
 }
 
-/// `duration` in `timescale` ticks.
-fn ticks_of(
-    target_duration: Duration,
-    timescale: broadcast_core::timescale::Timescale,
-) -> Result<u64, DurationError> {
-    let scaled = target_duration
-        .as_nanos()
-        .saturating_mul(u128::from(timescale.get()))
-        .saturating_add(u128::from(NANOS_PER_SEC) / 2)
-        / u128::from(NANOS_PER_SEC);
-    match u64::try_from(scaled) {
-        Ok(ticks) if ticks > 0 => Ok(ticks),
-        _ => Err(DurationError::ZeroTicks {
-            secs: target_duration.as_secs_f64(),
-        }),
-    }
-}
-
 /// What a track states of a run: the number of leading segments left out, one `(start, duration)`
 /// for each segment stated, and whether the last of them is the newest segment of the run.
 struct Timeline {
@@ -1492,7 +1205,7 @@ struct Timeline {
 fn track_timeline(
     run: &[DashWindowSegment],
     track: &TrackId,
-    timescale: broadcast_core::timescale::Timescale,
+    timescale: Timescale,
     max_entries: usize,
 ) -> Timeline {
     let mut skipped = 0;
@@ -1501,6 +1214,7 @@ fn track_timeline(
     let mut stated = 0;
     for (slot, segment) in run.iter().enumerate() {
         let span = segment
+            .place
             .tracks
             .iter()
             .find(|(id, _)| id == track)
@@ -1514,8 +1228,8 @@ fn track_timeline(
             None => {
                 let lasting =
                     Duration::try_from_secs_f64(segment.duration_secs).unwrap_or_default();
-                let lasting = ticks_of(lasting, timescale).map_or(1, |ticks| ticks.max(1));
-                (end, decoded_before, lasting)
+                let lasting = from_duration(lasting, timescale, Rounding::Nearest);
+                (end, decoded_before, lasting.max(1))
             }
         };
         if lasting == 0 || (decoded < decoded_before && !parts.is_empty()) {
@@ -1563,14 +1277,12 @@ fn timeline_entries(parts: &[(u64, u64)]) -> Vec<TimelineEntry> {
     entries
 }
 
-/// One `Representation`: the segments of `run` as the track's fragments state them. `None`
-/// when the track has no segment in `run` to state.
+/// One `Representation`: the segments of `plan` as the track's fragments state them. `None`
+/// when the track has no segment there to state.
 fn render_representation(
-    run: &[DashWindowSegment],
+    request: &MpdRequest<'_>,
+    plan: &PeriodPlan<'_>,
     described: &Described,
-    period: PeriodDocument,
-    open: Option<&OpenSegment>,
-    limits: &broadcast_dash::limits::Limits,
 ) -> Result<Option<Mpd>, DurationError> {
     let Described {
         spec,
@@ -1581,16 +1293,20 @@ fn render_representation(
         presentation_time_offset,
     } = described;
     let timescale = spec.timescale;
-    let target_duration = period.target_duration();
-    let target_duration_secs = target_duration.as_secs_f64();
-    let flavour = period.flavour();
-    let part_target = period.part_target();
+    let MpdRequest {
+        limits,
+        target_duration,
+        part_target,
+        flavour,
+        ..
+    } = *request;
+    let open = plan.open.as_ref();
     let Timeline {
         skipped,
         mut parts,
         to_the_newest,
     } = track_timeline(
-        run,
+        plan.segments,
         source_track,
         timescale,
         limits
@@ -1605,16 +1321,17 @@ fn render_representation(
         .and_then(|open| Some(open.tracks.iter().find(|(id, _)| id == source_track)?.1));
     let mut open_lasting = None;
     if let Some(span) = under_way {
-        let held = Duration::from_nanos(
-            u64::try_from(
-                u128::from(span.duration) * u128::from(NANOS_PER_SEC) / u128::from(timescale.get()),
-            )
-            .unwrap_or(u64::MAX),
-        );
+        let held = to_duration(span.duration, timescale, Rounding::Floor);
         let lasting = lasting_of_open_segment(held, target_duration, part_target);
+        let ticks = from_duration(lasting, timescale, Rounding::Nearest);
+        if ticks == 0 {
+            return Err(DurationError::ZeroTicks {
+                secs: lasting.as_secs_f64(),
+            });
+        }
         open_lasting = Some(lasting);
         let end = start.saturating_add(lasted);
-        parts.push((span.shown.max(end), ticks_of(lasting, timescale)?));
+        parts.push((span.shown.max(end), ticks));
     }
     let mut log = SegmentSummaryLog::with_capacity(LogCapacity::Unbounded);
     for (start, duration) in &parts {
@@ -1632,17 +1349,17 @@ fn render_representation(
     }
     let init_template = format!(
         "{prefix}init-{file_track}-{}-{}.mp4",
-        period.instance(),
-        period.init_generation().value()
+        plan.instance,
+        plan.init_generation.value()
     );
     let media_template = format!("{prefix}seg-{file_track}-$Number$.m4s");
-    let Ok(availability_start_time) = format_iso8601(period.origin()) else {
+    let Ok(availability_start_time) = format_iso8601(request.origin) else {
         return Ok(None);
     };
     let mut packager = DashPackager {
         dynamic: true,
         addressing: Addressing::Timeline,
-        start_number: period.start_number() + skipped as u64,
+        start_number: plan.segments[0].place.number + skipped as u64,
         init_template,
         media_template: media_template.clone(),
         media_template_time: media_template,
@@ -1657,7 +1374,7 @@ fn render_representation(
             track_id: spec.track_id,
             durations: parts.iter().map(|(_, duration)| *duration).collect(),
         }],
-        ..DashPackager::new(period.min_buffer_time())
+        ..DashPackager::new(request.min_buffer_time)
     };
     packager
         .inband_event_streams
@@ -1672,9 +1389,10 @@ fn render_representation(
         return Ok(None);
     };
     let entries = timeline_entries(&parts);
-    let lead_secs =
-        ((target_duration_secs - part_target.as_secs_f64()).max(0.0) * MILLIS_PER_SEC_F64).round()
-            / MILLIS_PER_SEC_F64;
+    let lead_secs = ((target_duration.as_secs_f64() - part_target.as_secs_f64()).max(0.0)
+        * MILLIS_PER_SEC_F64)
+        .round()
+        / MILLIS_PER_SEC_F64;
     if flavour == DashFlavour::LowLatency {
         mpd.suggested_presentation_delay =
             open_lasting.map(|lasting| lasting + Duration::from_secs_f64(lead_secs));

@@ -6,8 +6,8 @@ use broadcast_dash::{AdaptationSet, Mpd};
 use transmux::TrackSpec;
 
 use super::{
-    DEFAULT_REPRESENTATION_TRACK, DashWindowSegment, Described, DurationError, OpenSegment,
-    PeriodAnchor, PeriodDocument, TrackRates, render_representation, select_representable_track,
+    DEFAULT_REPRESENTATION_TRACK, DashServing, Described, DurationError, MpdRequest, PeriodAnchor,
+    PeriodPlan, TrackRates, render_representation, select_representable_track,
     track_is_representable,
 };
 
@@ -24,15 +24,12 @@ const MULTIPLEXED_TRACK: &str = "1";
 const PREFERRED: u32 = 2;
 
 pub(super) fn render_period(
-    run: &[DashWindowSegment],
-    specs: &[TrackSpec],
+    request: &MpdRequest<'_>,
+    plan: &PeriodPlan<'_>,
     rates: &TrackRates,
-    anchor: &PeriodAnchor,
-    period: PeriodDocument,
-    open: Option<&OpenSegment>,
-    limits: &broadcast_dash::limits::Limits,
 ) -> Result<Option<Mpd>, DurationError> {
-    let separate = if period.serves_tracks {
+    let PeriodPlan { anchor, specs, .. } = plan;
+    let separate = if request.serving.is_some_and(DashServing::serves_tracks) {
         separate_tracks(specs)
     } else {
         Vec::new()
@@ -52,7 +49,7 @@ pub(super) fn render_period(
             bits_per_second: rates.whole(),
             presentation_time_offset,
         };
-        return render_representation(run, &described, period, open, limits);
+        return render_representation(request, plan, &described);
     }
     let offsets = presentation_time_offsets(anchor, &separate);
     let mut all: Option<Mpd> = None;
@@ -65,7 +62,7 @@ pub(super) fn render_period(
             bits_per_second: rates.track(spec.track_id),
             presentation_time_offset,
         };
-        let Some(mut one) = render_representation(run, &described, period, open, limits)? else {
+        let Some(mut one) = render_representation(request, plan, &described)? else {
             continue;
         };
         for set in one.periods.iter_mut().flat_map(|p| &mut p.adaptation_sets) {
