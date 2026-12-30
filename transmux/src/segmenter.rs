@@ -555,20 +555,15 @@ struct TrackState {
     /// A sample has been pushed: the decode clock is running.
     started: bool,
     spec: TrackSpec,
-    /// Samples buffered for the current (not-yet-cut) segment, in decode order.
+    /// Samples buffered for the current (not-yet-cut) segment, in decode
+    /// order. Its `start` is the `base_media_decode_time` (`tfdt`) of the next
+    /// segment for this track.
     pending: PendingBuf,
-    /// Decode time of the first *pending* sample = the clock's position at the
-    /// last cut (media-timescale ticks). This is the `base_media_decode_time`
-    /// (`tfdt`) of the next segment for this track.
-    base_decode: u64,
-    /// Walks every sample pushed on this track; the pending span is its
-    /// position minus `base_decode`.
-    clock: MediaClock,
 }
 
 impl TrackState {
     fn pending_ticks(&self) -> u64 {
-        self.clock.position().saturating_sub(self.base_decode)
+        self.pending.span(self.pending.len())
     }
 }
 
@@ -697,8 +692,6 @@ impl Segmenter {
                 spec,
                 started: false,
                 pending: PendingBuf::new(),
-                base_decode: 0,
-                clock: MediaClock::new(),
             })
             .collect();
 
@@ -732,8 +725,7 @@ impl Segmenter {
         if t.started {
             return Err(Error::TrackAlreadyStarted { track: track_id });
         }
-        t.base_decode = base;
-        t.clock.advance(base);
+        t.pending.start_at(base);
         Ok(())
     }
 
@@ -796,7 +788,6 @@ impl Segmenter {
             ));
         }
 
-        self.tracks[idx].clock.tick(&sample);
         self.tracks[idx].pending.push(sample);
         cut_result
     }
@@ -813,7 +804,7 @@ impl Segmenter {
     }
 
     /// Cut the buffered samples across all tracks into one media segment, advance
-    /// each track's `base_decode`, and clear the buffers.
+    /// each track's start, and clear the buffers.
     fn cut_segment(&mut self) -> Result<()> {
         let seg = {
             let frags: Vec<FragmentTrackData<'_>> = self
@@ -822,7 +813,7 @@ impl Segmenter {
                 .filter(|t| !t.pending.is_empty())
                 .map(|t| FragmentTrackData {
                     track_id: t.spec.track_id,
-                    base_media_decode_time: t.base_decode,
+                    base_media_decode_time: t.pending.start(),
                     samples: &t.pending,
                 })
                 .collect();
@@ -849,7 +840,7 @@ impl Segmenter {
             .filter(|t| !t.pending.is_empty())
             .map(|t| crate::mux_stage::TrackPart {
                 track: t.spec.track_id,
-                start: t.base_decode,
+                start: t.pending.start(),
                 duration: t.pending_ticks(),
                 timescale: t.spec.timescale.get(),
                 bytes: t.pending.iter().map(|s| s.data.len() as u64).sum(),
@@ -870,7 +861,7 @@ impl Segmenter {
         let stating = &self.tracks[stating_track(Some(self.anchor), &spans).unwrap_or(self.anchor)];
         let track = stating.spec.track_id;
         let timescale = stating.spec.timescale.get();
-        let start = stating.base_decode;
+        let start = stating.pending.start();
         let anchor_duration = tracks
             .iter()
             .find(|part| part.track == track)
@@ -879,7 +870,6 @@ impl Segmenter {
 
         self.next_seq += 1;
         for t in &mut self.tracks {
-            t.base_decode = t.clock.position();
             t.pending.clear();
         }
         self.ready.push_back(SegmentOut {
