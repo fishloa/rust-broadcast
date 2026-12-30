@@ -9,21 +9,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Whether the video of `sources` reorders. A part of such a stream is cut on a
-/// reorder-closed boundary and states its true duration (#4651). The part target
-/// is fitted to the stream's first reorder groups (#4980), but `france2.ts`
-/// lengthens its groups later, so on the video playlist and on every audio
-/// rendition that follows its cuts a part can exceed the part target or fall
-/// under its 85% floor, which the stage reports as
-/// `transmux::ll_hls::PART_TARGET_UNFIT`. Streams without reordering keep both bounds.
-fn reorders(sources: &[Source]) -> bool {
-    sources
-        .iter()
-        .filter(|s| s.spec.config.is_video())
-        .flat_map(|s| s.samples.iter())
-        .any(|s| s.timing.and_then(|t| t.pts()) != s.timing.and_then(|t| t.dts()))
-}
-
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -491,7 +476,7 @@ async fn check_rendition(
 
     // A follower cuts at the leader's part boundaries; its parts stay within
     // its own PART-TARGET, which covers the leader's, and add up to each
-    // EXTINF (#4982), wherever the leader's own parts keep theirs (#4980).
+    // EXTINF (#4982), wherever the leader's own parts keep theirs.
     let leader_fits = video
         .low_latency
         .as_ref()
@@ -608,7 +593,7 @@ fn shared_rig(
     })
 }
 
-async fn assert_part_timing(rig: &Rig, reordered: bool, uris: &[&str]) {
+async fn assert_part_timing(rig: &Rig, uris: &[&str]) {
     let mut server_controls = Vec::new();
     let mut hold_backs = Vec::new();
     let mut target_durations: Vec<String> = Vec::new();
@@ -638,12 +623,12 @@ async fn assert_part_timing(rig: &Rig, reordered: bool, uris: &[&str]) {
             for (i, part) in seg.parts.iter().enumerate() {
                 let d = part.duration.get();
                 assert!(
-                    reordered || d <= target + 1e-9,
+                    d <= target + 1e-9,
                     "{uri}: part {d} exceeds PART-TARGET {target}"
                 );
                 if i < last && !part.gap && !part.independent {
                     assert!(
-                        reordered || d >= 0.85 * target - 1e-9,
+                        d >= 0.85 * target - 1e-9,
                         "{uri}: non-terminal part {d} below 85% of PART-TARGET {target}"
                     );
                     checked += 1;
@@ -686,12 +671,7 @@ async fn an_unmatched_first_selector_keeps_each_renditions_part_target() {
         ],
         &|_, _| true,
     );
-    assert_part_timing(
-        &rig,
-        reorders(sources),
-        &["media.m3u8", "audio/a1.m3u8", "audio/a2.m3u8"],
-    )
-    .await;
+    assert_part_timing(&rig, &["media.m3u8", "audio/a1.m3u8", "audio/a2.m3u8"]).await;
 }
 
 #[tokio::test]
@@ -728,7 +708,6 @@ async fn split_audio_france2_three_renditions_align_with_video() {
 
     assert_part_timing(
         rig,
-        reorders(france2()),
         &[
             "media.m3u8",
             "audio/a0.m3u8",
@@ -803,7 +782,7 @@ async fn split_audio_parts_at_23_976_fps_keep_the_85_percent_floor() {
     audio.spec.track_id = broadcast_core::ids::TrackId::new(video.spec.track_id.value() + 1);
     let sources = vec![video, audio];
     let rig = rig(&sources, decls(&["eng"]), index_selectors(1), &|_, _| true);
-    assert_part_timing(&rig, reorders(&sources), &["media.m3u8", "audio/a0.m3u8"]).await;
+    assert_part_timing(&rig, &["media.m3u8", "audio/a0.m3u8"]).await;
 }
 
 #[tokio::test]
@@ -1102,11 +1081,7 @@ fn resolve_against(playlist: &str, uri: &str) -> String {
 /// Mirrors every playlist and resource of `rig` into a temp dir and runs
 /// Apple's `mediastreamvalidator` over its `master.m3u8`; returns the
 /// level-1 (MUST) findings as `(path, message)`.
-async fn validator_must_findings(
-    rig: &Rig,
-    reordered: bool,
-    audio_renditions: usize,
-) -> Vec<(String, String)> {
+async fn validator_must_findings(rig: &Rig, audio_renditions: usize) -> Vec<(String, String)> {
     use std::fs;
     use std::time::Duration;
 
@@ -1160,7 +1135,7 @@ async fn validator_must_findings(
         );
     }
     assert!(
-        reordered || !findings.iter().any(|f| f.2.contains("exceeds PART-TARGET")),
+        !findings.iter().any(|f| f.2.contains("exceeds PART-TARGET")),
         "a Partial Segment exceeds its PART-TARGET (issue #1603)"
     );
     findings
@@ -1188,6 +1163,10 @@ const TOLERATED: &[(&str, &str)] = &[
         "Playlist vs partial segment duration mismatch",
         "#1602: validator measures part duration from presentation times of a B-frame stream",
     ),
+    (
+        "Framerate change without discontinuity tag detected",
+        "#5355: a part cut inside a reorder group presents a span other than the sum of its samples",
+    ),
 ];
 
 #[tokio::test]
@@ -1203,7 +1182,7 @@ async fn split_audio_validator_findings() {
         index_selectors(3),
         &|_, _| true,
     );
-    let split_findings = validator_must_findings(&split, reorders(sources), 3).await;
+    let split_findings = validator_must_findings(&split, 3).await;
 
     let unexpected: Vec<_> = split_findings
         .iter()
@@ -1274,11 +1253,10 @@ async fn a_video_gap_adds_no_validator_finding() {
         let kinds = |findings: Vec<(String, String)>| -> std::collections::BTreeSet<String> {
             findings.into_iter().map(|(_, message)| message).collect()
         };
-        let reordered = reorders(&sources);
         let whole = build(&|_, _| true);
-        let without = kinds(validator_must_findings(&whole, reordered, renditions).await);
+        let without = kinds(validator_must_findings(&whole, renditions).await);
         let gapped = build(&|ti, s| !lost(ti, s));
-        let with = kinds(validator_must_findings(&gapped, reordered, renditions).await);
+        let with = kinds(validator_must_findings(&gapped, renditions).await);
         eprintln!("KINDS[{renditions}] gap {with:?} whole {without:?}");
         let new: Vec<_> = with.difference(&without).collect();
         assert!(
@@ -1286,7 +1264,7 @@ async fn a_video_gap_adds_no_validator_finding() {
             "{renditions} audio renditions: findings that the gap adds: {new:?}"
         );
         let held = build_of(&held, &|_, _| true);
-        let with = kinds(validator_must_findings(&held, reordered, renditions).await);
+        let with = kinds(validator_must_findings(&held, renditions).await);
         let new: Vec<_> = with.difference(&without).collect();
         assert!(
             new.is_empty(),
@@ -1967,7 +1945,7 @@ async fn split_audio_blocking_reload_returns_when_the_matching_audio_part_exists
 
 // Issue #1597: the former 18 parts included one `DURATION=0` part per segment
 // (the audio left at each cut), which is now merged into the part before it.
-const NON_SPLIT_PARTS: usize = 18;
+const NON_SPLIT_PARTS: usize = 15;
 const NON_SPLIT_SEGMENTS: usize = 3;
 // Re-pinned for #4651: `h264-aac.ts` carries B-frames, so its parts are now cut on
 // reorder-closed boundaries, a segment's tail is now cut into closed parts rather
@@ -1976,7 +1954,9 @@ const NON_SPLIT_SEGMENTS: usize = 3;
 // served init+parts+segment digest without changing the part/segment counts.
 // Re-pinned for #5339: the sound of `h264-aac.ts` starts 57 ms after the picture's
 // first decode time, and is now served there.
-const NON_SPLIT_DIGEST: u32 = 3_627_496_434;
+// Re-pinned for #5355: parts are cut inside a reorder group, so they last 85% to
+// 100% of the part target and there are fewer of them.
+const NON_SPLIT_DIGEST: u32 = 1_443_805_638;
 
 #[tokio::test]
 async fn non_split_route_output_is_unchanged() {
@@ -2193,7 +2173,7 @@ async fn every_part_is_within_its_own_playlists_part_target() {
         assert!(parts.len() > 5, "{name}: {} parts", parts.len());
         for part in parts {
             assert!(
-                reorders(france2()) || part.duration.get() <= targets[i] + 1e-9,
+                part.duration.get() <= targets[i] + 1e-9,
                 "{name}: {} lasts {}s, over its PART-TARGET {}s",
                 part.uri,
                 part.duration.get(),

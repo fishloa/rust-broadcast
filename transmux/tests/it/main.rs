@@ -152,6 +152,7 @@ mod live_join_fixtures;
 mod ll_dash;
 #[cfg(feature = "hls")]
 mod ll_hls;
+mod ll_hls_parts_fit;
 #[cfg(feature = "std")]
 #[path = "support/ll_packager.rs"]
 mod ll_packager;
