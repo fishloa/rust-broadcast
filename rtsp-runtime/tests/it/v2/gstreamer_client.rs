@@ -402,11 +402,7 @@ fn it_plays_past_the_session_timeout_and_is_not_heard_while_paused() {
         host.now().saturating_duration_since(heard.unwrap())
     };
     assert!(silent(&host, heard) > some);
-    let last = host.server.last_heard(session);
-    assert!(
-        silent(&host, last) < Duration::from_secs(TIMEOUT),
-        "by itself"
-    );
+    assert!(host.server.last_heard(session) > heard, "by itself");
 
     client.command("pause");
     run_until(&mut host, &mut client, "the pause", |host, _| {
