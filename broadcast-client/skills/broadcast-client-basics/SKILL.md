@@ -74,7 +74,7 @@ The callback set:
 | `Session::on_response(conn, status, &headers, now_us)` | response head arrived (host clock) |
 | `Session::on_data(conn, bytes, now_us)` | body bytes (or one datagram) |
 | `Session::on_closed(conn, Option<TransportError>, now_us)` | connection ended or failed |
-| `Session::on_connected(conn)` | a `TcpConnect`/`UdpBind` succeeded |
+| `Session::on_connected(conn, now)` | a `TcpConnect`/`UdpBind` succeeded |
 | `Session::on_playback_position(now_us, Some(pts_27mhz))` | every display tick (live TS `Start` depends on it) |
 | `Session::set_credentials(Credentials)` | when the host decides to |
 | `Session::reconnect(now_us)` | when the host policy decides to restart the source |
