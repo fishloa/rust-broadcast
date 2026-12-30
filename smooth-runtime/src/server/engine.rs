@@ -778,7 +778,8 @@ const FIRST_TRACK_ID: u32 = 1;
 /// each chunk starts where the previous one ended, and the first starts at its
 /// segment's own absolute first-sample time, so the timeline is stable as the
 /// window slides. After a sample that lasts longer than a fragment can state
-/// (32 bits at 10 MHz, 429 s) the next chunk starts at its own time as well.
+/// (32 bits at 10 MHz, 429 s), or after a segment without bytes (time the
+/// source did not deliver), the next chunk starts at its own time as well.
 fn chunk_timeline(
     init: &[u8],
     segments: &[(SegmentSeq, Bytes)],
@@ -792,7 +793,12 @@ fn chunk_timeline(
         reason: error.to_string(),
     })?;
     let mut chunks: Vec<ChunkTiming> = Vec::with_capacity(segments.len());
+    let mut after_missing_time = false;
     for (sequence, bytes) in segments {
+        if bytes.is_empty() {
+            after_missing_time = true;
+            continue;
+        }
         let tracks =
             segment_tracks(&mut demux, bytes).map_err(|reason| SmoothOriginError::Codec {
                 track: spec.track_id.value(),
@@ -812,12 +818,13 @@ fn chunk_timeline(
         let own_start = to_smooth_ticks(absolute, timescale);
         let start = chunks.last().map_or(own_start, |chunk: &ChunkTiming| {
             let end = chunk.start.saturating_add(chunk.duration);
-            if chunk.duration < u64::from(u32::MAX) {
+            if chunk.duration < u64::from(u32::MAX) && !after_missing_time {
                 end
             } else {
                 end.max(own_start)
             }
         });
+        after_missing_time = false;
         let sequence_number = sequence.value();
         // The chunk's duration is exactly the fragment's own `trun` sum, so
         // `Σtrun == c@d` holds by construction; a track the packager refuses
@@ -1396,6 +1403,75 @@ mod tests {
             };
             let tfxd = isobmff::smooth::fragment_tfxd(&bytes).expect("a tfxd");
             assert_eq!(tfxd, isobmff::smooth::TfxdBox::new(start, duration));
+        }
+    }
+
+    /// Time the source did not deliver is a segment without bytes: the
+    /// manifest keeps the time (each chunk starts where its segment starts),
+    /// lists no chunk for it, and every chunk it lists serves a fragment.
+    #[test]
+    fn a_segment_without_bytes_leaves_its_time_unlisted_and_the_rest_in_place() {
+        const TICKS_PER_S: u64 = 10_000_000;
+        let patterns: [&[bool]; 6] = [
+            &[false, true, false],
+            &[false, true, true, false],
+            &[true, false, false],
+            &[false, false, true],
+            &[true, true, false, true, true],
+            &[false, true, true, false, true],
+        ];
+        for pattern in patterns {
+            let mut route = publish(vec![video_spec()]);
+            let mut segmenter = LlHlsSegmenter::with_part_target(
+                route.specs(),
+                transmux::VIDEO_CLOCK_TIMESCALE,
+                std::time::Duration::from_secs(2),
+                std::time::Duration::from_millis(500),
+                test_harness::pending_limits(),
+            )
+            .expect("segmenter builds");
+            let video = TrackId::new(1);
+            let frames = u32::try_from(pattern.len()).expect("short") * FRAMES_PER_SEGMENT;
+            for frame in 0..frames {
+                let sample = Sample::new(vec![0; 9], None, None, Some(FRAME_DUR), frame % 60 == 0);
+                segmenter
+                    .push(video, sample.expect("valid timing"))
+                    .expect("push");
+            }
+            segmenter.flush().expect("flush");
+            route.init = segmenter.init_segment().expect("init");
+            let segments = segmenter.take_ready_segments().into_iter();
+            route.published = (1..)
+                .map(SegmentSeq::new)
+                .zip(segments.zip(pattern))
+                .map(|(seq, (segment, empty))| {
+                    let bytes = if *empty {
+                        Bytes::new()
+                    } else {
+                        Bytes::from(segment.bytes)
+                    };
+                    (seq, bytes)
+                })
+                .collect();
+            assert_eq!(route.published.len(), pattern.len());
+
+            let origin = origin(&route);
+            let manifest = manifest(&route);
+            let stream = &manifest.streams[0];
+            let chunks = stream
+                .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+                .expect("chunks");
+            let expected: Vec<(u64, u64)> = (0u64..)
+                .zip(pattern)
+                .filter(|(_, empty)| !**empty)
+                .map(|(at, _)| (at * 2 * TICKS_PER_S, 2 * TICKS_PER_S))
+                .collect();
+            assert_eq!(chunks, expected, "{pattern:?}");
+            for (start, _) in chunks {
+                let response =
+                    fragment_request(&origin, keys(&route)[0], stream.qualities[0].bitrate, start);
+                assert!(!fragment_bytes(response).is_empty(), "{pattern:?} {start}");
+            }
         }
     }
 
