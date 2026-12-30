@@ -48,18 +48,12 @@ enum Rule {
     Depth,
     Clock,
     Published,
-    Nominal,
-    OldNominalBeforeFirst,
-    OldReplacedBeforeFirst,
     OldLostSegment,
 }
 
 impl Rule {
     const fn is_old(self) -> bool {
-        matches!(
-            self,
-            Self::OldNominalBeforeFirst | Self::OldReplacedBeforeFirst | Self::OldLostSegment
-        )
+        matches!(self, Self::OldLostSegment)
     }
 
     const fn text(self) -> &'static str {
@@ -78,17 +72,10 @@ impl Rule {
             Self::PeriodKept => "a Period keeps its start, its offsets and the ids of its sets",
             Self::PeriodsInOrder => "Periods and the segments in them do not overlap",
             Self::Depth => {
-                "timeShiftBufferDepth is the window's capacity until it is full, then covers the segments listed"
+                "timeShiftBufferDepth covers the segments listed, the delay asked for and, until the window is full, its capacity"
             }
             Self::Clock => "the presentation runs with the clock from availabilityStartTime on",
             Self::Published => "another MPD has a later publishTime",
-            Self::Nominal => "@duration names no segment that is not there",
-            Self::OldNominalBeforeFirst => {
-                "old: @duration names none that is not there before the first segment closes"
-            }
-            Self::OldReplacedBeforeFirst => {
-                "old: a Period told before its first segment closed starts there after a second replacement"
-            }
             Self::OldLostSegment => "old: a segment lost in a reconnect counts as long as it was",
         }
     }
@@ -279,8 +266,8 @@ struct Held {
 struct Told {
     segments: HashMap<(String, String, u64), Said>,
     period_of: HashMap<(String, u64), String>,
-    /// The start of each Period, and whether it had a closed segment.
-    periods: HashMap<String, (f64, bool)>,
+    /// The start of each Period.
+    periods: HashMap<String, f64>,
     offers: HashMap<(String, String), (Option<u64>, Option<u64>)>,
     last: Option<(Option<jiff::Timestamp>, String)>,
 }
@@ -313,11 +300,14 @@ struct Run {
     told: [Told; 2],
 }
 
+/// It answers a request for an MPD it cannot state yet at once: the hold has tests of its own
+/// (`cold_mpd_hold`), and here each would wait it out.
 fn route(target: f64, part: f64, window: usize) -> Arc<RouteHandle> {
     let config = RouteConfig::default()
         .with_target_duration(Duration::from_secs_f64(target))
         .with_part_target(Duration::from_secs_f64(part))
-        .with_window_segments(window);
+        .with_window_segments(window)
+        .with_hold_cold_playlist(false);
     Arc::new(RouteHandle::new(config))
 }
 
@@ -525,7 +515,6 @@ impl Run {
             .copied()
             .collect();
         self.judge_periods(&view, low_latency, &window, &mut note);
-        self.judge_nominal(&view, clock, &window, &mut note);
         for offer in &view.offers {
             for entry in &offer.entries {
                 if !window.contains(&entry.number) {
@@ -567,26 +556,16 @@ impl Run {
             }
         }
         for period in &view.periods {
-            let mut of_period = view.offers.iter().filter(|offer| offer.period == period.id);
-            let closed = of_period.any(|offer| {
-                offer
-                    .entries
-                    .iter()
-                    .any(|entry| window.contains(&entry.number))
-            });
-            let now = (period.start, closed);
-            let before = told.periods.insert(period.id.clone(), now).unwrap_or(now);
-            if before.0 != now.0 {
+            let before = *told
+                .periods
+                .entry(period.id.clone())
+                .or_insert(period.start);
+            if before != period.start {
                 let what = format!(
-                    "Period {} started at {}, now at {}",
-                    period.id, before.0, now.0
+                    "Period {} started at {before}, now at {}",
+                    period.id, period.start
                 );
-                if before.1 {
-                    note(Rule::PeriodKept, what);
-                } else {
-                    note(Rule::OldReplacedBeforeFirst, what);
-                    told.offers.retain(|(of, _), _| *of != period.id);
-                }
+                note(Rule::PeriodKept, what);
             }
         }
         let mut listed = (f64::MAX, f64::MIN);
@@ -617,59 +596,29 @@ impl Run {
                 listed = (listed.0.min(entry.start), listed.1.max(entry.end));
             }
         }
-        let capacity = self.window as f64 * self.target;
-        if self.closed.len() < self.window {
-            if (view.depth - capacity).abs() > FRAME_S {
-                note(
-                    Rule::Depth,
-                    format!(
-                        "{} s, the window is not full and holds {capacity} s",
-                        view.depth
-                    ),
-                );
-            }
-        } else if listed.1 - listed.0 > view.depth + FRAME_S {
-            note(
-                Rule::Depth,
-                format!(
-                    "{} s for segments from {} to {}",
-                    view.depth, listed.0, listed.1
-                ),
+        if listed.1 - listed.0 > view.depth + FRAME_S {
+            let what = format!(
+                "{} s for segments from {} to {}",
+                view.depth, listed.0, listed.1
             );
+            note(Rule::Depth, what);
+        }
+        // Segments are numbered from 1.
+        let capacity = self.window as f64 * self.target;
+        let published = self.closed.last().map_or(0, |newest| *newest as usize);
+        if published < self.window && view.depth < capacity - FRAME_S {
+            let what = format!(
+                "{} s, the window is not full and holds {capacity} s",
+                view.depth
+            );
+            note(Rule::Depth, what);
+        }
+        if view.delay > view.depth {
+            let what = format!("{} s for a delay of {} s", view.depth, view.delay);
+            note(Rule::Depth, what);
         }
     }
 
-    /// Without a `SegmentTimeline` a player computes the newest number from the clock.
-    fn judge_nominal(
-        &self,
-        view: &View,
-        clock: f64,
-        window: &[u64],
-        note: &mut impl FnMut(Rule, String),
-    ) {
-        let newest = self.closed.last().copied().unwrap_or(0);
-        for offer in &view.offers {
-            let Some(number) = offer.nominal_number(clock) else {
-                continue;
-            };
-            let first = offer.nominal.map_or(0, |(first, _)| first);
-            let begun = view.offers.iter().any(|other| {
-                other.period == offer.period
-                    && other
-                        .entries
-                        .iter()
-                        .any(|entry| window.contains(&entry.number))
-            });
-            let what = || format!("{}, and the newest closed is {newest}", offer.url(number));
-            if begun && !window.contains(&number) {
-                note(Rule::Nominal, what());
-            } else if !begun && number > first {
-                note(Rule::OldNominalBeforeFirst, what());
-            }
-        }
-    }
-
-    /// An entry that is no closed segment is the one under way, and only `ll_dash` has it.
     /// A segment is under way and the part ring still holds its first part: with the first parts
     /// gone nothing can be fetched as the segment, so none is listed.
     fn whole_open_segment(&self) -> bool {
@@ -682,6 +631,7 @@ impl Run {
         })
     }
 
+    /// An entry that is no closed segment is the one under way, and only `ll_dash` has it.
     async fn judge_open(
         &self,
         offer: &Offer,
@@ -711,7 +661,8 @@ impl Run {
                 format!("{} at {} has no part", what(), entry.end - offer.ahead),
             );
         } else if let Ok((status, _)) = tokio::time::timeout(
-            Duration::from_millis(50),
+            // A segment under way is held; one that is not there is refused at once.
+            Duration::from_millis(10),
             crate::testutil::get_bytes(&self.app, &format!("/cam/{}", offer.url(entry.number))),
         )
         .await
@@ -970,16 +921,6 @@ async fn a_source_of_many_hours() {
         ..STEADY
     };
     holds(scenario, not_old).await;
-}
-
-#[tokio::test]
-async fn old_nominal_numbers_before_the_first_segment_closes() {
-    holds(STEADY, |rule| rule == Rule::OldNominalBeforeFirst).await;
-}
-
-#[tokio::test]
-async fn old_a_period_replaced_before_its_first_segment_closes() {
-    holds(RECONNECTS, |rule| rule == Rule::OldReplacedBeforeFirst).await;
 }
 
 #[tokio::test]

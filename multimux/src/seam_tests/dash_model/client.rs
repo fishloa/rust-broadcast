@@ -11,6 +11,7 @@ use test_harness::dash::timeline::listed_segments;
 pub struct View {
     pub published: Option<jiff::Timestamp>,
     pub depth: f64,
+    pub delay: f64,
     pub periods: Vec<Span>,
     pub offers: Vec<Offer>,
 }
@@ -35,8 +36,6 @@ pub struct Offer {
     pub ahead: f64,
     /// The segments of the `SegmentTimeline`.
     pub entries: Vec<Entry>,
-    /// Without one, `@startNumber` and `@duration`.
-    pub nominal: Option<(u64, f64)>,
     pub media: String,
 }
 
@@ -59,13 +58,6 @@ impl Offer {
     pub fn entry(&self, number: u64) -> Option<&Entry> {
         self.entries.iter().find(|entry| entry.number == number)
     }
-
-    /// The newest number a player computes from `@duration` at `now`.
-    pub fn nominal_number(&self, now: f64) -> Option<u64> {
-        let (first, lasting) = self.nominal?;
-        let ended = ((now - self.start) / lasting).floor();
-        (ended >= 1.0).then(|| first + ended as u64 - 1)
-    }
 }
 
 impl View {
@@ -83,6 +75,7 @@ impl View {
         View {
             published: mpd.publish_time,
             depth: seconds(mpd.time_shift_buffer_depth),
+            delay: seconds(mpd.suggested_presentation_delay),
             periods: periods.collect(),
             offers: mpd.periods.iter().flat_map(offers).collect(),
         }
@@ -114,19 +107,13 @@ fn offers(period: &Period) -> Vec<Offer> {
                 start,
                 ahead: base.availability_time_offset.unwrap_or(0.0),
                 entries: Vec::new(),
-                nominal: None,
             };
-            if template.multi.timeline.is_some() {
-                let listed = listed_segments(template).into_iter().map(|segment| Entry {
-                    number: segment.number,
-                    start: offer.presents(segment.t as i64),
-                    end: offer.presents((segment.t + segment.d) as i64),
-                });
-                offer.entries = listed.collect();
-            } else {
-                let lasting = template.multi.duration.expect("@duration") as f64 / offer.scale;
-                offer.nominal = Some((template.multi.start_number.unwrap_or(1), lasting));
-            }
+            let listed = listed_segments(template).into_iter().map(|segment| Entry {
+                number: segment.number,
+                start: offer.presents(segment.t as i64),
+                end: offer.presents((segment.t + segment.d) as i64),
+            });
+            offer.entries = listed.collect();
             offers.push(offer);
         }
     }
