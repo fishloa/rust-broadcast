@@ -1803,10 +1803,11 @@ impl LlHlsSegmenter {
                 t.span(&mut clock, 0..t.pending.len())
             }
         });
-        let seg_duration = if self.next_part_index > 0 {
-            self.parts_duration()
-        } else {
+        let without_parts = self.next_part_index == 0;
+        let seg_duration = if without_parts {
             ticks_duration(stated_ticks, self.tracks[stating].spec.timescale)
+        } else {
+            self.parts_duration()
         };
         self.stated_beside = Duration::ZERO;
         self.ready.push_back(LlHlsStageOutput::Segment(SegmentInfo {
@@ -1838,9 +1839,10 @@ impl LlHlsSegmenter {
             t.forget_restarts_before(len);
             t.part_start = 0;
         }
-        self.stated_end = self
-            .stated_end
-            .max(self.tracks[self.anchor].part_base_decode);
+        if without_parts {
+            let end = self.tracks[self.anchor].part_base_decode;
+            self.stated_end = self.stated_end.max(end);
+        }
         self.segment_from = self.stated_end;
         self.anchor_part_dur = 0;
         self.anchorless_leader = None;
