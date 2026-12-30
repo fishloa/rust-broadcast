@@ -4,6 +4,8 @@
 //! part may state that time (RFC 8216bis section 4.4.4.9;
 //! `private/specs-verified/hls/ietf/rfc8216bis-low-latency.md`). #5310.
 
+#![cfg(feature = "test-support")]
+
 use std::time::Duration;
 
 use broadcast_core::Profile;
