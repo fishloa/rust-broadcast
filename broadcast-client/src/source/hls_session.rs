@@ -19,7 +19,6 @@ use crate::source::fetch::conn::ConnAlloc;
 use crate::source::hls::{HlsSource, Role};
 use broadcast_auth::AuthState;
 use broadcast_core::stage::Instant;
-use broadcast_net::mono_utc::MonoUtc;
 
 #[derive(Debug, Clone, Copy)]
 struct DiscontinuitySeen {
@@ -105,144 +104,12 @@ impl HlsSession {
         }
     }
 
-    pub(crate) fn poll(&mut self, now: Instant, auth: &mut AuthState) {
-        self.main.poll(now, auth);
-        if let Some(a) = self.audio.as_mut() {
-            a.source.poll(now, auth);
-        }
-        self.collect(now, auth);
-    }
-
-    pub(crate) fn on_response(
-        &mut self,
-        conn: ConnId,
-        status: StatusCode,
-        headers: &HeaderMap,
-        now: Instant,
-        wall: Option<&MonoUtc>,
-        auth: &mut AuthState,
-    ) {
-        match self.audio.as_mut().filter(|a| a.source.owns(conn)) {
-            Some(a) => a.source.on_response(conn, status, headers, now, wall, auth),
-            None => self
-                .main
-                .on_response(conn, status, headers, now, wall, auth),
-        }
-        self.collect(now, auth);
-    }
-
-    pub(crate) fn on_data(
-        &mut self,
-        conn: ConnId,
-        bytes: &[u8],
-        now: Instant,
-        auth: &mut AuthState,
-    ) {
-        match self.audio.as_mut().filter(|a| a.source.owns(conn)) {
-            Some(a) => a.source.on_data(conn, bytes, now, auth),
-            None => self.main.on_data(conn, bytes, now, auth),
-        }
-        self.collect(now, auth);
-    }
-
-    pub(crate) fn on_closed(
-        &mut self,
-        conn: ConnId,
-        error: Option<&TransportError>,
-        now: Instant,
-        auth: &mut AuthState,
-    ) {
-        match self.audio.as_mut().filter(|a| a.source.owns(conn)) {
-            Some(a) => a.source.on_closed(conn, error, now, auth),
-            None => self.main.on_closed(conn, error, now, auth),
-        }
-        self.collect(now, auth);
-    }
-
-    pub(crate) fn resume(&mut self, now: Instant, auth: &mut AuthState) {
-        self.main.resume(now, auth);
-        if let Some(a) = self.audio.as_mut() {
-            a.source.resume(now, auth);
-        }
-        self.collect(now, auth);
-    }
-
-    pub(crate) fn is_ended(&self) -> bool {
-        self.ended_sent
-    }
-
-    pub(crate) fn reconnect(&mut self, now: Instant, auth: &mut AuthState) {
-        if self.ended_sent {
-            return;
-        }
-        self.main.reconnect(now, auth);
-        if let Some(a) = self.audio.as_mut() {
-            a.source.reconnect(now, auth);
-        }
-        self.collect(now, auth);
-    }
-
-    /// Hold or release new segment fetches for the read-ahead gate, in every playlist adapter this
-    /// session pulls from.
-    pub(crate) fn set_read_paused(&mut self, paused: bool) {
-        self.main.set_read_paused(paused);
-        if let Some(a) = self.audio.as_mut() {
-            a.source.set_read_paused(paused);
-        }
-    }
-
     pub(crate) fn media_bytes_in_flight(&self) -> u64 {
         let audio = self
             .audio
             .as_ref()
             .map_or(0, |a| a.source.media_bytes_in_flight());
         self.main.media_bytes_in_flight().saturating_add(audio)
-    }
-
-    pub(crate) fn select_variant(
-        &mut self,
-        index: usize,
-        now: Instant,
-        auth: &mut AuthState,
-    ) -> Result<(), Error> {
-        if self.ended_sent {
-            let known = self
-                .master
-                .as_ref()
-                .is_some_and(|m| index < m.variants.len());
-            return if known {
-                Ok(())
-            } else {
-                Err(Error::NoSuchVariant(index))
-            };
-        }
-        self.main.select_variant(index, now, auth)?;
-        if let Some(m) = self.master.as_mut() {
-            m.chosen = index;
-        }
-        self.apply_audio(now, auth);
-        self.collect(now, auth);
-        Ok(())
-    }
-
-    pub(crate) fn select_audio(
-        &mut self,
-        choice: Option<usize>,
-        now: Instant,
-        auth: &mut AuthState,
-    ) -> Result<(), Error> {
-        let Some(master) = self.master.as_ref() else {
-            return Err(Error::NoSuchRendition);
-        };
-        if !self.audio_choice.select(master, choice) {
-            return Err(Error::NoSuchRendition);
-        }
-        if self.ended_sent {
-            return Ok(());
-        }
-        self.apply_audio(now, auth);
-        self.collect(now, auth);
-        Ok(())
     }
 
     fn apply_audio(&mut self, now: Instant, auth: &mut AuthState) {
@@ -481,7 +348,14 @@ impl Pulled for HlsSession {
         headers: &HeaderMap,
         cx: &mut Cx<'_>,
     ) {
-        HlsSession::on_response(self, conn, status, headers, cx.now, cx.wall, cx.auth);
+        let (now, wall, auth) = (cx.now, cx.wall, &mut *cx.auth);
+        match self.audio.as_mut().filter(|a| a.source.owns(conn)) {
+            Some(a) => a.source.on_response(conn, status, headers, now, wall, auth),
+            None => self
+                .main
+                .on_response(conn, status, headers, now, wall, auth),
+        }
+        self.collect(now, auth);
     }
 
     fn on_data(&mut self, conn: ConnId, bytes: &[u8], cx: &mut Cx<'_>) {
@@ -489,31 +363,62 @@ impl Pulled for HlsSession {
             payload: bytes.len(),
             media: 0,
         });
-        HlsSession::on_data(self, conn, bytes, cx.now, cx.auth);
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        match self.audio.as_mut().filter(|a| a.source.owns(conn)) {
+            Some(a) => a.source.on_data(conn, bytes, now, auth),
+            None => self.main.on_data(conn, bytes, now, auth),
+        }
+        self.collect(now, auth);
     }
 
     fn on_closed(&mut self, conn: ConnId, error: Option<&TransportError>, cx: &mut Cx<'_>) {
-        HlsSession::on_closed(self, conn, error, cx.now, cx.auth);
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        match self.audio.as_mut().filter(|a| a.source.owns(conn)) {
+            Some(a) => a.source.on_closed(conn, error, now, auth),
+            None => self.main.on_closed(conn, error, now, auth),
+        }
+        self.collect(now, auth);
     }
 
     fn on_deadline(&mut self, cx: &mut Cx<'_>) {
-        self.poll(cx.now, cx.auth);
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        self.main.poll(now, auth);
+        if let Some(a) = self.audio.as_mut() {
+            a.source.poll(now, auth);
+        }
+        self.collect(now, auth);
     }
 
     fn on_credentials(&mut self, cx: &mut Cx<'_>) {
         if self.main.waits() || self.audio.as_ref().is_some_and(|a| a.source.waits()) {
-            self.resume(cx.now, cx.auth);
+            let (now, auth) = (cx.now, &mut *cx.auth);
+            self.main.resume(now, auth);
+            if let Some(a) = self.audio.as_mut() {
+                a.source.resume(now, auth);
+            }
+            self.collect(now, auth);
         }
     }
 
     fn reconnect(&mut self, cx: &mut Cx<'_>) {
-        HlsSession::reconnect(self, cx.now, cx.auth);
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        if self.ended_sent {
+            return;
+        }
+        self.main.reconnect(now, auth);
+        if let Some(a) = self.audio.as_mut() {
+            a.source.reconnect(now, auth);
+        }
+        self.collect(now, auth);
     }
 
     fn set_read_paused(&mut self, paused: bool, cx: &mut Cx<'_>) {
-        HlsSession::set_read_paused(self, paused);
+        self.main.set_read_paused(paused);
+        if let Some(a) = self.audio.as_mut() {
+            a.source.set_read_paused(paused);
+        }
         if !paused {
-            self.poll(cx.now, cx.auth);
+            self.on_deadline(cx);
         }
     }
 
@@ -527,20 +432,49 @@ impl Pulled for HlsSession {
     }
 
     fn select_variant(&mut self, index: usize, cx: &mut Cx<'_>) -> Result<(), Error> {
-        let restarts = !self.is_ended();
-        HlsSession::select_variant(self, index, cx.now, cx.auth)?;
-        self.read = restarts.then_some(Said::Restarted);
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        if self.ended_sent {
+            let known = self
+                .master
+                .as_ref()
+                .is_some_and(|m| index < m.variants.len());
+            return if known {
+                Ok(())
+            } else {
+                Err(Error::NoSuchVariant(index))
+            };
+        }
+        self.main.select_variant(index, now, auth)?;
+        if let Some(m) = self.master.as_mut() {
+            m.chosen = index;
+        }
+        self.apply_audio(now, auth);
+        self.collect(now, auth);
+        self.read = Some(Said::Restarted);
         Ok(())
     }
 
     fn select_audio(&mut self, choice: Option<usize>, cx: &mut Cx<'_>) -> Result<(), Error> {
-        HlsSession::select_audio(self, choice, cx.now, cx.auth)
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        let Some(master) = self.master.as_ref() else {
+            return Err(Error::NoSuchRendition);
+        };
+        if !self.audio_choice.select(master, choice) {
+            return Err(Error::NoSuchRendition);
+        }
+        if self.ended_sent {
+            return Ok(());
+        }
+        self.apply_audio(now, auth);
+        self.collect(now, auth);
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::source::api::Probe;
 
     fn at(us: u64) -> Instant {
         Instant::from_micros(us)
@@ -553,18 +487,18 @@ mod tests {
         s1.ts\n#EXT-X-ENDLIST\n";
 
     /// The segment requests of both playlists, each answered and still arriving.
-    fn segments_in_flight() -> (HlsSession, AuthState, Vec<(String, ConnId)>) {
+    fn segments_in_flight() -> (HlsSession, Probe, Vec<(String, ConnId)>) {
         let url = Url::parse("http://o.test/master.m3u8").expect("URL");
         let mut config = crate::test_support::config();
         config.auto_select_audio = true;
-        let mut auth = AuthState::new(url.clone(), Vec::new(), config.auth_limits);
+        let mut probe = Probe::new();
         let mut session = HlsSession::new(&url, &config, 0).expect("session");
-        session.poll(at(0), &mut auth);
+        session.on_deadline(&mut probe.at(at(0)));
         let mut segments = Vec::new();
         loop {
             let actions = core::mem::take(&mut session.actions);
             if actions.is_empty() {
-                return (session, auth, segments);
+                return (session, probe, segments);
             }
             for action in actions {
                 let Action::HttpRequest { conn, url, .. } = action else {
@@ -574,33 +508,31 @@ mod tests {
                     conn,
                     StatusCode::OK,
                     &HeaderMap::new(),
-                    at(0),
-                    None,
-                    &mut auth,
+                    &mut probe.at(at(0)),
                 );
                 match url.path() {
-                    "/master.m3u8" => session.on_data(conn, MASTER, at(0), &mut auth),
+                    "/master.m3u8" => session.on_data(conn, MASTER, &mut probe.at(at(0))),
                     path if path.ends_with(".m3u8") => {
-                        session.on_data(conn, MEDIA, at(0), &mut auth)
+                        session.on_data(conn, MEDIA, &mut probe.at(at(0)))
                     }
                     path => {
                         segments.push((path.to_string(), conn));
                         continue;
                     }
                 }
-                session.on_closed(conn, None, at(0), &mut auth);
-                session.poll(at(0), &mut auth);
+                session.on_closed(conn, None, &mut probe.at(at(0)));
+                session.on_deadline(&mut probe.at(at(0)));
             }
         }
     }
 
     #[test]
     fn the_media_of_both_playlists_counts_as_in_flight_and_nothing_else_does() {
-        let (mut session, mut auth, requested) = segments_in_flight();
+        let (mut session, mut probe, requested) = segments_in_flight();
         assert_eq!(requested.len(), 4, "two segments of each playlist");
         assert_eq!(session.media_bytes_in_flight(), 0, "playlists count");
         for (_, conn) in &requested {
-            session.on_data(*conn, &[0; 100], at(0), &mut auth);
+            session.on_data(*conn, &[0; 100], &mut probe.at(at(0)));
         }
         assert_eq!(session.media_bytes_in_flight(), 400);
         let later = requested
@@ -608,7 +540,7 @@ mod tests {
             .filter(|(path, _)| path == "/s1.ts")
             .map(|(_, conn)| *conn);
         for conn in later {
-            session.on_closed(conn, None, at(0), &mut auth);
+            session.on_closed(conn, None, &mut probe.at(at(0)));
         }
         assert_eq!(
             session.media_bytes_in_flight(),
