@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `MediaClock` holds the track's position: `position()` reads the ticks elapsed since it began (the sum of the increments `tick` returns), and `advance(ticks)` moves it over a gap or a lengthened last sample. `tick`, `new`, `resumed_at` and `last_dts` keep their meaning.
+
 ### Changed
 
 - LL-HLS: a part of a reordering stream lasts 85% to 100% of the part target, as Apple's players require (they refuse a playlist whose non-final, non-independent, non-gap part is shorter, or any part over the target). The part is cut at the last reorder-closed boundary that leaves it 85% of the target; when none does, it is cut inside the reorder group after the last sample that fits. It states the sum of its samples' durations, so the parts still add up to `EXTINF`. The part target is no longer raised to fit the first reorder groups (a group longer than the target is cut inside), and `PART_TARGET_UNFIT` now reports only a sample that outlasts the target, or samples that cannot add up to 85% of it (#5355).

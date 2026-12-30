@@ -10,8 +10,9 @@ pub(crate) struct DashTrack {
     pending: std::collections::VecDeque<Sample>,
     /// `(start, end)` boundary instants in this track's timescale.
     boundaries: std::collections::VecDeque<(u64, u64)>,
+    /// Walks the track's samples as segments take them; its position is the
+    /// track's elapsed decode time, from `base`.
     clock: MediaClock,
-    elapsed: u64,
     next_segment: u32,
     /// Where this track's first sample sits on the shared timeline, in its
     /// timescale: its first segment starts there, whatever the anchor's grid.
@@ -31,7 +32,6 @@ pub(crate) struct DashStream {
     anchor_scale: u64,
     anchor_buf: std::collections::VecDeque<Sample>,
     anchor_clock: MediaClock,
-    prev_end: u64,
     /// Whether the Representations state their segments on a
     /// `SegmentTimeline` ([`Self::state_starts`]).
     timeline: bool,
@@ -110,8 +110,7 @@ impl DashStream {
                 spec: spec.clone(),
                 pending: std::collections::VecDeque::new(),
                 boundaries: std::collections::VecDeque::new(),
-                clock: MediaClock::new(),
-                elapsed: *base,
+                clock: clock_at(*base),
                 next_segment: 0,
                 base: *base,
                 opened: false,
@@ -124,8 +123,7 @@ impl DashStream {
             anchor,
             anchor_scale: u64::from(anchor_ts.get()),
             anchor_buf: std::collections::VecDeque::new(),
-            anchor_clock: MediaClock::new(),
-            prev_end: offsets[anchor],
+            anchor_clock: clock_at(offsets[anchor]),
             timeline,
             tracks,
             log: SegmentSummaryLog::with_capacity(crate::segment_log::LogCapacity::Unbounded),
@@ -189,7 +187,7 @@ impl DashStream {
             return Ok(());
         };
         state.base = offset;
-        state.elapsed = offset;
+        state.clock = clock_at(offset);
         let scale = u64::from(state.spec.timescale.get());
         let beyond_tolerance = offset.saturating_mul(PERCENT)
             > DASH_DEFAULT_TOLERANCE_PERCENT
@@ -225,7 +223,7 @@ impl DashStream {
             .map_or(0, |part| {
                 usize::try_from(part.samples).unwrap_or(usize::MAX)
             });
-        let mut acc = 0u64;
+        let prev_end = self.anchor_clock.position();
         for _ in 0..count {
             let sample = self
                 .anchor_buf
@@ -233,13 +231,13 @@ impl DashStream {
                 .ok_or(crate::Error::InvalidInput(
                     "dash: a segment names more anchor samples than were fed",
                 ))?;
-            acc = acc.saturating_add(self.anchor_clock.tick(&sample));
+            self.anchor_clock.tick(&sample);
         }
-        let end = self.prev_end.saturating_add(acc);
+        let end = self.anchor_clock.position();
         let broke = segment.summary.discontinuous || core::mem::take(&mut self.pending_boundary);
         for state in &mut self.tracks {
             let scale = u64::from(state.spec.timescale.get());
-            let grid_start = self.prev_end.saturating_mul(scale) / self.anchor_scale;
+            let grid_start = prev_end.saturating_mul(scale) / self.anchor_scale;
             let end_ticks = end.saturating_mul(scale) / self.anchor_scale;
             let start = grid_start;
             if broke {
@@ -252,7 +250,6 @@ impl DashStream {
             }
             state.boundaries.push_back((start, end_ticks));
         }
-        self.prev_end = end;
         Ok(())
     }
 
@@ -269,7 +266,7 @@ impl DashStream {
                         state.boundaries.pop_front();
                         continue;
                     }
-                    let decode_time = state.elapsed;
+                    let decode_time = state.clock.position();
                     let Some(count) = plan_consume(state, end, last, final_input) else {
                         break;
                     };
@@ -292,7 +289,7 @@ impl DashStream {
                         (true, true) => (decode_time, actual),
                         (true, false) => (
                             decode_time,
-                            state.elapsed.saturating_sub(decode_time).max(1),
+                            state.clock.position().saturating_sub(decode_time).max(1),
                         ),
                         (false, true) => (
                             grid_start,
@@ -402,6 +399,12 @@ impl DashStream {
     }
 }
 
+fn clock_at(base: u64) -> MediaClock {
+    let mut clock = MediaClock::new();
+    clock.advance(base);
+    clock
+}
+
 /// Consume the samples a boundary rule takes for one Representation, or `None`
 /// while the track has not delivered enough samples to decide.
 pub(crate) fn plan_consume(
@@ -411,21 +414,20 @@ pub(crate) fn plan_consume(
     final_input: bool,
 ) -> Option<usize> {
     let mut probe = state.clock;
-    let mut elapsed = state.elapsed;
     let mut count = 0usize;
-    while count < state.pending.len() && elapsed < end {
-        elapsed = elapsed.saturating_add(probe.tick(&state.pending[count]));
+    while count < state.pending.len() && probe.position() < end {
+        probe.tick(&state.pending[count]);
         count += 1;
     }
     if final_input && last {
         count = state.pending.len();
     } else {
-        if !final_input && elapsed < end {
+        if !final_input && probe.position() < end {
             return None;
         }
         if count == 0 {
             if let Some(sample) = state.pending.front() {
-                elapsed = elapsed.saturating_add(probe.tick(sample));
+                probe.tick(sample);
                 count = 1;
             } else if !final_input {
                 return None;
@@ -433,7 +435,6 @@ pub(crate) fn plan_consume(
         }
     }
     state.clock = probe;
-    state.elapsed = elapsed;
     Some(count)
 }
 
