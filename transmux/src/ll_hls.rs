@@ -453,8 +453,6 @@ pub struct LlHlsSegmenter {
     part_trigger_ticks: u64,
     /// Where the anchor's frame duration measurement stands.
     frame_probe: FrameProbe,
-    /// Buffered duration of the whole current segment on the anchor (ticks).
-    anchor_seg_dur: u64,
     /// Buffered duration since the last part flush on the anchor (ticks).
     anchor_part_dur: u64,
     /// The most any anchor sample's presentation time has trailed its decode
@@ -469,27 +467,22 @@ pub struct LlHlsSegmenter {
     /// The span the most recent anchor sample that added time added (anchor
     /// ticks): the frame duration a part whose samples add none is given.
     anchor_last_frame: u64,
-    /// Time stated for the open segment beyond its samples' own: the span
-    /// given to a final part whose samples add none, so the parts still add
-    /// up to the segment.
-    segment_repair: Duration,
-    /// Time without media in front of the anchor's next sample that no sample
-    /// before it could take ([`Self::leave_gap`]): the next part states it.
-    part_gap: Duration,
     /// The track that leads the parts of an open segment in which the anchor
     /// has no time ([`Self::emit_anchorless_parts`]); its final part states
     /// that track's span too, so the parts add up to the segment.
     anchorless_leader: Option<usize>,
-    /// Anchor ticks that the parts state beyond the anchor's media in them:
-    /// parts were cut while the anchor had none
-    /// ([`Self::lead_without_anchor`]). Anchor media and gaps that come later
-    /// are stated only as far as they reach beyond it.
-    led: u64,
-    /// The same against the anchor's media pushed so far, for the segment's
-    /// duration.
-    led_unpushed: u64,
-    /// `part_gap` in ticks of the anchor.
-    part_gap_ticks: u64,
+    /// Up to where the parts state time, on the anchor's decode timeline in
+    /// its ticks (the clock of its `tfdt`). A part is where it ends there and
+    /// states the time from here to its end, so the parts tile the timeline:
+    /// ahead of the anchor's media in parts while parts are cut without it
+    /// ([`Self::lead_without_anchor`]), behind it by a gap that the next part
+    /// states ([`Self::leave_gap`]).
+    stated_end: u64,
+    /// Where the open segment starts on that timeline.
+    segment_from: u64,
+    /// What the parts of the open segment state from another track's media
+    /// than the anchor's ([`Self::emit_anchorless_parts`]).
+    stated_beside: Duration,
     /// The open segment holds nothing but parts cut without the anchor.
     led_segment: bool,
     /// The open segment did not start at a key frame of the anchor: it ends at
@@ -529,8 +522,6 @@ pub struct LlHlsSegmenter {
     record_part_cuts: bool,
     /// Part boundaries handed out as parts close (leader mode), not yet taken.
     ready_part_cuts: VecDeque<PartCutReady>,
-    /// Segments that hold a part cut without the anchor, not yet taken.
-    led_cut_segments: Vec<u32>,
     /// Ticks that the anchor's last sample, not yet in a part, lasts beyond
     /// the time it was pushed with ([`LlHlsSegmenter::push_held`]): it is
     /// written lasting that much longer.
@@ -653,17 +644,14 @@ impl LlHlsSegmenter {
             part_target_ms,
             part_trigger_ticks: part_target_ticks,
             frame_probe: FrameProbe::default(),
-            anchor_seg_dur: 0,
             anchor_part_dur: 0,
             anchor_reorder_slack: 0,
             anchor_clock: MediaClock::new(),
             anchor_last_frame: 0,
-            segment_repair: Duration::ZERO,
-            part_gap: Duration::ZERO,
             anchorless_leader: None,
-            led: 0,
-            led_unpushed: 0,
-            part_gap_ticks: 0,
+            stated_end: 0,
+            segment_from: 0,
+            stated_beside: Duration::ZERO,
             led_segment: false,
             off_key: false,
             anchor_end_dts: None,
@@ -679,7 +667,6 @@ impl LlHlsSegmenter {
             ready_cuts: VecDeque::new(),
             record_part_cuts: false,
             ready_part_cuts: VecDeque::new(),
-            led_cut_segments: Vec::new(),
             held: 0,
             current_plan: None,
             incremental: false,
@@ -817,7 +804,7 @@ impl LlHlsSegmenter {
         if idx == self.anchor {
             self.held = 0;
             let mut peek = self.anchor_clock;
-            if peek.tick(&sample) > self.led_unpushed {
+            if peek.tick(&sample) > self.led_ticks() {
                 self.end_led_segment()?;
             }
         }
@@ -827,7 +814,7 @@ impl LlHlsSegmenter {
             self.end_off_key_segment()?;
         } else if idx == self.anchor
             && sample.flags.is_sync
-            && self.anchor_seg_dur >= self.target_ticks
+            && self.segment_span() >= self.target_ticks
             && !self.tracks[self.anchor].pending.is_empty()
         {
             self.finish_segment()?;
@@ -865,9 +852,6 @@ impl LlHlsSegmenter {
             if elapsed > 0 {
                 self.anchor_last_frame = elapsed;
             }
-            let paid = elapsed.min(self.led_unpushed);
-            self.led_unpushed -= paid;
-            self.anchor_seg_dur += elapsed - paid;
             self.anchor_part_dur += elapsed;
             self.observe_frame(elapsed);
             if let Some(timing) = sample.timing
@@ -887,8 +871,7 @@ impl LlHlsSegmenter {
         // keeps cutting parts, so its final part is only the short remainder.
         if idx == self.anchor
             && !self.frame_probe.is_measuring()
-            && self.anchor_part_dur.saturating_add(self.part_gap_ticks)
-                >= self.part_trigger_ticks.saturating_add(self.led)
+            && self.pushed_end() >= self.stated_end.saturating_add(self.part_trigger_ticks)
         {
             if self.would_end_with_empty_anchor_tail() {
                 self.part_deferred = true;
@@ -990,17 +973,7 @@ impl LlHlsSegmenter {
             self.end_led_segment()?;
             let gap = ticks_to_i64(ticks);
             self.anchor_end_dts = self.anchor_end_dts.map(|end| end.saturating_add(gap));
-            let paid = ticks.min(self.led_unpushed);
-            self.led_unpushed -= paid;
-            self.anchor_seg_dur = self.anchor_seg_dur.saturating_add(ticks - paid);
-            if self.tracks[idx].part_start == self.tracks[idx].pending.len() {
-                let paid = ticks.min(self.led);
-                self.led -= paid;
-                let stated = ticks - paid;
-                let gap = ticks_duration(stated, self.tracks[idx].spec.timescale);
-                self.part_gap = self.part_gap.saturating_add(gap);
-                self.part_gap_ticks = self.part_gap_ticks.saturating_add(stated);
-            } else {
+            if self.tracks[idx].part_start < self.tracks[idx].pending.len() {
                 self.anchor_part_dur = self.anchor_part_dur.saturating_add(ticks);
             }
         }
@@ -1206,7 +1179,7 @@ impl LlHlsSegmenter {
     }
 
     fn try_emit_inc_parts(&mut self) -> Result<()> {
-        while let Some((segment_seq, part_index, next)) = self.next_inc_part() {
+        while let Some((segment_seq, next)) = self.next_inc_part() {
             let anchor = &self.tracks[self.anchor];
             let threshold = rescale_i64(next.0, next.1, anchor.spec.timescale, Rounding::Ceil);
             let reached = anchor.pending[anchor.part_start..]
@@ -1215,7 +1188,7 @@ impl LlHlsSegmenter {
             if !reached {
                 break;
             }
-            self.emit_inc_part(segment_seq, part_index, Some(next))?;
+            self.emit_inc_part(segment_seq, Some(next))?;
             self.inc_next_part += 1;
         }
         Ok(())
@@ -1223,28 +1196,21 @@ impl LlHlsSegmenter {
 
     /// The open segment's next unemitted part and the boundary that ends it,
     /// once that boundary is known.
-    fn next_inc_part(&self) -> Option<(u32, broadcast_hls::PartIndex, (i64, Timescale))> {
+    fn next_inc_part(&self) -> Option<(u32, (i64, Timescale))> {
         if !self.incremental {
             return None;
         }
         let plan = self.current_plan.as_ref()?;
-        let part = plan.parts.get(self.inc_next_part)?;
         let next = plan.parts.get(self.inc_next_part + 1)?;
         Some((
             plan.segment_seq,
-            part.part_index,
             (next.start, next.effective_timescale(plan.timescale)),
         ))
     }
 
     /// Emit the samples from each track's `part_start` up to `end` (all of
     /// them when `None`) as one part. Returns whether a part was produced.
-    fn emit_inc_part(
-        &mut self,
-        segment_seq: u32,
-        part_index: broadcast_hls::PartIndex,
-        end: Option<(i64, Timescale)>,
-    ) -> Result<bool> {
+    fn emit_inc_part(&mut self, segment_seq: u32, end: Option<(i64, Timescale)>) -> Result<bool> {
         let take_ends: Vec<usize> = self
             .tracks
             .iter()
@@ -1307,6 +1273,7 @@ impl LlHlsSegmenter {
             t.part_base_decode += ticks;
             t.part_start = e;
         }
+        let part_index = broadcast_hls::PartIndex::new(self.inc_part_count);
         self.inc_part_count += 1;
         self.ready.push_back(LlHlsStageOutput::Part(PartInfo {
             bytes,
@@ -1371,23 +1338,15 @@ impl LlHlsSegmenter {
         for k in self.inc_next_part..starts.len() {
             let part_end = starts.get(k + 1).map(|s| s.1).or(end);
             if part_end.is_some() {
-                self.emit_inc_part(plan.segment_seq, starts[k].0, part_end)?;
+                self.emit_inc_part(plan.segment_seq, part_end)?;
                 continue;
             }
-            let mut index = starts[k].0.value();
             while let Some(cut) = self.follower_tail_cut() {
-                let before = self.next_seq;
-                self.emit_inc_part(
-                    plan.segment_seq,
-                    broadcast_hls::PartIndex::new(index),
-                    Some(cut),
-                )?;
-                if self.next_seq == before {
+                if !self.emit_inc_part(plan.segment_seq, Some(cut))? {
                     break;
                 }
-                index += 1;
             }
-            self.emit_inc_part(plan.segment_seq, broadcast_hls::PartIndex::new(index), None)?;
+            self.emit_inc_part(plan.segment_seq, None)?;
         }
         let splits: Vec<usize> = self
             .tracks
@@ -1395,7 +1354,8 @@ impl LlHlsSegmenter {
             .map(|t| match end {
                 Some((value, ts)) => {
                     let threshold = rescale_i64(value, ts, t.spec.timescale, Rounding::Ceil);
-                    t.pending.partition_point(|s| follower_dts(s) < threshold)
+                    let before = t.pending.partition_point(|s| follower_dts(s) < threshold);
+                    before.max(t.part_start)
                 }
                 None => t.pending.len(),
             })
@@ -1683,6 +1643,8 @@ impl LlHlsSegmenter {
         }
         track.seg_base_decode = base;
         track.part_base_decode = base;
+        self.stated_end = self.tracks[self.anchor].part_base_decode;
+        self.segment_from = self.stated_end;
         Ok(())
     }
 
@@ -1705,6 +1667,8 @@ impl LlHlsSegmenter {
             t.seg_base_decode = u64::try_from(ticks).unwrap_or(u64::MAX);
             t.part_base_decode = t.seg_base_decode;
         }
+        self.stated_end = self.tracks[self.anchor].part_base_decode;
+        self.segment_from = self.stated_end;
     }
 
     /// Align a follower's timeline with its leader's (issue #1428 slice 2b).
@@ -1741,14 +1705,6 @@ impl LlHlsSegmenter {
     /// number, the part index and the part's first-sample decode time.
     pub fn take_ready_part_cuts(&mut self) -> Vec<PartCutReady> {
         self.ready_part_cuts.drain(..).collect()
-    }
-
-    /// Remove and return the numbers of the segments that hold a part cut
-    /// without the anchor ([`Self::lead_without_anchor`]) among the boundaries
-    /// handed out since the last call: a follower states the leader's
-    /// duration for them, whatever media it has there.
-    pub fn take_led_cut_segments(&mut self) -> Vec<u32> {
-        std::mem::take(&mut self.led_cut_segments)
     }
 
     /// Remove and return every part finished since the last call, in order.
@@ -1803,7 +1759,7 @@ impl LlHlsSegmenter {
         if self.led_segment && self.next_part_index > 0 {
             self.lead_last_part()?;
         }
-        if self.anchor_seg_dur == 0 && self.next_part_index == 0 {
+        if self.segment_span() == 0 && self.next_part_index == 0 {
             self.emit_anchorless_parts()?;
         }
         if self.tracks.iter().any(|t| t.part_start < t.pending.len()) {
@@ -1835,16 +1791,21 @@ impl LlHlsSegmenter {
         }
 
         // See `part_target_secs` above for why `.max(1)` guards this division.
+        let anchor_span = self.segment_span();
         let (stating, stated_ticks) = self.stating_span(|i, t| {
             if i == self.anchor {
-                self.anchor_seg_dur
+                anchor_span
             } else {
                 let mut clock = MediaClock::resumed_at(t.seg_clock.last_dts());
                 t.span(&mut clock, 0..t.pending.len())
             }
         });
-        let seg_duration = ticks_duration(stated_ticks, self.tracks[stating].spec.timescale)
-            .saturating_add(core::mem::take(&mut self.segment_repair));
+        let seg_duration = if self.next_part_index > 0 {
+            self.parts_duration()
+        } else {
+            ticks_duration(stated_ticks, self.tracks[stating].spec.timescale)
+        };
+        self.stated_beside = Duration::ZERO;
         self.ready.push_back(LlHlsStageOutput::Segment(SegmentInfo {
             bytes: seg_bytes,
             duration: seg_duration,
@@ -1874,12 +1835,13 @@ impl LlHlsSegmenter {
             t.forget_restarts_before(len);
             t.part_start = 0;
         }
-        self.anchor_seg_dur = 0;
+        self.stated_end = self
+            .stated_end
+            .max(self.tracks[self.anchor].part_base_decode);
+        self.segment_from = self.stated_end;
         self.anchor_part_dur = 0;
         self.anchorless_leader = None;
         self.part_deferred = false;
-        self.part_gap = Duration::ZERO;
-        self.part_gap_ticks = 0;
         self.led_segment = false;
         self.off_key = false;
         self.current_segment += 1;
@@ -1887,20 +1849,57 @@ impl LlHlsSegmenter {
         Ok(())
     }
 
-    /// The most of the anchor's media the next part takes, in its ticks: a
-    /// part target of stated time, after what earlier parts stated for it and
-    /// less the time without media that the part states too.
+    /// The most of the anchor's media the next part takes, in its ticks: up
+    /// to a part target beyond where the parts state time.
     fn part_budget(&self) -> u64 {
-        self.part_target_ticks
-            .saturating_add(self.led)
-            .saturating_sub(self.part_gap_ticks)
+        let base = self.tracks[self.anchor].part_base_decode;
+        self.stated_end
+            .saturating_add(self.part_target_ticks)
+            .saturating_sub(base)
     }
 
     /// The time that parts cut without the anchor
     /// ([`Self::lead_without_anchor`]) state beyond its media so far, in its
     /// ticks.
     pub fn led_ticks(&self) -> u64 {
-        self.led_unpushed
+        self.stated_end.saturating_sub(self.pushed_end())
+    }
+
+    /// The same beyond its media in parts.
+    fn led(&self) -> u64 {
+        let base = self.tracks[self.anchor].part_base_decode;
+        self.stated_end.saturating_sub(base)
+    }
+
+    /// Where the anchor's pushed media ends on its decode timeline.
+    fn pushed_end(&self) -> u64 {
+        let base = self.tracks[self.anchor].part_base_decode;
+        base.saturating_add(self.anchor_part_dur)
+    }
+
+    /// What the open segment spans on the anchor's timeline: the time its
+    /// parts state and the anchor's media beyond them.
+    fn segment_span(&self) -> u64 {
+        let end = self.stated_end.max(self.pushed_end());
+        end.saturating_sub(self.segment_from)
+    }
+
+    /// What the parts of the open segment state together: its duration (RFC
+    /// 8216bis section 4.4.4.9;
+    /// `private/specs-verified/hls/ietf/rfc8216bis-low-latency.md`).
+    fn parts_duration(&self) -> Duration {
+        let scale = self.tracks[self.anchor].spec.timescale;
+        let on_timeline = self.stated_end.saturating_sub(self.segment_from);
+        ticks_duration(on_timeline, scale).saturating_add(self.stated_beside)
+    }
+
+    /// The part that ends at `end` of the anchor's timeline states the time
+    /// up to there.
+    fn state_until(&mut self, end: u64) -> Duration {
+        let scale = self.tracks[self.anchor].spec.timescale;
+        let stated = end.saturating_sub(self.stated_end);
+        self.stated_end = self.stated_end.max(end);
+        ticks_duration(stated, scale)
     }
 
     /// The anchor's span not yet in a part, in its own ticks.
@@ -1949,10 +1948,7 @@ impl LlHlsSegmenter {
             let t = &self.tracks[self.anchor];
             let unparted = self.anchor_unparted();
             let pushed_end = t.part_base_decode.saturating_add(unparted);
-            let stated_end = t
-                .part_base_decode
-                .saturating_add(self.led)
-                .saturating_sub(self.part_gap_ticks);
+            let stated_end = self.stated_end;
             let reach = until
                 .saturating_sub(end_dts)
                 .saturating_add(ticks_to_i64(pushed_end));
@@ -1960,16 +1956,16 @@ impl LlHlsSegmenter {
             if ticks_to_i64(silent_from.saturating_add(self.part_target_ticks)) > reach {
                 return Ok(());
             }
-            if self.led == 0 && unparted == 0 && !self.led_segment {
+            if self.led() == 0 && unparted == 0 && !self.led_segment {
                 if self.next_part_index > 0 {
                     self.close_led_segment()?;
                     continue;
                 }
                 self.led_segment = true;
             }
-            let first = self.led == 0 && !self.led_segment;
+            let first = self.led() == 0 && !self.led_segment;
             let parted = self
-                .anchor_seg_dur
+                .segment_span()
                 .saturating_sub(if first { unparted } else { 0 });
             let room = self.target_ticks.saturating_sub(parted);
             let step = match room {
@@ -1993,19 +1989,10 @@ impl LlHlsSegmenter {
             let cut_start = end_dts
                 .saturating_add(ticks_to_i64(stated_end))
                 .saturating_sub(ticks_to_i64(pushed_end));
-            let duration = ticks_duration(step, scale);
-            let led = next.saturating_sub(pushed_end);
-            self.anchor_seg_dur = self
-                .anchor_seg_dur
-                .saturating_add(led.saturating_sub(self.led_unpushed));
-            self.led = led;
-            self.led_unpushed = led;
-            self.part_gap = Duration::ZERO;
-            self.part_gap_ticks = 0;
             self.part_deferred = false;
             self.led_segment |= !first;
-            self.publish_part(&take_ends, duration, independent, None, (cut_start, scale))?;
-            let full = self.anchor_seg_dur >= self.target_ticks;
+            self.publish_part_until(&take_ends, next, independent, None, (cut_start, scale))?;
+            let full = self.segment_span() >= self.target_ticks;
             let left = u64::try_from(reach.saturating_sub(ticks_to_i64(next))).unwrap_or(0);
             let last_fits = ends
                 && (1..self.part_target_ticks).contains(&left)
@@ -2046,7 +2033,7 @@ impl LlHlsSegmenter {
         let t = &self.tracks[self.anchor];
         let scale = t.spec.timescale;
         let pushed_end = t.part_base_decode.saturating_add(self.anchor_unparted());
-        let stated_end = t.part_base_decode.saturating_add(self.led);
+        let stated_end = self.stated_end;
         let reach = resumes
             .saturating_sub(end_dts)
             .saturating_add(ticks_to_i64(pushed_end));
@@ -2058,11 +2045,7 @@ impl LlHlsSegmenter {
             let cut_start = end_dts
                 .saturating_add(ticks_to_i64(stated_end))
                 .saturating_sub(ticks_to_i64(pushed_end));
-            self.anchor_seg_dur = self.anchor_seg_dur.saturating_add(rest);
-            self.led = self.led.saturating_add(rest);
-            self.led_unpushed = self.led_unpushed.saturating_add(rest);
-            let duration = ticks_duration(rest, scale);
-            self.publish_part(&take_ends, duration, independent, None, (cut_start, scale))?;
+            self.publish_part_until(&take_ends, reach, independent, None, (cut_start, scale))?;
         }
         self.end_led_segment()
     }
@@ -2131,8 +2114,8 @@ impl LlHlsSegmenter {
     fn close_led_segment(&mut self) -> Result<()> {
         let anchor = &self.tracks[self.anchor];
         let scale = anchor.spec.timescale;
-        let duration = ticks_duration(self.anchor_seg_dur, scale)
-            .saturating_add(core::mem::take(&mut self.segment_repair));
+        let duration = self.parts_duration();
+        self.stated_beside = Duration::ZERO;
         let bytes = self.take_segment_bytes();
         let part_count = if bytes.is_empty() {
             0
@@ -2166,7 +2149,7 @@ impl LlHlsSegmenter {
             t.forget_restarts_before(taken);
             t.part_start = 0;
         }
-        self.anchor_seg_dur = self.anchor_unparted().saturating_sub(self.led);
+        self.segment_from = self.stated_end;
         self.anchorless_leader = None;
         self.led_segment = true;
         self.off_key = true;
@@ -2181,7 +2164,7 @@ impl LlHlsSegmenter {
     fn end_off_key_segment(&mut self) -> Result<()> {
         let unparted = self.anchor_unparted();
         let anchor = &self.tracks[self.anchor];
-        if unparted > self.led {
+        if unparted > self.led() {
             return self.finish_segment();
         }
         if anchor.part_start == anchor.pending.len() {
@@ -2232,12 +2215,9 @@ impl LlHlsSegmenter {
         let take_ends: Vec<usize> = self.tracks.iter().map(|t| t.pending.len()).collect();
         let t = &self.tracks[leader];
         let independent = t.pending[t.part_start..].iter().any(|s| s.flags.is_sync);
-        let cut_start = end_dts.saturating_add(ticks_to_i64(self.led_unpushed));
-        self.anchor_seg_dur = self.anchor_seg_dur.saturating_add(ticks);
-        self.led = self.led.saturating_add(ticks);
-        self.led_unpushed = self.led_unpushed.saturating_add(ticks);
-        let duration = ticks_duration(ticks, scale);
-        self.publish_part(&take_ends, duration, independent, None, (cut_start, scale))
+        let cut_start = end_dts.saturating_add(ticks_to_i64(self.led_ticks()));
+        let end = self.stated_end.max(self.pushed_end()).saturating_add(ticks);
+        self.publish_part_until(&take_ends, end, independent, None, (cut_start, scale))
     }
 
     /// Start a new timeline for the track at `index` from its next sample.
@@ -2313,7 +2293,7 @@ impl LlHlsSegmenter {
     /// section 8). Such a part is held back instead (see `part_deferred`); a
     /// part that leaves an anchor remainder goes out at once.
     fn would_end_with_empty_anchor_tail(&self) -> bool {
-        if self.tracks.len() == 1 && self.anchor_seg_dur < self.target_ticks {
+        if self.tracks.len() == 1 && self.segment_span() < self.target_ticks {
             return false;
         }
         self.part_drains_anchor(false)
@@ -2474,24 +2454,17 @@ impl LlHlsSegmenter {
         )
     }
 
-    /// The time a final part whose samples add none states: the anchor's most
-    /// recent frame duration, at most the advertised part target. A part
-    /// stating no time is refused by Apple's validator, and the published
-    /// parts before it cannot take its samples back.
-    fn timeless_part_duration(&self) -> Duration {
-        let frame = ticks_duration(
-            self.anchor_last_frame,
-            self.tracks[self.anchor].spec.timescale,
-        );
-        if frame.is_zero() {
-            self.part_target()
-        } else {
-            frame.min(self.part_target())
+    /// The time a final part states whose samples add none: one frame of the
+    /// anchor, at most the part target, in the anchor's ticks.
+    fn timeless_part_ticks(&self) -> u64 {
+        match self.anchor_last_frame {
+            0 => self.part_target_ticks,
+            frame => frame.min(self.part_target_ticks),
         }
     }
 
     /// The finding on a final part whose samples add no time and which states
-    /// [`Self::timeless_part_duration`] instead ([`PART_TIME_REPAIRED`]).
+    /// [`Self::timeless_part_ticks`] instead ([`PART_TIME_REPAIRED`]).
     fn timeless_part_finding(&self, start: i64) -> Damage {
         let anchor = &self.tracks[self.anchor].spec;
         Damage::new(
@@ -2577,6 +2550,7 @@ impl LlHlsSegmenter {
             let finding = self.unfit_part(leader, cut_start, span, duration, independent, false);
             let take_ends = self.ends_beside(leader, leader_end);
             self.anchorless_leader = Some(leader);
+            self.stated_beside = self.stated_beside.saturating_add(duration);
             self.publish_part(
                 &take_ends,
                 duration,
@@ -2646,9 +2620,11 @@ impl LlHlsSegmenter {
         };
         // Time that parts cut without the anchor already stated is not stated
         // again by the anchor's media for it.
-        let led_before = self.led;
-        let paid = anchor_media_ticks.min(led_before);
-        let anchor_span_ticks = anchor_media_ticks - paid;
+        let base = self.tracks[anchor].part_base_decode;
+        let stated_before = self.stated_end;
+        let paid = anchor_media_ticks.min(self.led());
+        let media_end = base.saturating_add(anchor_media_ticks).max(stated_before);
+        let anchor_span_ticks = media_end - stated_before;
         // RFC 8216bis section 4.4.4.9: `EXT-X-PART` `DURATION` is the duration
         // of the Partial Segment. A non-final part in which the anchor
         // contributes no time is not emitted. The final part carries every
@@ -2657,7 +2633,7 @@ impl LlHlsSegmenter {
         // whole segment has none, and then its duration comes from the track
         // that does (`stating_track`).
         let anchorless_segment =
-            final_part && self.next_part_index == 0 && self.anchor_seg_dur == 0;
+            final_part && self.next_part_index == 0 && self.segment_span() == 0;
         if !final_part && anchor_span_ticks == 0 && !anchorless_segment {
             return Ok(());
         }
@@ -2666,7 +2642,7 @@ impl LlHlsSegmenter {
         // another track's leftover time would otherwise break the parts' sum
         // to the segment's duration.
         let anchorless_leader = self.anchorless_leader.filter(|_| final_part);
-        let (stating, stated_ticks) = if (final_part && self.anchor_seg_dur > 0) || paid > 0 {
+        let (stating, stated_ticks) = if (final_part && self.segment_span() > 0) || paid > 0 {
             (anchor, anchor_span_ticks)
         } else if let Some(leader) = anchorless_leader {
             let t = &self.tracks[leader];
@@ -2695,45 +2671,80 @@ impl LlHlsSegmenter {
         let independent = stated.pending[stated.part_start..take_ends[stating]]
             .iter()
             .any(|s| s.flags.is_sync);
-        let (part_duration, finding) = if stated_ticks == 0 {
-            let repair = self.timeless_part_duration();
-            self.segment_repair = repair;
-            (repair, Some(self.timeless_part_finding(part_start)))
-        } else {
-            let part_duration =
-                ticks_duration(stated_ticks, stated.spec.timescale).saturating_add(self.part_gap);
-            let stated_anchor_ticks = broadcast_core::timescale::rescale_u64(
-                stated_ticks,
-                stated.spec.timescale,
-                self.tracks[anchor].spec.timescale,
-                broadcast_core::timescale::Rounding::Floor,
-            );
-            let finding = self.unfit_part(
-                anchor,
-                part_start,
-                stated_anchor_ticks,
-                part_duration,
-                independent,
-                final_part,
-            );
-            (part_duration, finding)
-        };
-        let cut_start = if self.anchor_seg_dur == 0 && stating != anchor {
+        let scale = self.tracks[anchor].spec.timescale;
+        if stated_ticks == 0 {
+            let end = stated_before.saturating_add(self.timeless_part_ticks());
+            let finding = Some(self.timeless_part_finding(part_start));
+            let cut_start = (part_start, scale);
+            return self.publish_part_until(&take_ends, end, independent, finding, cut_start);
+        }
+        let part_duration = ticks_duration(stated_ticks, stated.spec.timescale);
+        let stated_anchor_ticks = broadcast_core::timescale::rescale_u64(
+            stated_ticks,
+            stated.spec.timescale,
+            scale,
+            broadcast_core::timescale::Rounding::Floor,
+        );
+        let finding = self.unfit_part(
+            anchor,
+            part_start,
+            stated_anchor_ticks,
+            part_duration,
+            independent,
+            final_part,
+        );
+        if stating != anchor {
             let t = &self.tracks[stating];
             let first = t
                 .pending
                 .get(t.part_start)
                 .and_then(|s| s.timing.and_then(|t| t.dts()))
                 .unwrap_or_else(|| ticks_to_i64(t.part_base_decode));
-            (first, t.spec.timescale)
-        } else {
-            let stated_from = part_start.saturating_add(ticks_to_i64(led_before));
-            (stated_from, self.tracks[anchor].spec.timescale)
-        };
-        self.part_gap = Duration::ZERO;
-        self.part_gap_ticks = 0;
-        self.led -= paid;
-        self.publish_part(&take_ends, part_duration, independent, finding, cut_start)
+            let cut_start = (first, t.spec.timescale);
+            self.stated_beside = self.stated_beside.saturating_add(part_duration);
+            return self.publish_part(&take_ends, part_duration, independent, finding, cut_start);
+        }
+        let stated_from = part_start
+            .saturating_add(ticks_to_i64(stated_before))
+            .saturating_sub(ticks_to_i64(base));
+        let cut_start = (stated_from, scale);
+        self.publish_part_until(&take_ends, media_end, independent, finding, cut_start)
+    }
+
+    /// Publish the part that ends at `end` of the anchor's timeline, in a
+    /// segment of its kind ([`Self::in_a_segment_of_its_kind`]).
+    fn publish_part_until(
+        &mut self,
+        take_ends: &[usize],
+        end: u64,
+        independent: bool,
+        finding: Option<Damage>,
+        cut_start: (i64, Timescale),
+    ) -> Result<()> {
+        let take_ends = self.in_a_segment_of_its_kind(take_ends)?;
+        let duration = self.state_until(end);
+        self.publish_part(&take_ends, duration, independent, finding, cut_start)
+    }
+
+    /// A segment is the bytes of the parts it lists: a part without media and
+    /// one with media do not share a segment, so the open segment ends before
+    /// a part of the other kind. Returns `take_ends` in the segment the part
+    /// goes in.
+    fn in_a_segment_of_its_kind(&mut self, take_ends: &[usize]) -> Result<Vec<usize>> {
+        let starts: Vec<usize> = self.tracks.iter().map(|t| t.part_start).collect();
+        let without_media = take_ends == starts;
+        let listed = !self.segment_part_bytes.is_empty();
+        if self.next_part_index == 0 || without_media != listed {
+            return Ok(take_ends.to_vec());
+        }
+        let led = self.led_segment;
+        self.close_led_segment()?;
+        self.led_segment = led;
+        Ok(take_ends
+            .iter()
+            .zip(starts)
+            .map(|(end, start)| end - start)
+            .collect())
     }
 
     /// Build the part over each track's `pending[part_start..take_ends]`,
@@ -2828,9 +2839,6 @@ impl LlHlsSegmenter {
                 .push(PartCut::new(part_index, cut_start.0, Some(cut_start.1)));
         }
         if self.record_part_cuts {
-            if self.led_segment && self.led_cut_segments.last() != Some(&self.current_segment) {
-                self.led_cut_segments.push(self.current_segment);
-            }
             self.ready_part_cuts.push_back(PartCutReady {
                 msn: MediaSequence::new(u64::from(self.current_segment)),
                 part_index,

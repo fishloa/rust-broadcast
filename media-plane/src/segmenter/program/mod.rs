@@ -784,13 +784,6 @@ impl AnySegmenter {
         }
     }
 
-    fn take_led_cut_segments(&mut self) -> Vec<u32> {
-        match self {
-            AnySegmenter::Fmp4(seg) => seg.take_led_cut_segments(),
-            AnySegmenter::Ts(_) => Vec::new(),
-        }
-    }
-
     fn take_ready_part_cuts(&mut self) -> Vec<PartCutReady> {
         match self {
             AnySegmenter::Fmp4(seg) => seg.take_ready_part_cuts(),
@@ -3217,9 +3210,7 @@ impl ProgramSegmenter {
             return;
         }
         let leader_target = self.seg.part_target();
-        let led = self.seg.take_led_cut_segments();
         for follower in &mut self.followers {
-            follower.note_led(&led);
             if let Some(target) = leader_target {
                 follower.set_leader_part_target(target);
             }
