@@ -8527,8 +8527,8 @@
 @224000 WakeAt(Instant(226000000))
 @226000 WakeAt(Instant(228000000))
 @228000 WakeAt(Instant(230000000))
-@230000 WakeAt(Instant(232000000))
 @230000 send ConnId(1) len=44 fnv=91c1892cc71c265c
+@230000 WakeAt(Instant(232000000))
 @232000 WakeAt(Instant(234000000))
 @234000 WakeAt(Instant(236000000))
 @236000 WakeAt(Instant(238000000))
@@ -8556,8 +8556,8 @@
 @238000 sample track=1 dts=Some(151200) pts=Some(151200) fnv=9f54db769387a0f7 sync=false
 @238000 sample track=1 dts=Some(154800) pts=Some(158400) fnv=a1b4a36954aaa1cc sync=false
 @238000 sample track=1 dts=Some(158400) pts=Some(176400) fnv=cf68ddb95697604f sync=false
-@240000 WakeAt(Instant(242000000))
 @240000 send ConnId(1) len=44 fnv=9f3ebca908c32bc4
+@240000 WakeAt(Instant(242000000))
 @240000 sample track=1 dts=Some(162000) pts=Some(169200) fnv=eb3c60e36a3e3f20 sync=false
 @240000 sample track=1 dts=Some(165600) pts=Some(165600) fnv=fed6382d7e09654e sync=false
 @242000 WakeAt(Instant(244000000))
@@ -8579,8 +8579,8 @@
 @248000 WakeAt(Instant(250000000))
 @248000 sample track=1 dts=Some(180000) pts=Some(180000) fnv=8cb7ec2a4bec9038 sync=false
 @248000 sample track=1 dts=Some(183600) pts=Some(187200) fnv=095fb4011804605b sync=false
-@250000 WakeAt(Instant(252000000))
 @250000 send ConnId(1) len=44 fnv=5c6bd32c20374ff4
+@250000 WakeAt(Instant(252000000))
 @252000 WakeAt(Instant(254000000))
 @254000 WakeAt(Instant(256000000))
 @254000 sample track=2 dts=Some(84723) pts=Some(84723) fnv=b93b1ec86db56a66 sync=true
@@ -8601,8 +8601,8 @@
 @256000 sample track=1 dts=Some(201600) pts=Some(205200) fnv=130b5440616d8a0b sync=false
 @256000 sample track=1 dts=Some(205200) pts=Some(208800) fnv=95d931d908ed6a1e sync=false
 @258000 WakeAt(Instant(260000000))
-@260000 WakeAt(Instant(262000000))
 @260000 send ConnId(1) len=44 fnv=8ca1011d706168d4
+@260000 WakeAt(Instant(262000000))
 @262000 WakeAt(Instant(264000000))
 @262000 sample track=2 dts=Some(94963) pts=Some(94963) fnv=b79f2815ee41abfb sync=true
 @262000 sample track=2 dts=Some(95987) pts=Some(95987) fnv=286294b397fa2319 sync=true
@@ -8619,8 +8619,8 @@
 @266000 WakeAt(Instant(268000000))
 @268000 WakeAt(Instant(270000000))
 @268000 sample track=1 dts=Some(212400) pts=Some(219600) fnv=af5b8c0516401df0 sync=false
-@270000 WakeAt(Instant(272000000))
 @270000 send ConnId(1) len=44 fnv=070127327ba1bca3
+@270000 WakeAt(Instant(272000000))
 @270000 sample track=1 dts=Some(216000) pts=Some(223200) fnv=e829ef4a64dc011f sync=true
 @270000 sample track=1 dts=Some(219600) pts=Some(237600) fnv=4d82379613c3120b sync=false
 @270000 sample track=1 dts=Some(223200) pts=Some(230400) fnv=c046d1a3719b4ad6 sync=false
@@ -8644,8 +8644,8 @@
 @278000 sample track=1 dts=Some(237600) pts=Some(244800) fnv=0cad87a39e90347b sync=false
 @278000 sample track=1 dts=Some(241200) pts=Some(241200) fnv=32aa008cf852c1d7 sync=false
 @278000 sample track=1 dts=Some(244800) pts=Some(248400) fnv=b6df90975fd6f6a8 sync=false
-@280000 WakeAt(Instant(282000000))
 @280000 send ConnId(1) len=44 fnv=1bb51f2d2cb93bf6
+@280000 WakeAt(Instant(282000000))
 @280000 sample track=1 dts=Some(248400) pts=Some(266400) fnv=f19bb1faa83837b5 sync=false
 @282000 WakeAt(Instant(284000000))
 @284000 WakeAt(Instant(286000000))
@@ -8667,8 +8667,8 @@
 @288000 WakeAt(Instant(290000000))
 @288000 sample track=1 dts=Some(266400) pts=Some(273600) fnv=1f6dd037b9548d77 sync=false
 @288000 sample track=1 dts=Some(270000) pts=Some(270000) fnv=d06cbced6eac656d sync=false
-@290000 WakeAt(Instant(292000000))
 @290000 send ConnId(1) len=44 fnv=323d3080082b1529
+@290000 WakeAt(Instant(292000000))
 @292000 WakeAt(Instant(294000000))
 @292000 sample track=2 dts=Some(125683) pts=Some(125683) fnv=8283c70e50301f45 sync=true
 @292000 sample track=2 dts=Some(126707) pts=Some(126707) fnv=b99c9fb3d700ef5c sync=true
@@ -8688,8 +8688,8 @@
 @296000 WakeAt(Instant(298000000))
 @296000 sample track=1 dts=Some(288000) pts=Some(291600) fnv=ab2ad12342466c94 sync=false
 @298000 WakeAt(Instant(300000000))
-@300000 WakeAt(Instant(302000000))
 @300000 send ConnId(1) len=44 fnv=2df948f9152c7511
+@300000 WakeAt(Instant(302000000))
 @300000 sample track=2 dts=Some(135923) pts=Some(135923) fnv=028ac09745ec6061 sync=true
 @300000 sample track=2 dts=Some(136947) pts=Some(136947) fnv=8dad3057c8d3da08 sync=true
 @300000 sample track=2 dts=Some(137971) pts=Some(137971) fnv=d338a6c0d3593598 sync=true
@@ -8708,8 +8708,8 @@
 @306000 WakeAt(Instant(308000000))
 @308000 WakeAt(Instant(310000000))
 @308000 sample track=1 dts=Some(302400) pts=Some(306000) fnv=0c604a9ffe4b4b19 sync=false
-@310000 WakeAt(Instant(312000000))
 @310000 send ConnId(1) len=44 fnv=6399784457eea605
+@310000 WakeAt(Instant(312000000))
 @310000 sample track=1 dts=Some(306000) pts=Some(313200) fnv=fdc95a786a42b021 sync=true
 @310000 sample track=1 dts=Some(309600) pts=Some(327600) fnv=58b8f0ed6134cba2 sync=false
 @312000 WakeAt(Instant(314000000))
@@ -8732,8 +8732,8 @@
 @318000 WakeAt(Instant(320000000))
 @318000 sample track=1 dts=Some(327600) pts=Some(334800) fnv=d2e04f461458dd9c sync=false
 @318000 sample track=1 dts=Some(331200) pts=Some(331200) fnv=d82b097ea0e7812f sync=false
-@320000 WakeAt(Instant(322000000))
 @320000 send ConnId(1) len=44 fnv=bd68045b577bfa46
+@320000 WakeAt(Instant(322000000))
 @322000 WakeAt(Instant(324000000))
 @324000 WakeAt(Instant(326000000))
 @324000 sample track=2 dts=Some(156403) pts=Some(156403) fnv=20e05cfc6f0bcf15 sync=true
@@ -8754,8 +8754,8 @@
 @326000 sample track=1 dts=Some(349200) pts=Some(352800) fnv=bdbef1f048688acf sync=false
 @326000 sample track=1 dts=Some(352800) pts=Some(370800) fnv=06e40e2394a9c035 sync=false
 @328000 WakeAt(Instant(330000000))
-@330000 WakeAt(Instant(332000000))
 @330000 send ConnId(1) len=44 fnv=f1896d767552ea4b
+@330000 WakeAt(Instant(332000000))
 @332000 WakeAt(Instant(334000000))
 @332000 sample track=2 dts=Some(166643) pts=Some(166643) fnv=4cf1d67466458709 sync=true
 @332000 sample track=2 dts=Some(167667) pts=Some(167667) fnv=83084dccd7adbbf4 sync=true
@@ -8776,8 +8776,8 @@
 @334000 sample track=1 dts=Some(374400) pts=Some(374400) fnv=4a08b3c052181de2 sync=false
 @336000 WakeAt(Instant(338000000))
 @338000 WakeAt(Instant(340000000))
-@340000 WakeAt(Instant(342000000))
 @340000 send ConnId(1) len=44 fnv=455b66299e638474
+@340000 WakeAt(Instant(342000000))
 @340000 sample track=2 dts=Some(176883) pts=Some(176883) fnv=e8f2f54abd5e0678 sync=true
 @340000 sample track=2 dts=Some(177907) pts=Some(177907) fnv=81b2005fe2db41c9 sync=true
 @340000 sample track=2 dts=Some(178931) pts=Some(178931) fnv=dc80d38f4653a641 sync=true

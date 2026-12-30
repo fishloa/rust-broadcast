@@ -13,18 +13,18 @@ use crate::ConnId;
 use crate::error::{Error, TransportError};
 use crate::events::{Action, Config, ErrorKind, Event, ReadAhead, SourceKind, Status};
 use crate::headers;
-use crate::playout::{Playout, Source as PlayoutSource};
+use crate::playout::Playout;
 use crate::queue::EventQueue;
 use crate::read_ahead::{Pull, ReadAheadTracker};
 use crate::source::api::{Cx, Said, Source};
 use crate::source::dash::DashSource;
 use crate::source::datagram::Datagram;
+use crate::source::datagram_pull::DatagramPull;
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::hls_session::HlsSession;
 use crate::source::rtmp::{RtmpSource, SCHEME_RTMP, SCHEME_RTMPS};
 use crate::source::rtsp::RtspSource;
 use crate::source::smooth::SmoothSource;
-use crate::source::srt::Notice;
 use crate::source::ts_http::TsHttpSource;
 use crate::source::ts_http_hold::{HoldLimits, StreamKind};
 use crate::source::ts_http_pull::TsHttpPull;
@@ -36,11 +36,9 @@ use rtmp_runtime::target::RTMPS_DEFAULT_PORT;
 use transmux::JumpDetector;
 use transmux::{JoinDecision, Sample, TrackSpec};
 
-use crate::tshttp::Action as TsAction;
 use broadcast_common::clock33::Clock27;
 use broadcast_core::stage::Instant;
 use broadcast_core::timescale::Timescale;
-use core::time::Duration;
 
 const SCHEME_HTTP: &str = "http";
 const SCHEME_HTTPS: &str = "https";
@@ -51,17 +49,13 @@ const SCHEME_RTP: &str = "rtp";
 const SCHEME_SRT: &str = "srt";
 const RTSPS_DEFAULT_PORT: u16 = 322;
 const HTTPS_DEFAULT_PORT: u16 = 443;
-const FIRST_CONN_ID: u32 = 1;
 
 /// The source a session plays, one of them.
 enum Src {
     /// TS over HTTP.
     TsHttp(Box<TsHttpPull>),
     /// A UDP, RTP or SRT socket, with the TS source it feeds.
-    Datagram {
-        datagram: Box<Datagram>,
-        ts: Box<TsHttpSource>,
-    },
+    Datagram(Box<DatagramPull>),
     Hls(Box<HlsSession>),
     Dash(Box<DashSource>),
     Smooth(Box<SmoothSource>),
@@ -72,15 +66,15 @@ enum Src {
 }
 
 impl Src {
-    fn source(&mut self) -> Option<&mut dyn Source> {
+    fn source(&mut self) -> &mut dyn Source {
         match self {
-            Self::TsHttp(source) => Some(&mut **source),
-            Self::Hls(source) => Some(&mut **source),
-            Self::Dash(source) => Some(&mut **source),
-            Self::Smooth(source) => Some(&mut **source),
-            Self::Rtsp(source) => Some(&mut **source),
-            Self::Rtmp(source) => Some(&mut **source),
-            Self::Datagram { .. } => None,
+            Self::TsHttp(source) => &mut **source,
+            Self::Datagram(source) => &mut **source,
+            Self::Hls(source) => &mut **source,
+            Self::Dash(source) => &mut **source,
+            Self::Smooth(source) => &mut **source,
+            Self::Rtsp(source) => &mut **source,
+            Self::Rtmp(source) => &mut **source,
         }
     }
 }
@@ -180,10 +174,7 @@ fn build_source(
                     config.profile,
                 )?),
             };
-            Src::Datagram {
-                datagram,
-                ts: Box::new(ts()?),
-            }
+            Src::Datagram(Box::new(DatagramPull::new(datagram, ts()?, config)))
         }
         Kind::Hls => Src::Hls(Box::new(HlsSession::new(url, config, seed)?)),
         Kind::Dash => Src::Dash(Box::new(DashSource::new(
@@ -243,16 +234,12 @@ pub struct Session {
     auth: AuthState,
     source: Src,
     identity: Option<alloc::sync::Arc<crate::ClientIdentity>>,
-    next_conn: u32,
-    live_conn: Option<ConnId>,
-    known_conns: HashMap<ConnId, Url>,
     open: BTreeSet<ConnId>,
     undeclared: BTreeSet<StreamKind>,
     encoding_refused: bool,
     sniffing: HashMap<ConnId, Sniffing>,
     suspect_encoding: Option<String>,
     held_event: Option<Event>,
-    ts_wake: Option<Instant>,
     actions: VecDeque<Action>,
     events: EventQueue,
     buffer: crate::buffer::Feeder,
@@ -349,16 +336,12 @@ impl Session {
             auth,
             source,
             identity: config_identity,
-            next_conn: FIRST_CONN_ID,
-            live_conn: None,
-            known_conns: HashMap::new(),
             open: BTreeSet::new(),
             undeclared: BTreeSet::new(),
             encoding_refused: false,
             sniffing: HashMap::new(),
             suspect_encoding: None,
             held_event: None,
-            ts_wake: None,
             actions: VecDeque::new(),
             events: EventQueue::new(event_cap, event_byte_budget, config_keep_lane_ceiling),
             buffer,
@@ -382,22 +365,7 @@ impl Session {
         }
         if !self.closed {
             self.now = now;
-            match &mut self.source {
-                Src::Datagram { datagram, .. } => {
-                    let released = datagram.poll(now);
-                    self.feed_released(released, now);
-                    self.datagram_effects(now);
-                    if !self.auth.is_waiting() {
-                        self.release_sdp_start(now);
-                        if let Src::Datagram { ts, .. } = &mut self.source {
-                            ts.on_deadline(now);
-                        }
-                    }
-                    self.drain_source();
-                    self.settle_buffer();
-                }
-                _ => self.feed(now, |source, cx| source.on_deadline(cx)),
-            }
+            self.feed(now, |source, cx| source.on_deadline(cx));
         }
         while let Some(mut action) = self.actions.pop_front() {
             if matches!(action, Action::WakeAt(at) if at <= now) {
@@ -419,10 +387,6 @@ impl Session {
         }
         if self.closed && self.events.is_empty() {
             return None;
-        }
-        if !self.closed && matches!(self.source, Src::Datagram { .. }) {
-            self.drain_source();
-            self.settle_buffer();
         }
         let event = self.events.pop_front();
         match &event {
@@ -452,7 +416,7 @@ impl Session {
         headers: &HeaderMap,
         now: Instant,
     ) {
-        if self.closed || matches!(self.source, Src::Datagram { .. }) {
+        if self.closed {
             return;
         }
         self.now = now;
@@ -532,18 +496,7 @@ impl Session {
             self.sniff_chunk(conn, bytes, now);
             return;
         }
-        match &mut self.source {
-            Src::Datagram { datagram, .. } => {
-                if !self.known_conns.contains_key(&conn) {
-                    return;
-                }
-                self.now = now;
-                let released = datagram.on_datagram(bytes, now);
-                self.feed_released(released, now);
-                self.datagram_effects(now);
-            }
-            _ => self.feed(now, |source, cx| source.on_data(conn, bytes, cx)),
-        }
+        self.feed(now, |source, cx| source.on_data(conn, bytes, cx));
     }
 
     /// Closed callback.
@@ -553,32 +506,7 @@ impl Session {
         }
         self.release_sniffed(conn, now);
         self.gone(conn);
-        match &mut self.source {
-            Src::Datagram { .. } => {
-                if !self.known_conns.contains_key(&conn) {
-                    return;
-                }
-                self.known_conns.remove(&conn);
-                if self.live_conn == Some(conn) {
-                    self.live_conn = None;
-                }
-                self.now = now;
-                self.buffer.hint(
-                    now,
-                    if error.is_some() {
-                        Hint::SourceError
-                    } else {
-                        Hint::SourceEnded
-                    },
-                );
-                if let Src::Datagram { ts, .. } = &mut self.source {
-                    ts.on_closed(error.as_ref(), now);
-                }
-                self.drain_source();
-                self.settle_buffer();
-            }
-            _ => self.feed(now, |source, cx| source.on_closed(conn, error.as_ref(), cx)),
-        }
+        self.feed(now, |source, cx| source.on_closed(conn, error.as_ref(), cx));
     }
 
     /// The host established the TCP connection requested by [`Action::TcpConnect`] (RTSP).
@@ -588,34 +516,7 @@ impl Session {
         if self.closed {
             return;
         }
-        match &mut self.source {
-            Src::Datagram { .. } => {
-                if self.known_conns.contains_key(&conn) {
-                    self.live_conn = Some(conn);
-                    if let Src::Datagram { ts, .. } = &mut self.source {
-                        ts.on_response(StatusCode::OK, &HeaderMap::new(), self.now);
-                    }
-                    self.drain_source();
-                    let link_error = if let Src::Datagram { datagram, .. } = &mut self.source {
-                        datagram.on_connected(self.now).err()
-                    } else {
-                        None
-                    };
-                    self.datagram_effects(self.now);
-                    if let Some(error) = link_error {
-                        self.on_closed(
-                            conn,
-                            Some(TransportError::Other {
-                                reason: error.to_string(),
-                            }),
-                            self.now,
-                        );
-                    }
-                }
-            }
-            Src::TsHttp(_) => {}
-            _ => self.feed(self.now, |source, cx| source.on_connected(conn, cx)),
-        }
+        self.feed(self.now, |source, cx| source.on_connected(conn, cx));
     }
 
     /// Payload bytes the session has accepted from its source: HTTP body bytes of a
@@ -694,9 +595,7 @@ impl Session {
                 auth: &mut self.auth,
                 wall: self.wall.as_ref(),
             };
-            if let Some(source) = self.source.source() {
-                source.set_read_paused(pause, cx);
-            }
+            self.source.source().set_read_paused(pause, cx);
         }
         let wake = self.read_ahead.next_deadline(now);
         if wake != self.read_ahead_wake {
@@ -710,117 +609,8 @@ impl Session {
     #[must_use]
     pub fn datagram_stats(&self) -> crate::udp::DatagramStats {
         match &self.source {
-            Src::Datagram { datagram, .. } => datagram.stats(),
+            Src::Datagram(source) => source.datagram.stats(),
             _ => Default::default(),
-        }
-    }
-
-    fn datagram_effects(&mut self, now: Instant) {
-        self.publish_sdp_output();
-        let Src::Datagram { datagram, .. } = &mut self.source else {
-            return;
-        };
-        let effects = datagram.take_effects();
-        let Some(conn) = self.live_conn else {
-            return;
-        };
-        for bytes in effects.sends {
-            self.act(Action::Send { conn, bytes });
-        }
-        if let Some(notice) = effects.notices.into_iter().next() {
-            let (kind, clean) = match notice {
-                Notice::Rejected(reason) => (Some(ErrorKind::SrtRejected { reason }), false),
-                Notice::HandshakeTimedOut => (Some(ErrorKind::SrtHandshakeTimeout), false),
-                Notice::PeerIdle => (Some(ErrorKind::SrtPeerIdle), false),
-                Notice::PeerShutdown => (None, true),
-            };
-            if let Some(kind) = kind {
-                self.events.push_back(Event::Error { kind, fatal: false });
-            }
-            self.act(Action::Close { conn });
-            let error = (!clean).then(|| TransportError::Other {
-                reason: "srt link lost".to_string(),
-            });
-            self.on_closed(conn, error, now);
-        }
-    }
-
-    /// At the start timeout, release the units an SDP-described RTP session holds back for their
-    /// order or duration: a source that has sent some has started, however slow it is.
-    fn release_sdp_start(&mut self, now: Instant) {
-        let Src::Datagram { datagram, ts } = &mut self.source else {
-            return;
-        };
-        if ts.start_due(now) && datagram.flush_sdp() {
-            ts.on_media(0, true, now);
-            self.publish_sdp_output();
-        }
-    }
-
-    /// Publish what an SDP-described RTP session depacketised, after telling the source's status
-    /// and timers of the media that arrived for it.
-    fn publish_sdp_output(&mut self) {
-        if self.config.udp.sdp.is_none() {
-            return;
-        }
-        let Src::Datagram { datagram, .. } = &mut self.source else {
-            return;
-        };
-        let sampled = datagram.has_sdp_sample();
-        let (events, accepted) = datagram.take_sdp_output();
-        if accepted > 0 {
-            self.payload_bytes = self.payload_bytes.saturating_add(accepted);
-            if let Src::Datagram { ts, .. } = &mut self.source {
-                ts.on_media(
-                    usize::try_from(accepted).unwrap_or(usize::MAX),
-                    sampled,
-                    self.now,
-                );
-            }
-            self.drain_source();
-        }
-        for event in events {
-            self.screen_passthrough(event);
-        }
-        let drained = self.buffer.drain();
-        self.events.extend(drained);
-    }
-
-    fn feed_released(&mut self, released: rtp_packet::PushOut, now: Instant) {
-        for damage in released.damage {
-            self.publish_damage(damage);
-            if self.closed {
-                return;
-            }
-        }
-        self.feed_payloads(&released.tail, now);
-        if released.discontinuity {
-            self.drain_source();
-            self.buffer_reconnected();
-            self.emit(Event::Discontinuity);
-        }
-        self.feed_payloads(&released.payloads, now);
-    }
-
-    fn feed_payloads(&mut self, payloads: &[Vec<u8>], now: Instant) {
-        for payload in payloads {
-            self.payload_bytes = self.payload_bytes.saturating_add(payload.len() as u64);
-            if let Src::Datagram { ts, .. } = &mut self.source {
-                ts.on_data(payload, now);
-            }
-            self.drain_source();
-            if self.closed {
-                return;
-            }
-            let Src::Datagram { ts, .. } = &self.source else {
-                return;
-            };
-            let pcrs = ts.pcrs();
-            self.buffer.on_chunk(now, payload.len(), pcrs);
-            let evs = self.buffer.drain();
-            for e in evs {
-                self.events.push_back(e);
-            }
         }
     }
 
@@ -964,15 +754,7 @@ impl Session {
         if self.closed {
             return;
         }
-        self.now = now;
-        match &mut self.source {
-            Src::Datagram { ts, .. } => {
-                ts.reconnect(now);
-                self.drain_source();
-                self.settle_buffer();
-            }
-            _ => self.feed(now, |source, cx| source.reconnect(cx)),
-        }
+        self.feed(now, |source, cx| source.reconnect(cx));
     }
 
     /// Switch to another variant of the last [`Event::Variants`]: an HLS variant of the master
@@ -1022,7 +804,7 @@ impl Session {
 
     fn refuses_selection(&mut self) -> bool {
         let pulls = matches!(self.source, Src::Hls(_) | Src::Dash(_) | Src::Smooth(_));
-        !pulls && (self.closed || self.source.source().is_none())
+        !pulls && self.closed
     }
 
     /// Playback position update: the player's current presentation time on
@@ -1217,17 +999,12 @@ impl Session {
         self.sniffing.clear();
         self.actions
             .retain(|action| matches!(action, Action::Close { .. }));
-        self.push_srt_shutdown();
-        if let Some(source) = self.source.source() {
-            for action in source.farewell(now) {
-                self.act(action);
-            }
+        for action in self.source.source().farewell(now) {
+            self.act(action);
         }
         let open = core::mem::take(&mut self.open);
         self.actions
             .extend(open.into_iter().map(|conn| Action::Close { conn }));
-        self.known_conns.clear();
-        self.live_conn = None;
         self.paused_conn = None;
     }
 
@@ -1279,10 +1056,7 @@ impl Session {
             auth: &mut self.auth,
             wall: self.wall.as_ref(),
         };
-        let Some(source) = self.source.source() else {
-            return;
-        };
-        input(source, cx);
+        input(self.source.source(), cx);
         self.listen();
     }
 
@@ -1295,7 +1069,7 @@ impl Session {
                 auth: &mut self.auth,
                 wall: self.wall.as_ref(),
             };
-            if let Some(said) = self.source.source().and_then(|source| source.next(cx)) {
+            if let Some(said) = self.source.source().next(cx) {
                 self.on_said(said);
                 continue;
             }
@@ -1347,39 +1121,6 @@ impl Session {
                 self.buffer.hint(self.now, hint);
             }
         }
-    }
-
-    fn screen_passthrough(&mut self, mut e: Event) {
-        if self.closed {
-            return;
-        }
-        if let Event::Damage(damage) = e {
-            self.publish_damage(damage);
-            return;
-        }
-        self.note_read_ahead(&e);
-        match &mut e {
-            Event::Tracks(specs) => {
-                self.jump.on_tracks(specs);
-                self.buffer_tracks(specs);
-                let resolution = self.declaration.on_tracks(specs);
-                self.apply_rendered(resolution);
-            }
-            Event::Discontinuity => {
-                self.jump.clear();
-                self.buffer_reconnected();
-            }
-            Event::Sample {
-                track,
-                sample,
-                join,
-            } => match self.buffer_sample(*track, sample) {
-                Some(j) => *join = j,
-                None => return,
-            },
-            _ => {}
-        }
-        self.events.push_back(e);
     }
 
     fn hear(&mut self, mut e: Event) {
@@ -1489,19 +1230,6 @@ impl Session {
         self.events.extend(evs);
     }
 
-    fn alloc_conn(&mut self, url: Url) -> ConnId {
-        let raw = loop {
-            let candidate = self.next_conn;
-            self.next_conn = candidate.checked_add(1).unwrap_or(FIRST_CONN_ID);
-            if !self.known_conns.contains_key(&ConnId::new(candidate)) {
-                break candidate;
-            }
-        };
-        let id = ConnId::new(raw);
-        self.known_conns.insert(id, url);
-        id
-    }
-
     fn attach_identity(&self, action: &mut Action) {
         let Some(identity) = &self.identity else {
             return;
@@ -1536,145 +1264,6 @@ impl Session {
                 }
             }
             _ => {}
-        }
-    }
-
-    fn push_srt_shutdown(&mut self) {
-        let Some(conn) = self.live_conn else {
-            return;
-        };
-        let Src::Datagram { datagram, .. } = &mut self.source else {
-            return;
-        };
-        if let Some(bytes) = datagram.shutdown_datagram(self.now) {
-            self.act(Action::Send { conn, bytes });
-        }
-    }
-
-    fn drain_source(&mut self) {
-        while !self.closed {
-            let item = match &mut self.source {
-                Src::Datagram { ts, .. } => ts.poll_item(),
-                _ => return,
-            };
-            let Some(item) = item else {
-                break;
-            };
-            let Some(e) = item else {
-                self.buffer.on_demux_discontinuity(self.now);
-                self.playout.reset();
-                self.jump.note_reset();
-                continue;
-            };
-            match e {
-                Event::Finite { .. } => {
-                    self.buffer.set_finite();
-                    self.playout.engage(PlayoutSource::Vod);
-                    self.emit(e);
-                }
-                Event::Status(Status::Establishing) => {
-                    self.buffer.new_connection();
-                    self.playout.disengage();
-                    self.forget_read_ahead();
-                    self.emit(e);
-                }
-                other => self.hear(other),
-            }
-        }
-        let evs = self.buffer.drain();
-        for e in evs {
-            self.events.push_back(e);
-        }
-        loop {
-            let action = match &mut self.source {
-                Src::Datagram { ts, .. } => ts.poll_action(),
-                _ => None,
-            };
-            match action {
-                Some(ta) if !self.closed => self.map_source_action(ta),
-                _ => break,
-            }
-        }
-        if let Src::Datagram { ts, .. } = &self.source {
-            self.undeclared = ts.unresolved_kinds();
-        }
-        self.sync_expected();
-        self.sync_ts_wake();
-    }
-
-    fn sync_ts_wake(&mut self) {
-        if self.closed || self.auth.is_waiting() {
-            return;
-        }
-        let Src::Datagram { datagram, ts } = &self.source else {
-            return;
-        };
-        let deadline = ts.next_deadline();
-        let Some(deadline) = deadline
-            .into_iter()
-            .chain(datagram.next_deadline(self.now))
-            .min()
-        else {
-            return;
-        };
-        let now = self.now;
-        // A deadline already passed is due on this poll (which raises the work); re-poll one tick
-        // out so the session that fired it re-arms the next one. A deadline that fits no instant
-        // is no deadline and arms no wake.
-        if deadline <= now {
-            self.arm_ts_wake(now.checked_add(self.config.wake_tick));
-            return;
-        }
-        self.arm_ts_wake(Some(deadline));
-    }
-
-    /// Emit [`Action::WakeAt`] for `at` unless a wake this poll already holds fires no later, and
-    /// remember it. `None` is a wake the host clock cannot reach: it is never emitted.
-    fn arm_ts_wake(&mut self, at: Option<Instant>) {
-        let now = self.now;
-        let outstanding = self.ts_wake == at
-            || at.is_some_and(|at| self.ts_wake.is_some_and(|w| w > now && w < at));
-        if outstanding {
-            return;
-        }
-        if let Some(at) = at {
-            self.act(Action::WakeAt(at));
-        }
-        self.ts_wake = at;
-    }
-
-    /// Wait `after` before reopening a TS source: the policy's own backoff, measured from the
-    /// last instant the host gave the session.
-    fn schedule_reconnect(&mut self, after: Duration) {
-        let at = self.now.checked_add(after);
-        self.arm_ts_wake(at);
-    }
-
-    fn map_source_action(&mut self, a: TsAction) {
-        match a {
-            TsAction::Open { .. } => {
-                let target = match &self.source {
-                    Src::Datagram { ts, .. } => ts.url().clone(),
-                    _ => return,
-                };
-                let conn = self.alloc_conn(target);
-                if let Src::Datagram { datagram, .. } = &mut self.source {
-                    let bind = datagram.bind_action(conn);
-                    self.act(bind);
-                }
-                self.publish_sdp_output();
-            }
-            TsAction::Abort => {
-                let mut conns: Vec<ConnId> = self.known_conns.keys().copied().collect();
-                conns.sort_unstable();
-                self.push_srt_shutdown();
-                for conn in conns {
-                    self.act(Action::Close { conn });
-                }
-                self.known_conns.clear();
-                self.live_conn = None;
-            }
-            TsAction::Reconnect { after } => self.schedule_reconnect(after),
         }
     }
 
@@ -1790,26 +1379,6 @@ mod tests {
                 Event::Error { fatal: true, .. }
             ]
         ));
-    }
-
-    #[test]
-    fn alloc_conn_skips_live_ids_when_the_counter_wraps() {
-        let mut session = Session::open(
-            Url::parse("http://example/live.ts").unwrap(),
-            crate::test_support::config(),
-            Instant::ZERO,
-        )
-        .unwrap();
-        let url = Url::parse("http://example/live.ts").unwrap();
-        session.next_conn = u32::MAX;
-        let a = session.alloc_conn(url.clone());
-        assert_eq!(a, ConnId::new(u32::MAX));
-        let b = session.alloc_conn(url.clone());
-        assert_eq!(b, ConnId::new(FIRST_CONN_ID));
-        session.next_conn = u32::MAX;
-        let c = session.alloc_conn(url);
-        assert!(c != a && c != b, "reused live id {c}");
-        assert_ne!(c, ConnId::new(0));
     }
 
     #[test]

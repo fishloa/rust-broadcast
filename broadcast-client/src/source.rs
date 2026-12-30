@@ -2,6 +2,7 @@
 pub(crate) mod api;
 pub(crate) mod dash;
 pub(crate) mod datagram;
+pub(crate) mod datagram_pull;
 pub(crate) mod fetch;
 pub(crate) mod hls;
 pub(crate) mod hls_session;
