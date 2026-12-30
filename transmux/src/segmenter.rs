@@ -290,10 +290,14 @@ impl MediaClock {
     }
 
     /// Move the position on by `ticks` without a sample: a gap in the track,
-    /// or a last sample whose span is lengthened. The `dts` baseline is
-    /// untouched.
+    /// or a last sample whose span is lengthened. The `dts` baseline moves by
+    /// the same ticks (when there is one), so the next sample's delta is
+    /// measured from where the clock now stands and the span is not counted
+    /// twice.
     pub fn advance(&mut self, ticks: u64) {
         self.position = self.position.saturating_add(ticks);
+        let shift = i64::try_from(ticks).unwrap_or(i64::MAX);
+        self.last_dts = self.last_dts.map(|dts| dts.saturating_add(shift));
     }
 
     /// The `dts` baseline the next [`tick`](Self::tick) would measure from.
@@ -315,7 +319,7 @@ impl MediaClock {
         if sample.timing.and_then(|t| t.dts()).is_some() {
             self.last_dts = sample.timing.and_then(|t| t.dts());
         }
-        self.advance(increment);
+        self.position = self.position.saturating_add(increment);
         increment
     }
 }
@@ -903,13 +907,47 @@ mod last_dts_tests {
     }
 
     #[test]
-    fn advance_moves_the_position_not_the_baseline() {
+    fn advance_moves_the_position_and_the_baseline() {
         let mut clock = MediaClock::resumed_at(Some(50));
         clock.advance(7);
         assert_eq!(clock.position(), 7);
-        assert_eq!(clock.last_dts(), Some(50));
+        assert_eq!(clock.last_dts(), Some(57));
         clock.advance(u64::MAX);
         assert_eq!(clock.position(), u64::MAX);
+        assert_eq!(clock.last_dts(), Some(i64::MAX));
+    }
+
+    #[test]
+    fn advance_without_a_baseline_leaves_none() {
+        let mut clock = MediaClock::new();
+        clock.advance(5);
+        assert_eq!(clock.last_dts(), None);
+    }
+
+    #[test]
+    fn a_gap_is_not_counted_twice_without_durations() {
+        let mut clock = MediaClock::resumed_at(Some(100));
+        clock.advance(900);
+        assert_eq!(clock.tick(&timed(Some(1000), None)), 0);
+        assert_eq!(clock.position(), 900);
+        assert_eq!(clock.tick(&timed(Some(1040), None)), 40);
+        assert_eq!(clock.position(), 940);
+    }
+
+    #[test]
+    fn a_sample_earlier_than_the_advanced_baseline_adds_nothing() {
+        let mut clock = MediaClock::resumed_at(Some(100));
+        clock.advance(900);
+        assert_eq!(clock.tick(&timed(Some(500), None)), 0);
+        assert_eq!(clock.position(), 900);
+    }
+
+    #[test]
+    fn a_gap_with_durations_is_unchanged() {
+        let mut clock = MediaClock::resumed_at(Some(100));
+        clock.advance(900);
+        assert_eq!(clock.tick(&timed(Some(1000), Some(10))), 10);
+        assert_eq!(clock.position(), 910);
     }
 
     #[test]
