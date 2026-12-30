@@ -267,6 +267,7 @@ pub struct Session {
     next_conn: u32,
     live_conn: Option<ConnId>,
     known_conns: HashMap<ConnId, Url>,
+    open: BTreeSet<ConnId>,
     encoding_refused: bool,
     sniffing: HashMap<ConnId, Sniffing>,
     suspect_encoding: Option<String>,
@@ -379,6 +380,7 @@ impl Session {
             next_conn: FIRST_CONN_ID,
             live_conn: None,
             known_conns: HashMap::new(),
+            open: BTreeSet::new(),
             encoding_refused: false,
             sniffing: HashMap::new(),
             suspect_encoding: None,
@@ -559,7 +561,7 @@ impl Session {
                     self.live_conn = None;
                     self.clear_read_ahead(self.now);
                 }
-                self.actions.push_back(Action::Close { conn });
+                self.act(Action::Close { conn });
                 let new_conn = self.alloc_conn(target.clone());
                 let new_headers = self.auth.request_headers(&target, self.now);
                 let authed = has_authorization(&new_headers);
@@ -571,7 +573,7 @@ impl Session {
                         replays: lineage.replays,
                     },
                 );
-                self.actions.push_back(Action::HttpRequest {
+                self.act(Action::HttpRequest {
                     conn: new_conn,
                     method: http::Method::GET,
                     url: target.clone(),
@@ -596,7 +598,7 @@ impl Session {
                 self.live_conn = None;
                 self.clear_read_ahead(self.now);
             }
-            self.actions.push_back(Action::Close { conn });
+            self.act(Action::Close { conn });
 
             let decision = self.auth.handle_unauthorized(
                 status,
@@ -624,7 +626,7 @@ impl Session {
                             replays: lineage.replays.saturating_add(1),
                         },
                     );
-                    self.actions.push_back(Action::HttpRequest {
+                    self.act(Action::HttpRequest {
                         conn: new_conn,
                         method: http::Method::GET,
                         url: req_url.clone(),
@@ -661,7 +663,7 @@ impl Session {
                 self.clear_read_ahead(self.now);
             }
             if status != STATUS_TOO_MANY_REQUESTS && status != STATUS_SERVICE_UNAVAILABLE {
-                self.actions.push_back(Action::Close { conn });
+                self.act(Action::Close { conn });
             }
         }
         let Src::TsHttp(ts) = &mut self.source else {
@@ -673,17 +675,14 @@ impl Session {
                 self.refused_conns.insert(conn);
             } else {
                 ts.flush_refused();
-                self.actions.push_back(Action::Close { conn });
+                self.act(Action::Close { conn });
             }
         }
         self.drain_source();
     }
 
     fn is_pull_conn(&self, conn: ConnId) -> bool {
-        match &self.source {
-            Src::Adaptive(h) => h.conns().contains(&conn),
-            _ => self.known_conns.contains_key(&conn),
-        }
+        self.open.contains(&conn)
     }
 
     fn sniff_chunk(&mut self, conn: ConnId, bytes: &[u8], now: Instant) {
@@ -717,7 +716,7 @@ impl Session {
     }
 
     fn refuse_encoded(&mut self, conn: ConnId, encoding: String, now: Instant) {
-        self.actions.push_back(Action::Close { conn });
+        self.act(Action::Close { conn });
         let reason = format!("content-encoding {encoding}");
         if !core::mem::replace(&mut self.encoding_refused, true) {
             self.events.push_back(Event::Error {
@@ -781,7 +780,7 @@ impl Session {
                     if ts.on_refused_body(bytes, now) {
                         self.refused_conns.remove(&conn);
                         ts.flush_refused();
-                        self.actions.push_back(Action::Close { conn });
+                        self.act(Action::Close { conn });
                         self.drain_source();
                     }
                     return;
@@ -826,6 +825,7 @@ impl Session {
             return;
         }
         self.release_sniffed(conn, now);
+        self.open.remove(&conn);
         let hint = if error.is_some() {
             Hint::SourceError
         } else {
@@ -1033,7 +1033,7 @@ impl Session {
         let wake = self.read_ahead.next_deadline(now);
         if wake != self.read_ahead_wake {
             self.read_ahead_wake = wake;
-            self.actions.extend(wake.map(Action::WakeAt));
+            self.act_all(wake.map(Action::WakeAt));
         }
     }
 
@@ -1055,7 +1055,7 @@ impl Session {
                     _ => {}
                 }
                 self.paused_conn = paused.then_some(conn);
-                self.actions.push_back(if paused {
+                self.act(if paused {
                     Action::PauseRead { conn }
                 } else {
                     Action::ResumeRead { conn }
@@ -1098,7 +1098,7 @@ impl Session {
             return;
         };
         for bytes in effects.sends {
-            self.actions.push_back(Action::Send { conn, bytes });
+            self.act(Action::Send { conn, bytes });
         }
         if let Some(notice) = effects.notices.into_iter().next() {
             let (kind, clean) = match notice {
@@ -1110,7 +1110,7 @@ impl Session {
             if let Some(kind) = kind {
                 self.events.push_back(Event::Error { kind, fatal: false });
             }
-            self.actions.push_back(Action::Close { conn });
+            self.act(Action::Close { conn });
             let error = (!clean).then(|| TransportError::Other {
                 reason: "srt link lost".to_string(),
             });
@@ -1629,44 +1629,25 @@ impl Session {
     fn shut(&mut self, now: Instant) {
         self.closed = true;
         self.sniffing.clear();
-        let mut seen: BTreeSet<ConnId> = BTreeSet::new();
-        let mut order: Vec<ConnId> = Vec::new();
-        for action in self.actions.drain(..) {
-            if let Action::Close { conn } = action
-                && seen.insert(conn)
-            {
-                order.push(conn);
-            }
-        }
-        self.push_srt_shutdown();
-        let mut live: Vec<ConnId> = self.known_conns.keys().copied().collect();
-        live.extend(self.refused_conns.iter().copied());
-        if let Src::Adaptive(h) = &self.source {
-            live.extend(h.conns());
-        }
-        live.sort_unstable();
-        order.extend(live.into_iter().filter(|c| seen.insert(*c)));
         self.actions
-            .extend(order.into_iter().map(|conn| Action::Close { conn }));
+            .retain(|action| matches!(action, Action::Close { .. }));
+        self.push_srt_shutdown();
         match &mut self.source {
             Src::Rtsp(r) => {
                 r.take_actions();
                 r.close();
-                let actions = r.take_actions();
-                self.actions.extend(actions);
+                let farewell = r.take_actions();
+                self.act_all(farewell);
             }
             Src::Rtmp(r) => {
-                let conn = r.conn();
                 r.take_actions();
                 r.close();
-                if let Some(conn) = conn
-                    && !seen.contains(&conn)
-                {
-                    self.actions.push_back(Action::Close { conn });
-                }
             }
             _ => {}
         }
+        let open = core::mem::take(&mut self.open);
+        self.actions
+            .extend(open.into_iter().map(|conn| Action::Close { conn }));
         self.known_conns.clear();
         self.refused_conns.clear();
         self.conn_auth.clear();
@@ -1674,11 +1655,33 @@ impl Session {
         self.clear_read_ahead(now);
     }
 
+    /// Queue an action, keeping count of the connections the host holds for this session.
+    fn act(&mut self, action: Action) {
+        match &action {
+            Action::HttpRequest { conn, .. }
+            | Action::TcpConnect { conn, .. }
+            | Action::UdpBind { conn, .. }
+            | Action::UdpConnect { conn, .. } => {
+                self.open.insert(*conn);
+            }
+            Action::Close { conn } if !self.open.remove(conn) => return,
+            _ => {}
+        }
+        self.actions.push_back(action);
+    }
+
+    fn act_all(&mut self, actions: impl IntoIterator<Item = Action>) {
+        for action in actions {
+            self.act(action);
+        }
+    }
+
     fn flush_rtsp(&mut self) {
         if let Src::Rtsp(r) = &mut self.source {
             r.sync_wake(self.now);
-            self.actions.extend(r.take_actions());
+            let actions = r.take_actions();
             let events = r.take_events();
+            self.act_all(actions);
             for e in events {
                 self.screen_passthrough(e);
             }
@@ -1693,8 +1696,9 @@ impl Session {
     fn flush_rtmp(&mut self) {
         if let Src::Rtmp(r) = &mut self.source {
             r.sync_wake(self.now);
-            self.actions.extend(r.take_actions());
+            let actions = r.take_actions();
             let events = r.take_events();
+            self.act_all(actions);
             for e in events {
                 self.screen_passthrough(e);
             }
@@ -1810,9 +1814,10 @@ impl Session {
         let Src::Adaptive(h) = &mut self.source else {
             return;
         };
-        self.actions.extend(h.take_actions());
+        let actions = h.take_actions();
         self.playout.set_source(h.playout_source());
         let events = h.take_events();
+        self.act_all(actions);
         for e in events {
             self.hear(e);
         }
@@ -1924,7 +1929,7 @@ impl Session {
             return;
         };
         if let Some(bytes) = datagram.shutdown_datagram(self.now) {
-            self.actions.push_back(Action::Send { conn, bytes });
+            self.act(Action::Send { conn, bytes });
         }
     }
 
@@ -1932,7 +1937,7 @@ impl Session {
         let mut conns: Vec<ConnId> = self.refused_conns.drain().collect();
         conns.sort_unstable();
         for conn in conns {
-            self.actions.push_back(Action::Close { conn });
+            self.act(Action::Close { conn });
         }
     }
 
@@ -1943,7 +1948,7 @@ impl Session {
             self.live_conn = None;
             self.clear_read_ahead(self.now);
         }
-        self.actions.push_back(Action::Close { conn });
+        self.act(Action::Close { conn });
         self.signal_connect_failure();
     }
 
@@ -2048,7 +2053,7 @@ impl Session {
             return;
         }
         if let Some(at) = at {
-            self.actions.push_back(Action::WakeAt(at));
+            self.act(Action::WakeAt(at));
         }
         self.ts_wake = at;
     }
@@ -2070,7 +2075,7 @@ impl Session {
                 let conn = self.alloc_conn(target);
                 if let Src::Datagram { datagram, .. } = &mut self.source {
                     let bind = datagram.bind_action(conn);
-                    self.actions.push_back(bind);
+                    self.act(bind);
                 }
                 self.publish_sdp_output();
             }
@@ -2093,7 +2098,7 @@ impl Session {
                         replays: 0,
                     },
                 );
-                self.actions.push_back(Action::HttpRequest {
+                self.act(Action::HttpRequest {
                     conn,
                     method: http::Method::GET,
                     url: target.clone(),
@@ -2107,7 +2112,7 @@ impl Session {
                 conns.sort_unstable();
                 self.push_srt_shutdown();
                 for conn in conns {
-                    self.actions.push_back(Action::Close { conn });
+                    self.act(Action::Close { conn });
                 }
                 self.known_conns.clear();
                 self.conn_auth.clear();

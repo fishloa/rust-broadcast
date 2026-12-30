@@ -166,10 +166,6 @@ impl RtmpSource {
         core::mem::take(&mut self.events)
     }
 
-    pub(crate) fn conn(&self) -> Option<ConnId> {
-        self.conn
-    }
-
     pub(crate) fn poll(&mut self, now: Instant) {
         if self.closed || self.ended {
             return;

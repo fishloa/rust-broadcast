@@ -326,10 +326,6 @@ impl DashSource {
         core::mem::take(&mut self.requests.events)
     }
 
-    pub(crate) fn conns(&self) -> Vec<ConnId> {
-        self.requests.connects()
-    }
-
     pub(crate) fn is_ended(&self) -> bool {
         self.ended
     }

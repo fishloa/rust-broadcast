@@ -109,14 +109,6 @@ impl HlsSession {
         core::mem::take(&mut self.events)
     }
 
-    pub(crate) fn conns(&self) -> Vec<ConnId> {
-        let mut conns = self.main.conns();
-        if let Some(a) = &self.audio {
-            conns.extend(a.source.conns());
-        }
-        conns
-    }
-
     pub(crate) fn poll(&mut self, now: Instant, auth: &mut AuthState) {
         self.main.poll(now, auth);
         if let Some(a) = self.audio.as_mut() {

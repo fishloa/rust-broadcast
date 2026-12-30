@@ -154,10 +154,6 @@ impl HlsSource {
         core::mem::take(&mut self.requests.events)
     }
 
-    pub(crate) fn conns(&self) -> Vec<ConnId> {
-        self.requests.connects()
-    }
-
     pub(crate) fn owns(&self, conn: ConnId) -> bool {
         self.requests.owns(conn)
     }

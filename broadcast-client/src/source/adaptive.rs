@@ -2,7 +2,6 @@
 //! either through the same callbacks.
 
 use alloc::collections::VecDeque;
-use alloc::vec::Vec;
 
 use http::{HeaderMap, StatusCode};
 
@@ -45,14 +44,6 @@ impl Adaptive {
             Self::Hls(s) => s.take_events(),
             Self::Dash(s) => s.take_events(),
             Self::Smooth(s) => s.take_events(),
-        }
-    }
-
-    pub(crate) fn conns(&self) -> Vec<ConnId> {
-        match self {
-            Self::Hls(s) => s.conns(),
-            Self::Dash(s) => s.conns(),
-            Self::Smooth(s) => s.conns(),
         }
     }
 

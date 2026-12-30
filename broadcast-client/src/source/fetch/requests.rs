@@ -128,15 +128,6 @@ impl<P: PurposeKind<Facts = X> + PartialEq, X> Requests<P, X> {
         self.body_limits
     }
 
-    pub(crate) fn connects(&self) -> Vec<ConnId> {
-        self.flight
-            .reqs
-            .keys()
-            .chain(self.refused_captures.keys())
-            .copied()
-            .collect()
-    }
-
     pub(crate) fn owns(&self, conn: ConnId) -> bool {
         self.flight.reqs.contains_key(&conn) || self.refused_captures.contains_key(&conn)
     }

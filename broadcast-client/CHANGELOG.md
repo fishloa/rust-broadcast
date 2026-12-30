@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An RTSP source no longer queues a second `Action::Close` for a connection the host itself reported closed with `Session::on_closed` (#5334); `Session::close` already promises exactly one.
 - An RTSP 1.0 server that answers a DESCRIBE with a short body (`Content-Length` longer than the body) and closes its connection is a failed attempt that reconnects with backoff, as it was before the source moved onto the v1 engine, not a connection with a damage report that left the source waiting for media. `tests/it/engine_sessions.rs` records it, along with a 401 (credentials right, wrong, absent), a 404, a 302, the answers to SETUP and PLAY and the RTMP error status, each followed by a close in the same read and one call later (the recording comes from the source before the move, commit `d42a6c048`; #5315).
 - An RTSP 1.0 camera that sends a request, such as an `OPTIONS` or `GET_PARAMETER` that asks whether its client is still there, gets an answer (#5286).
 - HLS: playback no longer starves when an origin renames its segments faster than they arrive (#5254, in `hls-runtime`).
