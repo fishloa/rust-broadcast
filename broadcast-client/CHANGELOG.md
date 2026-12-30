@@ -46,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- HLS, DASH and Smooth resend their parked requests at `Session::set_credentials` even when another request cleared the credentials wait in between (#5334).
+- A session sends no `Action::Close` for a connection the host never opened (#5334).
+- A DASH session sends nothing after a damage report its policy refused ended the session (#5334).
+- A new RTSP connection is not paused because of the samples of the connection before it (#5334).
 - A 401 or 407 that the credentials cannot answer with an `Authorization` header (`broadcast-auth`: `AuthState::handle_unauthorized`) is reported, as `Event::AuthRequired` or `Event::AuthRejected`, and the request waits for `Session::set_credentials`; it was replayed without credentials (#5334).
 - An HLS, DASH or Smooth session answers `Session::default_rendered_tracks` with the lowest announced video and audio track, as every other source does; it answered `(None, None)` (#5334).
 - A host `Session::hint` on an HLS, DASH or Smooth session no longer starts a buffer controller that nothing feeds, and records no buffer input (#5334).

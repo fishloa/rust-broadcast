@@ -122,6 +122,8 @@ mod start_gate;
 #[macro_use]
 #[cfg(feature = "test-seams")]
 mod timeline_jump;
+mod fuzzdiff;
+mod probes;
 mod srt_rejections;
 mod tracks_hold_config;
 mod ts_http_events;
