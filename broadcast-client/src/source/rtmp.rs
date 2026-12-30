@@ -109,6 +109,7 @@ pub(crate) struct RtmpSource {
     now: Instant,
     actions: VecDeque<Action>,
     events: VecDeque<Event>,
+    read: Option<Said>,
     after: VecDeque<Said>,
     /// What each report from the RTMP session means (the one policy every
     /// source is configured from).
@@ -151,6 +152,7 @@ impl RtmpSource {
             now,
             actions: VecDeque::new(),
             events: VecDeque::new(),
+            read: None,
             after: VecDeque::new(),
             max_refused_reason_bytes: cfg.max_refused_reason_bytes,
         };
@@ -513,6 +515,10 @@ impl Source for RtmpSource {
         if self.ended || !self.is_on(conn) {
             return;
         }
+        self.read = Some(Said::Bytes {
+            payload: len,
+            media: 0,
+        });
         self.now = now;
         let Some(client) = self.client.as_mut() else {
             return;
@@ -596,6 +602,9 @@ impl Source for RtmpSource {
     }
 
     fn next(&mut self, cx: &mut Cx<'_>) -> Option<Said> {
+        if let Some(read) = self.read.take() {
+            return Some(read);
+        }
         if let Some(event) = self.events.pop_front() {
             return Some(match event {
                 Event::Status(Status::Establishing) => Said::Connected,

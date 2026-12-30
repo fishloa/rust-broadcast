@@ -518,7 +518,7 @@ impl Session {
 
     /// Payload bytes the session has accepted from its source: HTTP body bytes of a
     /// TS-over-HTTP session, every response body byte of an HLS, DASH or Smooth session, every
-    /// byte an RTSP connection delivers (replies and interleaved
+    /// byte an RTSP or RTMP connection delivers (replies and
     /// media), and the payloads a UDP, RTP or SRT session delivers after
     /// alignment checks, reordering and decryption. Control traffic (SRT keepalives, ACKs) and
     /// dropped datagrams do not count, so a host that measures stalls by this counter is not
