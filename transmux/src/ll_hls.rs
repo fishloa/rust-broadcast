@@ -1532,9 +1532,7 @@ impl LlHlsSegmenter {
                 // The track's next sample opens a new timeline, as its `tfdt`
                 // is re-anchored: a part never states the silence before it
                 // as the span of its first sample (#4982).
-                if t.pending.is_empty() {
-                    t.pending.restart();
-                }
+                t.pending.restart_at_front();
             }
         }
         let Some(first_ti) = splits.iter().position(|&b| b > 0) else {
