@@ -65,7 +65,7 @@ impl TsFeed {
         if matches!(event, Event::Finite { .. }) {
             said.push_back(Said::Playout(Liveness::Vod));
         }
-        said.push_back(event.into());
+        said.push_back(Said::on_connection(event));
         true
     }
 
@@ -269,8 +269,9 @@ impl Source for TsHttpPull {
     }
 
     fn on_deadline(&mut self, cx: &mut Cx<'_>) {
-        self.feed.ts.settle(cx.now);
-        if !cx.auth.is_waiting() {
+        if cx.auth.is_waiting() {
+            self.feed.ts.settle(cx.now);
+        } else {
             self.feed.ts.on_deadline(cx.now);
         }
     }

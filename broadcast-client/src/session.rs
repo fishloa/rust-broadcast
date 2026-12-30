@@ -820,10 +820,7 @@ impl Session {
         let pts = position.map(Clock27::ticks);
         self.read_ahead.on_position(pts, now);
         self.buffer.on_playback_position(now, pts);
-        let evs = self.buffer.drain();
-        for e in evs {
-            self.events.push_back(e);
-        }
+        self.events.extend(self.buffer.drain());
         self.playout.on_position(pts);
         self.drain_playout();
         self.listen();
