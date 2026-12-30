@@ -557,15 +557,34 @@ fn without_tfdt(fragment: &[u8], moof_len: usize) -> Vec<u8> {
     out
 }
 
+/// The fragment of empty tracks with the `tfhd`s' own duration dropped, so the
+/// `trex` states how long they are empty.
+fn without_default_duration(fragment: &[u8], moof_len: usize) -> Vec<u8> {
+    let mut moof = parse_moof(&fragment[..moof_len]);
+    for traf in &mut moof.traf {
+        traf.tfhd.default_sample_duration = None;
+        traf.tfhd.flags &= !isobmff::movie_fragment::TFHD_DEFAULT_SAMPLE_DURATION_PRESENT;
+    }
+    let mut out = vec![0u8; moof.serialized_len()];
+    moof.serialize_into(&mut out).expect("moof");
+    out.extend_from_slice(&fragment[moof_len..]);
+    out
+}
+
 /// Two tracks; the second is empty for 30 ticks in a fragment of empty tracks
 /// only, and the reader puts the next sample after that time, also when the
-/// fragment that follows states no `tfdt`.
+/// fragment that follows states no `tfdt`. The empty time is the `tfhd`'s own
+/// duration, or the `trex` default when the `tfhd` states none.
 #[test]
 fn the_reader_keeps_the_time_of_empty_tracks() {
     let timescale = broadcast_core::timescale::Timescale::try_new(1000).expect("timescale");
     let setups = [1, 2].map(|id| {
         let mut setup = raw_video_setup();
         setup.track_id = TrackId::new(id);
+        setup.trex = Some(isobmff::writer::TrexDefaults {
+            default_sample_duration: 30,
+            ..Default::default()
+        });
         setup
     });
     let writer = Writer::fragmented(setups.to_vec(), timescale, test_harness::isobmff_limits())
@@ -604,11 +623,11 @@ fn the_reader_keeps_the_time_of_empty_tracks() {
         (3, [samples(1, 40), samples(2, 40)]),
     ] {
         let fragment = fragmented_segment_parts(&parts, &options(sequence)).expect("fragment");
-        if sequence == 3 {
-            out.extend_from_slice(&without_tfdt(&fragment.bytes, fragment.moof_len));
-        } else {
-            out.extend_from_slice(&fragment.bytes);
-        }
+        out.extend_from_slice(&match sequence {
+            2 => without_default_duration(&fragment.bytes, fragment.moof_len),
+            3 => without_tfdt(&fragment.bytes, fragment.moof_len),
+            _ => fragment.bytes,
+        });
     }
 
     let mut reader = Reader::new(
