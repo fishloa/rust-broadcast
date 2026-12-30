@@ -987,9 +987,8 @@ pub(crate) mod tests {
             let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
             let port = listener.local_addr().expect("local addr").port();
             tokio::spawn(async move {
-                while let Ok((tcp, _)) = listener.accept().await {
-                    let _ = rtsp_runtime::tls::accept(tcp, &server_config()).await;
-                }
+                let (tcp, _) = listener.accept().await.expect("accept");
+                let _ = rtsp_runtime::tls::accept(tcp, &server_config()).await;
             });
             let route = RtspRoute::new("tls", format!("rtsps://localhost:{port}/stream"));
             let route_handle =
