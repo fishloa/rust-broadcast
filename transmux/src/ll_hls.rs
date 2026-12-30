@@ -818,7 +818,7 @@ impl LlHlsSegmenter {
     /// Otherwise, once the anchor buffers a part-target's worth of samples since
     /// the last part, a part is flushed.
     ///
-    /// Both accumulators advance via [`MediaClock`]: each anchor sample's own
+    /// Both accumulators advance via [`crate::segmenter::MediaClock`]: each anchor sample's own
     /// `duration` when that is a real, non-zero span, else the `dts` delta from
     /// the previous anchor sample — `duration` alone stalls on the `Some(0)`
     /// durations live input legitimately produces (no part *and* no segment
@@ -2799,15 +2799,12 @@ impl LlHlsSegmenter {
         let paid = anchor_media_ticks.min(self.led());
         let leaves_media = take_ends[anchor] < self.tracks[anchor].pending.len();
         let overhangs = self.overhangs(anchor_media_ticks, last_picture);
-        let budget_end = if !final_part && leaves_media && overhangs {
-            stated_before.saturating_add(self.part_target_ticks)
+        let media_end = base.saturating_add(anchor_media_ticks).max(stated_before);
+        let media_end = if !final_part && leaves_media && overhangs {
+            media_end.min(stated_before.saturating_add(self.part_target_ticks))
         } else {
-            u64::MAX
+            media_end
         };
-        let media_end = base
-            .saturating_add(anchor_media_ticks)
-            .max(stated_before)
-            .min(budget_end);
         let anchor_span_ticks = media_end - stated_before;
         // RFC 8216bis section 4.4.4.9: `EXT-X-PART` `DURATION` is the duration
         // of the Partial Segment. A non-final part in which the anchor
