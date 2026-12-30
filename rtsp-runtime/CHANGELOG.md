@@ -11,6 +11,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The platform certificate check of `rtsps://` (`TlsRoots::Platform`) no longer stalls the other tasks of a multi-thread runtime: it runs through `tokio::task::block_in_place`. A current-thread runtime still waits for it (#5370).
 - `rtsps://` uses rustls 0.23.49, still with *ring* (#5317). rustls prefers P-384 for the key exchange since 0.23.48, so the first connection to a peer that takes only X25519 or P-256 costs one more round trip.
 - The RTSP 2.0 client no longer loses a session to a `503` with a very long `Retry-After`: the hold the server asked for ends a quarter of the session timeout before the session would expire, so the next keep-alive still arrives in time (RFC 7826 §10.7, §17.5.4) (#5347).
 

@@ -285,7 +285,6 @@ const PROBE_STEP_BYTES: usize = 4096;
 /// segment's MPD start time may differ from its presentation time (ISO/IEC
 /// 23009-1:2026 Table 19).
 const DASH_DEFAULT_TOLERANCE_PERCENT: u64 = 50;
-const PERCENT: u64 = 100;
 
 /// The CLI's read window for a forward-only MP4 (standard input): samples are
 /// emitted once their batch spans 1 MiB.

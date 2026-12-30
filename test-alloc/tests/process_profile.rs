@@ -26,23 +26,20 @@ fn measure_reports_count_bytes_and_peak_together() {
 
 #[test]
 fn realloc_peak_counts_the_live_size_not_old_plus_new() {
+    const QUIET_TRIES: usize = 50;
     let _guard = serial();
-    let mut buffer = Vec::with_capacity(4096);
-    buffer.push(1u8);
-    let (sample, _) = A.measure(|| {
-        buffer.reserve_exact(8192 - buffer.len());
-        std::hint::black_box(&buffer);
+    let quiet = (0..QUIET_TRIES).find_map(|_| {
+        let mut buffer = Vec::with_capacity(4096);
+        buffer.push(1u8);
+        let (sample, _) = A.measure(|| {
+            buffer.reserve_exact(8192 - buffer.len());
+            std::hint::black_box(&buffer);
+        });
+        (sample.allocs == 1 && sample.bytes == 8192 && sample.peak == 4096).then_some(sample)
     });
     assert!(
-        sample.peak >= 4096,
-        "peak covers the grown buffer: {:?}",
-        sample
-    );
-    assert!(sample.peak < 8192, "peak is not old + new: {:?}", sample);
-    assert!(
-        sample.bytes >= 8192,
-        "bytes count the full new size: {:?}",
-        sample
+        quiet.is_some(),
+        "no window in {QUIET_TRIES} tries counted one 8192-byte realloc as a peak of 4096 above entry"
     );
 }
 

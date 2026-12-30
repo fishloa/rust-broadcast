@@ -158,9 +158,6 @@ metrics-exporter-prometheus = { workspace = true }
 # at that version transitively (via `reqwest`/`hyper-rustls`), so this adds no
 # new version to the lock.
 rustls            = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-# The ring-backed verifier reqwest's own default would have built (platform
-# roots), handed to reqwest through `use_preconfigured_tls`.
-rustls-platform-verifier = "0.7"
 # TS-over-HTTP ingest (`source::ts_http`, issue #663 P3c): a streaming GET
 # fed straight into `StreamingTsDemux`. `rustls-no-provider` so no aws-lc-rs
 # provider is linked; the client is built from a ring `ClientConfig`

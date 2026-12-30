@@ -12,8 +12,8 @@
 //! `BufferTooShort`. On a platform that reserves address space lazily (macOS,
 //! or Linux with overcommit) the huge request does not even abort — it just
 //! consumes the machine. So this file installs a recording
-//! [`GlobalAlloc`](core::alloc::GlobalAlloc) and asserts on the **largest
-//! single allocation** the parse asks for. That is the property under test, and
+//! [`GlobalAlloc`](core::alloc::GlobalAlloc) and asserts on the **peak of live
+//! bytes** the parse holds on its thread (one huge request raises it at once). That is the property under test, and
 //! it fails loudly if the bound is ever removed.
 //!
 //! A global allocator applies to its whole test binary, which is why this lives
@@ -24,17 +24,16 @@
 
 use isobmff::cenc::{SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION, SampleEncryptionBox};
 
-/// Recording is gated on [`ALLOC`]'s armed flag so the test harness's own
-/// allocations outside the measured window are not attributed to the parse.
+/// Per-thread, so the other test and the harness do not count against the parse.
 #[global_allocator]
-static ALLOC: test_alloc::ProcessCounting = test_alloc::ProcessCounting::new();
+static ALLOC: test_alloc::ThreadPeak = test_alloc::ThreadPeak::new();
 
-/// Ceiling on any single allocation the parse of a **20-byte** `senc` may make.
+/// Ceiling on the bytes the parse of a **20-byte** `senc` may hold at once.
 /// Generous by four orders of magnitude over anything legitimate (a well-formed
 /// 20-byte box needs a handful of small `Vec`s), and eight orders below the
 /// ~206 GB a `sample_count`-sized `Vec::with_capacity` asks for — so this
 /// catches the regression without being brittle about allocator bookkeeping.
-const MAX_SINGLE_ALLOC: usize = 1 << 20; // 1 MiB
+const MAX_HELD_BYTES: usize = 1 << 20; // 1 MiB
 
 /// A `senc` body declaring `sample_count == 0xFFFFFFFF` in 20 bytes total.
 fn hostile_body() -> Vec<u8> {
@@ -54,11 +53,9 @@ fn hostile_senc_sample_count_allocates_nothing_large() {
         (0, 0),
     ] {
         let body = hostile_body();
-        ALLOC.reset_largest();
-        ALLOC.set_armed(true);
-        let result = SampleEncryptionBox::parse_body(&body, 0, flags, iv_size);
-        ALLOC.set_armed(false);
-        let max_alloc = ALLOC.largest();
+        let (max_alloc, result) = test_alloc::ThreadPeak::peak_during(|| {
+            SampleEncryptionBox::parse_body(&body, 0, flags, iv_size)
+        });
 
         assert!(
             matches!(
@@ -69,9 +66,9 @@ fn hostile_senc_sample_count_allocates_nothing_large() {
              must be rejected"
         );
         assert!(
-            max_alloc <= MAX_SINGLE_ALLOC,
-            "iv_size={iv_size} flags={flags:#x}: parsing a 20-byte senc requested a single \
-             {max_alloc}-byte allocation (limit {MAX_SINGLE_ALLOC}) — the untrusted sample_count \
+            max_alloc <= MAX_HELD_BYTES,
+            "iv_size={iv_size} flags={flags:#x}: parsing a 20-byte senc held \
+             {max_alloc} bytes (limit {MAX_HELD_BYTES}) — the untrusted sample_count \
              is being used to size a Vec before it is bounded against the box length"
         );
     }
@@ -87,17 +84,14 @@ fn well_formed_senc_still_parses_within_the_bound() {
         body.extend_from_slice(&[i as u8; 8]);
     }
 
-    ALLOC.reset_largest();
-    ALLOC.set_armed(true);
-    let parsed = SampleEncryptionBox::parse_body(&body, 0, 0, 8);
-    ALLOC.set_armed(false);
-    let max_alloc = ALLOC.largest();
+    let (max_alloc, parsed) =
+        test_alloc::ThreadPeak::peak_during(|| SampleEncryptionBox::parse_body(&body, 0, 0, 8));
 
     let parsed = parsed.expect("a well-formed senc must still parse");
     assert_eq!(parsed.entries.len(), SAMPLES);
     assert!(
-        max_alloc <= MAX_SINGLE_ALLOC,
-        "a {}-byte senc requested a single {max_alloc}-byte allocation",
+        max_alloc <= MAX_HELD_BYTES,
+        "a {}-byte senc requested {max_alloc} bytes at once",
         body.len()
     );
 }

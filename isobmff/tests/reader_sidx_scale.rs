@@ -5,7 +5,7 @@ use isobmff::{BoxIter, Limits, Reader, ReaderConfig, SampleOrder, Step};
 use test_harness::growth::assert_linear;
 
 #[global_allocator]
-static PEAK: test_alloc::ProcessPeak = test_alloc::ProcessPeak::new();
+static ALLOC: test_alloc::ThreadPeak = test_alloc::ThreadPeak::new();
 
 const FIXTURE: &str = "mp4/frag/h264-high.frag.mp4";
 const SMALL: usize = 80_000;
@@ -78,10 +78,8 @@ fn many_sidx_boxes_keep_the_reader_work_bounded() {
     let original = test_fixtures::read(FIXTURE);
     let small = with_sidx(&original, SMALL);
     let large = with_sidx(&original, LARGE);
-    PEAK.reset();
-    let (small_peak, _) = PEAK.peak_during(|| read(&small));
-    PEAK.reset();
-    let (large_peak, _) = PEAK.peak_during(|| read(&large));
+    let (small_peak, _) = test_alloc::ThreadPeak::peak_during(|| read(&small));
+    let (large_peak, _) = test_alloc::ThreadPeak::peak_during(|| read(&large));
     assert!(
         large_peak < small_peak.saturating_add(SEEN_SET_ALLOWANCE),
         "{SMALL} sidx boxes peaked at {small_peak} bytes, {LARGE} at {large_peak}"

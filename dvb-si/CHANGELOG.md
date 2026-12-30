@@ -28,6 +28,7 @@
 
 ### Changed
 
+- `UpdateMethod` is written with `spec_enum!`: names, codes, labels and `Display` are unchanged; `Reserved` is now declared after `PrivateUse`, and `from_u8` is `const`.
 - Code tables are declared once with `broadcast_core::spec_enum!`, one row per code; no change for users except that `name()` of these enums is now a `const fn`.
 
 ## [17.4.0] - 2026-12-19
