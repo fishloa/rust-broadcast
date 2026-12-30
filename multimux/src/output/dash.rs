@@ -98,18 +98,18 @@ impl Output for DashOutput {
     }
 }
 
-/// `GET /manifest.mpd` — `503 Service Unavailable` until the route has at
-/// least one representable track (issue #776: no track with a derivable
-/// codec string, not merely "no segment has closed yet", which still
-/// renders a valid, if near-empty, MPD).
+/// `GET /manifest.mpd` — held until the route has an MPD to state (its first segment has
+/// closed), then answered; `503` with `Retry-After` when the hold runs out.
 async fn manifest(State(route): State<Arc<RouteHandle>>) -> Response {
     serve_mpd(route, DashFlavour::Standard).await
 }
 
-/// The shared DASH/LL-DASH manifest handler: resolves `route`'s program and
-/// serves whatever `render` produces (`503` when it renders nothing).
+/// The shared DASH/LL-DASH manifest handler: resolves `route`'s program and serves whatever
+/// `render` produces. A request made before there is an MPD (the program is not announced, no
+/// segment has closed, or a replaced route's old segments have expired) is held like a cold
+/// HLS playlist; a hold that runs out is a `503` with `Retry-After`.
 pub(crate) async fn serve_mpd(route: Arc<RouteHandle>, flavour: DashFlavour) -> Response {
-    let serving = match http::resolve_route_program(&route) {
+    let serving = match http::resolve_route_program_held(&route).await {
         Ok(serving) => serving,
         Err(resp) => return *resp,
     };
@@ -117,21 +117,17 @@ pub(crate) async fn serve_mpd(route: Arc<RouteHandle>, flavour: DashFlavour) -> 
     let wait = route.blocking_wait();
     let origin = Arc::new(MpdOrigin { route, flavour });
     let resp = http::resolve_blocking(&trunk, serving.warms(), &origin, (), wait, || ()).await;
-    http::into_response(resp, StatusCode::SERVICE_UNAVAILABLE, |body| {
+    http::into_playlist_response(resp, true, |body| {
         ([(header::CONTENT_TYPE, DASH_MANIFEST_CONTENT_TYPE)], body).into_response()
     })
 }
 
-/// The DASH/LL-DASH manifest [`ServedEgress`]: a stateless render of `route`'s
-/// current window/track specs — never answers
-/// [`EgressResponse::Await`] (there is nothing to wait for; an MPD can
-/// always be rendered from whatever window state currently exists, or
-/// answers `NotFound` once and for all if no track is representable), so
-/// [`http::resolve_blocking`] resolves it on the very first check without
-/// ever touching `Trunk::listen`. Still routed through the same one adapter
-/// as every other output, rather than a bespoke handler, so a manifest route
-/// can never drift into its own ad hoc HTTP-mapping logic — see
-/// `crate::http`'s own module doc.
+/// The DASH/LL-DASH manifest [`ServedEgress`]: a render of `route`'s current window and track
+/// specs. Where there is nothing to state yet it answers [`EgressResponse::Await`] when the route
+/// holds cold playlist requests, so the request waits for the next segment like the same request
+/// on an HLS playlist. Routed through the same one adapter as every other output, so a manifest
+/// route can never drift into its own ad hoc HTTP-mapping logic — see `crate::http`'s own module
+/// doc.
 struct MpdOrigin {
     route: Arc<RouteHandle>,
     flavour: DashFlavour,
@@ -144,14 +140,17 @@ impl ServedEgress for MpdOrigin {
     fn resolve(
         &self,
         _request: (),
-        _now: broadcast_core::stage::Instant,
-        _await_policy: AwaitPolicy,
+        now: broadcast_core::stage::Instant,
+        await_policy: AwaitPolicy,
     ) -> EgressResponse<String> {
         match render_mpd_cached(&self.route, self.flavour) {
             Some(body) => EgressResponse::Ready {
                 body,
                 cache: CachePolicy::NoCache,
             },
+            None if self.route.holds_cold_playlist() => {
+                EgressResponse::pending(await_policy, now, now)
+            }
             None => EgressResponse::NotFound,
         }
     }
