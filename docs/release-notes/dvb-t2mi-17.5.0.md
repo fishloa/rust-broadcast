@@ -2,7 +2,7 @@
 
 _Released 2026-12-30._
 
-Documentation only: the README now states what the crate reads or writes from each standard and what is still missing (#5269). No API or behaviour change.
+The README now states what the crate reads or writes from each standard and what is still missing (#5269). Code tables of the crate are declared once, one row per code. `name()` of these enums is now a `const fn`. No other API or behaviour change.
 
 ---
 

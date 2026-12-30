@@ -10,6 +10,8 @@ Two things: the shared engine contract that the RTSP, RTMP and other protocol en
 - **`driver`** (feature `driver`, pulls `tokio`): `Driver<S, C>`, the one tokio driver of any `Connection` over any `AsyncRead + AsyncWrite` stream: writes with a no-progress bound, reads while it writes, waits for `next_deadline`, honours `PauseRead`/`ResumeRead`, closes in order within the bound, cancels at any await without losing a byte. `DriverConfig` presets and bounds; `Driver::poll_now`; `DriverError` is `UnwindSafe` (#5315).
 - **`driver::close_gracefully`**: shuts the write side, then reads and discards what the peer sends until it closes, all within the bound, so a closed socket is not reset with media still in flight (#5315).
 
+- **`connection::Outbox<E, B = Vec<u8>>` and `connection::Phase`** (`Idle`, `Open`, `Ended { close }`, `Closed`): what a byte-stream engine has queued to send (`push_send`, `queued`) and to tell (`push_event`, `next_event`), and the life of its connection (`open`, `end`, `end_by_host`, `poll`). `poll` gives the sends, then `Action::Close` once the events are read. `end_by_host` drops the queue and tells the end once, or only cancels a `Close` the engine had already earned. `rtmp-runtime` and `rtsp-runtime` each kept this queue; it is now written once (#5348).
+
 ## Fixed
 
 - `udp_bind::bind_udp`: on Linux a socket that joined an IPv4 or IPv6 multicast group now turns `IP_MULTICAST_ALL` / `IPV6_MULTICAST_ALL` off. Before, two groups on one port were mixed (#4955).

@@ -31,11 +31,12 @@ For code that parses H.264, H.265, H.266, MPEG-2 video, AC-3/E-AC-3, DTS-HD, AV1
 - **MPEG-2 frame rate**: `h262::SequenceHeaderGeometry::frame_rate` applies the sequence extension's `frame_rate_extension_n` / `_d`; a stream that uses the extension now reports a different rate than before.
 - **AC-4 table of contents**: `Ac4Toc::parse` now reads `presentation_config` 1 and 4, the 8 and 9 bit `channel_mode` codes, shared or gapped substream groups, and `oamd_common_data()` with additional data. A `variable_bits` value above 31 bits is refused (it could overflow and panic with overflow checks, found by the `broadcast_bitstream_ac4_toc` fuzz target). `Ac4DsiV1::from_toc` is unchanged for a TOC that was already read correctly.
 - **DTS-HD**: `dts_hd::DtsHdExtensionSubstream::parse` now steps over each asset descriptor by its length, as the format says, instead of reading straight on.
+- **HRD counts are bounded**: the H.265 `hrd_parameters()` parser (in the VUI and in the VPS, now one parser) and the H.266 `general_timing_hrd_parameters()` parser refuse a `cpb_cnt_minus1` or `hrd_cpb_cnt_minus1` above 31, as the H.264 parser and the display-facts walkers already did; they accepted any 32-bit value (#5347).
 - **Bit reader speed**: the exp-Golomb reader (`BitReader::read_bits`, `read_ue`, `read_se`) reads whole bytes; same values, cursor and errors (#5220).
 
 ## Upgrading
 
-No code change is needed for the fixes and the speed-up. New items are additive. Code that used `hevc_pps_ids` assuming a 15 ceiling, or that relied on `VvcPictureHeader` skipping the tail on intra pictures, should be reviewed.
+No code change is needed for the fixes and the speed-up. New items are additive. Code that feeds H.265 or H.266 streams with an HRD count above 31 now gets an error. Code that used `hevc_pps_ids` assuming a 15 ceiling, or that relied on `VvcPictureHeader` skipping the tail on intra pictures, should be reviewed.
 
 ---
 

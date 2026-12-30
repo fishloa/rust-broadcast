@@ -12,6 +12,7 @@ For code that writes SCTE-35 splice descriptors: a descriptor whose body does no
 ## Changed
 
 - `SegmentationTypeId::has_sub_segments` stays false for types 0x3C and 0x3E, following the syntax table; reading still accepts both wire forms and keeps every byte (#5294).
+- Code tables are declared once, one row per code; `name()` of these enums is now a `const fn`.
 
 ## Upgrading
 

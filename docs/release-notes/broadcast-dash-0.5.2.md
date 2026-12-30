@@ -13,6 +13,7 @@ For code that reads or writes MPEG-DASH MPDs: a manifest with two Periods sharin
 - An MPD in which two Periods have the same `@id` is read and `Mpd::has_repeated_period_id` says so; it was refused as `MpdError::Invalid` (#5258).
 - An infinite `ImportedMPD@earliestResolutionTimeOffset` or `@maxPlayoutRate` is written as `INF` instead of `inf`, which readers (this crate included) refuse (#5286).
 - A manifest with a long namespace URI over the new limit is refused.
+- `Mpd::to_xml` writes the common attributes (`@profiles`, `@width`, `@height`, `@sar`, `@frameRate`, `@audioSamplingRate`, `@mimeType`, `@codecs`, `@maxPlayoutRate`, `@codingDependency`) in one order on `Preselection`, `AdaptationSet` and `Representation`, and the Segment information attributes in one order on `SegmentBase`, `SegmentList` and `SegmentTemplate`. The document means the same; only the attribute order in the text moves (#5349).
 
 ## New
 
@@ -23,7 +24,7 @@ For code that reads or writes MPEG-DASH MPDs: a manifest with two Periods sharin
 
 ## Upgrading
 
-No API break. Code that matched on `MpdError::Invalid` for a repeated Period `@id` no longer gets that error; check `has_repeated_period_id`.
+No API break. Code that matched on `MpdError::Invalid` for a repeated Period `@id` no longer gets that error; check `has_repeated_period_id`. A test that compares a written MPD byte for byte with an old one sees the new attribute order.
 
 ---
 

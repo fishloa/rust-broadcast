@@ -29,6 +29,10 @@ For SRT senders and listeners. A security fix limits key derivation per peer on 
 - `HandshakePacket` refuses extension contents that are not whole 4-byte words with `Error::InvalidField` instead of writing a length one word short (#5286).
 - A clean close no longer loses about one latency of the stream without a report (#5187).
 
+## Other changes
+
+- Code tables are declared once, one row per code; `name()` of these enums is now a `const fn`.
+
 ## Upgrading
 
 No API break. Raise `key_failures_per_peer` if many callers share one address. Senders benefit automatically; tune `max_bw` as before.

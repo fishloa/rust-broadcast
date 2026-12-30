@@ -11,6 +11,9 @@ For servers and clients that serve RTMP to this workspace (`broadcast-client`, `
 - `AsyncRtmpClient::close_publish` ends the connection gracefully: it shuts the write side and reads the server's answers until it closes, within `Timeouts::write` (#5315).
 - A `Metadata` (`colorInfo`) frame of a video track other than the first is sent as a one-track `Multitrack` message naming the track (#5283).
 
+- `engine::Client` and `engine::Server` queue their sends and events in `broadcast_net::connection::Outbox`, which `rtsp-runtime` shares; no public item changes (#5348).
+- Code tables are declared once, one row per code; `name()` of these enums is now a `const fn`.
+
 ## What is new
 
 - **`engine`**: `engine::Client` and `engine::Server` on `broadcast_net::connection::Connection` (#5315). Commands take the clock last and queue bytes for `poll`; what the peer or time does is `Disconnected(engine::Disconnect)` (`Closed`, `Protocol`, `Timeout`, `Damage`). Events: `engine::ClientEvent` and `engine::ServerEvent`. Timers are `engine::Timings`, the queue is bounded by `engine::Bounds`. Example `engine_loopback`; fuzz targets `rtmp_engine_client` and `rtmp_engine_server`. `ClientSession`, `ServerSession` and the adapter stay.
