@@ -3,9 +3,9 @@
 ## [Unreleased]
 
 ### Changed
+
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 - Documented: test comments, doc comments and release notes state the rules of ITU-T H.222.0 and the other cited standards in our own words with the clause cited, instead of quoting them word for word (#5294).
-
 
 ## [17.4.0] - 2026-12-19
 

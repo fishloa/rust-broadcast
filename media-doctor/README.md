@@ -62,14 +62,14 @@ what the crate does with it. Editions are the ones cited in the module docs.
 library dependency therefore costs no `clap`/`hyper`/`tokio` unless asked for:
 
 ```toml
-media-doctor = { version = "0.20", features = ["serde"] }
+media-doctor = { version = "0.21", features = ["serde"] }
 ```
 
 Without `std` the library is `no_std` + `alloc`.
 
 ```toml
 [dependencies]
-media-doctor = { version = "0.20", default-features = false } # library only
+media-doctor = { version = "0.21", default-features = false } # library only
 ```
 
 ## Library quick start

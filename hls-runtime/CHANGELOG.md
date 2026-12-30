@@ -6,19 +6,9 @@ documented here. The format follows
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-### Fixed
-
-- Playlist Delta Update: a delta request is answered with the whole playlist, without `EXT-X-SKIP`, when no segment lies beyond the Skip Boundary (it was `SKIPPED-SEGMENTS=0`, which Apple's players refuse with -12642 "EXT-X-SKIP too close to live edge"). A segment is omitted when its end, not its start, is further from the end of the last segment than the boundary, so a segment that reaches into the boundary stays (RFC 8216bis section 6.2.5.1) (#5355).
-
-### Changed
-
-- Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
-- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ### Added
 
-- `client::AudioChoice` (`AudioMode`, `AudioRendition`): the choice of a separate audio rendition from a `MasterSelection` (mode automatic or the host's, the preferred language, the active rendition). `AudioChoice::choose(&MasterSelection)` answers the rendition to play and its playlist URL when it has one of its own; `MasterSelection::audio_candidates()` and `chosen_variant()` answer the candidates and the variant itself. The choice moves here from `broadcast-client`'s HLS session (#5338).
-- `client::HlsSession` over `HlsClient`: the HLS half of a pull host, owning one `HlsClient`. It takes what a host hands over (a body or a failure per fetch) and answers with `Request`s/`Request::Wait` to perform and with `Notice`s in the order things happened (`Error`, `Retry`, `Cancel(FetchId)`, `Progress`, `Output`). It holds the in-flight window and lanes of ordered resources (`window`, moved here from `broadcast-client`), delivery order, what follows a failed playlist, segment or key (retry, skip, give up, the AES-128 key 403 rule, init retry, the refused delta), and the bytes held for a resource whose turn has not come (`held_bytes`). `SessionLimits` (`for_profile`, `with_max_in_flight`, `with_max_failures`) bounds it. `HlsClient` keeps its API and its drivers (#5338).
 - `SUPPLEMENTAL-CODECS` with the `cdm4` brand is announced for an AV1 HDR10+ track (`av01.../cdm4`) as for an HEVC one; the AV1 video range comes from the track's display colour, which the AV1 sequence header now fills (#5283).
 - `ClientBounds::max_copy_lag` (`with_max_copy_lag`; 2 minutes on every profile): the most a cached copy of a live playlist may be behind (#5193).
 - `ClientBounds::max_remembered_segments` (`with_max_remembered_segments`; 256 on Embedded and Device, 1024 on Server and Headend): most segments remembered after they left a live playlist, none for longer than `max_copy_lag` of media (#5222).
@@ -26,6 +16,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `ClientBounds::max_delta_refusals` (`with_max_delta_refusals`; 2 on every profile): playlist deltas refused in a row after which only full playlists are asked for (#5222).
 - `HlsClient::on_playlist_at(bytes, now)`: `on_playlist` for a caller with a clock. Only then is an old copy of a playlist without dates left alone; without a clock it is played as before (#5222).
 - `HlsClient::awaits(id)`: whether a Part or Segment was asked for and has not come, so that a host can drop the fetches an origin restart withdrew (#5222).
+- `client::AudioChoice` (`AudioMode`, `AudioRendition`): the choice of a separate audio rendition from a `MasterSelection` (mode automatic or the host's, the preferred language, the active rendition). `AudioChoice::choose(&MasterSelection)` answers the rendition to play and its playlist URL when it has one of its own; `MasterSelection::audio_candidates()` and `chosen_variant()` answer the candidates and the variant itself. The choice moves here from `broadcast-client`'s HLS session (#5338).
+- `client::HlsSession` over `HlsClient`: the HLS half of a pull host, owning one `HlsClient`. It takes what a host hands over (a body or a failure per fetch) and answers with `Request`s/`Request::Wait` to perform and with `Notice`s in the order things happened (`Error`, `Retry`, `Cancel(FetchId)`, `Progress`, `Output`). It holds the in-flight window and lanes of ordered resources (`window`, moved here from `broadcast-client`), delivery order, what follows a failed playlist, segment or key (retry, skip, give up, the AES-128 key 403 rule, init retry, the refused delta), and the bytes held for a resource whose turn has not come (`held_bytes`). `SessionLimits` (`for_profile`, `with_max_in_flight`, `with_max_failures`) bounds it. `HlsClient` keeps its API and its drivers (#5338).
+
+### Changed
+
+- Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ### Fixed
 
@@ -47,6 +44,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An older copy of a live playlist that still overlaps the newest window is not played from its start: the segments before that window were requested a second time and delivered behind the media already played (#5193).
 - An origin that restarts with an earlier date and lower Media Sequence Numbers is joined again with an `Output::Discontinuity` (#5193). It was played from its second reload with no discontinuity. It is told from an older copy by its dates and durations: the time between the two windows is not the media time of the segments missing between them, and the playlist has moved on by three segments.
 - Older playlists are waited out for at most `ClientBounds::max_copy_lag`, by the waits between the reloads and whatever they say; then the client joins them with an `Output::Discontinuity` (#5193). A segment without a date takes it from the nearest dated one.
+- Playlist Delta Update: a delta request is answered with the whole playlist, without `EXT-X-SKIP`, when no segment lies beyond the Skip Boundary (it was `SKIPPED-SEGMENTS=0`, which Apple's players refuse with -12642 "EXT-X-SKIP too close to live edge"). A segment is omitted when its end, not its start, is further from the end of the last segment than the boundary, so a segment that reaches into the boundary stays (RFC 8216bis section 6.2.5.1) (#5355).
 
 ## [0.18.2] - 2026-12-19
 ### Changed

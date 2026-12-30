@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+
 ### Added
 
 - `LinkageDescriptor::typed_data()` reads the tail of `linkage_type` 0x09 and 0x0A (TS 102 006), 0x0B and 0x0C (EN 301 192), 0x20 (EN 303 560) and 0x21 (TS 103 876) as the new `LinkageData::{SsuService, SsuScan, IpMacNotification, IpMacScan, DownloadableFonts, NativeIpBootstrap}`; a user-defined tail is `LinkageData::UserDefined`, a tail that does not follow its standard is `LinkageData::Unparsed { bytes, error }` and never fails the descriptor. Every new variant serializes, so a descriptor is built from typed values. Parsing still yields `LinkageData::Other` for these types; the JSON form gains `typed_data` beside it.
@@ -14,21 +15,18 @@
 - `DsmccSection::stream_descriptors` and `stream_descriptor_selector`; `StreamDescriptorSelector` types the `table_id_extension` per TS 102 727 Table B.32 (do-it-now event id, NPT references, other stream descriptors, reserved), lossless from and to `u16`.
 - Example `stream_events`.
 
+### Changed
+
+- The notes on `IOD_descriptor`, `ODUpdate_descriptor`, the M4Mux descriptors, `MPEG-4_audio_extension_descriptor` and the ISO/IEC 14496 sections no longer call ISO/IEC 14496-1 and 14496-3 unavailable; they say what keeps the remaining parts as bytes.
+- Coverage counts: 118 auto-dispatched descriptors; the descriptor 0x16-0x1A allocation row is split per tag.
+- Code tables are declared once with `broadcast_core::spec_enum!`, one row per code; no change for users except that `name()` of these enums is now a `const fn`.
+
 ### Deprecated
 
 - `LinkageData::Other` (since 17.5.0): read through `LinkageDescriptor::typed_data`, build with the typed variants or `LinkageData::UserDefined`. Removed in the next breaking version (#5270).
 - `DataBroadcastDescriptor::selector`, `DataBroadcastIdDescriptor::id_selector`, `DataBroadcastIdDescriptor::id_selector_decoded` and `IdSelector::parse` (since 17.5.0): read through `typed_selector` (or `IdSelector::read`) and build with `with_selector`. The old readings are unchanged until they are removed in the next breaking version (#5270).
 - `MuxcodeDescriptor::mux_code_table_entries`, `FmxBufferSizeDescriptor::{default_flex_mux_buffer_descriptor, flex_mux_buffer_descriptors}` and `Mpeg4AudioExtensionDescriptor::audio_specific_config` (since 17.5.0): use the typed accessors and constructors above. Removed in the next breaking version (#5270).
 - `Ac4::toc` (since 17.5.0): read the run through `Ac4::dsi`; the field is removed in the next breaking version (#5270).
-
-### Documentation
-
-- The notes on `IOD_descriptor`, `ODUpdate_descriptor`, the M4Mux descriptors, `MPEG-4_audio_extension_descriptor` and the ISO/IEC 14496 sections no longer call ISO/IEC 14496-1 and 14496-3 unavailable; they say what keeps the remaining parts as bytes.
-- Coverage counts: 118 auto-dispatched descriptors; the descriptor 0x16-0x1A allocation row is split per tag.
-
-### Changed
-
-- Code tables are declared once with `broadcast_core::spec_enum!`, one row per code; no change for users except that `name()` of these enums is now a `const fn`.
 
 ## [17.4.0] - 2026-12-19
 ### Added

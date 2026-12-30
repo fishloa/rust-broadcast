@@ -3,12 +3,8 @@
 All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
-### Added
 
-- `session_driver` (feature `tokio`): one tokio driver for a `MediaTransport` session over a UDP socket — resource control (`PATCH` trickle and ICE restart, `DELETE`), the transport's own next deadline and its floor, inbound and outbound datagrams, the establish and read-idle/silence bounds, and the session ends (DTLS close from the peer, refused certificate curve, fatal timer, a stray datagram skipped before and after the handshake, cancellation by one future). The protocol is a `SessionHandler` (one trait, default no-op methods); `DatagramIo` is the socket seam (a datagram flood in tests). WHIP ingest and WHEP egress both run it.
-- `session_driver::EndReason::UnsupportedCertificateCurve` (the curve's name) and `plan_restart`.
-- `offer::ParsedOffer` now carries `ssrcs`, `clock_rate` and `pli_negotiated` (read from `a=ssrc`, `a=rtpmap` and `a=rtcp-fb`, reusing `sdp::offer_allows_pli`).
-- `whip::content_type_is` (and `whep::`): the runtime's `Content-Type` essence check, public for the hosts that gate `PATCH`.
+### Added
 
 - `MediaTransport::queue_rtcp`: encrypts a compound RTCP packet for the selected remote address and queues it for `poll_transmit`, which sends it ahead of anything ICE or DTLS queued; `false` and nothing queued before the handshake or a selected pair. The WHIP ingest sends its keyframe requests (Picture Loss Indications) through it.
 - `sdp::offer_allows_pli`: whether an offer's `a=rtcp-fb` lines offer the Picture Loss Indication (`nack pli`) for the chosen payload type, or the wildcard `*` (RFC 4585 §4.2).
@@ -19,6 +15,10 @@ All notable changes to this crate will be documented in this file.
 - `MediaTransport::announce_ssrcs` and `offer::ParsedOffer::announced_ssrcs`: the SSRCs the peer's SDP names (`a=ssrc`) always have a place, silent or not, up to half of `max_ssrcs`.
 - `MediaTransportBounds::max_dtls_handshake_message` (`with_max_dtls_handshake_message`; 8 KiB Embedded, 16 KiB otherwise) and `max_dtls_handshake_datagrams` (`with_max_dtls_handshake_datagrams`; 128 Embedded, 256 Device, 512 Server and Headend): the longest DTLS handshake message read, and the DTLS datagrams read before the handshake completes (#5226). What is over them is discarded and reported like a record that does not decode.
 - `ice_fragment::MAX_ICE_CREDENTIAL_CHARS`: 256, the longest `ice-ufrag` and `ice-pwd` (RFC 8839 section 5.4).
+- `session_driver` (feature `tokio`): one tokio driver for a `MediaTransport` session over a UDP socket — resource control (`PATCH` trickle and ICE restart, `DELETE`), the transport's own next deadline and its floor, inbound and outbound datagrams, the establish and read-idle/silence bounds, and the session ends (DTLS close from the peer, refused certificate curve, fatal timer, a stray datagram skipped before and after the handshake, cancellation by one future). The protocol is a `SessionHandler` (one trait, default no-op methods); `DatagramIo` is the socket seam (a datagram flood in tests). WHIP ingest and WHEP egress both run it.
+- `session_driver::EndReason::UnsupportedCertificateCurve` (the curve's name) and `plan_restart`.
+- `offer::ParsedOffer` now carries `ssrcs`, `clock_rate` and `pli_negotiated` (read from `a=ssrc`, `a=rtpmap` and `a=rtcp-fb`, reusing `sdp::offer_allows_pli`).
+- `whip::content_type_is` (and `whep::`): the runtime's `Content-Type` essence check, public for the hosts that gate `PATCH`.
 
 ### Changed
 
@@ -35,7 +35,6 @@ All notable changes to this crate will be documented in this file.
 - What a peer can have sent to addresses it only names is bounded (#5184): candidates that name one address are one check target, one budget holds for the session with its ICE restarts, and a remote ICE credential over 256 characters is refused (`MediaTransport::new`, `restart_ice`, `ice_fragment::validate_restart`). A request of 8.2 KB drew 454 KB of STUN checks at an address of the sender's choice.
 - `media::SocketDemux` keeps a session's current and previous ufrag instead of every one its ICE restarts introduced: 800000 restarts held 155 MB (#5184).
 - `MediaTransport` follows a controlling peer that nominates another candidate pair without an ICE restart, as browsers do on a network change: DTLS and SRTP move to the new address once it answered a check of ours and the peer no longer nominates the old one, also in the middle of a DTLS handshake. Datagrams from the new address were dropped until the session timed out.
-
 - `offer::ParsedOffer::parse` reads the `a=rtpmap` lines once instead of once for each payload type of the `m=` line (#5184): a 64 KiB offer made for it took 334 ms.
 
 ## [0.12.1] - 2026-12-17

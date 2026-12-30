@@ -6,10 +6,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Security
-
-- **Medium: one socket could make a listener with a passphrase spend a core on key derivation (#5187).** Every CONCLUSION with wrong Key Material cost a PBKDF2 run (about 0.4 ms for AES-256), even the same datagram sent again: 5000 a second from one socket held other handshakes up for about a second. The listener now has one KEK cache for all its handshakes, so a repeated datagram costs no derivation, and it counts the failed derivations of each peer (an IPv4 address or an IPv6 /64): past `ListenerLimits::key_failures_per_peer` (new; 4, 8, 50 and 100 for Embedded, Device, Server and Headend) in one `ListenerLimits::key_failure_window` (new; 1 s) a request that needs a new key gets no answer until the window ends. One source address and port gets one failure a window, so callers behind the same NAT keep their share. `SrtListener::key_requests_refused` counts them. Connections already made were not affected.
-
 ### Added
 
 - `SocketStats::send_dropped` and `LinkCounts::send_dropped`: sent packets the sender gave up on (#5286).
@@ -20,21 +16,24 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Code tables are declared once with `broadcast_core::spec_enum!`, one row per code; no change for users except that `name()` of these enums is now a `const fn`.
 - Behaviour change for senders: a retransmission a NAK asks for goes out before queued new data (draft §4.8.2), where it used to wait behind it. With `max_bw` 20 % above the stream's rate and 10 % loss a receiver got 41 % of the packets; it now gets 99.9 %. One older than 1.25 times the latency, which can no longer be played, is sent when nothing else waits (with Too-Late Packet Drop), so a stream is back one latency after an outage; it took up to several seconds (#5286).
 - Behaviour change for senders: the retransmission timeout runs from the last progress of the acknowledged point or the last NAK, no longer resends packets that were not sent yet, and what it does resend waits for new data. With a round trip over 300 ms the first timeouts come before any ACK can; at 600 ms with 720 ms of latency and 25 % spare bandwidth `srt-live-transmit` got 69 % of the packets in time and now gets 99 %. A NAK gets a packet resent once in a round trip, not every 20 ms, which halves what a congested path carries twice; at 30 % random loss with bandwidth to spare the blind copies did help, and 1 to 4 % fewer packets arrive (#5286).
 - Behaviour change for senders: with Too-Late Packet Drop negotiated, a sent packet that is not acknowledged after 1.25 times the latency, at least one second and the time an ACK takes, is dropped when newer data comes or the send window is full (draft §4.6). It used to stay until acknowledged, so a dead path filled the window (8192 packets) and stopped the application's sends. The last packets of a stream are kept and retransmitted as before, and a packet that was never sent is never dropped. The peer gets no drop request, which §3.2.9 rules out here: it skips such packets itself (#5286).
 - A rendezvous sends the configured Stream ID when this side is the Initiator, as libsrt does, and reports the peer's in `NegotiatedParams::stream_id`; it was ignored. The cookie contest decides which side that is, so configure it on both sides (#5286).
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 - Test-only: external tools are spawned through `test_fixtures::process` (`output_bounded`/`spawn_group`), which runs them in their own process group with a parent-death watchdog, so a test process killed on timeout no longer leaves tools or shell grandchildren running (#4874).
+- Code tables are declared once with `broadcast_core::spec_enum!`, one row per code; no change for users except that `name()` of these enums is now a `const fn`.
 
 ### Fixed
 
 - `HandshakePacket` refuses to serialise extension contents that are not whole 4-byte words (`Error::InvalidField`); it wrote a length one word short, which the peer could not parse (#5286).
 - A clean close lost what the receiver held for its play time, about one latency (120 ms) of the stream, without a report (#5187). A SHUTDOWN now ends sending at once and receiving once every packet that arrived before it has been delivered at its play time; `LinkEnd::PeerShutdown` and the `None` of `SrtSocket::recv` follow the last one. A packet not due one latency after the SHUTDOWN is delivered then, and a gap nothing can fill any more is reported as damage, also without Too-Late Packet Drop. The draft (§4.3, §3.2.7) does not say what becomes of these packets; they are acknowledged, and the sender's `close` returned only because they were.
 - `SocketStats::late_dropped` and `SocketStats::too_late_dropped` count again; they had stayed zero since the link engine took over the counting.
-
 - The close-drain tests (`a_close_sends_every_payload_already_queued`, `a_close_keeps_the_link_deadlines_while_draining_a_dropped_tail`, `a_close_pending_at_peer_idle_reports_damage_and_shuts_down`, `a_close_that_expires_reports_damage`) no longer time out waiting for a datagram under a loaded host (#5023). Their datagram wait had a wall-clock bound that the paused clock could consume when the runtime auto-advanced past the driver's own wake-ups; it now steps paused time by the driver's floor and is bounded in driver wake-ups, and the driver-join wait is bounded the same way instead of by a wall-clock timeout.
+
+### Security
+
+- **Medium: one socket could make a listener with a passphrase spend a core on key derivation (#5187).** Every CONCLUSION with wrong Key Material cost a PBKDF2 run (about 0.4 ms for AES-256), even the same datagram sent again: 5000 a second from one socket held other handshakes up for about a second. The listener now has one KEK cache for all its handshakes, so a repeated datagram costs no derivation, and it counts the failed derivations of each peer (an IPv4 address or an IPv6 /64): past `ListenerLimits::key_failures_per_peer` (new; 4, 8, 50 and 100 for Embedded, Device, Server and Headend) in one `ListenerLimits::key_failure_window` (new; 1 s) a request that needs a new key gets no answer until the window ends. One source address and port gets one failure a window, so callers behind the same NAT keep their share. `SrtListener::key_requests_refused` counts them. Connections already made were not affected.
 
 ## [0.14.1] - 2026-12-17
 ### Security

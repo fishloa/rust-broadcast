@@ -6,10 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-### Breaking
 
-- The attributes that TTML2's element syntax boxes list together are structs held by the elements whose box lists them: `CoreAttributes` (`xml:id`, `xml:lang`, `xml:space`, `xml:base`), `TimingAttributes` (`begin`, `dur`, `end`, `timeContainer`), `BindingAttributes` (`region`, `style`, `animate`, `condition`) and `TtmAttributes` (`ttm:role`, `ttm:roleSource`). Each is read by one function and written by one, so an element's reader and writer show only what is special to it. The groups are `#[non_exhaustive]`, implement `Default` and have `with_*` setters. Convert by search and replace, `x` being the element:
+### Changed
 
+- Dependencies: `quick-xml` 0.43; the parsed documents and written bytes are unchanged.
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+- Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
+- `Document::to_xml` leaves the document as it is: it no longer changes the namespace of a preserved attribute or element whose prefix the document binds to another URI elsewhere (#5233).
+- `Document::to_xml` refuses with a `WriteRefusal` a tree built through the struct API that no reader would take: a preserved name that is not an XML name or is in the `xmlns` namespace, two attributes of one name on an element, a character outside the XML 1.0 `Char` production (#5233).
+- **Breaking:** The attributes that TTML2's element syntax boxes list together are structs held by the elements whose box lists them: `CoreAttributes` (`xml:id`, `xml:lang`, `xml:space`, `xml:base`), `TimingAttributes` (`begin`, `dur`, `end`, `timeContainer`), `BindingAttributes` (`region`, `style`, `animate`, `condition`) and `TtmAttributes` (`ttm:role`, `ttm:roleSource`). Each is read by one function and written by one, so an element's reader and writer show only what is special to it. The groups are `#[non_exhaustive]`, implement `Default` and have `with_*` setters. Convert by search and replace, `x` being the element:
   | Old field | New field | Elements |
   |---|---|---|
   | `x.xml_id`, `x.xml_lang`, `x.xml_space`, `x.xml_base` | `x.core.xml_id`, `x.core.xml_lang`, `x.core.xml_space`, `x.core.xml_base` | every element but `ChunkElement` (it keeps `xml_id` and `xml_base`) and the two EBU-TT-M elements (none) |
@@ -17,33 +22,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | `x.region`, `x.style`, `x.animate`, `x.condition` | `x.binding.region`, `x.binding.style`, `x.binding.animate`, `x.binding.condition` | `BodyElement`, `DivElement`, `PElement`, `SpanElement`, `ImageElement`, `AudioElement` (`RegionElement`, `BrElement`, `SetElement`, `StyleElement` and the others keep the ones their box lists) |
   | `x.ttm_role`, `x.ttm_role_source` | `x.ttm.role`, `x.ttm.role_source` | `BrElement`, `SetElement`, `ImageElement`, `AudioElement`, `RegionElement`, `DataElement`, `FontElement`, `SourceElement` |
   | `image.tts_extent` | `image.style_attributes.tts_extent` | `ImageElement` (the parser used to fill both; there is one place now) |
+- `Document::to_xml` writes `xml:id` before `xml:lang` on `<tt>` (it wrote `xml:lang` first), and an `<image>`'s `tts:extent` with its other style attributes instead of before them. Attribute order is not significant in XML; what a document says, what `flatten` returns and what `Validator` finds are unchanged, and a document without both an `xml:id` and an `xml:lang` on `<tt>` or a `tts:extent` on an `<image>` is written byte for byte as before.
+- Internal: `serialize_style_attrs_skip_extent`, the five-argument timing writer and the per-element copies of the attribute lists are gone; the crate is about 550 lines shorter.
 
 ### Fixed
 
 - `Document::to_xml` writes a modelled attribute whose value is empty (`style=""`, `tts:color=""`, …) instead of omitting it, so it reads back as the empty value the parser kept and not as absent (#5254). A document without an empty attribute is written byte for byte as before.
-
-### Changed
-- `Document::to_xml` writes `xml:id` before `xml:lang` on `<tt>` (it wrote `xml:lang` first), and an `<image>`'s `tts:extent` with its other style attributes instead of before them. Attribute order is not significant in XML; what a document says, what `flatten` returns and what `Validator` finds are unchanged, and a document without both an `xml:id` and an `xml:lang` on `<tt>` or a `tts:extent` on an `<image>` is written byte for byte as before.
-- Internal: `serialize_style_attrs_skip_extent`, the five-argument timing writer and the per-element copies of the attribute lists are gone; the crate is about 550 lines shorter.
-- Dependencies: `quick-xml` 0.43; the parsed documents and written bytes are unchanged.
-
-- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
-- Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
-
-- `Document::to_xml` leaves the document as it is: it no longer changes the namespace of a preserved attribute or element whose prefix the document binds to another URI elsewhere (#5233).
-- `Document::to_xml` refuses with a `WriteRefusal` a tree built through the struct API that no reader would take: a preserved name that is not an XML name or is in the `xmlns` namespace, two attributes of one name on an element, a character outside the XML 1.0 `Char` production (#5233).
-
-### Security
-
-- Reading a document no longer copies every namespace declaration in scope for every element. The declarations the model keeps (`scoped_namespaces`, the prefix and namespace of foreign attributes and unknown elements) are bounded by `XmlLimits::max_namespace_ratio` and `namespace_floor_bytes`; past it the document is refused with `Error::TooLarge` naming `namespace_bytes` (#5214).
-
-### Fixed
-
 - `Document::to_xml` could write a preserved attribute or element under another namespace, or under a prefix it did not declare, when the document bound one prefix to several URIs, bound a conventional prefix (`ebutts`, `smpte`, ...) to a URI of its own or an extension namespace to a prefix of its own, or when a caller gave no usable prefix. Every URI now has a declared prefix and names are written by URI. A document that read back correctly before is written byte for byte as before, except that namespaces used only below `<set>` in `<font>` are declared in another order (#5233).
 - `Document::to_xml` writes the children of an `<image>` or `<audio>` inside `<p>` or `<span>`, and of a `<style>` inside `<region>`, instead of dropping them (#5233).
 - `Document::to_xml` no longer takes quadratic time in the number of prefixes a document declares (#5233).
 - `flatten` borrows inherited region ids and style values, and works out a region's style once, so it allocates in proportion to the document and its result: a 49 KB document that allocated 37 MB takes 0.16 MB. The result is unchanged (#5233).
 - `scoped_namespaces` holds the normalized URI of a declaration, as `namespace` already did, so a URI written with a reference (`&amp;`) finds its prefix and is not escaped twice when written back. A declaration whose value is not valid XML text is left out (#5214).
+
+### Security
+
+- Reading a document no longer copies every namespace declaration in scope for every element. The declarations the model keeps (`scoped_namespaces`, the prefix and namespace of foreign attributes and unknown elements) are bounded by `XmlLimits::max_namespace_ratio` and `namespace_floor_bytes`; past it the document is refused with `Error::TooLarge` naming `namespace_bytes` (#5214).
 
 ## [0.11.1] - 2026-12-17
 ### Added

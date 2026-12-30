@@ -3,9 +3,6 @@
 All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
-### Documentation
-
-- The reference pages moved from the README into one page per subject under `docs/` (`CLIENT.md`, `MUTATION-TABLES.md`, with `COVERAGE.md`), shown in the rustdoc through `pages`; the README is now a short guide with a compiling quick start (#5269).
 
 ### Added
 
@@ -14,6 +11,14 @@ All notable changes to dash-runtime will be documented in this file.
 - `ingest::takeover` (feature `server`): `Takeover` decides when an Interface 1 source that started again with other settings replaces the running session, from the caller's `TakeoverTimings` (10 s and 30 s on every profile). `DashifIngestSession::{resume_segment, timeline}`, `SegmentHandle::{media, timeline}`, `SegmentStart`, `SegmentMedia` and `Timeline` serve it (#5224).
 - `interface2::sender::Sender::restart` and `cmaf_sender::CmafSender::restart` start a session again after `Stopped` (a 401 or 403), as a new one for a receiver that may have lost its state: what waited is forgotten, the next init or header, current media and manifest go up first, object names keep counting (#5223).
 - `DashConfig::max_doubt` (and `DashTimings`, `with_max_doubt`; 2 minutes on every profile): the longest the client stands still because a clock reading or an MPD may be wrong (#5193).
+
+### Changed
+
+- The reference pages moved from the README into one page per subject under `docs/` (`CLIENT.md`, `MUTATION-TABLES.md`, with `COVERAGE.md`), shown in the rustdoc through `pages`; the README is now a short guide with a compiling quick start (#5269).
+- Dependencies: `quick-xml` 0.43 (tests only); the MPD output and errors are unchanged.
+- Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (sizes 16 times apart), so a busy machine does not fail them.
+- Technically breaking: `DashServing::serves_tracks` is a new provided method of the origin trait, and `Representation@bandwidth` is now measured (`DashState::rates`, `TrackRates::measure_tracks`) instead of always `1` (#5276).
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ### Fixed
 
@@ -49,19 +54,11 @@ All notable changes to dash-runtime will be documented in this file.
 - A run of segments given up is one `Output::Discontinuity` where it begins, and one more where the stream goes on when other streams were output in between; it was one for each segment (#5275).
 - A segment that comes late, after its MPD window moved on, no longer brings a `Discontinuity` when nothing is missing (#5275).
 - An MPD refresh that lists no segment yet no longer reports a `Discontinuity` when the segments come back.
-
-### Fixed
 - Interface 2 receiver: eviction from a full store does work in proportion to the objects it looks at, not to the store times the victims. Measured under the store lock with the Server limits: one upload that needs 4000 victims took 11 s (now 1.2 ms), a playlist naming half of 16 384 objects 45 ms (now 1.4 ms), 4000 pinned objects at the front with 4000 victims needed 48 s (now 3.4 ms), and 8192 folders, each with a manifest that shields its media, with one upload that needs all the media 33 s with the first version of this fix (now 17 ms). A shielding manifest is looked at again only when the media under its folder changes. The victims and their order are unchanged, checked against a plain model of the documented rule over random stores with many and nested folders, and the work of one plan is bounded by a count of candidates looked at (#5189).
 - Interface 2 sender: the initialization segments still named by the window are looked up in a set, not a list (#5189).
 - Interface 2 receiver: removing duplicate playlist and manifest references takes one pass; it was quadratic (a 1.68 MB playlist took 6.1 s, now 0.12 s) (#5185).
 - Interface 1 session: a segment frame is scanned for its `mdat` from where the last frame stopped, not from the start of the buffer (8 MiB of small boxes in 16 KiB frames took 2.25 s, now 10 ms). The result does not depend on how the body is cut (#5185).
 - Interface 2 receiver: the piece of a growing upload holding an offset is found by search, not by walking from the first piece, so a reader following an upload of tiny pieces costs a step each (160 000 one-byte pieces: 5.7 s, now 0.07 s) (#5185).
-
-### Changed
-- Dependencies: `quick-xml` 0.43 (tests only); the MPD output and errors are unchanged.
-
-- Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (sizes 16 times apart), so a busy machine does not fail them.
-- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ## [0.9.2] - 2026-12-19
 

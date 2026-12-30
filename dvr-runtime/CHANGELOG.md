@@ -5,6 +5,7 @@ All notable changes to this crate are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
 ### Added
 
 - `FsArchive::survey`, `advance`, `plan_catchup` (`fs::CatchupSurvey`, `fs::CatchupPlan`) and `period_in_passing`: a catch-up playlist over the archive or a window of it is planned from the period index and written one period at a time, the text `read::merge`, `read::window` and `read::render_catchup` give, so its memory does not follow the window (#5192).

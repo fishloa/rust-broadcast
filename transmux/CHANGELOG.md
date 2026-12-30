@@ -7,53 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- The RTP packetiser leaves out a NAL unit without its header (an empty AVC NAL, an HEVC NAL under two octets; RFC 6184 §5.6, RFC 7798 §4.4.1) and goes on with the access unit, the marker bit on the last packet sent; it used to send an empty or truncated single NAL unit packet. The error for an MTU too small to fragment names `FU` instead of `FU-A`.
-
-- `rtp::TsRtpSender` (`rtp::TsRtpSenderConfig`, `rtp::TsRtpPacket`, `rtp::NotTsAligned`, `rtp::RTCP_SENDER_REPORT_INTERVAL`; feature `rtp` with `std`): the one sans-IO RTP sender of an MPEG-2 TS stream (RFC 2250 §2): `plan` turns one message's TS packets into RTP packets (the rows of up to seven TS packets, transmission-time stamped by `Mp2tTransmissionClock`; sequence numbers are committed only by `sent`, so a retry stays gapless), and `report_due(now, wall)` gives the RTCP sender report (RFC 3550 §6.4.1) when one is due (the stream's start, then one per interval), committed by `reported`. The RTP-over-UDP and RTSP push of multimux both run it.
-- `pending_avc_config` is public: the placeholder `avcC` of an H.264 track whose parameter sets arrive in-band (also `rtp_sdp::pending_avc_config`); multimux's WHIP ingest uses it.
-- `rtp::sdp_media` builds the H.264 `a=fmtp` `profile-level-id` and `sprop-parameter-sets` with `rtp_packet::payload::h264`'s helpers (same bytes).
-
-### Fixed
-
-- `LlSegmenter` no longer cuts a chunk that holds only a leading sample without a duration: it rides with the next sample, as in `LlHlsSegmenter` (#5347).
-- `Segmenter`, `LlSegmenter` and `LlHlsSegmenter` count their segment target in exact integer ticks, as `TsHlsSegmenter` does (a 700 ms target at 90 kHz was 62999 ticks, now 63000; the float product truncated one tick short for some duration and timescale pairs). `SmoothSegmenter` keeps the fraction of a second of its target (2.5 s was cut at 2 s, 0.5 s at 1 s) and follows a track's new timescale on `MuxInput::Track` (#5347).
-- CENC: a VVC track under `cbcs`, `cenc` and `cens` leaves the slice header and the non-VCL NAL units clear, as GPAC 26.07 writes them (was the NAL header only); the subsample map equals GPAC's on `mp4/frag/vvc.frag.mp4` (#5283).
-
 ### Added
-
-- `rtp_sdp::media_sections` (`MediaSections`, `ServedSection`, `SkippedSection`, `NotServed`): one reading of the media sections of a parsed SDP for the ports a receiver feeds, up to its track limit; a section on a port not received or in an RTP mode not read is itemised, one over the limit is counted, and a codec not played or an unparsable payload type is left out silently (#5338).
 
 - DTS-HD: the TS demuxer reads the extension substream header after the core frame and builds the `ddts` box and `dtsh` sample entry from it (sampling rate, sample depth, frame duration, stream construction, multi-asset flag); the track's timescale and channel count follow the extension substream (#5283).
-
-### Documentation
-
-- The transcoding (`codec` feature) and command-line packager sections moved from the README into `docs/CODEC.md` and `docs/CLI.md`, shown in the rustdoc through `pages` (#5269).
-
-### Fixed
-
-- `StreamingTsHlsSegmenter` states for the segment that ends a removed video track at least the media that is in it, also when the new track is placed before the end of the old one (#5265).
-- `StreamingTsHlsSegmenter` closes no segment without a sample any more: when a sample is refused right after a break, when video joins at the first audio held, or at a flush before a new track has joined (#5265).
-- `StreamingTsHlsSegmenter` goes on when its video track is replaced (#5265). It kept the removed track as the one that cuts, so no further segment came. The old video and the audio up to the first random-access point of the new video close one segment and the next is marked discontinuous; the audio leads while there is no video. A track that is gone leaves the PMT, its PID goes to the next track of its codec, and the other PIDs and all continuity counters go on.
-- An audio track that `StreamingTsHlsSegmenter` was given with `add_track` while others play starts beside them. It started at the beginning of the timeline, as far behind the video as the stream had run (#5265).
-- `StreamingTsHlsSegmenter` takes another codec under the same track id for another track (#5265): the open segment closes with the old codec, and the next one, marked discontinuous, has the new one. The open segment's PMT named the new codec over the old media, and the audio was up to a second out of step from then on.
-- `CencDecryptStage` reads each sample's IV and subsample map in place from its `SampleProtection` instead of copying them into fresh vectors: two allocations per sample fewer (6562 fewer for the 3281 samples of a 40 s capture), with byte-identical output.
-- `FlvMuxStage` builds each frame tag's body in a reusable scratch buffer and writes the tag once into its output buffer: 2.97 allocations and 1.53 bytes of allocation per input byte fewer (13 299 to 3 448 allocations, 2.88 MB to 0.96 MB over a 40 s capture; 105 153 to 26 407 and 22.9 MB to 7.5 MB at eight times the input), with byte-identical output.
-- Smooth: a fragment whose last sample lasts longer than 429 s states the longest duration there is, and the next fragment starts at its own time; it was refused with `InvalidValue` (#5260).
-- The `transmux` command ends quietly with success when its output pipe closes (`-o - | head`) instead of reporting `Broken pipe` (#5277).
-- The `transmux` command with `--decrypt` writes a progressive `.mp4`; the plan pass was handed the still-protected tracks and refused them (#5277).
-
-### Changed
-- Dependencies: `quick-xml` 0.43; DASH, LL-DASH, Smooth and DRM output is byte-identical and the goldens unchanged.
-
-- Tests only: the `hls-iv.txt` golden and its test now expect the `IV` of an `EXT-X-KEY` in uppercase hex digits, as `broadcast-hls` writes it (RFC 8216bis §4.2) (#5294).
-- Documented: doc comments, changelogs and release notes state the rules of ITU-T H.222.0, RFC 8216bis and the other cited standards in our own words with the clause cited, instead of quoting them word for word (#5294).
-- SAMPLE-AES `h264_encrypt_nal` and `h264_decrypt_nal` no longer unescape a NAL unit that cannot be protected (wrong type or 48 bytes or fewer): one allocation per such NAL unit instead of two, 814 to 504 per access unit of many NAL units. Output is unchanged (#5220).
-- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
-
-### Added
-
 - `StreamingTsHlsSegmenter::remove_track`, `tracks`, `awaits_video` and `leave_timeline`; its stage takes `MuxInput::TrackRemoved` instead of refusing it (#5265).
 - `LlHlsSegmenter::leave_gap` and `StreamingTsHlsSegmenter::leave_gap`: a track has no media for some time after its last sample, and its next sample decodes that much later; `LlHlsSegmenter::follower_offset`: how far a rendition that follows another segmenter is served from its place; `StreamingTsHlsSegmenter::open_sequence`: the number of the segment being filled (#5260).
 - AV1 HDR10 static metadata and HDR10+ presence travel through the same places as H.265's: the `mdcv` / `clli` metadata OBUs of the `av1C` `configOBUs` and of the first sample fill `TrackSpec::hdr` and the `mdcv` / `clli` boxes of an `av01` sample entry (MP4 demux and the init-segment writer), `hdr10plus` is read from the first sample's metadata OBUs, the AV1 sequence header's `color_config()` fills the track's display colour (so HLS `VIDEO-RANGE` is derived as for H.265), and DASH / HLS announce HDR10+ (`SMPTE2094-40` / `cdm4`) for an AV1 track as for an HEVC one. A `mdcv` written from AV1 puts the primaries in the `mdcv` order of green, blue, red (AV1 is red, green, blue) (#5283).
@@ -67,16 +23,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RtpLossEvent::SourcePacketsDiscarded`: packets of a source the track did not follow, counted by SSRC (#5153).
 - H.265 over RTP (RFC 7798): `RtpMediaKind::H265`; SDP `H265/90000` with `sprop-vps`/`sprop-sps`/`sprop-pps` to an `hvcC` that carries every stated set (`hevc_config_from_fmtp`/`hevc_config_from_sprop`); in-band parameter sets when the SDP has none (`complete_hevc_config`, `video_config_is_complete`, `hevc_sps_dimensions`); the packetiser stage's H.265 single NAL unit and FU output; IRAP sync flags; decode-timestamp derivation through `dts_derive`; and `sdp_media` rendering.
 - `UnsupportedRtpMode` and `unsupported_rtp_mode`: why an SDP section of a played codec is not playable. H.265 with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused by `sdp_track` and named here.
-
 - `RtpLossEvent::UnprovenAccessUnitStart`: an access unit was emitted whose slices are all there but whose delimiter, SEI or parameter sets may have been lost with the packets before it.
+- `rtp_sdp::media_sections` (`MediaSections`, `ServedSection`, `SkippedSection`, `NotServed`): one reading of the media sections of a parsed SDP for the ports a receiver feeds, up to its track limit; a section on a port not received or in an RTP mode not read is itemised, one over the limit is counted, and a codec not played or an unparsable payload type is left out silently (#5338).
 
 ### Changed
 
+- The transcoding (`codec` feature) and command-line packager sections moved from the README into `docs/CODEC.md` and `docs/CLI.md`, shown in the rustdoc through `pages` (#5269).
+- Dependencies: `quick-xml` 0.43; DASH, LL-DASH, Smooth and DRM output is byte-identical and the goldens unchanged.
+- Tests only: the `hls-iv.txt` golden and its test now expect the `IV` of an `EXT-X-KEY` in uppercase hex digits, as `broadcast-hls` writes it (RFC 8216bis §4.2) (#5294).
+- Documented: doc comments, changelogs and release notes state the rules of ITU-T H.222.0, RFC 8216bis and the other cited standards in our own words with the clause cited, instead of quoting them word for word (#5294).
+- SAMPLE-AES `h264_encrypt_nal` and `h264_decrypt_nal` no longer unescape a NAL unit that cannot be protected (wrong type or 48 bytes or fewer): one allocation per such NAL unit instead of two, 814 to 504 per access unit of many NAL units. Output is unchanged (#5220).
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 - `RtpLossEvent::DroppedAccessUnit` names every received access unit the RTP depacketiser does not emit, by its presentation time, including those a sequence gap, an unsupported packet or a failed reassembly cost (one over `max_au_bytes` is the error `push` returns).
 - An H.265 track whose SPS declares VUI timing now has a known frame period (`vui_num_units_in_tick / vui_time_scale`), as H.264 already had. The Matroska demuxer uses it for a track without `DefaultDuration`, in place of a period observed from the file's rounded millisecond timestamps.
+- The RTP packetiser leaves out a NAL unit without its header (an empty AVC NAL, an HEVC NAL under two octets; RFC 6184 §5.6, RFC 7798 §4.4.1) and goes on with the access unit, the marker bit on the last packet sent; it used to send an empty or truncated single NAL unit packet. The error for an MTU too small to fragment names `FU` instead of `FU-A`.
+- `rtp::TsRtpSender` (`rtp::TsRtpSenderConfig`, `rtp::TsRtpPacket`, `rtp::NotTsAligned`, `rtp::RTCP_SENDER_REPORT_INTERVAL`; feature `rtp` with `std`): the one sans-IO RTP sender of an MPEG-2 TS stream (RFC 2250 §2): `plan` turns one message's TS packets into RTP packets (the rows of up to seven TS packets, transmission-time stamped by `Mp2tTransmissionClock`; sequence numbers are committed only by `sent`, so a retry stays gapless), and `report_due(now, wall)` gives the RTCP sender report (RFC 3550 §6.4.1) when one is due (the stream's start, then one per interval), committed by `reported`. The RTP-over-UDP and RTSP push of multimux both run it.
+- `pending_avc_config` is public: the placeholder `avcC` of an H.264 track whose parameter sets arrive in-band (also `rtp_sdp::pending_avc_config`); multimux's WHIP ingest uses it.
+- `rtp::sdp_media` builds the H.264 `a=fmtp` `profile-level-id` and `sprop-parameter-sets` with `rtp_packet::payload::h264`'s helpers (same bytes).
 
 ### Fixed
 
+- CENC: a VVC track under `cbcs`, `cenc` and `cens` leaves the slice header and the non-VCL NAL units clear, as GPAC 26.07 writes them (was the NAL header only); the subsample map equals GPAC's on `mp4/frag/vvc.frag.mp4` (#5283).
+- `StreamingTsHlsSegmenter` states for the segment that ends a removed video track at least the media that is in it, also when the new track is placed before the end of the old one (#5265).
+- `StreamingTsHlsSegmenter` closes no segment without a sample any more: when a sample is refused right after a break, when video joins at the first audio held, or at a flush before a new track has joined (#5265).
+- `StreamingTsHlsSegmenter` goes on when its video track is replaced (#5265). It kept the removed track as the one that cuts, so no further segment came. The old video and the audio up to the first random-access point of the new video close one segment and the next is marked discontinuous; the audio leads while there is no video. A track that is gone leaves the PMT, its PID goes to the next track of its codec, and the other PIDs and all continuity counters go on.
+- An audio track that `StreamingTsHlsSegmenter` was given with `add_track` while others play starts beside them. It started at the beginning of the timeline, as far behind the video as the stream had run (#5265).
+- `StreamingTsHlsSegmenter` takes another codec under the same track id for another track (#5265): the open segment closes with the old codec, and the next one, marked discontinuous, has the new one. The open segment's PMT named the new codec over the old media, and the audio was up to a second out of step from then on.
+- `CencDecryptStage` reads each sample's IV and subsample map in place from its `SampleProtection` instead of copying them into fresh vectors: two allocations per sample fewer (6562 fewer for the 3281 samples of a 40 s capture), with byte-identical output.
+- `FlvMuxStage` builds each frame tag's body in a reusable scratch buffer and writes the tag once into its output buffer: 2.97 allocations and 1.53 bytes of allocation per input byte fewer (13 299 to 3 448 allocations, 2.88 MB to 0.96 MB over a 40 s capture; 105 153 to 26 407 and 22.9 MB to 7.5 MB at eight times the input), with byte-identical output.
+- Smooth: a fragment whose last sample lasts longer than 429 s states the longest duration there is, and the next fragment starts at its own time; it was refused with `InvalidValue` (#5260).
+- The `transmux` command ends quietly with success when its output pipe closes (`-o - | head`) instead of reporting `Broken pipe` (#5277).
+- The `transmux` command with `--decrypt` writes a progressive `.mp4`; the plan pass was handed the still-protected tracks and refused them (#5277).
 - AC-4 in TS without an `ac4_dsi` in the PMT: the `dac4` built from the table of contents is right for streams with dialogue enhancement or associated audio (`presentation_config` 1 and 4), 7.x.4, 9.x.4 and 22.2 channel modes, and substream groups several presentations share. Those tables were misread or refused (`broadcast-bitstream`).
 - TS: one audio timestamp that is off by 1 s or more no longer breaks the track's timeline (#5254). While the program's PCRs still run with the track, the stamp is left out and reported as `TimelineRepaired`; the samples keep their cadence. A jump the PCRs share is taken at once, as before, also when audio of the old timeline still completes after the first new PCR. When the audio jumps before the PCR does, or without it, or the PCRs have stopped, the jump is taken at the second stamp: the first access unit of the new timeline is then placed at the end of the old one.
 - `StreamingTsHlsSegmenter`: under `SegmentCutPolicy::AnyRap`, `MuxInput::Discontinuity` closes the open segment at the next random-access point, however short it is, and marks the segment that opens there (#5239). The mark was on the segment that held the media from before the break. A track added to the open segment just before the break is no second mark, under either policy.
@@ -101,6 +78,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `cli` feature builds without `cenc` (#5145).
 - H.265 parameter sets collected from an access unit or an SDP are kept one per parameter-set id (VPS and SPS 0..=15, PPS 0..=63, ITU-T H.265 §7.4.3), a later set replacing an earlier one of its id and a set whose id does not decode left out. Every set used to be compared with every kept one, so one access unit of distinct tiny parameter sets in aggregation packets cost seconds.
 - An H.265 section that states a VPS and a PPS but no SPS keeps them for the in-band SPS to complete; they were discarded and the track never played.
+- `LlSegmenter` no longer cuts a chunk that holds only a leading sample without a duration: it rides with the next sample, as in `LlHlsSegmenter` (#5347).
+- `Segmenter`, `LlSegmenter` and `LlHlsSegmenter` count their segment target in exact integer ticks, as `TsHlsSegmenter` does (a 700 ms target at 90 kHz was 62999 ticks, now 63000; the float product truncated one tick short for some duration and timescale pairs). `SmoothSegmenter` keeps the fraction of a second of its target (2.5 s was cut at 2 s, 0.5 s at 1 s) and follows a track's new timescale on `MuxInput::Track` (#5347).
 
 ### Security
 

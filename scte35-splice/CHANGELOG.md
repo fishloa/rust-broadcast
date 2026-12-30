@@ -2,16 +2,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `SegmentationTypeId::has_sub_segments` stays false for types 0x3C and 0x3E: Table 20's syntax conditional (§10.3.3) lists eight types and leaves them out, though Table 23 (§10.3.3.1) marks them as carrying `sub_segment_num` / `sub_segments_expected`. Reading accepts both wire forms and keeps every byte (the pair on 0x3C/0x3E in `trailing`, re-serialized byte-exactly); writing follows the syntax table (#5294).
+- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+- Code tables are declared once with `broadcast_core::spec_enum!`, one row per code; no change for users except that `name()` of these enums is now a `const fn`.
+
 ### Fixed
 
 - `dvb_ta::StreamEventPayload` writes its three `reserved_zero_future_use` bits as 0 (ETSI TS 103 752-1 §6.3.1); they were written as 1. A payload with ones in them is read as before (#5286).
 - A splice descriptor no longer writes a `descriptor_length` of 255: ANSI/SCTE 35 2023r1 §10.2.1 (Table 17) limits it to 254, so a descriptor body that would need 255 or more is refused with `Error::FieldOverflow` instead (`write_header`, `SegmentationDescriptor`, `DvbDasDescriptor`). `AnySpliceDescriptor::Unknown` is the exception: a parsed descriptor of length 255 is written back byte for byte (#5294). Reading a 255 from the wire still works.
-
-### Changed
-
-- Code tables are declared once with `broadcast_core::spec_enum!`, one row per code; no change for users except that `name()` of these enums is now a `const fn`.
-- `SegmentationTypeId::has_sub_segments` stays false for types 0x3C and 0x3E: Table 20's syntax conditional (§10.3.3) lists eight types and leaves them out, though Table 23 (§10.3.3.1) marks them as carrying `sub_segment_num` / `sub_segments_expected`. Reading accepts both wire forms and keeps every byte (the pair on 0x3C/0x3E in `trailing`, re-serialized byte-exactly); writing follows the syntax table (#5294).
-- Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 
 ## [9.2.0] - 2026-12-08
 ### Changed
