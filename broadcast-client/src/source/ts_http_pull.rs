@@ -18,8 +18,8 @@ use crate::playout::Source as Playout;
 use crate::source::api::{Cx, Said, Source};
 use crate::source::fetch::conn::{ConnAlloc, ConnLease};
 use crate::source::fetch::inflight::{
-    HeadRoute, Outbox, ResponseHead, RouteLimits, Routed, STATUS_PROXY_AUTH_REQUIRED,
-    STATUS_UNAUTHORIZED, route_head,
+    HeadRoute, Outbox, ResponseHead, Routed, STATUS_PROXY_AUTH_REQUIRED, STATUS_UNAUTHORIZED,
+    route_head,
 };
 use crate::source::ts_http::TsHttpSource;
 use crate::source::ts_http_hold::StreamKind;
@@ -106,7 +106,6 @@ struct Request {
     redirects: u32,
     authed: bool,
     stale_replayed: bool,
-    replays: u32,
 }
 
 impl Routed for Request {
@@ -129,12 +128,6 @@ impl Routed for Request {
     fn mark_stale_replayed(&mut self) {
         self.stale_replayed = true;
     }
-    fn replays(&self) -> u32 {
-        self.replays
-    }
-    fn count_replay(&mut self) {
-        self.replays = self.replays.saturating_add(1);
-    }
 }
 
 pub(crate) struct TsHttpPull {
@@ -145,7 +138,7 @@ pub(crate) struct TsHttpPull {
     refused: Option<ConnLease>,
     waits_for_credentials: bool,
     said: VecDeque<Said>,
-    route: RouteLimits,
+    max_redirects: u32,
 }
 
 impl TsHttpPull {
@@ -157,7 +150,7 @@ impl TsHttpPull {
             refused: None,
             waits_for_credentials: false,
             said: VecDeque::new(),
-            route: RouteLimits::from_config(config),
+            max_redirects: config.max_redirects,
         }
     }
 
@@ -197,7 +190,6 @@ impl TsHttpPull {
                     redirects: 0,
                     authed: false,
                     stale_replayed: false,
-                    replays: 0,
                 };
                 self.send(request, cx);
             }
@@ -231,7 +223,7 @@ impl Source for TsHttpPull {
                 status,
                 headers,
             },
-            self.route,
+            self.max_redirects,
             cx.auth,
             Outbox {
                 actions: &mut actions,

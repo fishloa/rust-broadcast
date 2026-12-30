@@ -71,7 +71,6 @@ pub(crate) struct Req<P, X> {
     pub(crate) redirects: u32,
     pub(crate) authed: bool,
     pub(crate) stale_replayed: bool,
-    pub(crate) replays: u32,
     pub(crate) lease: Option<ConnLease>,
     pub(crate) started: Instant,
     pub(crate) last_activity: Instant,
@@ -122,7 +121,6 @@ impl<P: PurposeKind, X> Req<P, X> {
             byte_range,
             redirects: 0,
             authed: false,
-            replays: 0,
             stale_replayed: false,
             lease: None,
             started: Instant::ZERO,
@@ -314,8 +312,6 @@ pub(crate) trait Routed {
     fn authed(&self) -> bool;
     fn stale_replayed(&self) -> bool;
     fn mark_stale_replayed(&mut self);
-    fn replays(&self) -> u32;
-    fn count_replay(&mut self);
 }
 
 impl<P, X> Routed for Req<P, X> {
@@ -343,30 +339,6 @@ impl<P, X> Routed for Req<P, X> {
     fn mark_stale_replayed(&mut self) {
         self.stale_replayed = true;
     }
-
-    fn replays(&self) -> u32 {
-        self.replays
-    }
-
-    fn count_replay(&mut self) {
-        self.replays = self.replays.saturating_add(1);
-    }
-}
-
-/// What one request lineage may do before [`route_head`] gives up on it.
-#[derive(Clone, Copy)]
-pub(crate) struct RouteLimits {
-    pub(crate) max_redirects: u32,
-    pub(crate) max_unauthenticated_replays: u32,
-}
-
-impl RouteLimits {
-    pub(crate) fn from_config(config: &crate::events::Config) -> Self {
-        Self {
-            max_redirects: config.max_redirects,
-            max_unauthenticated_replays: config.max_unauthenticated_replays,
-        }
-    }
 }
 
 pub(crate) enum HeadRoute<R> {
@@ -391,7 +363,7 @@ pub(crate) struct ResponseHead<'a> {
 pub(crate) fn route_head<R: Routed>(
     mut req: R,
     head: ResponseHead<'_>,
-    limits: RouteLimits,
+    max_redirects: u32,
     auth: &mut AuthState,
     out: Outbox<'_>,
     parked: &mut Vec<R>,
@@ -404,7 +376,7 @@ pub(crate) fn route_head<R: Routed>(
     let Outbox { actions, events } = out;
     if redirect::REDIRECT_STATUSES.contains(&status.as_u16()) {
         actions.push_back(Action::Close { conn });
-        return match redirect::resolve(req.url(), headers, req.redirects(), limits.max_redirects) {
+        return match redirect::resolve(req.url(), headers, req.redirects(), max_redirects) {
             Some(target) => {
                 req.follow(target);
                 HeadRoute::Send(req)
@@ -417,18 +389,9 @@ pub(crate) fn route_head<R: Routed>(
     {
         actions.push_back(Action::Close { conn });
         return match auth.handle_unauthorized(status, headers, req.authed(), req.stale_replayed()) {
-            AuthDecision::Replay | AuthDecision::ReplayStale
-                if !req.authed() && req.replays() >= limits.max_unauthenticated_replays =>
-            {
-                HeadRoute::Other(req)
-            }
-            AuthDecision::Replay => {
-                req.count_replay();
-                HeadRoute::Send(req)
-            }
+            AuthDecision::Replay => HeadRoute::Send(req),
             AuthDecision::ReplayStale => {
                 req.mark_stale_replayed();
-                req.count_replay();
                 HeadRoute::Send(req)
             }
             AuthDecision::Wait(wait) => {
@@ -504,101 +467,6 @@ mod tests {
 
     fn at(us: u64) -> Instant {
         Instant::from_micros(us)
-    }
-
-    struct Lineage {
-        url: Url,
-        authed: bool,
-        replays: u32,
-    }
-
-    impl Routed for Lineage {
-        fn url(&self) -> &Url {
-            &self.url
-        }
-        fn follow(&mut self, target: Url) {
-            self.url = target;
-        }
-        fn redirects(&self) -> u32 {
-            0
-        }
-        fn authed(&self) -> bool {
-            self.authed
-        }
-        fn stale_replayed(&self) -> bool {
-            false
-        }
-        fn mark_stale_replayed(&mut self) {}
-        fn replays(&self) -> u32 {
-            self.replays
-        }
-        fn count_replay(&mut self) {
-            self.replays += 1;
-        }
-    }
-
-    fn challenged(authed: bool, replays: u32, cap: u32) -> (HeadRoute<Lineage>, u32) {
-        let url = Url::parse("http://o.test/a").expect("URL");
-        let mut auth = AuthState::new(
-            url.clone(),
-            Vec::new(),
-            crate::test_support::config().auth_limits,
-        );
-        auth.set_credentials(broadcast_auth::Credentials::Basic {
-            username: "u".into(),
-            password: "p".into(),
-        });
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            http::header::WWW_AUTHENTICATE,
-            http::HeaderValue::from_static("Basic realm=\"r\""),
-        );
-        let (mut actions, mut events) = (VecDeque::new(), VecDeque::new());
-        let route = route_head(
-            Lineage {
-                url,
-                authed,
-                replays,
-            },
-            ResponseHead {
-                conn: ConnId::new(1),
-                status: StatusCode::UNAUTHORIZED,
-                headers: &headers,
-            },
-            RouteLimits {
-                max_redirects: 5,
-                max_unauthenticated_replays: cap,
-            },
-            &mut auth,
-            Outbox {
-                actions: &mut actions,
-                events: &mut events,
-            },
-            &mut Vec::new(),
-        );
-        let counted = match &route {
-            HeadRoute::Send(lineage) | HeadRoute::Other(lineage) => lineage.replays,
-            _ => 0,
-        };
-        (route, counted)
-    }
-
-    #[test]
-    fn an_unauthenticated_lineage_is_replayed_up_to_its_cap_for_every_pull() {
-        let (route, counted) = challenged(false, 2, 3);
-        assert!(matches!(route, HeadRoute::Send(_)));
-        assert_eq!(counted, 3, "the replay is counted");
-        let (route, counted) = challenged(false, 3, 3);
-        assert!(
-            matches!(route, HeadRoute::Other(_)),
-            "past the cap the challenge is the answer"
-        );
-        assert_eq!(counted, 3, "a refused replay is not counted");
-        let (route, _) = challenged(true, 9, 3);
-        assert!(
-            matches!(route, HeadRoute::Other(_) | HeadRoute::Parked),
-            "an authenticated request is answered by the credentials, not the cap"
-        );
     }
 
     #[test]

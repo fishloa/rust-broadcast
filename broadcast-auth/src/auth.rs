@@ -158,6 +158,14 @@ fn authenticator_for(lines: &[String], creds: &Credentials) -> Option<Authentica
         })
 }
 
+/// An authenticator for `creds` that can produce a header, proved on a throwaway twin so the
+/// returned one has not advanced its Digest nonce count.
+fn signing_authenticator(lines: &[String], creds: &Credentials) -> Option<Authenticator> {
+    let ctx = crate::RequestContext::new("GET", "/");
+    authenticator_for(lines, creds)?.authorization(&ctx).ok()?;
+    authenticator_for(lines, creds)
+}
+
 /// Result of handling a 401/407.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -425,7 +433,8 @@ impl AuthState {
     }
 
     /// Handle 401/407. `stale_replayed` is whether this request lineage already got one stale
-    /// replay.
+    /// replay. A replay is only decided when the credentials can answer the challenge with an
+    /// `Authorization` header; otherwise the request waits for credentials.
     pub fn handle_unauthorized(
         &mut self,
         status: StatusCode,
@@ -500,7 +509,7 @@ impl AuthState {
         // First (unauthenticated) 401 or stale re-challenge: build authenticator
         // and replay once.
         if let Some(creds) = self.credentials.as_ref()
-            && let Some(auth) = authenticator_for(&challenge_lines, creds)
+            && let Some(auth) = signing_authenticator(&challenge_lines, creds)
         {
             self.authenticator = Some(auth);
             self.waiting = false;
