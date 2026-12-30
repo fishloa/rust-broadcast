@@ -393,8 +393,8 @@ pub(crate) struct PendingBuf {
 }
 
 #[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the segmenters move onto it in the next commits")
+    not(any(test, feature = "hls")),
+    expect(dead_code, reason = "the LL-HLS segmenter is the first on it")
 )]
 impl PendingBuf {
     pub(crate) fn new() -> Self {
@@ -447,6 +447,13 @@ impl PendingBuf {
         self.clock.restart();
     }
 
+    /// The ticks `sample` would add to the position if it were pushed now.
+    #[cfg(feature = "hls")]
+    pub(crate) fn would_add(&self, sample: &Sample) -> u64 {
+        let mut clock = self.clock;
+        clock.tick(sample)
+    }
+
     pub(crate) fn push(&mut self, sample: Sample) {
         let timing = sample.timing;
         let lasts = i64::from(timing.and_then(|t| t.duration()).unwrap_or(0));
@@ -482,18 +489,6 @@ impl PendingBuf {
             self.shift_end_dts(ticks);
         }
         true
-    }
-
-    /// Take back `ticks` that [`Self::lengthen`] gave the sample at `index`.
-    #[cfg(feature = "hls")]
-    pub(crate) fn shorten(&mut self, index: usize, ticks: u64) {
-        let Some(timing) = self.samples.get_mut(index).and_then(|s| s.timing.as_mut()) else {
-            return;
-        };
-        let lasts = u64::from(timing.duration().unwrap_or(0)).saturating_sub(ticks);
-        if let Some(lasts) = u32::try_from(lasts).ok().and_then(NonZeroU32::new) {
-            *timing = timing.with_duration(lasts);
-        }
     }
 
     /// Move the whole timeline on by `gap` ticks, for a gap no sample can
