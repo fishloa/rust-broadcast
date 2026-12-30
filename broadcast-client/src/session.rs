@@ -281,7 +281,6 @@ pub struct Session {
     jump: JumpDetector,
     declaration: crate::rendered::Declaration,
     stale_dropped: u64,
-    hls_joins: crate::source::hls_join::HlsJoins,
     wall: Option<MonoUtc>,
     payload_bytes: u64,
     read_ahead: ReadAheadTracker,
@@ -341,6 +340,15 @@ impl Session {
         let record_inputs = config.record_buffer_inputs;
         let record_cap = config.max_recorded_buffer_inputs;
         let mut playout = Playout::new(config.playout);
+        let mut buffer = crate::buffer::Feeder::new(
+            buffer_cfg,
+            seed,
+            start_pending_wait,
+            start_pending_hard_cap,
+            max_reorder_ahead,
+            config_silence_margin,
+        );
+        buffer.set_recording(record_inputs, record_cap);
         let mut auth = AuthState::new(
             url.clone(),
             config.extra_headers.clone(),
@@ -358,6 +366,7 @@ impl Session {
             playout.engage(Source::Live {
                 target_duration_secs: None,
             });
+            buffer.set_finite();
         }
         Ok(Self {
             closed: false,
@@ -379,23 +388,11 @@ impl Session {
             ts_wake: None,
             actions: VecDeque::new(),
             events: EventQueue::new(event_cap, event_byte_budget, config_keep_lane_ceiling),
-            buffer: {
-                let mut feeder = crate::buffer::Feeder::new(
-                    buffer_cfg,
-                    seed,
-                    start_pending_wait,
-                    start_pending_hard_cap,
-                    max_reorder_ahead,
-                    config_silence_margin,
-                );
-                feeder.set_recording(record_inputs, record_cap);
-                feeder
-            },
+            buffer,
             playout,
             jump,
             declaration: crate::rendered::Declaration::default(),
             stale_dropped: 0,
-            hls_joins: crate::source::hls_join::HlsJoins::default(),
             wall: None,
             payload_bytes: 0,
             read_ahead,
@@ -1547,7 +1544,6 @@ impl Session {
             return;
         }
         self.buffer.rejoin();
-        self.hls_joins.rejoin();
         self.playout.rejoin();
         self.jump.clear();
     }
@@ -1742,6 +1738,23 @@ impl Session {
         self.events.push_back(e);
     }
 
+    fn hear(&mut self, mut e: Event) {
+        match &mut e {
+            Event::Tracks(specs) => self.buffer_tracks(specs),
+            Event::Discontinuity => self.buffer_reconnected(),
+            Event::Sample {
+                track,
+                sample,
+                join,
+            } => match self.buffer_sample(*track, sample) {
+                Some(decision) => *join = decision,
+                None => return,
+            },
+            _ => {}
+        }
+        self.emit(e);
+    }
+
     fn buffer_tracks(&mut self, specs: &[TrackSpec]) {
         self.buffer.retain_tracks(self.now, specs);
         for spec in specs {
@@ -1800,35 +1813,8 @@ impl Session {
         self.actions.extend(h.take_actions());
         self.playout.set_source(h.playout_source());
         let events = h.take_events();
-        for mut e in events {
-            match &mut e {
-                Event::Tracks(specs) => self.hls_joins.on_tracks(specs),
-                Event::Discontinuity => self.hls_joins.rejoin(),
-                Event::Sample {
-                    track,
-                    sample,
-                    join,
-                } => {
-                    if !self.jump.screen(*track, sample) {
-                        self.stale_dropped = self.stale_dropped.saturating_add(1);
-                        continue;
-                    }
-                    *join = self.hls_joins.push(*track, sample);
-                    if self
-                        .jump
-                        .is_jump(*track, sample, *join, self.now.as_micros())
-                    {
-                        self.emit(Event::Discontinuity);
-                        self.jump.begin_epoch(*track, sample);
-                        self.hls_joins.rejoin();
-                        *join = self.hls_joins.push(*track, sample);
-                    }
-                    self.jump
-                        .record(*track, sample, *join, self.now.as_micros());
-                }
-                _ => {}
-            }
-            self.emit(e);
+        for e in events {
+            self.hear(e);
         }
     }
 
@@ -2000,27 +1986,7 @@ impl Session {
                     self.clear_read_ahead(self.now);
                     self.emit(e);
                 }
-                Event::Tracks(specs) => {
-                    self.buffer_tracks(&specs);
-                    self.emit(Event::Tracks(specs));
-                }
-                Event::Sample { track, sample, .. } => {
-                    let Some(join) = self.buffer_sample(track, &sample) else {
-                        continue;
-                    };
-                    self.emit(Event::Sample {
-                        track,
-                        sample,
-                        join,
-                    });
-                }
-                Event::Discontinuity => {
-                    self.buffer_reconnected();
-                    self.emit(e);
-                }
-                other => {
-                    self.emit(other);
-                }
+                other => self.hear(other),
             }
         }
         let evs = self.buffer.drain();
