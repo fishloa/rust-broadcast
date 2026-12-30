@@ -1192,11 +1192,11 @@ struct Timeline {
     to_the_newest: bool,
 }
 
-/// The segments of `run` as `track` states them. A segment holds
-/// its own duration; a segment without the track keeps its number and lasts as the segment
-/// does, and time without media shows as the step to the next start. A segment that lasts
-/// nothing, or decodes before the one before it, cannot be stated: the list begins after
-/// it, and after the oldest segments when it holds more than `max_entries`.
+/// The segments of `run` as `track` states them. A segment holds its own start and duration; one
+/// without the track keeps its number, see [`state_between`], and time without media shows as the
+/// step to the next start. A segment that lasts nothing, or decodes before the one before it,
+/// cannot be stated: the list begins after it, and after the oldest segments when it holds more
+/// than `max_entries`.
 fn track_timeline(
     run: &[DashWindowSegment],
     track: &TrackId,
@@ -1205,52 +1205,61 @@ fn track_timeline(
 ) -> Timeline {
     let mut skipped = 0;
     let mut parts: Vec<(u64, u64)> = Vec::new();
-    let (mut end, mut decoded_before) = (0, 0);
-    let mut stated = 0;
+    let mut without: Vec<u64> = Vec::new();
+    let mut decoded_before = 0;
     for (slot, segment) in run.iter().enumerate() {
-        let span = segment
-            .place
-            .tracks
-            .iter()
-            .find(|(id, _)| id == track)
-            .map(|(_, span)| *span);
-        let (start, decoded, lasting) = match span {
-            Some(span) => (span.shown, span.start, span.duration),
-            None if parts.is_empty() => {
+        let Some((_, span)) = segment.place.tracks.iter().find(|(id, _)| id == track) else {
+            if parts.is_empty() {
                 skipped = slot + 1;
-                continue;
-            }
-            None => {
+            } else {
                 let lasting =
                     Duration::try_from_secs_f64(segment.duration_secs).unwrap_or_default();
-                let lasting = from_duration(lasting, timescale, Rounding::Nearest);
-                (end, decoded_before, lasting.max(1))
+                without.push(from_duration(lasting, timescale, Rounding::Nearest).max(1));
             }
+            continue;
         };
-        if lasting == 0 || (decoded < decoded_before && !parts.is_empty()) {
+        let follows = parts.is_empty() || span.start >= decoded_before;
+        if span.duration == 0 || !follows || !state_between(&mut parts, &without, span.shown) {
             parts.clear();
-            (end, decoded_before, stated) = (0, 0, 0);
-            skipped = slot + usize::from(lasting == 0);
+            skipped = slot + usize::from(span.duration == 0);
         }
-        if lasting > 0 {
-            let start = start.max(end);
-            parts.push((start, lasting));
-            end = start.saturating_add(lasting);
-            decoded_before = decoded;
-            if span.is_some() {
-                stated = parts.len();
-            }
+        without.clear();
+        if span.duration > 0 {
+            let end = parts.last().map_or(0, |(at, lasts)| at + lasts);
+            parts.push((span.shown.max(end), span.duration));
+            decoded_before = span.start;
         }
     }
-    let to_the_newest = stated == parts.len();
-    parts.truncate(stated);
     let dropped = parts.len().saturating_sub(max_entries);
     parts.drain(..dropped);
     Timeline {
         skipped: skipped + dropped,
         parts,
-        to_the_newest,
+        to_the_newest: without.is_empty(),
     }
+}
+
+/// States the segments without the track, which last `without`, between the last of `parts` and
+/// the next segment with it, at `next`: each as long as it is, and shorter where there is less
+/// time, down to a tick taken from the end of the last of `parts` (a segment may hold the sound of
+/// the ones after it). `false` when there is no such time.
+fn state_between(parts: &mut Vec<(u64, u64)>, without: &[u64], next: u64) -> bool {
+    let (Some(last), false) = (parts.last_mut(), without.is_empty()) else {
+        return true;
+    };
+    let mut until = next.saturating_sub(without.len() as u64);
+    if until <= last.0 {
+        return false;
+    }
+    last.1 = last.1.min(until - last.0);
+    let mut at = last.0 + last.1;
+    for lasting in without {
+        until += 1;
+        let lasting = (*lasting).min(until - at);
+        parts.push((at, lasting));
+        at += lasting;
+    }
+    true
 }
 
 /// The `S` entries that state `parts`: a start only where it is not the end of the entry

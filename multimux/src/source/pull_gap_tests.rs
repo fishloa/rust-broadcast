@@ -532,38 +532,30 @@ fn seconds(at: Option<Duration>) -> f64 {
     at.unwrap_or_default().as_secs_f64()
 }
 
-/// The MPD gives every segment the time its media has, and its last segment is the last there is.
+/// The MPD gives every segment of every track the time its media has, a Period starts where its
+/// media does, also after time without any, and the last segment stated is the last there is.
 #[tokio::test]
 async fn an_mpd_has_the_numbers_and_times_of_the_segments_over_a_gap() {
     use broadcast_core::ParseWith;
     use dash_runtime::server::DashFlavour;
+    use test_harness::dash::timeline::{listed_segments, template_of_set};
     let program = media_plane::ingress::ProgramId::new(0);
-    for (video, audio) in [(0, 0), (1, 0), (2, 0), (5, 0), (0, 5), (5, 2)] {
+    let mut periods_after_a_hole = 0;
+    for (video, audio) in [(0, 0), (1, 0), (2, 0), (5, 0), (0, 5), (5, 2), (5, 5)] {
         let lost = [LOST..LOST + video, LOST..LOST + audio];
         let played = play(Pull::Hls, Container::Fmp4, lost).await;
         let init = played.route.init_bytes(program).expect("init");
-        let starts: std::collections::BTreeMap<u64, f64> = played
-            .segments
-            .iter()
-            .filter(|(_, bytes)| !bytes.is_empty())
-            .map(|(number, bytes)| {
-                let media = [init.to_vec(), bytes.clone()].concat();
-                let media = media_from_mp4(&media, CollectMode::Seekable).expect("fMP4");
-                let video = media.tracks.iter().find(|t| t.spec.config.is_video());
-                let video = video.filter(|t| !t.samples.is_empty());
-                let track = video.or_else(|| media.tracks.iter().find(|t| !t.samples.is_empty()));
-                let track = track.expect("media");
-                let scale = f64::from(track.spec.timescale.get());
-                let shown = track
-                    .samples
-                    .iter()
-                    .filter_map(|sample| sample.timing.and_then(|t| t.pts()))
-                    .min()
-                    .expect("a presentation time");
-                (*number, shown as f64 / scale)
-            })
-            .collect();
-        let (last, _) = starts.last_key_value().expect("segments");
+        let mut shown = [(); 2].map(|()| std::collections::BTreeMap::<u64, f64>::new());
+        for (number, bytes) in played.segments.iter().filter(|(_, b)| !b.is_empty()) {
+            let media = [init.to_vec(), bytes.clone()].concat();
+            let media = media_from_mp4(&media, CollectMode::Seekable).expect("fMP4");
+            for track in &media.tracks {
+                let times = track.samples.iter().map(|s| shown_s(s, &track.spec));
+                if let Some(first) = times.min_by(f64::total_cmp) {
+                    shown[usize::from(!track.spec.config.is_video())].insert(*number, first);
+                }
+            }
+        }
         for flavour in [DashFlavour::Standard, DashFlavour::LowLatency] {
             let origin = jiff::Timestamp::from_second(UNIX_START_S).expect("a time");
             let render = match flavour {
@@ -574,32 +566,46 @@ async fn an_mpd_has_the_numbers_and_times_of_the_segments_over_a_gap() {
             let mpd =
                 broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash());
             let mpd = mpd.expect("the MPD parses");
-            let mut end_s = 0.0;
+            let mut ended_s = 0.0;
+            let mut edge_s = 0.0_f64;
             for period in &mpd.periods {
                 let start_s = seconds(period.start);
-                assert!(start_s >= end_s - 0.001, "Periods overlap:\n{xml}");
-                let template = test_harness::dash::timeline::template_of(period);
-                let multi = &template.multi;
-                let scale = f64::from(multi.base.effective_timescale().get());
-                let offset_s = multi.base.presentation_time_offset.unwrap_or(0) as f64 / scale;
-                for segment in test_harness::dash::timeline::listed_segments(template) {
-                    let Some(media_s) = starts.get(&segment.number) else {
-                        continue;
-                    };
-                    let stated_s = start_s + (segment.t as f64 / scale - offset_s);
-                    end_s = stated_s + segment.d as f64 / scale;
+                assert!(start_s >= ended_s - 0.001, "Periods overlap:\n{xml}");
+                periods_after_a_hole += usize::from(start_s > ended_s + 0.001);
+                ended_s = start_s + seconds(period.duration);
+                for set in &period.adaptation_sets {
+                    let template = template_of_set(set);
+                    let base = &template.multi.base;
+                    let scale = f64::from(base.effective_timescale().get());
+                    let offset_s = base.presentation_time_offset.unwrap_or(0) as f64 / scale;
                     assert!(
-                        (media_s - segment.t as f64 / scale).abs() < 0.001,
-                        "{}: S@t is not the segment's own time\n{xml}",
-                        segment.number
+                        (start_s - offset_s).abs() < 0.001,
+                        "Period {start_s} does not start where its media does, {offset_s}\n{xml}"
                     );
+                    let audio = set.content_type.as_deref() == Some("audio");
+                    let shown = &shown[usize::from(audio)];
+                    for segment in listed_segments(template) {
+                        let stated_s = segment.t as f64 / scale;
+                        if let Some(shown_s) = shown.get(&segment.number) {
+                            assert!(
+                                (shown_s - stated_s).abs() < 0.001,
+                                "{}: S@t {stated_s}, shown {shown_s}\n{xml}",
+                                segment.number
+                            );
+                        }
+                        edge_s = edge_s.max(stated_s + segment.d as f64 / scale);
+                    }
                 }
             }
-            let shown_s = starts[last] + CHUNK_S as f64;
+            let of_track = |shown: &std::collections::BTreeMap<u64, f64>| {
+                shown.last_key_value().map_or(0.0, |(_, shown_s)| *shown_s)
+            };
+            let last_s = of_track(&shown[0]).max(of_track(&shown[1])) + CHUNK_S as f64;
             assert!(
-                (end_s - shown_s).abs() < 0.05,
-                "the live edge: {end_s} {shown_s}\n{xml}"
+                (edge_s - last_s).abs() < 0.05,
+                "the live edge: {edge_s} {last_s}\n{xml}"
             );
         }
     }
+    assert!(periods_after_a_hole > 0, "no source had a hole");
 }

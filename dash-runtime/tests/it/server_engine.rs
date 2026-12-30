@@ -1418,6 +1418,64 @@ fn a_hole_shows_in_the_next_start_and_never_in_a_duration() {
     );
 }
 
+/// The segments without the track, between two with it, share the time between them, so that the
+/// second is stated where it is. Where the first holds all of that time (a pulled source whose
+/// picture was lost has its sound in one segment), each gets a tick of the first one's end.
+#[test]
+fn segments_without_the_track_never_move_the_next_one_that_has_it() {
+    let second = u64::from(TIMESCALE);
+    let without = |seq: u32, at: u64| {
+        let mut entry = entry(seq, TARGET, false);
+        let lasts = u32::try_from(ticks(TARGET)).expect("fits");
+        entry.bytes = segment_bytes(seq, 9, at * second, &[lasts]).into();
+        entry
+    };
+    let secs = Duration::from_secs;
+    let of = |seq, at, lasts| entry_at(seq, secs(at), secs(at), secs(lasts));
+    for (lasts, next, expected) in [
+        (
+            10,
+            14,
+            [
+                (2, 4 * second, 10 * second - 2),
+                (3, 14 * second - 2, 1),
+                (4, 14 * second - 1, 1),
+            ],
+        ),
+        (
+            4,
+            13,
+            [
+                (2, 4 * second, 4 * second),
+                (3, 8 * second, 4 * second),
+                (4, 12 * second, second),
+            ],
+        ),
+        (
+            4,
+            20,
+            [
+                (2, 4 * second, 4 * second),
+                (3, 8 * second, 4 * second),
+                (4, 12 * second, 4 * second),
+            ],
+        ),
+    ] {
+        let entries = [
+            of(1, 0, 4),
+            of(2, 4, lasts),
+            without(3, 8),
+            without(4, 12),
+            of(5, next, 4),
+        ];
+        let state = state_with(&entries, 8);
+        let xml = render(&state, DashFlavour::Standard).expect("renders");
+        let listed = representations(&xml).remove(0);
+        assert_eq!(listed[1..4], expected, "{xml}");
+        assert_eq!(listed[4], (5, next * second, 4 * second), "{xml}");
+    }
+}
+
 /// A segment whose time goes back, or that lasts nothing, costs the listing the segments
 /// before it, not the MPD.
 #[test]

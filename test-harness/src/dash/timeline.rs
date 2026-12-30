@@ -9,7 +9,12 @@ pub struct ListedSegment {
 
 /// The one `SegmentTemplate` of a single-rendition `period`.
 pub fn template_of(period: &broadcast_dash::Period) -> &broadcast_dash::SegmentTemplate {
-    period.adaptation_sets[0].representations[0]
+    template_of_set(&period.adaptation_sets[0])
+}
+
+/// The one `SegmentTemplate` of `set`, which has one `Representation`.
+pub fn template_of_set(set: &broadcast_dash::AdaptationSet) -> &broadcast_dash::SegmentTemplate {
+    set.representations[0]
         .segment
         .template
         .as_ref()
