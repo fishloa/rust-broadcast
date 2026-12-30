@@ -1065,3 +1065,49 @@ fn a_break_states_the_time_in_which_nothing_arrived() {
     }
     assert!(broken.is_empty(), "{}", broken.join("\n"));
 }
+
+/// A part states the time its pictures take: they begin where the playlist
+/// puts the part and end where it ends, also where the source lost a
+/// picture or two and its demultiplexer states the picture before them as
+/// lasting through. A client that places each part by the playlist (Shaka
+/// sets its offset from the part's start and its first decode time) drops
+/// pictures when the two are a fraction of a frame apart.
+#[test]
+#[ignore = "#5267: red, the form of a part over a lost picture is not decided"]
+fn a_part_states_the_time_its_pictures_take() {
+    const LENGTH_MS: i64 = 6000;
+    const FIRST_LOSS_MS: i64 = 2000;
+    let pictures_in_a_segment = TARGET.as_millis() as i64 / PICTURE_MS;
+    let mut broken = std::collections::BTreeSet::new();
+    for lost in [1, 2, 3] {
+        for picture in 0..pictures_in_a_segment {
+            let from = FIRST_LOSS_MS + picture * PICTURE_MS;
+            let whole = source(LENGTH_MS, 25, 0);
+            let arrivals = one_behind(&lose(&whole, true, from, from + lost * PICTURE_MS));
+            for split in [false, true] {
+                let served = serve(split, &arrivals);
+                for segment in &served.main.segments {
+                    let mut place = segment.starts.as_secs_f64();
+                    for part in &segment.parts {
+                        let ends = place + part.duration.as_secs_f64();
+                        for pictures in part.tracks.iter().filter(|t| t.video) {
+                            let apart = (pictures.starts - place).abs();
+                            let late = pictures.ends - ends;
+                            if apart.max(late) > 0.001 {
+                                broken.insert(format!(
+                                    "{lost} lost, split {split}: a part of {:.3} s holds {:.3} s of pictures, {:.3} s after its start",
+                                    part.duration.as_secs_f64(),
+                                    pictures.ends - pictures.starts,
+                                    pictures.starts - place
+                                ));
+                            }
+                        }
+                        place = ends;
+                    }
+                }
+            }
+        }
+    }
+    let broken: Vec<String> = broken.into_iter().collect();
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
+}
