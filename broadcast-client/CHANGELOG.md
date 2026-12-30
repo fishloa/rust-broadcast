@@ -46,7 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- HLS, DASH and Smooth resend their parked requests at `Session::set_credentials` even when another request cleared the credentials wait in between (#5334).
+- HLS, DASH and Smooth resend their parked requests at every `Session::set_credentials`, and a new password starts the retry count afresh, also when the request that waited belonged to an audio playlist a selection replaced meanwhile (#5334).
 - A session sends no `Action::Close` for a connection the host never opened (#5334).
 - A DASH session sends nothing after a damage report its policy refused ended the session (#5334).
 - A new RTSP connection is not paused because of the samples of the connection before it (#5334).

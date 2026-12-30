@@ -404,13 +404,11 @@ impl Source for SmoothSource {
     }
 
     fn on_credentials(&mut self, cx: &mut Cx<'_>) {
-        if self.requests.waits() {
-            let (now, auth) = (cx.now, &mut *cx.auth);
-            for req in self.requests.take_parked() {
-                self.send(req, auth, now);
-            }
-            self.pump(auth, now);
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        for req in self.requests.take_parked() {
+            self.send(req, auth, now);
         }
+        self.pump(auth, now);
     }
 
     fn set_read_paused(&mut self, paused: bool, cx: &mut Cx<'_>) {
