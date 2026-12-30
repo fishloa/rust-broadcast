@@ -902,6 +902,9 @@ fn assert_one_event_one_request_no_loop(url: &str) {
         ts(0),
     )
     .unwrap();
+    session
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
+        .unwrap();
     let mut requests = 0;
     let mut events = Vec::new();
     let mut answered = false;
@@ -925,11 +928,11 @@ fn assert_one_event_one_request_no_loop(url: &str) {
     }
     assert!(answered);
     assert_eq!(requests, 1, "{url}");
-    let required = events
+    let rejected = events
         .iter()
-        .filter(|e| matches!(e, Event::AuthRequired { .. }))
+        .filter(|e| matches!(e, Event::AuthRejected { .. }))
         .count();
-    assert_eq!(required, 1, "{url}: {events:?}");
+    assert_eq!(rejected, 1, "{url}: {events:?}");
     session
         .set_credentials(Credentials::new("user", "pass"), ts(9_000_000))
         .unwrap();
@@ -942,7 +945,7 @@ fn assert_one_event_one_request_no_loop(url: &str) {
 }
 
 #[test]
-fn an_unanswerable_challenge_is_one_event_and_one_request_for_every_http_source() {
+fn a_challenge_the_credentials_cannot_answer_is_one_event_and_one_request_for_every_http_source() {
     for url in [
         "http://example/live.ts",
         "http://example/live.m3u8",
