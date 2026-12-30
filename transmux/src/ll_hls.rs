@@ -2498,6 +2498,13 @@ impl LlHlsSegmenter {
         t.span(end..t.pending.len()) == 0
     }
 
+    /// Where a part that another one follows ends at the earliest, on the
+    /// anchor's timeline: it lasts 85% of the part target.
+    fn least_part_end(&self) -> u64 {
+        let least = (self.part_target_ticks * PART_MIN_PERCENT).div_ceil(PERCENT_SCALE);
+        self.stated_end.saturating_add(least)
+    }
+
     /// Whether a part with `media` ticks of the anchor from its `part_start`
     /// may state time only up to its budget's end and leave the rest of its
     /// media to the parts after it: neither the rest nor the part's `last`
@@ -2542,9 +2549,7 @@ impl LlHlsSegmenter {
             return PartEnd::At(limit.max(t.part_start + 1));
         }
         let span = limit.saturating_sub(t.part_start);
-        let floor = (self.part_target_ticks * PART_MIN_PERCENT / PERCENT_SCALE)
-            .saturating_add(self.stated_end)
-            .saturating_sub(t.part_base_decode());
+        let floor = self.least_part_end().saturating_sub(t.part_base_decode());
         let present = |s: &Sample| {
             s.timing
                 .and_then(|timing| timing.pts().or_else(|| timing.dts()))
@@ -2813,6 +2818,8 @@ impl LlHlsSegmenter {
         let media_end = base.saturating_add(anchor_media_ticks).max(stated_before);
         let media_end = if !final_part && leaves_media && overhangs {
             media_end.min(stated_before.saturating_add(self.part_target_ticks))
+        } else if !final_part && sealed && !self.any_sync(&take_ends) {
+            media_end.max(self.least_part_end())
         } else {
             media_end
         };

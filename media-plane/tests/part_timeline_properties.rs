@@ -1193,39 +1193,49 @@ fn untrue_parts(case: &str, playlist: &Playlist, arrivals: &[Arrival]) -> (usize
 /// worse than one that stumbles once. At a part target of 0.5 s that is one
 /// position in a part of two lost pictures at 24 and 25 pictures a second
 /// and none of one lost picture (at 29.97 the part is half a millisecond
-/// over, less than a client tells apart); at 1 s there is none.
+/// over, less than a client tells apart); at 1 s there is none; at 0.25 s it
+/// is one position of one lost picture at 24 to 30 pictures a second.
 #[test]
 fn a_part_states_the_time_its_pictures_take() {
-    const SEGMENT_S: i64 = 4;
     const SEGMENTS: i64 = 3;
-    // (the part target in ms, ticks of a picture, pictures lost, positions with an untrue part)
+    // (the segment target in s, the part target in ms, ticks of a picture, pictures lost,
+    // positions with an untrue part)
     let table = [
-        (500, 3750, 1, 0),
-        (500, 3600, 1, 0),
-        (500, 3003, 1, 0),
-        (500, 3000, 1, 0),
-        (500, 1800, 1, 0),
-        (500, 1500, 1, 0),
-        (500, 3750, 2, 1),
-        (500, 3600, 2, 1),
-        (500, 3003, 2, 0),
-        (500, 3000, 2, 0),
-        (500, 1800, 2, 0),
-        (500, 1500, 2, 0),
-        (1000, 3750, 2, 0),
-        (1000, 3600, 2, 0),
-        (1000, 3003, 2, 0),
-        (1000, 3000, 2, 0),
-        (1000, 1800, 2, 0),
-        (1000, 1500, 2, 0),
+        (4, 500, 3750, 1, 0),
+        (4, 500, 3600, 1, 0),
+        (4, 500, 3003, 1, 0),
+        (4, 500, 3000, 1, 0),
+        (4, 500, 1800, 1, 0),
+        (4, 500, 1500, 1, 0),
+        (4, 500, 3750, 2, 1),
+        (4, 500, 3600, 2, 1),
+        (4, 500, 3003, 2, 0),
+        (4, 500, 3000, 2, 0),
+        (4, 500, 1800, 2, 0),
+        (4, 500, 1500, 2, 0),
+        (4, 1000, 3750, 2, 0),
+        (4, 1000, 3600, 2, 0),
+        (4, 1000, 3003, 2, 0),
+        (4, 1000, 3000, 2, 0),
+        (4, 1000, 1800, 2, 0),
+        (4, 1000, 1500, 2, 0),
+        (1, 250, 3750, 1, 1),
+        (1, 250, 3600, 1, 1),
+        (1, 250, 3000, 1, 1),
+        (1, 250, 1800, 1, 0),
+        (1, 250, 1500, 1, 0),
+        (1, 500, 3600, 1, 0),
+        (2, 500, 3600, 2, 1),
     ];
     let mut broken = std::collections::BTreeSet::new();
-    for (part_ms, picture, lost, positions) in table {
+    for (segment_s, part_ms, picture, lost, positions) in table {
         let part_target = Duration::from_millis(part_ms);
-        let gop = SEGMENT_S * VIDEO_SCALE / picture;
-        let whole = source_of(picture, SEGMENTS * SEGMENT_S * 1000, gop, 0);
+        let gop = segment_s * VIDEO_SCALE / picture;
+        let whole = source_of(picture, SEGMENTS * segment_s * 1000, gop, 0);
         let in_a_part = part_ms as i64 * VIDEO_SCALE / 1000 / picture;
-        let case = format!("part target {part_ms} ms, pictures of {picture} ticks, {lost} lost");
+        let case = format!(
+            "segments of {segment_s} s, part target {part_ms} ms, pictures of {picture} ticks, {lost} lost"
+        );
         let mut untrue_at = 0;
         let of_a_part = in_a_part..2 * in_a_part;
         let before_the_next_segment = gop - in_a_part - lost as i64..gop - lost as i64 + 1;
@@ -1237,7 +1247,7 @@ fn a_part_states_the_time_its_pictures_take() {
                 .iter()
                 .filter(|a| !(a.video && lost_at.contains(&a.dts)));
             let arrivals = one_behind(&kept.cloned().collect::<Vec<_>>());
-            let config = config_for(false, Duration::from_secs(SEGMENT_S as u64), part_target);
+            let config = config_for(false, Duration::from_secs(segment_s as u64), part_target);
             let served = serve_as(config, &arrivals);
             let (untrue, found) = untrue_parts(&case, &served.main, &arrivals);
             untrue_at += usize::from(untrue > 0 && of_a_part.contains(&position));
