@@ -283,7 +283,7 @@ impl TrackState {
     /// frames' length or more is a step of the timeline, not a longer frame.
     fn frame(&self) -> Option<NonZeroU32> {
         let base = self.base.as_ref()?;
-        let frame = crate::dts_derive::declared_audio_frame(&base.config, base.timescale)?;
+        let frame = base.config.audio_frame_ticks(base.timescale)?;
         NonZeroU32::new(frame)
     }
 

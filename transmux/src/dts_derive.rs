@@ -78,8 +78,6 @@ use alloc::vec::Vec;
 use isobmff::hevc_config::HEVCConfigurationBox;
 use isobmff::nalu_types::HEVC_SPS_NUT;
 
-use broadcast_core::Parse;
-
 use crate::ir::{CodecConfig, Sample, SampleTiming};
 
 /// Cap on how many access units a reordered video track holds waiting for the
@@ -444,28 +442,6 @@ impl DtsDeriver {
 /// Ticks of the H.264 VUI `time_scale` clock per frame: a frame spans two field
 /// ticks (ITU-T H.264 §E.2.1, `time_scale / (2 * num_units_in_tick)`).
 const VUI_UNITS_PER_FRAME: u64 = 2;
-
-/// The length of one audio frame, in ticks of `clock`, that the track's
-/// configuration declares: for AAC `AudioSpecificConfig::samples_per_frame`
-/// at the configuration's sampling rate. `None` for another codec.
-pub(crate) fn declared_audio_frame(
-    config: &CodecConfig,
-    clock: broadcast_core::timescale::Timescale,
-) -> Option<u32> {
-    let CodecConfig::Aac { esds, .. } = config else {
-        return None;
-    };
-    let data = esds.decoder_specific_info_data()?;
-    let asc = broadcast_bitstream::aac_asc::AudioSpecificConfig::parse(data).ok()?;
-    let rate = u64::from(asc.effective_sampling_frequency()?);
-    if rate == 0 {
-        return None;
-    }
-    let num = u64::from(asc.samples_per_frame()?) * u64::from(clock);
-    u32::try_from((num + (rate >> 1)) / rate)
-        .ok()
-        .filter(|&d| d > 0)
-}
 
 /// The frame period, in ticks of `clock`, that the SPS declares in its VUI
 /// timing. H.264 counts fields, so a frame is two ticks of the declared clock

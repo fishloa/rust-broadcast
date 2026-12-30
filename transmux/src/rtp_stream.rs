@@ -1126,7 +1126,7 @@ fn declared_au_duration(
         RtpMediaKind::H264 | RtpMediaKind::H265 => {
             crate::dts_derive::declared_frame_period(config, clock_rate)
         }
-        RtpMediaKind::Aac => crate::dts_derive::declared_audio_frame(config, clock_rate),
+        RtpMediaKind::Aac => config.audio_frame_ticks(clock_rate),
     }
 }
 
