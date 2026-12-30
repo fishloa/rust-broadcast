@@ -551,7 +551,13 @@ async fn an_mpd_has_the_numbers_and_times_of_the_segments_over_a_gap() {
                 let track = media.tracks.iter().find(|t| t.spec.config.is_video());
                 let track = track.expect("video");
                 let scale = f64::from(track.spec.timescale.get());
-                (*number, dts(&track.samples[0]) as f64 / scale)
+                let shown = track
+                    .samples
+                    .iter()
+                    .filter_map(|sample| sample.timing.and_then(|t| t.pts()))
+                    .min()
+                    .expect("a presentation time");
+                (*number, shown as f64 / scale)
             })
             .collect();
         let (last, _) = starts.last_key_value().expect("segments");

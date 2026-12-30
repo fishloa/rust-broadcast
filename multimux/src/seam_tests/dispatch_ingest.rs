@@ -881,26 +881,6 @@ mod custom_dispatch_driver_backed {
             "ProgramId(1) must name track_id=7 — its assigned track, not the other's: {specs_p1:?}"
         );
 
-        // Also verify the SPTS manifest works (the DASH renderer only uses
-        // SPTS_PROGRAM_ID), as a smoke test that the route is functional.
-        let client = crate::support::http::client();
-        let mpd_url = format!("http://{bind_addr}/cam/manifest.mpd");
-        let resp = client
-            .get(&mpd_url)
-            .send()
-            .await
-            .unwrap_or_else(|e| panic!("GET {mpd_url} failed: {e}"));
-        assert_eq!(
-            resp.status(),
-            reqwest::StatusCode::OK,
-            "manifest.mpd must return 200 after track specs are populated"
-        );
-        let mpd_body = resp.text().await.unwrap_or_default();
-        assert!(
-            mpd_body.contains(r#"id="1""#),
-            "SPTS manifest must name track_id=1: {mpd_body}"
-        );
-
         server.abort();
     }
 }

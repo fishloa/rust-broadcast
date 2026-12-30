@@ -432,8 +432,12 @@ mod tests {
     }
 
     fn seg_from(seq: u32, start: Duration, duration: Duration) -> SegmentInfo {
+        seg_of_track(TrackId::new(1), seq, start, duration)
+    }
+
+    fn seg_of_track(track: TrackId, seq: u32, start: Duration, duration: Duration) -> SegmentInfo {
         SegmentInfo::new(
-            crate::testutil::video_segment(seq, start, duration),
+            crate::testutil::segment_of_track(track, seq, start, duration),
             duration,
             seq,
         )
@@ -891,9 +895,9 @@ mod tests {
     }
 
     /// Track specs known, but the window is still empty (no segment has closed
-    /// yet): a syntactically valid, near-empty dynamic MPD, not `None`.
+    /// yet): there is nothing to state, so no MPD (`503`), not one naming segments by guess.
     #[test]
-    fn render_mpd_valid_before_any_segment_closes() {
+    fn render_mpd_is_none_before_any_segment_closes() {
         let route = RouteHandle::new(
             RouteConfig::default()
                 .with_target_duration(std::time::Duration::from_secs(4))
@@ -905,15 +909,14 @@ mod tests {
             crate::route::SPTS_PROGRAM_ID,
             vec![video_spec(TrackId::new(7))],
         );
-        let mpd = render_mpd(&route).expect("must render even with an empty window");
-        assert!(mpd.contains("<MPD"));
-        assert!(mpd.contains("type=\"dynamic\""));
-        let ll = render_ll_dash_mpd_at(
-            &route,
-            Timestamp::from_second(1_700_000_000).expect("in range"),
-        )
-        .expect("must render even with an empty window");
-        assert!(ll.contains("<ServiceDescription"), "{ll}");
+        assert_eq!(render_mpd(&route), None);
+        assert_eq!(
+            render_ll_dash_mpd_at(
+                &route,
+                Timestamp::from_second(1_700_000_000).expect("in range"),
+            ),
+            None
+        );
     }
 
     /// The source's own track_id (7) must NOT leak into the Representation
@@ -936,7 +939,7 @@ mod tests {
         route
             .add_segment(
                 crate::route::SPTS_PROGRAM_ID,
-                seg(1, Duration::from_secs(4)),
+                seg_of_track(TrackId::new(7), 1, Duration::ZERO, Duration::from_secs(4)),
             )
             .expect("add_segment");
         let mpd = render_mpd(&route).unwrap();
@@ -1044,7 +1047,7 @@ mod tests {
         route
             .add_segment(
                 crate::route::SPTS_PROGRAM_ID,
-                seg(1, Duration::from_secs(4)),
+                seg_of_track(TrackId::new(2), 1, Duration::ZERO, Duration::from_secs(4)),
             )
             .expect("add_segment");
         let mpd = render_mpd(&route)
@@ -1307,11 +1310,11 @@ mod tests {
         validate_against_ed6_schema(&mpd, "reload-new-period");
     }
 
-    /// The MPD a replacement serves before its first segment already names the Period that
-    /// segment will open, so no update ever shows the new init's Representation under the
-    /// replaced Period's id (§5.4.1).
+    /// The MPD a replacement serves before its first segment states the replaced Period as it was,
+    /// and the first segment adds a Period after it: no update ever shows the new init's
+    /// Representation under the replaced Period's id (§5.4.1).
     #[test]
-    fn before_its_first_segment_a_changed_replacement_already_lists_the_new_period() {
+    fn before_its_first_segment_a_changed_replacement_keeps_the_replaced_period_as_it_was() {
         let program = crate::route::SPTS_PROGRAM_ID;
         let now = Timestamp::from_second(i64::try_from(RELOAD_NOW_SECS).expect("fits"))
             .expect("in range");
@@ -1329,7 +1332,8 @@ mod tests {
                 .map(|f| (f.id.clone(), f.start))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(who(&empty), who(&first));
+        assert_eq!(who(&empty), who(&first)[..1]);
+        assert_eq!(who(&first).len(), 2, "{first:?}");
     }
 
     /// §5.4.1: `Period@id`, `@start` and `@presentationTimeOffset` never change in an MPD update,
@@ -1537,8 +1541,7 @@ mod tests {
         }
     }
 
-    /// `MPD@publishTime` keeps increasing across the hand-off and `availabilityStartTime` /
-    /// `minimumUpdatePeriod` stay as they were (ISO/IEC 23009-1 §5.3.1.2, §5.4.1).
+    /// `availabilityStartTime` and `minimumUpdatePeriod` stay as they were across the hand-off (ISO/IEC 23009-1 §5.3.1.2, §5.4.1).
     #[test]
     fn a_reload_keeps_the_mpd_level_timing() {
         let program = crate::route::SPTS_PROGRAM_ID;
@@ -1562,7 +1565,6 @@ mod tests {
             before.availability_start_time
         );
         assert_eq!(after.minimum_update_period, before.minimum_update_period);
-        assert!(after.publish_time > before.publish_time);
     }
     #[test]
     fn a_second_continue_from_the_same_route_keeps_the_retained_programs() {

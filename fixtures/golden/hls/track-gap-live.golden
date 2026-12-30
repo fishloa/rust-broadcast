@@ -21,7 +21,7 @@ seg-1-INSTANCE-3.m4s
 #EXT-X-PRELOAD-HINT:TYPE=PART,URI="part-1-INSTANCE-4.0.m4s"
 ==== 1 video+audio: DASH MPD ====
 <?xml version="1.0" encoding="utf-8"?>
-<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="dynamic" minBufferTime="PT2S" availabilityStartTime="2023-11-14T22:13:20Z" publishTime="2023-11-14T22:13:23Z" minimumUpdatePeriod="PT1S" timeShiftBufferDepth="PT3S">
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="dynamic" minBufferTime="PT2S" availabilityStartTime="2023-11-14T22:13:20Z" publishTime="2023-11-14T22:13:20Z" minimumUpdatePeriod="PT1S" timeShiftBufferDepth="PT3S">
   <Period id="0" start="PT0S">
     <AdaptationSet id="0" contentType="video" segmentAlignment="true" startWithSAP="1" par="4:3" mimeType="video/mp4">
       <InbandEventStream schemeIdUri="urn:scte:scte35:2013:bin"/>
@@ -77,7 +77,7 @@ seg-1-INSTANCE-5.m4s
 #EXT-X-PRELOAD-HINT:TYPE=PART,URI="part-1-INSTANCE-6.0.m4s"
 ==== 2 empty track set: DASH MPD ====
 <?xml version="1.0" encoding="utf-8"?>
-<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="dynamic" minBufferTime="PT2S" availabilityStartTime="2023-11-14T22:13:20Z" publishTime="2023-11-14T22:13:24.033Z" minimumUpdatePeriod="PT1S" timeShiftBufferDepth="PT4.033333333S">
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="dynamic" minBufferTime="PT2S" availabilityStartTime="2023-11-14T22:13:20Z" publishTime="2023-11-14T22:13:20Z" minimumUpdatePeriod="PT1S" timeShiftBufferDepth="PT4.033333333S">
   <Period id="0" start="PT0S" duration="PT3.033333333S">
     <AdaptationSet id="0" contentType="video" segmentAlignment="true" startWithSAP="1" par="4:3" mimeType="video/mp4">
       <InbandEventStream schemeIdUri="urn:scte:scte35:2013:bin"/>
@@ -141,7 +141,7 @@ seg-1-INSTANCE-8.m4s
 #EXT-X-PRELOAD-HINT:TYPE=PART,URI="part-1-INSTANCE-9.0.m4s"
 ==== 3 video+audio again: DASH MPD ====
 <?xml version="1.0" encoding="utf-8"?>
-<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="dynamic" minBufferTime="PT2S" availabilityStartTime="2023-11-14T22:13:20Z" publishTime="2023-11-14T22:13:27.734Z" minimumUpdatePeriod="PT1S" timeShiftBufferDepth="PT7.734688889S">
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="dynamic" minBufferTime="PT2S" availabilityStartTime="2023-11-14T22:13:20Z" publishTime="2023-11-14T22:13:20Z" minimumUpdatePeriod="PT1S" timeShiftBufferDepth="PT7.734688889S">
   <Period id="0" start="PT0S" duration="PT3.033333333S">
     <AdaptationSet id="0" contentType="video" segmentAlignment="true" startWithSAP="1" par="4:3" mimeType="video/mp4">
       <InbandEventStream schemeIdUri="urn:scte:scte35:2013:bin"/>

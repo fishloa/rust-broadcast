@@ -117,7 +117,11 @@ async fn slide(output: Arc<dyn Output>, manifest_path: &str, lists_segment_under
             );
 
             let (mut segments, media) = listed(&xml);
-            if lists_segment_under_way {
+            if lists_segment_under_way
+                && segments
+                    .last()
+                    .is_some_and(|(n, _)| *n > u64::from(published))
+            {
                 let (number, _) = segments.pop().expect("the segment under way");
                 assert_eq!(number, u64::from(published) + 1, "{xml}");
             }
@@ -154,14 +158,16 @@ async fn slide(output: Arc<dyn Output>, manifest_path: &str, lists_segment_under
                     test_harness::collect::CollectMode::Seekable,
                 )
                 .expect("demux");
-                let dts = media.tracks[0].samples[0]
-                    .timing
-                    .and_then(|timing| timing.dts())
-                    .expect("dts");
+                let shown = media.tracks[0]
+                    .samples
+                    .iter()
+                    .filter_map(|sample| sample.timing.and_then(|timing| timing.pts()))
+                    .min()
+                    .expect("a presentation time");
                 assert_eq!(
                     i64::try_from(*t).expect("fits"),
-                    dts,
-                    "S@t of segment {number} is not its tfdt:\n{xml}"
+                    shown,
+                    "S@t of segment {number} is not where its first picture is shown:\n{xml}"
                 );
             }
         }

@@ -2149,11 +2149,39 @@ mod tests {
         let second_init = vec![0xBB; 8];
         route.set_init(program, first_init.clone());
         for seq in 1..=2u32 {
-            route.add_segment(program, seg(seq)).expect("add_segment");
+            route
+                .add_segment(
+                    program,
+                    SegmentInfo::new(
+                        crate::testutil::video_segment(
+                            seq,
+                            Duration::from_secs(4) * (seq - 1),
+                            Duration::from_secs(4),
+                        ),
+                        Duration::from_secs(4),
+                        seq,
+                    )
+                    .with_part_count(2),
+                )
+                .expect("add_segment");
         }
         route.set_init(program, second_init.clone());
         for seq in 3..=4u32 {
-            route.add_segment(program, seg(seq)).expect("add_segment");
+            route
+                .add_segment(
+                    program,
+                    SegmentInfo::new(
+                        crate::testutil::video_segment(
+                            seq,
+                            Duration::from_secs(4) * (seq - 1),
+                            Duration::from_secs(4),
+                        ),
+                        Duration::from_secs(4),
+                        seq,
+                    )
+                    .with_part_count(2),
+                )
+                .expect("add_segment");
         }
         let ll_hls = route.ll_hls(program).expect("program published");
         let instance = ll_hls.instance();

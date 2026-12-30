@@ -226,6 +226,16 @@ pub(crate) fn video_segment(
     start: std::time::Duration,
     duration: std::time::Duration,
 ) -> Vec<u8> {
+    segment_of_track(broadcast_core::ids::TrackId::new(1), seq, start, duration)
+}
+
+/// [`video_segment`] of the track `track`.
+pub(crate) fn segment_of_track(
+    track: broadcast_core::ids::TrackId,
+    seq: u32,
+    start: std::time::Duration,
+    duration: std::time::Duration,
+) -> Vec<u8> {
     const TICKS_PER_SEC: u128 = 90_000;
     let ticks = |time: std::time::Duration| {
         i64::try_from(
@@ -244,7 +254,7 @@ pub(crate) fn video_segment(
     transmux::pipeline::build_media_segment(
         seq,
         &[transmux::pipeline::FragmentTrackData::new(
-            broadcast_core::ids::TrackId::new(1),
+            track,
             u64::try_from(ticks(start)).expect("fits"),
             std::slice::from_ref(&sample),
         )],

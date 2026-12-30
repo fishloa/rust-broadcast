@@ -745,7 +745,8 @@ mod program_registry_tests {
     }
 
     fn seg(seq: u32, duration: Duration) -> transmux::ll_hls::SegmentInfo {
-        transmux::ll_hls::SegmentInfo::new(vec![seq as u8; 8], duration, seq).with_part_count(1)
+        let bytes = crate::testutil::video_segment(seq, duration * (seq - 1), duration);
+        transmux::ll_hls::SegmentInfo::new(bytes, duration, seq).with_part_count(1)
     }
 
     /// **The headline per-program-serving-state test (issue #805 task 6).**
@@ -3038,7 +3039,7 @@ mod program_registry_tests {
         assert_eq!(crate::testutil::get_bytes(&app, segment).await.0, ok);
         let (status, mpd) = crate::testutil::get_bytes(&app, "/cam/manifest.mpd").await;
         assert_eq!(status, ok);
-        assert_eq!(String::from_utf8_lossy(&mpd).matches("<Period").count(), 2);
+        assert_eq!(String::from_utf8_lossy(&mpd).matches("<Period").count(), 1);
 
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(old.strong_count(), 0, "the replaced session is freed");
@@ -3046,11 +3047,11 @@ mod program_registry_tests {
             crate::testutil::get_bytes(&app, segment).await.0,
             axum::http::StatusCode::NOT_FOUND
         );
-        let (status, mpd) = crate::testutil::get_bytes(&app, "/cam/manifest.mpd").await;
-        assert_eq!(status, ok);
         assert_eq!(
-            String::from_utf8_lossy(&mpd).matches("<Period").count(),
-            1,
+            crate::testutil::get_bytes(&app, "/cam/manifest.mpd")
+                .await
+                .0,
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
             "nothing that is no longer served stays listed"
         );
     }

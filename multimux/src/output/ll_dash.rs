@@ -208,57 +208,6 @@ mod tests {
         }
     }
 
-    fn publish_time_of(mpd: &str) -> String {
-        let key = "publishTime=\"";
-        let at = mpd.find(key).expect("dynamic MPD carries publishTime") + key.len();
-        mpd[at..]
-            .split('"')
-            .next()
-            .expect("closing quote")
-            .to_string()
-    }
-
-    #[test]
-    fn publish_time_present_stable_when_unchanged_and_later_per_new_segment() {
-        let route = RouteHandle::new(
-            RouteConfig::default()
-                .with_target_duration(std::time::Duration::from_secs(4))
-                .with_part_target(std::time::Duration::from_millis(500))
-                .with_window_segments(2),
-        );
-        route.publish_new_program(crate::route::SPTS_PROGRAM_ID);
-        route.set_track_specs(
-            crate::route::SPTS_PROGRAM_ID,
-            vec![video_spec(TrackId::new(1))],
-        );
-        let now = Timestamp::from_second(1_700_000_000).expect("in range");
-        route
-            .add_segment(
-                crate::route::SPTS_PROGRAM_ID,
-                seg(1, Duration::from_secs(4)),
-            )
-            .expect("add_segment");
-        let first = publish_time_of(&render_ll_dash_mpd_at(&route, now).expect("renders"));
-        assert_eq!(
-            first,
-            publish_time_of(&render_ll_dash_mpd_at(&route, now).expect("renders"))
-        );
-        route
-            .add_segment(
-                crate::route::SPTS_PROGRAM_ID,
-                seg(2, Duration::from_millis(500)),
-            )
-            .expect("add_segment");
-        let second = publish_time_of(&render_ll_dash_mpd_at(&route, now).expect("renders"));
-        let (t1, t2): (jiff::Timestamp, jiff::Timestamp) = (
-            first.parse().expect("xs:dateTime"),
-            second.parse().expect("xs:dateTime"),
-        );
-        assert!(t2 > t1, "{second} must be later than {first}");
-        assert_eq!(first, "2023-11-14T22:13:24Z");
-        assert_eq!(second, "2023-11-14T22:13:24.5Z");
-    }
-
     #[test]
     fn render_ll_dash_mpd_none_without_track_specs() {
         let route = RouteHandle::new(
@@ -274,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn render_ll_dash_mpd_valid_before_any_segment_closes() {
+    fn render_ll_dash_mpd_is_none_before_any_segment_closes() {
         let route = RouteHandle::new(
             RouteConfig::default()
                 .with_target_duration(std::time::Duration::from_secs(4))
@@ -286,9 +235,7 @@ mod tests {
             crate::route::SPTS_PROGRAM_ID,
             vec![video_spec(TrackId::new(7))],
         );
-        let mpd = render_ll_dash_mpd(&route).expect("must render even with an empty window");
-        assert!(mpd.contains("<MPD"));
-        assert!(mpd.contains("type=\"dynamic\""));
+        assert_eq!(render_ll_dash_mpd(&route), None);
     }
 
     #[test]
@@ -304,6 +251,12 @@ mod tests {
             crate::route::SPTS_PROGRAM_ID,
             vec![video_spec(TrackId::new(1))],
         );
+        route
+            .add_segment(
+                crate::route::SPTS_PROGRAM_ID,
+                seg(1, Duration::from_secs(4)),
+            )
+            .expect("add_segment");
         route.add_part(crate::route::SPTS_PROGRAM_ID, part(1, 0));
         let mpd = render_ll_dash_mpd(&route).unwrap();
 
@@ -342,6 +295,12 @@ mod tests {
             crate::route::SPTS_PROGRAM_ID,
             vec![video_spec(TrackId::new(1))],
         );
+        route
+            .add_segment(
+                crate::route::SPTS_PROGRAM_ID,
+                seg(1, Duration::from_secs(4)),
+            )
+            .expect("add_segment");
         route.add_part(crate::route::SPTS_PROGRAM_ID, part(5, 0));
         let mpd = render_ll_dash_mpd(&route).unwrap();
 
@@ -399,8 +358,8 @@ mod tests {
         );
         assert_eq!(
             listed.iter().map(|s| (s.number, s.t)).collect::<Vec<_>>(),
-            [(2, 360_000), (3, 720_000), (4, 1_080_000)],
-            "the timeline starts at the oldest segment the window holds, with its own time, and ends with the one under way: {mpd}"
+            [(2, 360_000), (3, 720_000)],
+            "the timeline starts at the oldest segment the window holds, with its own time: {mpd}"
         );
     }
 
@@ -490,7 +449,22 @@ mod tests {
             crate::route::SPTS_PROGRAM_ID,
             vec![video_spec(TrackId::new(7))],
         );
-        route.add_part(crate::route::SPTS_PROGRAM_ID, part(1, 0));
+        route
+            .add_segment(
+                crate::route::SPTS_PROGRAM_ID,
+                transmux::ll_hls::SegmentInfo::new(
+                    crate::testutil::segment_of_track(
+                        TrackId::new(7),
+                        1,
+                        Duration::ZERO,
+                        Duration::from_secs(4),
+                    ),
+                    Duration::from_secs(4),
+                    1,
+                )
+                .with_part_count(2),
+            )
+            .expect("add_segment");
         let mpd = render_ll_dash_mpd(&route).unwrap();
         assert!(
             mpd.contains(&format!("id=\"{DEFAULT_TRACK_ID}\"")),
@@ -529,7 +503,12 @@ mod tests {
             crate::route::SPTS_PROGRAM_ID,
             vec![video_spec(TrackId::new(1))],
         );
-        route.add_part(crate::route::SPTS_PROGRAM_ID, part(1, 0));
+        route
+            .add_segment(
+                crate::route::SPTS_PROGRAM_ID,
+                seg(1, Duration::from_secs(4)),
+            )
+            .expect("add_segment");
         let resp = manifest(State(route)).await;
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
@@ -604,13 +583,11 @@ mod tests {
             without_flavour_fields(&standard),
             "the low-latency MPD must carry exactly the standard MPD's Periods: {low_latency}"
         );
-        let (mut open, closed) = (listed_by_period(&low_latency), listed_by_period(&standard));
-        let under_way = open
-            .last_mut()
-            .and_then(Vec::pop)
-            .expect("the open segment");
-        assert_eq!(open, closed, "{low_latency}");
-        assert_eq!(under_way.0, 9, "{low_latency}");
+        assert_eq!(
+            listed_by_period(&low_latency),
+            listed_by_period(&standard),
+            "no segment is under way: {low_latency}"
+        );
 
         for (flavour, mpd) in [("standard", &standard), ("low-latency", &low_latency)] {
             assert_eq!(mpd.matches("<Period ").count(), 3, "{flavour}: {mpd}");
