@@ -3625,55 +3625,6 @@ pub(crate) mod segmenter_tests {
     }
 
     #[test]
-    fn leader_parts_pairs_each_cut_with_its_own_renditions_part() {
-        let (_trunk, _writer, _audio_trunk, siblings, mut segmenter) = audio_follower_segmenter();
-        let _ = &siblings;
-        let (subtitle_trunk, _subtitle_writer) = counted_trunk();
-        segmenter.subtitle_followers = vec![
-            crate::segmenter::subtitle::SubtitleFollower::try_new(
-                &crate::segmenter::subtitle::TeletextPage {
-                    source_track: TrackId::new(2),
-                    language: "en".to_string(),
-                    hearing_impaired: false,
-                    magazine: 8,
-                    page: 0x89,
-                },
-                Timescale::try_new(90_000).expect("non-zero timescale"),
-                &subtitle_trunk,
-                crate::publish_queue::test_publish_limits(),
-                stage::Instant::ZERO,
-            )
-            .expect("subtitle follower"),
-        ];
-        let cut = |msn: u64, part: u32| LeaderPart {
-            cut: PartCutReady {
-                msn: broadcast_hls::MediaSequence::new(msn),
-                part_index: PartIndex::new(part),
-                start_dts: 0,
-                timescale: Timescale::try_new(90_000).expect("non-zero timescale"),
-            },
-            duration: Duration::ZERO,
-        };
-        let cuts: Vec<LeaderPart> = vec![cut(1, 0), cut(1, 1), cut(2, 0)];
-        let parts = vec![
-            PartInfo::new(vec![2], Duration::from_millis(300), 2, PartIndex::new(0)),
-            PartInfo::new(vec![1], Duration::from_millis(200), 1, PartIndex::new(1)),
-            PartInfo::new(vec![0], Duration::from_millis(100), 1, PartIndex::new(0)),
-        ];
-        let leader_parts =
-            segmenter.leader_parts(&cuts.iter().map(|p| p.cut).collect::<Vec<_>>(), &parts);
-        assert_eq!(
-            leader_parts.iter().map(|p| p.duration).collect::<Vec<_>>(),
-            vec![
-                Duration::from_millis(100),
-                Duration::from_millis(200),
-                Duration::from_millis(300)
-            ],
-            "each cut uses its own (msn, part index) part, never another rendition's"
-        );
-    }
-
-    #[test]
     fn note_leader_segments_remembers_recent_durations_and_bounds_history() {
         let (_trunk, _writer, _audio, _siblings, mut segmenter) = audio_follower_segmenter();
         let segments: Vec<ReadySegment> = (1..=513u32)

@@ -258,6 +258,7 @@ enum Ready {
 }
 
 /// A part the leader has cut, with the duration its own playlist lists.
+#[derive(Debug, Clone, Copy)]
 pub struct LeaderPart {
     /// The leader's part boundary, including its media sequence number.
     pub cut: PartCutReady,

@@ -3320,9 +3320,9 @@ fn a_follower_part_after_a_silent_segment_does_not_span_the_silence() {
 
 /// A follower that loses 1.05 s of sound inside a leader segment lists a part
 /// without media for each leader part it has no sample in (RFC 8216bis
-/// section 4.4.4.9, `GAP`): its parts are numbered without a hole and add up
-/// to each segment, and the segments state the time from the first sample to
-/// the last. The lost time was in the segment and in no part (#5310).
+/// section 4.4.4.9, `GAP`), and every part states what the leader's does: its
+/// parts are numbered without a hole and add up to each segment. The lost
+/// time was in the segment and in no part (#5310).
 #[test]
 fn a_follower_that_loses_sound_inside_a_segment_lists_parts_without_media() {
     const LEADER_HZ: i64 = 90_000;
@@ -3343,11 +3343,12 @@ fn a_follower_that_loses_sound_inside_a_segment_lists_parts_without_media() {
     for segment in 1..=4u64 {
         let start = (segment as i64 - 1) * LEADER_HZ;
         for part in 0..5u32 {
-            seg.follow_part(
+            seg.follow_part_stating(
                 broadcast_hls::MediaSequence::new(segment),
                 broadcast_hls::PartIndex::new(part),
                 start + i64::from(part) * PART_TICKS,
                 leader,
+                Duration::from_millis(200),
             )
             .unwrap();
         }
@@ -3388,14 +3389,14 @@ fn a_follower_that_loses_sound_inside_a_segment_lists_parts_without_media() {
         .sum();
     assert_eq!(
         without_media,
-        Duration::from_millis(968),
-        "from the leader's cut at 1.4 s to the first sample after the loss"
+        Duration::from_millis(800),
+        "the leader's four parts from 1.4 s to 2.2 s, in which no sample starts"
     );
     let stated: Duration = segments.iter().map(|s| s.duration).sum();
     assert_eq!(
         stated,
-        Duration::from_nanos(4_010_666_667),
-        "from the first sample to the end of the 188th frame"
+        Duration::from_millis(19 * 200 + 192),
+        "nineteen parts of the leader and the sound behind its last cut"
     );
 }
 

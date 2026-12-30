@@ -29,6 +29,8 @@ use broadcast_core::stage;
 use broadcast_core::timescale::cmp_ticks;
 use transmux::audio_profile::AudioTrackSelector;
 use transmux::ll_hls::{LlHlsSegmenter, PartCutReady, PartInfo, SegmentInfo};
+
+use crate::segmenter::subtitle::LeaderPart;
 use transmux::pipeline::{Sample, TrackSpec};
 
 use crate::ids::SegmentSeq;
@@ -142,7 +144,7 @@ pub struct AudioFollower {
     /// See [`Self::set_origin`].
     zero_us: Option<i64>,
     timescale: broadcast_core::timescale::Timescale,
-    cuts: VecDeque<PartCutReady>,
+    cuts: VecDeque<LeaderPart>,
     newest_dts: Option<i64>,
     next_seq: u32,
     next_timeline_ns: u64,
@@ -402,8 +404,8 @@ impl AudioFollower {
 
     /// Applies part boundaries the leader has just cut, cutting matching
     /// audio parts as soon as the audio reaches each boundary.
-    pub fn on_part_cuts(&mut self, cuts: Vec<PartCutReady>, leaders: &LeaderDurations) {
-        self.cuts.extend(cuts);
+    pub fn on_part_cuts(&mut self, parts: &[LeaderPart], leaders: &LeaderDurations) {
+        self.cuts.extend(parts);
         self.release_cuts(false);
         self.publish_ready(leaders);
     }
@@ -416,23 +418,24 @@ impl AudioFollower {
     /// Applies queued leader boundaries once the audio has reached them, so a
     /// segment is never closed before the audio it will contain has arrived.
     fn release_cuts(&mut self, force: bool) {
-        while let Some(cut) = self.cuts.front().copied() {
+        while let Some(part) = self.cuts.front().copied() {
             let ready = force
                 || self.origin.is_none()
-                || self.caught_up(&cut)
+                || self.caught_up(&part.cut)
                 || self.cuts.len() > self.limits.max_queued_cuts;
             if !ready {
                 return;
             }
             self.cuts.pop_front();
-            self.follow(&cut);
+            self.follow(&part);
         }
     }
 
     /// The first leader boundary fixes the shared origin and puts the
     /// segmenter in follower mode before any sample reaches it, so it never
     /// cuts on its own.
-    fn follow(&mut self, cut: &PartCutReady) {
+    fn follow(&mut self, part: &LeaderPart) {
+        let cut = &part.cut;
         let first = self.origin.is_none();
         if first {
             self.next_seq = u32::try_from(cut.msn.value()).unwrap_or(u32::MAX);
@@ -442,10 +445,13 @@ impl AudioFollower {
             });
             self.seg.set_timeline_origin(zero, timescale);
         }
-        if let Err(e) = self
-            .seg
-            .follow_part(cut.msn, cut.part_index, cut.start_dts, cut.timescale)
-        {
+        if let Err(e) = self.seg.follow_part_stating(
+            cut.msn,
+            cut.part_index,
+            cut.start_dts,
+            cut.timescale,
+            part.duration,
+        ) {
             self.report(DamageKind::TimelineRepaired, "audio follower leader cut");
             tracing::warn!(error = %e, "audio follower follow_part failed");
         }
@@ -675,16 +681,19 @@ mod follower_tests {
         Sample::new(vec![0u8; 8], Some(dts), Some(dts), Some(3_000), false).expect("valid timing")
     }
 
-    fn cut_part(msn: u64, part: u32, start_dts: i64) -> PartCutReady {
-        PartCutReady {
-            msn: broadcast_hls::MediaSequence::new(msn),
-            part_index: broadcast_hls::PartIndex::new(part),
-            start_dts,
-            timescale: ts_90k(),
+    fn cut_part(msn: u64, part: u32, start_dts: i64) -> LeaderPart {
+        LeaderPart {
+            cut: PartCutReady {
+                msn: broadcast_hls::MediaSequence::new(msn),
+                part_index: broadcast_hls::PartIndex::new(part),
+                start_dts,
+                timescale: ts_90k(),
+            },
+            duration: Duration::from_secs(1),
         }
     }
 
-    fn cut(msn: u64, start_dts: i64) -> PartCutReady {
+    fn cut(msn: u64, start_dts: i64) -> LeaderPart {
         cut_part(msn, 0, start_dts)
     }
 
@@ -821,8 +830,8 @@ mod follower_tests {
         let (_trunk, mut follower) = follower();
         follower.timescale = ts_90k();
         follower.newest_dts = Some(48_000);
-        assert!(follower.caught_up(&cut(1, 48_000)));
-        assert!(!follower.caught_up(&cut(1, 96_000)));
+        assert!(follower.caught_up(&cut(1, 48_000).cut));
+        assert!(!follower.caught_up(&cut(1, 96_000).cut));
     }
 
     #[test]
@@ -832,7 +841,7 @@ mod follower_tests {
         follower.origin = Some((0, ts_90k()));
         follower.newest_dts = Some(0);
         let leaders = LeaderDurations::new();
-        follower.on_part_cuts(vec![cut(1, 90_000)], &leaders);
+        follower.on_part_cuts(&[cut(1, 90_000)], &leaders);
         assert_eq!(follower.cuts.len(), 1, "the audio has not reached the cut");
 
         follower.push(frame(90_000), &leaders);
@@ -850,7 +859,7 @@ mod follower_tests {
         follower.newest_dts = Some(0);
         let leaders = LeaderDurations::new();
         for msn in 1..=u64::try_from(TEST_MAX_QUEUED_CUTS).unwrap() {
-            follower.on_part_cuts(vec![cut(msn, 1_000_000)], &leaders);
+            follower.on_part_cuts(&[cut(msn, 1_000_000)], &leaders);
         }
         assert_eq!(
             follower.cuts.len(),
@@ -858,7 +867,7 @@ mod follower_tests {
             "at the cap the boundaries are still held"
         );
         follower.on_part_cuts(
-            vec![cut(
+            &[cut(
                 u64::try_from(TEST_MAX_QUEUED_CUTS).unwrap() + 1,
                 1_000_000,
             )],
@@ -900,7 +909,7 @@ mod follower_tests {
         let mut cursor = trunk.subscribe_segments();
 
         follower.push(frame(0), &leaders);
-        follower.on_part_cuts(vec![cut(5, 0)], &leaders);
+        follower.on_part_cuts(&[cut(5, 0)], &leaders);
         assert_eq!(follower.next_seq, 5, "following adopts the leader's number");
         follower.push(frame(90_000), &leaders);
         follower.finish(&leaders);
@@ -939,11 +948,11 @@ mod follower_tests {
             .map(|seq| (seq, Duration::from_secs(2)))
             .collect();
         let mut cursor = trunk.subscribe_segments();
-        follower.on_part_cuts(vec![cut(5, 0), cut(6, 180_000)], &leaders);
+        follower.on_part_cuts(&[cut(5, 0), cut(6, 180_000)], &leaders);
         for at in (270_000..540_000).step_by(3_000) {
             follower.push(frame(at), &leaders);
         }
-        follower.on_part_cuts(vec![cut(7, 360_000)], &leaders);
+        follower.on_part_cuts(&[cut(7, 360_000)], &leaders);
         follower.finish(&leaders);
         let mut entries = Vec::new();
         while let Some(item) = cursor.poll() {
@@ -968,7 +977,7 @@ mod follower_tests {
 
         follower.push(frame(0), &leaders);
         follower.push(frame(90_000), &leaders);
-        follower.on_part_cuts(vec![cut_part(5, 0, 0), cut_part(5, 1, 30_000)], &leaders);
+        follower.on_part_cuts(&[cut_part(5, 0, 0), cut_part(5, 1, 30_000)], &leaders);
         follower.finish(&leaders);
 
         assert!(

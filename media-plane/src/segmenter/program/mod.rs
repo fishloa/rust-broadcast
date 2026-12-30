@@ -94,7 +94,7 @@ use crate::trunk::{SampleCursor, SampleCursorItem, SegmentEntry, SegmentWriter, 
 use broadcast_common::bcp47_language;
 use dvb_si::descriptors::atsc_caption_service::AtscCaptionService;
 use transmux::Container;
-use transmux::ll_hls::{LlHlsSegmenter, PartCutReady, PartInfo};
+use transmux::ll_hls::{LlHlsSegmenter, PartInfo};
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 use transmux::ts_hls::StreamingTsHlsSegmenter;
 use transmux::{CaptionDetector, DetectedCaption, declared_caption_services};
@@ -784,9 +784,9 @@ impl AnySegmenter {
         }
     }
 
-    fn take_ready_part_cuts(&mut self) -> Vec<PartCutReady> {
+    fn take_ready_part_cuts(&mut self) -> Vec<LeaderPart> {
         match self {
-            AnySegmenter::Fmp4(seg) => seg.take_ready_part_cuts(),
+            AnySegmenter::Fmp4(seg) => leader_parts(seg),
             AnySegmenter::Ts(_) => Vec::new(),
         }
     }
@@ -2933,12 +2933,11 @@ impl ProgramSegmenter {
                     if let Some(gap) = self.gap {
                         resume = resume.from_segment(gap.resume_segment.value());
                     }
-                    let part_cuts = old_seg.take_ready_part_cuts();
+                    let leader_parts = leader_parts(old_seg);
                     self.note_leader_segments(&segments);
-                    let leader_parts = self.leader_parts(&part_cuts, &parts);
                     let last_flushed = segments.iter().map(|s| s.segment_seq.value()).max();
                     self.publish_in_stream_order(parts, segments);
-                    self.feed_followers(part_cuts, &leader_parts);
+                    self.feed_followers(&leader_parts);
                     self.finish_followers();
                     let last_queued = self
                         .last_queued_segment(trunk)
@@ -3155,11 +3154,10 @@ impl ProgramSegmenter {
         self.drain_pending(now);
         let parts = self.seg.take_ready_parts();
         let segments = self.seg.take_ready_segments();
-        let part_cuts = self.seg.take_ready_part_cuts();
+        let leader_parts = self.seg.take_ready_part_cuts();
         self.note_leader_segments(&segments);
-        let leader_parts = self.leader_parts(&part_cuts, &parts);
         let counts = self.publish_in_stream_order(parts, segments);
-        self.feed_followers(part_cuts, &leader_parts);
+        self.feed_followers(&leader_parts);
         counts
     }
 
@@ -3188,30 +3186,11 @@ impl ProgramSegmenter {
         }
     }
 
-    /// The cuts paired with the duration the leader's own part has, for the
-    /// subtitle followers: their parts carry the video playlist's durations.
-    fn leader_parts(&self, cuts: &[PartCutReady], parts: &[PartInfo]) -> Vec<LeaderPart> {
-        if self.subtitle_followers.is_empty() {
-            return Vec::new();
-        }
-        cuts.iter()
-            .filter_map(|cut| {
-                let part = parts.iter().find(|p| {
-                    u64::from(p.segment_seq) == u64::from(cut.msn) && p.part_index == cut.part_index
-                })?;
-                Some(LeaderPart {
-                    cut: *cut,
-                    duration: part.duration,
-                })
-            })
-            .collect()
-    }
-
-    fn feed_followers(&mut self, cuts: Vec<PartCutReady>, leader_parts: &[LeaderPart]) {
+    fn feed_followers(&mut self, leader_parts: &[LeaderPart]) {
         for follower in &mut self.subtitle_followers {
             follower.on_part_cuts(leader_parts, &self.leader_durations);
         }
-        if cuts.is_empty() {
+        if leader_parts.is_empty() {
             return;
         }
         let leader_target = self.seg.part_target();
@@ -3219,7 +3198,7 @@ impl ProgramSegmenter {
             if let Some(target) = leader_target {
                 follower.set_leader_part_target(target);
             }
-            follower.on_part_cuts(cuts.clone(), &self.leader_durations);
+            follower.on_part_cuts(leader_parts, &self.leader_durations);
         }
     }
 
@@ -3994,6 +3973,14 @@ impl SegmenterLimits {
         self.anchor_wait = anchor_wait;
         self
     }
+}
+
+/// The parts the leader has cut since they were last taken, each boundary
+/// with the time its part states: the followers' parts state the same.
+fn leader_parts(seg: &mut LlHlsSegmenter) -> Vec<LeaderPart> {
+    let cuts = seg.take_ready_stated_cuts().into_iter();
+    cuts.map(|(cut, duration)| LeaderPart { cut, duration })
+        .collect()
 }
 
 #[cfg(test)]

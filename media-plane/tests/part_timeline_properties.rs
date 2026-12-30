@@ -350,6 +350,8 @@ const PART_WITHIN_TARGET: &str = "no part with sound in it lasts longer than the
 /// The sound's own playlist does not state the time for which the sound is
 /// lost: no part of it can (as before #5310).
 const ON_TIME: &str = "a playlist states the time from its first sample to its last";
+const SAME_PARTS: &str =
+    "a part of the sound's playlist states what the same part of the main one states";
 const EVERY_SAMPLE: &str = "every sample of the source is served once";
 
 /// The segments that wait for their key frame, as with a long GOP, and
@@ -457,6 +459,45 @@ fn check_time(
     if stated < least - frame || stated > most + frame {
         let detail = format!("{stated:.3} s stated, {least:.3} to {most:.3} s of media");
         found.push((ON_TIME, detail));
+    }
+}
+
+/// The sound's playlist states, part by part, what the main one states;
+/// where one of the two lists no part (a segment without media), their
+/// segments last the same. Its last segment ends with the sound it has left,
+/// which states itself.
+fn check_same_parts(
+    main: &Playlist,
+    rendition: &Playlist,
+    found: &mut Vec<(&'static str, String)>,
+) {
+    let Some((_, before_the_last)) = rendition.segments.split_last() else {
+        return;
+    };
+    for segment in before_the_last {
+        let Some(of_main) = main.segments.iter().find(|s| s.number == segment.number) else {
+            continue;
+        };
+        let stated = |s: &Segment| {
+            s.parts
+                .iter()
+                .map(|p| (p.index, p.duration))
+                .collect::<Vec<_>>()
+        };
+        let without_parts = segment.parts.is_empty() || of_main.parts.is_empty();
+        let same = match without_parts {
+            true => segment.duration.abs_diff(of_main.duration) < Duration::from_micros(1),
+            false => stated(segment) == stated(of_main),
+        };
+        if !same {
+            let detail = format!(
+                "segment {}: {:?} against {:?}",
+                segment.number,
+                stated(segment),
+                stated(of_main)
+            );
+            found.push((SAME_PARTS, detail));
+        }
     }
 }
 
@@ -578,7 +619,12 @@ fn a_playlist_states_what_it_serves_whatever_the_source_does() {
                 if let Some(rendition) = &served.rendition {
                     check(rendition, &waiting, &mut found);
                     let spans_rendition = spans(rendition);
-                    check_time(rendition, spans_rendition..=spans_rendition, &mut found);
+                    check_time(
+                        rendition,
+                        spans_rendition..=spans_rendition + stated_twice,
+                        &mut found,
+                    );
+                    check_same_parts(&served.main, rendition, &mut found);
                 }
                 check_samples(&served, arrivals.len(), &mut found);
                 runs += 1;

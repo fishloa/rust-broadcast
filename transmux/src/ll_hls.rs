@@ -473,8 +473,9 @@ pub struct LlHlsSegmenter {
     ready_cuts: VecDeque<CutPlan>,
     /// Leader mode: hand out each part boundary as the part closes.
     record_part_cuts: bool,
-    /// Part boundaries handed out as parts close (leader mode), not yet taken.
-    ready_part_cuts: VecDeque<PartCutReady>,
+    /// Part boundaries handed out as parts close (leader mode), not yet
+    /// taken, each with the time its part states.
+    ready_part_cuts: VecDeque<(PartCutReady, Duration)>,
     /// Ticks that the anchor's last sample, not yet in a part, lasts beyond
     /// the time it was pushed with ([`LlHlsSegmenter::push_held`]): it is
     /// written lasting that much longer.
@@ -494,11 +495,16 @@ pub struct LlHlsSegmenter {
     inc_next_part: usize,
     /// Parts actually emitted for the open incremental segment.
     inc_part_count: u32,
-    /// Up to where a follower's parts stated time, on its decode line in the
-    /// anchor's ticks: `None` before its first sample.
-    follower_stated: Option<u64>,
-    /// Where the open follower segment's parts began to state time.
-    follower_segment_from: Option<u64>,
+    /// What the leader's part states for each part of the open incremental
+    /// segment's plan: `None` where the caller gave none, and the follower's
+    /// part states its own media.
+    plan_states: Vec<Option<Duration>>,
+    /// What the parts of the open follower segment that state what the
+    /// leader's parts do state together.
+    follower_segment_states: Duration,
+    /// The media of the parts of the open follower segment that state their
+    /// own, in the anchor's ticks.
+    follower_segment_media: u64,
     /// The open follower segment's parts without media that no part with
     /// media follows yet: a segment of nothing else lists no part.
     gap_parts: Vec<PartInfo>,
@@ -674,8 +680,9 @@ impl LlHlsSegmenter {
             incremental: false,
             inc_next_part: 0,
             inc_part_count: 0,
-            follower_stated: None,
-            follower_segment_from: None,
+            plan_states: Vec::new(),
+            follower_segment_states: Duration::ZERO,
+            follower_segment_media: 0,
             gap_parts: Vec::new(),
             part_deferred: false,
             segment_part_bytes: Vec::new(),
@@ -1117,6 +1124,39 @@ impl LlHlsSegmenter {
         start: i64,
         timescale: Timescale,
     ) -> Result<()> {
+        self.follow_cut(segment_seq, part_index, start, timescale, None)
+    }
+
+    /// [`Self::follow_part`] for a part that states `states` in the leader's
+    /// playlist: the follower's part states the same, whatever media it
+    /// holds, and one that holds none is listed without bytes once its
+    /// segment has media, so both playlists state the same time part by part
+    /// (RFC 8216bis section 4.4.4.9, `GAP=YES`;
+    /// `private/specs-verified/hls/ietf/rfc8216bis-low-latency.md`). The
+    /// parts behind the leader's last one, at the end of the stream, state
+    /// their own media.
+    ///
+    /// # Errors
+    /// As [`Self::follow_part`].
+    pub fn follow_part_stating(
+        &mut self,
+        segment_seq: MediaSequence,
+        part_index: broadcast_hls::PartIndex,
+        start: i64,
+        timescale: Timescale,
+        states: Duration,
+    ) -> Result<()> {
+        self.follow_cut(segment_seq, part_index, start, timescale, Some(states))
+    }
+
+    fn follow_cut(
+        &mut self,
+        segment_seq: MediaSequence,
+        part_index: broadcast_hls::PartIndex,
+        start: i64,
+        timescale: Timescale,
+        states: Option<Duration>,
+    ) -> Result<()> {
         if !self.incremental {
             let cut_on_own = !self.ready.is_empty()
                 || self
@@ -1152,6 +1192,7 @@ impl LlHlsSegmenter {
             self.incremental = true;
             self.inc_next_part = 0;
             self.inc_part_count = 0;
+            self.plan_states.clear();
             self.current_segment = u32::try_from(segment_seq.value()).map_err(|_| {
                 Error::invalid_config("segment_seq", "exceeds the u32 segment range")
             })?;
@@ -1182,6 +1223,7 @@ impl LlHlsSegmenter {
         }
         plan.parts
             .push(PartCut::new(part_index, start, Some(timescale)));
+        self.plan_states.push(states);
         self.try_emit_inc_parts()
     }
 
@@ -1195,7 +1237,8 @@ impl LlHlsSegmenter {
             if !reached {
                 break;
             }
-            self.emit_inc_part(segment_seq, Some(next))?;
+            let states = self.plan_states[self.inc_next_part];
+            self.emit_inc_part(segment_seq, Some(next), states)?;
             self.inc_next_part += 1;
         }
         Ok(())
@@ -1216,8 +1259,15 @@ impl LlHlsSegmenter {
     }
 
     /// Emit the samples from each track's `part_start` up to `end` (all of
-    /// them when `None`) as one part. Returns whether a part was produced.
-    fn emit_inc_part(&mut self, segment_seq: u32, end: Option<(i64, Timescale)>) -> Result<bool> {
+    /// them when `None`) as one part, which states what the leader's part
+    /// `states`, or its own media. Returns whether a part with media was
+    /// produced.
+    fn emit_inc_part(
+        &mut self,
+        segment_seq: u32,
+        end: Option<(i64, Timescale)>,
+        states: Option<Duration>,
+    ) -> Result<bool> {
         let take_ends: Vec<usize> = self
             .tracks
             .iter()
@@ -1237,9 +1287,10 @@ impl LlHlsSegmenter {
             .map(|(t, &e)| e > t.part_start)
             .collect();
         let Some(first_ti) = active.iter().position(|&a| a) else {
-            let silence = self.state_follower_silence(end);
-            self.hold_part_without_media(silence, segment_seq);
-            return Ok(!silence.is_zero());
+            if let Some(states) = states {
+                self.hold_part_without_media(states, segment_seq);
+            }
+            return Ok(false);
         };
         for (t, &e) in self.tracks.iter_mut().zip(&take_ends) {
             t.take_gaps(e);
@@ -1268,10 +1319,8 @@ impl LlHlsSegmenter {
             .first()
             .is_some_and(|f| f.samples.iter().any(|s| s.flags.is_sync));
         self.record_part_bytes(&bytes);
-        let lead = &self.tracks[first_ti].pending;
-        let media = lead.end_of(self.tracks[first_ti].part_start)..lead.end_of(take_ends[first_ti]);
-        let (in_front, duration) = self.state_follower_media(first_ti, media, end);
-        self.hold_part_without_media(in_front, segment_seq);
+        let media = self.tracks[first_ti].part_start..take_ends[first_ti];
+        let duration = self.state_follower_part(first_ti, media, states);
 
         for (t, &e) in self.tracks.iter_mut().zip(&take_ends) {
             t.part_start = e;
@@ -1291,13 +1340,32 @@ impl LlHlsSegmenter {
         Ok(true)
     }
 
+    /// What a follower's part over `pending[media]` of `track` states: what
+    /// the leader's part `states`, else its own media. Either counts in its
+    /// segment.
+    fn state_follower_part(
+        &mut self,
+        track: usize,
+        media: core::ops::Range<usize>,
+        states: Option<Duration>,
+    ) -> Duration {
+        if let Some(states) = states {
+            self.follower_segment_states = self.follower_segment_states.saturating_add(states);
+            return states;
+        }
+        let t = &self.tracks[track];
+        let (ticks, scale) = (t.span(media), t.spec.timescale);
+        let anchor = self.tracks[self.anchor].spec.timescale;
+        self.follower_segment_media +=
+            broadcast_core::timescale::rescale_u64(ticks, scale, anchor, Rounding::Floor);
+        ticks_duration(ticks, scale)
+    }
+
     /// Hold a part of the open follower segment that stands for `duration`
     /// of time without media, until a part with media follows it or the
-    /// segment closes with media in it. None for no time.
+    /// segment closes with media in it.
     fn hold_part_without_media(&mut self, duration: Duration, segment_seq: u32) {
-        if duration.is_zero() {
-            return;
-        }
+        self.follower_segment_states = self.follower_segment_states.saturating_add(duration);
         self.gap_parts.push(PartInfo {
             bytes: Vec::new(),
             duration,
@@ -1307,64 +1375,6 @@ impl LlHlsSegmenter {
             finding: None,
         });
         self.inc_part_count += 1;
-    }
-
-    /// What a follower's part over `media` (where its samples begin and end
-    /// on the decode line of `track`) states: the time without media in front
-    /// of it, and the part itself, which lasts to the leader's `cut` where
-    /// its media ends before it. Time the parts before it left unstated
-    /// goes into the part while it stays within the part target, and into a
-    /// part without media in front of it otherwise (RFC 8216bis section
-    /// 4.4.4.9).
-    fn state_follower_media(
-        &mut self,
-        track: usize,
-        media: core::ops::Range<u64>,
-        cut: Option<(i64, Timescale)>,
-    ) -> (Duration, Duration) {
-        let scale = self.tracks[self.anchor].spec.timescale;
-        let from_scale = self.tracks[track].spec.timescale;
-        let anchored = |at: u64| {
-            broadcast_core::timescale::rescale_u64(at, from_scale, scale, Rounding::Floor)
-        };
-        let from = self.follower_stated.unwrap_or(anchored(media.start));
-        let cut = cut.and_then(|cut| self.placed_cut(cut));
-        let until = anchored(media.end).max(cut.unwrap_or(0)).max(from);
-        self.follower_stated = Some(until);
-        self.follower_segment_from.get_or_insert(from);
-        let whole = until - from;
-        let over_target = whole > self.part_target_in(scale);
-        let in_front = anchored(media.start).saturating_sub(from);
-        let in_front = if over_target { in_front.min(whole) } else { 0 };
-        (
-            ticks_duration(in_front, scale),
-            ticks_duration(whole - in_front, scale),
-        )
-    }
-
-    /// What a part of a follower without media states: the time up to the
-    /// leader's `cut` that its parts have not stated. Nothing before the
-    /// follower's first sample, or where no origin places the cut.
-    fn state_follower_silence(&mut self, cut: Option<(i64, Timescale)>) -> Duration {
-        let scale = self.tracks[self.anchor].spec.timescale;
-        let placed = cut.and_then(|cut| self.placed_cut(cut));
-        let (Some(from), Some(until)) = (self.follower_stated, placed) else {
-            return Duration::ZERO;
-        };
-        if until <= from {
-            return Duration::ZERO;
-        }
-        self.follower_stated = Some(until);
-        self.follower_segment_from.get_or_insert(from);
-        ticks_duration(until - from, scale)
-    }
-
-    /// Where the leader's cut lies on a follower's decode line, in the
-    /// anchor's ticks.
-    fn placed_cut(&self, (at, ts): (i64, Timescale)) -> Option<u64> {
-        let scale = self.tracks[self.anchor].spec.timescale;
-        let at = self.placed(scale, rescale_i64(at, ts, scale, Rounding::Ceil))?;
-        u64::try_from(at).ok()
     }
 
     /// Where a sample of a track in `scale` that decodes at `dts` lies on a
@@ -1426,15 +1436,16 @@ impl LlHlsSegmenter {
         for k in self.inc_next_part..starts.len() {
             let part_end = starts.get(k + 1).map(|s| s.1).or(end);
             if part_end.is_some() {
-                self.emit_inc_part(plan.segment_seq, part_end)?;
+                let states = self.plan_states[k];
+                self.emit_inc_part(plan.segment_seq, part_end, states)?;
                 continue;
             }
             while let Some(cut) = self.follower_tail_cut() {
-                if !self.emit_inc_part(plan.segment_seq, Some(cut))? {
+                if !self.emit_inc_part(plan.segment_seq, Some(cut), None)? {
                     break;
                 }
             }
-            self.emit_inc_part(plan.segment_seq, None)?;
+            self.emit_inc_part(plan.segment_seq, None, None)?;
         }
         let splits: Vec<usize> = self
             .tracks
@@ -1552,7 +1563,6 @@ impl LlHlsSegmenter {
         let seg_seq = plan.segment_seq;
         self.inc_part_count = 0;
         for k in 0..nparts {
-            let cut = part_starts.get(k + 1).map(|&(_, at, ts)| (at, ts)).or(end);
             let frags: Vec<FragmentTrackData<'_>> = self
                 .tracks
                 .iter()
@@ -1565,8 +1575,6 @@ impl LlHlsSegmenter {
                 })
                 .collect();
             let Some(first) = frags.first() else {
-                let silence = self.state_follower_silence(cut);
-                self.hold_part_without_media(silence, seg_seq);
                 continue;
             };
             let bytes = build_chunk(
@@ -1584,13 +1592,9 @@ impl LlHlsSegmenter {
                     track: first.track_id,
                 })?;
             let independent = first.samples.iter().any(|s| s.flags.is_sync);
-            let lead = &self.tracks[first_ti].pending;
-            let media = lead.end_of(bounds[first_ti][k])..lead.end_of(bounds[first_ti][k + 1]);
-            let (in_front, duration) = self.state_follower_media(first_ti, media, cut);
-            self.hold_part_without_media(in_front, seg_seq);
+            let media = bounds[first_ti][k]..bounds[first_ti][k + 1];
+            let duration = self.state_follower_part(first_ti, media, None);
             self.record_part_bytes(&bytes);
-            self.ready
-                .extend(self.gap_parts.drain(..).map(LlHlsStageOutput::Part));
             self.ready.push_back(LlHlsStageOutput::Part(PartInfo {
                 bytes,
                 duration,
@@ -1650,16 +1654,13 @@ impl LlHlsSegmenter {
                 t.pending.restart_at_front();
             }
         }
-        let from = self.follower_segment_from.take();
+        let media = core::mem::take(&mut self.follower_segment_media);
+        let media = ticks_duration(media, self.tracks[self.anchor].spec.timescale);
+        let duration = core::mem::take(&mut self.follower_segment_states).saturating_add(media);
         if splits.iter().all(|&b| b == 0) {
             self.gap_parts.clear();
             return Ok(());
         }
-        let stated = self.follower_stated.zip(from);
-        let duration = ticks_duration(
-            stated.map_or(0, |(until, from)| until.saturating_sub(from)),
-            self.tracks[self.anchor].spec.timescale,
-        );
         self.ready
             .extend(self.gap_parts.drain(..).map(LlHlsStageOutput::Part));
         let mut bytes = self.take_segment_bytes();
@@ -1803,6 +1804,13 @@ impl LlHlsSegmenter {
     /// the order the parts closed. Each carries the segment's media sequence
     /// number, the part index and the part's first-sample decode time.
     pub fn take_ready_part_cuts(&mut self) -> Vec<PartCutReady> {
+        self.ready_part_cuts.drain(..).map(|(cut, _)| cut).collect()
+    }
+
+    /// [`Self::take_ready_part_cuts`], each boundary with the time its part
+    /// states in this segmenter's playlist, for
+    /// [`Self::follow_part_stating`]. Both take from the same queue.
+    pub fn take_ready_stated_cuts(&mut self) -> Vec<(PartCutReady, Duration)> {
         self.ready_part_cuts.drain(..).collect()
     }
 
@@ -2835,10 +2843,13 @@ impl LlHlsSegmenter {
             .iter()
             .any(|s| s.flags.is_sync);
         let scale = self.tracks[anchor].spec.timescale;
+        let stated_from = part_start
+            .saturating_add(ticks_to_i64(stated_before))
+            .saturating_sub(ticks_to_i64(base));
         if stated_ticks == 0 {
             let end = stated_before.saturating_add(self.timeless_part_ticks());
             let finding = Some(self.timeless_part_finding(part_start));
-            let cut_start = (part_start, scale);
+            let cut_start = (stated_from, scale);
             return self.publish_part_until(&take_ends, end, independent, finding, cut_start);
         }
         let part_duration = ticks_duration(stated_ticks, stated.spec.timescale);
@@ -2867,9 +2878,6 @@ impl LlHlsSegmenter {
             self.stated_beside = self.stated_beside.saturating_add(part_duration);
             return self.publish_part(&take_ends, part_duration, independent, finding, cut_start);
         }
-        let stated_from = part_start
-            .saturating_add(ticks_to_i64(stated_before))
-            .saturating_sub(ticks_to_i64(base));
         let cut_start = (stated_from, scale);
         self.publish_part_until(&take_ends, media_end, independent, finding, cut_start)
     }
@@ -2987,12 +2995,13 @@ impl LlHlsSegmenter {
                 .push(PartCut::new(part_index, cut_start.0, Some(cut_start.1)));
         }
         if self.record_part_cuts {
-            self.ready_part_cuts.push_back(PartCutReady {
+            let cut = PartCutReady {
                 msn: MediaSequence::new(u64::from(self.current_segment)),
                 part_index,
                 start_dts: cut_start.0,
                 timescale: cut_start.1,
-            });
+            };
+            self.ready_part_cuts.push_back((cut, part_duration));
         }
         Ok(())
     }
