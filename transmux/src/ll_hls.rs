@@ -1933,13 +1933,13 @@ impl LlHlsSegmenter {
     /// # Errors
     /// A part or segment build failure.
     pub fn lead_without_anchor(&mut self, until: i64) -> Result<()> {
-        self.lead_towards(until, false)
+        self.lead_towards(until)?;
+        self.close_full_led_segment()
     }
 
-    /// [`Self::lead_without_anchor`]; `ends` when the anchor has media again
-    /// at `until`: a segment that is full less than a part target before
-    /// there stays open for the last, shorter part.
-    fn lead_towards(&mut self, until: i64, ends: bool) -> Result<()> {
+    /// Cut the parts without the anchor that fit before `until`
+    /// ([`Self::lead_without_anchor`]).
+    fn lead_towards(&mut self, until: i64) -> Result<()> {
         let Some(end_dts) = self.anchor_end_dts.filter(|_| !self.external_cuts) else {
             return Ok(());
         };
@@ -1952,8 +1952,7 @@ impl LlHlsSegmenter {
             let reach = until
                 .saturating_sub(end_dts)
                 .saturating_add(ticks_to_i64(pushed_end));
-            let silent_from = stated_end.max(pushed_end);
-            if ticks_to_i64(silent_from.saturating_add(self.part_target_ticks)) > reach {
+            if reach <= ticks_to_i64(stated_end.max(pushed_end)) {
                 return Ok(());
             }
             if self.led() == 0 && unparted == 0 && !self.led_segment {
@@ -1968,22 +1967,25 @@ impl LlHlsSegmenter {
                 .segment_span()
                 .saturating_sub(if first { unparted } else { 0 });
             let room = self.target_ticks.saturating_sub(parted);
+            if room == 0 && self.next_part_index > 0 {
+                self.close_led_segment()?;
+                continue;
+            }
             let step = match room {
                 0 => self.part_target_ticks,
                 room => self.part_target_ticks.min(room).max(unparted),
             };
             let next = stated_end.saturating_add(step);
-            if next < pushed_end {
+            if next < pushed_end || ticks_to_i64(next) > reach {
                 return Ok(());
             }
             let scale = t.spec.timescale;
             let take_ends = self.ends_before(next);
             let from: Vec<usize> = self.tracks.iter().map(|t| t.part_start).collect();
-            let after = next.saturating_add(self.part_target_ticks);
-            let goes_on = ticks_to_i64(after) > reach
-                || self.other_tracks_have_media(&take_ends, &self.ends_before(after));
-            if !(self.other_tracks_have_media(&from, &take_ends) && goes_on) {
-                return Ok(());
+            let short = step < self.part_target_ticks && self.next_part_index > 0;
+            if short && !self.other_tracks_have_media(&from, &take_ends) {
+                self.close_led_segment()?;
+                continue;
             }
             let independent = self.any_sync(&take_ends);
             let cut_start = end_dts
@@ -1992,15 +1994,16 @@ impl LlHlsSegmenter {
             self.part_deferred = false;
             self.led_segment |= !first;
             self.publish_part_until(&take_ends, next, independent, None, (cut_start, scale))?;
-            let full = self.segment_span() >= self.target_ticks;
-            let left = u64::try_from(reach.saturating_sub(ticks_to_i64(next))).unwrap_or(0);
-            let last_fits = ends
-                && (1..self.part_target_ticks).contains(&left)
-                && self.rounds_as_the_target(left);
-            if full && !last_fits {
-                self.close_led_segment()?;
-            }
         }
+    }
+
+    /// The open segment ends when it is full and parts cut without the
+    /// anchor state time beyond its media.
+    fn close_full_led_segment(&mut self) -> Result<()> {
+        if self.led() > 0 && self.segment_span() >= self.target_ticks {
+            self.close_led_segment()?;
+        }
+        Ok(())
     }
 
     /// Whether a part that takes each track's samples `from..to` holds a
@@ -2026,8 +2029,8 @@ impl LlHlsSegmenter {
         if self.anchor_end_dts.is_none() && !self.tracks[self.anchor].started {
             self.anchor_end_dts = Some(resumes.saturating_sub(ticks_to_i64(gap)));
         }
-        self.lead_towards(resumes, true)?;
-        let (Some(end_dts), true) = (self.anchor_end_dts, self.led_segment) else {
+        self.lead_towards(resumes)?;
+        let Some(end_dts) = self.anchor_end_dts.filter(|_| !self.external_cuts) else {
             return Ok(());
         };
         let t = &self.tracks[self.anchor];
@@ -2039,14 +2042,18 @@ impl LlHlsSegmenter {
             .saturating_add(ticks_to_i64(pushed_end));
         let reach = u64::try_from(reach).unwrap_or(0);
         let rest = reach.saturating_sub(stated_end);
-        let take_ends = self.ends_before(reach);
-        if rest > 0 {
+        if rest.saturating_add(self.anchor_last_frame) > self.part_target_ticks {
+            if !self.rounds_as_the_target(rest) {
+                self.close_full_led_segment()?;
+            }
+            let take_ends = self.ends_before(reach);
             let independent = self.any_sync(&take_ends);
             let cut_start = end_dts
                 .saturating_add(ticks_to_i64(stated_end))
                 .saturating_sub(ticks_to_i64(pushed_end));
             self.publish_part_until(&take_ends, reach, independent, None, (cut_start, scale))?;
         }
+        self.close_full_led_segment()?;
         self.end_led_segment()
     }
 
