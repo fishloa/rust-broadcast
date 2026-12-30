@@ -767,7 +767,7 @@ impl SessionStep {
                 let merged = self.udp.merged(options);
                 let socket = self.udp.bind(addr, merged).await?;
                 self.register_socket(conn, socket);
-                self.session.on_connected(conn);
+                self.session.on_connected(conn, self.now());
             }
             Action::UdpConnect {
                 conn,
@@ -782,7 +782,7 @@ impl SessionStep {
                 match outcome {
                     Ok(socket) => {
                         self.register_socket(conn, socket);
-                        self.session.on_connected(conn);
+                        self.session.on_connected(conn, self.now());
                     }
                     Err(e) => {
                         self.transport_error = Some(e.to_string());
@@ -810,7 +810,7 @@ impl SessionStep {
                     self.requests.insert(conn, task);
                     self.writers.insert(conn, writer);
                     self.transport_error = None;
-                    self.session.on_connected(conn);
+                    self.session.on_connected(conn, self.now());
                 }
                 Err(e) => self.fail_connection(conn, e),
             },

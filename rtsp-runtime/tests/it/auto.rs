@@ -151,7 +151,8 @@ struct Host {
 
 impl Host {
     fn new(config: AutoConfig) -> Self {
-        let client = AutoClient::new(config, at(0)).unwrap();
+        let mut client = AutoClient::new(config, at(0)).unwrap();
+        client.on_connected(at(0)).unwrap();
         Self {
             client,
             now: 0,

@@ -273,6 +273,8 @@ pub struct AutoClient {
     /// A `DESCRIBE` is already out on the 1.0 engine (after the probe answered in 1.0): the host
     /// does not send a second one.
     described: bool,
+    /// [`AutoClient::on_connected`] was called.
+    connected: bool,
     /// The clock of the last call that drove the engine: the engine still has events to hand over
     /// in later batches.
     at: Instant,
@@ -481,8 +483,10 @@ fn take_events<E: Connection>(
 }
 
 impl AutoClient {
-    /// A client for one connection to `config.server`, connected at `now`: it begins at once on its
-    /// engine (the probe, 2.0 or 1.0).
+    /// A client for one connection to `config.server`, made at `now`. It waits for
+    /// [`on_connected`](Self::on_connected) before it starts on its engine (the probe, 2.0 or 1.0),
+    /// so what is timed from the start of the connection (the probe's answer) does not run while
+    /// the host is still connecting.
     ///
     /// # Errors
     /// [`AutoError::Limits`] when the caller's limits are refused (a bound of zero), and
@@ -504,11 +508,23 @@ impl AutoClient {
             leftover: None,
             ended: false,
             described: false,
+            connected: false,
             at: now,
         };
         client.give_v1_credentials();
-        client.begin(now)?;
         Ok(client)
+    }
+
+    /// The host's connection stands at `now`: the client starts on its engine, and the probe's
+    /// time to be answered runs from here. A repeat is ignored.
+    ///
+    /// # Errors
+    /// [`AutoError::Limits`] and [`AutoError::Probe`], as [`new`](Self::new) did before.
+    pub fn on_connected(&mut self, now: Instant) -> Result<(), AutoError> {
+        if std::mem::replace(&mut self.connected, true) {
+            return Ok(());
+        }
+        self.begin(now)
     }
 
     fn begin(&mut self, now: Instant) -> Result<(), AutoError> {

@@ -216,7 +216,7 @@ impl Player {
                     self.paused = false;
                     self.inbound.clear();
                     self.unread.clear();
-                    self.session.on_connected(conn);
+                    self.session.on_connected(conn, ts(self.now));
                 }
                 Action::Send { conn, bytes } if self.conn == Some(conn) => {
                     self.sent(&bytes, script);

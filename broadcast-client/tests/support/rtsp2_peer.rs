@@ -255,7 +255,7 @@ impl Host2 {
                     self.conn = Some(conn);
                     self.connects += 1;
                     self.open_connection = false;
-                    self.session.on_connected(conn);
+                    self.session.on_connected(conn, ts(self.now));
                     self.open_connection = true;
                 }
                 Action::Send { conn, bytes } if self.conn == Some(conn) && self.open_connection => {

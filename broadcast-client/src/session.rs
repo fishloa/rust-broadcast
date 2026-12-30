@@ -514,12 +514,14 @@ impl Session {
 
     /// The host established the TCP connection requested by [`Action::TcpConnect`] (RTSP).
     ///
+    /// `now` is the host clock when the connection stood: what the source times from the start of
+    /// the connection (RTSP's probe for version 2.0) runs from there, not from the connect request.
     /// A failed connect is reported with [`Session::on_closed`] and an error instead.
-    pub fn on_connected(&mut self, conn: ConnId) {
+    pub fn on_connected(&mut self, conn: ConnId, now: Instant) {
         if self.closed {
             return;
         }
-        self.feed(self.now, |source, cx| source.on_connected(conn, cx));
+        self.feed(now, |source, cx| source.on_connected(conn, cx));
     }
 
     /// Payload bytes the session has accepted from its source: HTTP body bytes of a

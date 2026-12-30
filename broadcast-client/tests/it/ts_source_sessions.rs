@@ -577,7 +577,7 @@ impl UdpHost {
             Action::UdpBind { conn, .. } | Action::UdpConnect { conn, .. } => {
                 self.conn = Some(conn);
                 if self.answer_connect {
-                    self.session.on_connected(conn);
+                    self.session.on_connected(conn, at(self.now));
                 }
                 true
             }
@@ -739,7 +739,7 @@ impl SrtHost {
             Action::UdpConnect { conn, .. } | Action::UdpBind { conn, .. } => {
                 self.conn = Some(conn);
                 self.connected_to += 1;
-                self.session.on_connected(conn);
+                self.session.on_connected(conn, at(self.now));
                 true
             }
             Action::Send { bytes, .. } => {
