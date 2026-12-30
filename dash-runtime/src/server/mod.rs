@@ -502,13 +502,9 @@ fn track_is_representable(spec: &TrackSpec) -> bool {
         .is_ok()
 }
 
-/// Something a multi-Period MPD needs of the programs beyond one
-/// [`DashState`]: the segments of a replaced program the window still lists,
-/// and the init the program's own first Period opens under.
-///
-/// The two lookups answer from different programs (a retained predecessor's
-/// own state, not this program's), which is why they are handed in rather than
-/// read from the state.
+/// What an MPD needs beyond one [`DashState`]: the track specs of a replaced
+/// program whose segments the window still lists, the segment being cut, and
+/// how the origin serves tracks.
 pub trait DashServing {
     /// The track specs that describe `segment` of the retained program that
     /// cut segments under `instance`, or `None` if no retained program did.
@@ -1043,7 +1039,7 @@ pub fn render_mpd_at(
     Ok(template.to_xml().ok())
 }
 
-/// How far back a player may seek: the time the segments of `window` span and, until the
+/// How far back a player may seek: the time the listed segments span and, until the
 /// presentation has published a window of segments, at least the time the window will hold (a player
 /// that read the little there is would take a live edge older than the clock).
 fn time_shift_buffer_depth(state: &DashState, request: &MpdRequest<'_>) -> Duration {
@@ -1064,8 +1060,7 @@ fn time_shift_buffer_depth(state: &DashState, request: &MpdRequest<'_>) -> Durat
 fn period_plans<'a>(state: &DashState, request: &MpdRequest<'a>) -> Vec<PeriodPlan<'a>> {
     let mut plans = Vec::new();
     for run in period_runs(request.window) {
-        let [head, ..] = run.segments else { continue };
-        let Some(last) = run.segments.last() else {
+        let (Some(head), Some(last)) = (run.segments.first(), run.segments.last()) else {
             continue;
         };
         let Some(anchor) = head.period.clone() else {

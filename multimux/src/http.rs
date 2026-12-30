@@ -45,9 +45,8 @@ use crate::route::ProgramServing;
 /// exists to prevent; `NotFound` (a genuinely different, permanent absence)
 /// is a real `404`.
 ///
-/// Every caller (`crate::output::hls::media_playlist`,
-/// `crate::output::dash::manifest`, `crate::output::ll_dash::manifest`,
-/// `crate::origin::resource::dynamic_file`/`fetch_part`) matches this
+/// Every caller (such as `crate::origin::resource::dynamic_file`/`fetch_part`;
+/// a playlist or MPD request goes through [`resolve_route_program_held`]) matches this
 /// `Result` once, up front, before touching `resolve_blocking`/`ll_hls()` at
 /// all — so neither of those needs its own "no program yet" branch.
 pub(crate) fn resolve_route_program(
@@ -78,7 +77,7 @@ pub(crate) fn resolution_response(
     }
 }
 
-/// [`resolve_route_program`] for a playlist request: a request made before the route announces
+/// [`resolve_route_program`] for a playlist or MPD request: a request made before the route announces
 /// its program is held up to the route's blocking wait (RFC 8216bis section 6.2.5.2: a Server
 /// that cannot provide the Playlist after blocking SHOULD answer 503) when the route holds cold
 /// playlist requests, and a give-up is a `503` with `Retry-After`.
@@ -158,14 +157,14 @@ pub(crate) fn master_playlist_response(
 /// `resolve` (never after) — the same ordering [`Trunk::listen`]'s own docs
 /// require, so a publish racing between the first `Await` and the
 /// registration is never missed. The fast path (the overwhelmingly common
-/// case: a request that resolves immediately, e.g. every DASH/LL-DASH
-/// manifest call, which never answers `Await` at all) never touches
+/// case: a request that resolves immediately, e.g. an MPD of a route with a
+/// closed segment) never touches
 /// `Trunk::listen` — only a request that has genuinely seen `Await` twice in
 /// a row (once before, once after registering) commits to an actual wait,
 /// via `on_enter_wait` (invoked at most once, the first time this call
 /// commits to parking) — callers that want an observability gauge around the
 /// wait (e.g. `crate::origin::resource::BlockingRequestGuard`) construct it
-/// there; callers that never genuinely wait (DASH/LL-DASH) pass a no-op.
+/// there; callers that count no waits (DASH/LL-DASH) pass a no-op.
 ///
 /// Bounded twice over: by `timeout` (an absolute deadline, composed via
 /// [`AwaitPolicy`] so `resolve` itself stops answering `Await` once it

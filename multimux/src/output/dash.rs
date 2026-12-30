@@ -3,8 +3,8 @@
 //! engine, which plans the Periods of the program's window and assembles
 //! `manifest.mpd` (issue #4229). This module keeps only the route: it
 //! resolves the program, hands the engine the route's window, track specs,
-//! target/part targets and the presentation origin, and turns a `None` render
-//! into `503`, through the same one adapter every other output uses
+//! target/part targets and the presentation origin, and holds a request while
+//! there is no MPD to state (then `503`), through the same one adapter every other output uses
 //! (`crate::http::resolve_blocking`/`crate::http::into_response`).
 //! Init/segment byte ranges are the origin's *shared* resource route
 //! (`crate::origin::resource`) — the exact same bytes [`crate::output::hls`]

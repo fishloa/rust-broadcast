@@ -48,8 +48,8 @@ impl Output for LlDashOutput {
 }
 
 /// `GET /manifest-ll.mpd` — the shared [`serve_mpd`] handler over the
-/// low-latency flavour of the MPD renderer (`503` until a track is
-/// representable).
+/// low-latency flavour of the MPD renderer: held until the first segment has
+/// closed, `503` with `Retry-After` when the hold runs out.
 async fn manifest(State(route): State<Arc<RouteHandle>>) -> Response {
     serve_mpd(route, DashFlavour::LowLatency).await
 }
