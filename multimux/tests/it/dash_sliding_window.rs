@@ -51,7 +51,7 @@ fn listed(xml: &str) -> (Vec<(u64, u64)>, String) {
 }
 
 /// Run one output (`manifest_path`) through the sliding-window scenario.
-async fn slide(output: Arc<dyn Output>, manifest_path: &str) {
+async fn slide(output: Arc<dyn Output>, manifest_path: &str, lists_segment_under_way: bool) {
     let media = test_harness::collect::media_from_ts(
         &std::fs::read(test_fixtures::path("ts/h264-aac-40s.ts")).expect("fixture"),
     )
@@ -116,7 +116,11 @@ async fn slide(output: Arc<dyn Output>, manifest_path: &str) {
                 report.findings()
             );
 
-            let (segments, media) = listed(&xml);
+            let (mut segments, media) = listed(&xml);
+            if lists_segment_under_way {
+                let (number, _) = segments.pop().expect("the segment under way");
+                assert_eq!(number, u64::from(published) + 1, "{xml}");
+            }
             let held = u64::from(published).min(WINDOW as u64);
             let first_held = u64::from(published) - held + 1;
             assert_eq!(
@@ -170,10 +174,10 @@ async fn slide(output: Arc<dyn Output>, manifest_path: &str) {
 
 #[tokio::test]
 async fn dash_mpd_stays_servable_as_the_window_slides() {
-    slide(Arc::new(DashOutput), "/cam/manifest.mpd").await;
+    slide(Arc::new(DashOutput), "/cam/manifest.mpd", false).await;
 }
 
 #[tokio::test]
 async fn ll_dash_mpd_stays_servable_as_the_window_slides() {
-    slide(Arc::new(LlDashOutput), "/cam/manifest-ll.mpd").await;
+    slide(Arc::new(LlDashOutput), "/cam/manifest-ll.mpd", true).await;
 }

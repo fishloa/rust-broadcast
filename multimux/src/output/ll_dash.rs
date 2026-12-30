@@ -84,6 +84,7 @@ mod tests {
         crate::testutil::assert_dash_continues_across_a_reconnect(
             Arc::new(LlDashOutput),
             "/cam/manifest-ll.mpd",
+            true,
         )
         .await;
     }
@@ -141,7 +142,35 @@ mod tests {
         for name in LL_ONLY_ATTRIBUTES {
             folded = without_attribute(&folded, name);
         }
+        while let Some(start) = folded.find("<SegmentTimeline>") {
+            let end = folded[start..]
+                .find("</SegmentTimeline>")
+                .expect("closing tag")
+                + "</SegmentTimeline>".len();
+            folded.replace_range(start..start + end, "");
+        }
         folded
+    }
+
+    /// The segments each Period of `mpd` lists, as `(number, S@t)`.
+    fn listed_by_period(mpd: &str) -> Vec<Vec<(u64, u64)>> {
+        let parsed = <broadcast_dash::Mpd as broadcast_core::ParseWith>::parse_with(
+            mpd.as_bytes(),
+            &test_harness::limits::dash(),
+        )
+        .expect("parses");
+        parsed
+            .periods
+            .iter()
+            .map(|period| {
+                test_harness::dash::timeline::listed_segments(
+                    test_harness::dash::timeline::template_of(period),
+                )
+                .into_iter()
+                .map(|segment| (segment.number, segment.t))
+                .collect()
+            })
+            .collect()
     }
 
     /// The attributes only the low-latency flavour writes on the MPD itself
@@ -370,8 +399,8 @@ mod tests {
         );
         assert_eq!(
             listed.iter().map(|s| (s.number, s.t)).collect::<Vec<_>>(),
-            [(2, 360_000), (3, 720_000)],
-            "the timeline starts at the oldest segment the window holds, with its own time: {mpd}"
+            [(2, 360_000), (3, 720_000), (4, 1_080_000)],
+            "the timeline starts at the oldest segment the window holds, with its own time, and ends with the one under way: {mpd}"
         );
     }
 
@@ -575,6 +604,13 @@ mod tests {
             without_flavour_fields(&standard),
             "the low-latency MPD must carry exactly the standard MPD's Periods: {low_latency}"
         );
+        let (mut open, closed) = (listed_by_period(&low_latency), listed_by_period(&standard));
+        let under_way = open
+            .last_mut()
+            .and_then(Vec::pop)
+            .expect("the open segment");
+        assert_eq!(open, closed, "{low_latency}");
+        assert_eq!(under_way.0, 9, "{low_latency}");
 
         for (flavour, mpd) in [("standard", &standard), ("low-latency", &low_latency)] {
             assert_eq!(mpd.matches("<Period ").count(), 3, "{flavour}: {mpd}");

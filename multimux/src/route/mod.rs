@@ -1407,6 +1407,20 @@ impl ProgramServing {
         self.dash.epoch()
     }
 
+    /// The media in the segment being cut, summed over its parts.
+    pub(crate) fn open_segment_lasting(&self) -> Duration {
+        self.trunk
+            .open_segment()
+            .map(|segment| {
+                self.trunk
+                    .parts_in_segment(segment)
+                    .iter()
+                    .map(|part| part.duration)
+                    .sum()
+            })
+            .unwrap_or_default()
+    }
+
     fn continuation(self: &Arc<Self>) -> ProgramContinuation {
         let window = self.dash_window_segments();
         let mut servings = self.retained.lock().clone();

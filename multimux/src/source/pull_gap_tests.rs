@@ -574,11 +574,11 @@ async fn an_mpd_has_the_numbers_and_times_of_the_segments_over_a_gap() {
                 let scale = f64::from(multi.base.effective_timescale().get());
                 let offset_s = multi.base.presentation_time_offset.unwrap_or(0) as f64 / scale;
                 for segment in test_harness::dash::timeline::listed_segments(template) {
-                    let stated_s = start_s + (segment.t as f64 / scale - offset_s);
-                    end_s = stated_s + segment.d as f64 / scale;
                     let Some(media_s) = starts.get(&segment.number) else {
                         continue;
                     };
+                    let stated_s = start_s + (segment.t as f64 / scale - offset_s);
+                    end_s = stated_s + segment.d as f64 / scale;
                     assert!(
                         (media_s - segment.t as f64 / scale).abs() < 0.001,
                         "{}: S@t is not the segment's own time\n{xml}",

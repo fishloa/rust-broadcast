@@ -10,7 +10,7 @@
       <Representation id="1" bandwidth="280" mimeType="video/mp4" codecs="vp08.00.00.08" width="1280" height="720">
         <SegmentTemplate timescale="90000" availabilityTimeOffset="3.5" availabilityTimeComplete="false" startNumber="1" initialization="init-$RepresentationID$-INSTANCE-1.mp4" media="seg-$RepresentationID$-$Number$.m4s">
           <SegmentTimeline>
-            <S t="0" d="360000" r="1"/>
+            <S t="0" d="360000" r="2"/>
           </SegmentTimeline>
         </SegmentTemplate>
       </Representation>

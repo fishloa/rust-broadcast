@@ -82,7 +82,7 @@ transfer while still being produced.
 
 | Address | What it is |
 |---|---|
-| `GET /{name}/manifest-ll.mpd` | The live MPD, `minimumUpdatePeriod` half the part target, `ServiceDescription` with the latency target. |
+| `GET /{name}/manifest-ll.mpd` | The live MPD, `minimumUpdatePeriod` half the part target, `ServiceDescription` with the latency target. It states the closed segments as `dash` does and lists the segment being cut last, as long as the target (or as the media it holds and one part more, when that is longer), with `availabilityTimeOffset` and `availabilityTimeComplete="false"`; the next MPD states its real length, and no stated time moves. |
 
 Players: dash.js.
 

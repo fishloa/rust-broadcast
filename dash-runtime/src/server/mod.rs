@@ -675,6 +675,12 @@ pub trait DashServing {
     fn serves_tracks(&self) -> bool {
         false
     }
+
+    /// The media already in the segment being cut, summed over its parts: `Some` for a
+    /// program that is being cut, `None` when nothing is.
+    fn open_segment(&self) -> Option<Duration> {
+        None
+    }
 }
 
 /// One program's DASH origin state: the window of closed segments, the
@@ -1091,7 +1097,13 @@ fn render_periods(
                 min_buffer_time,
                 flavour,
             )?
-            .with_serves_tracks(serves_tracks),
+            .with_serves_tracks(serves_tracks)
+            .with_open_segment(
+                serving
+                    .filter(|_| flavour == DashFlavour::LowLatency && plan.end_ns.is_none())
+                    .filter(|_| !plan.segments.is_empty())
+                    .and_then(DashServing::open_segment),
+            ),
             limits,
         )?
         else {
@@ -1365,6 +1377,8 @@ pub struct PeriodDocument {
     flavour: DashFlavour,
     /// The origin serves the tracks of a multiplexed segment one by one.
     serves_tracks: bool,
+    /// The media already in the segment under way, when the Period lists it last.
+    open_segment: Option<Duration>,
 }
 
 impl PeriodDocument {
@@ -1401,6 +1415,7 @@ impl PeriodDocument {
             min_buffer_time,
             flavour,
             serves_tracks: false,
+            open_segment: None,
         })
     }
 
@@ -1409,6 +1424,16 @@ impl PeriodDocument {
     #[must_use]
     pub const fn with_serves_tracks(mut self, serves_tracks: bool) -> Self {
         self.serves_tracks = serves_tracks;
+        self
+    }
+
+    /// Lists the segment under way, which holds `lasting` of media, after the closed ones: a
+    /// low-latency player asks for it while it is cut, and the next document states its
+    /// length (ISO/IEC 23009-1:2026 5.3.9.6.2). It is stated as long as the target, or, when
+    /// it holds more, as what it holds and one part more, so that no chunk lies outside it.
+    #[must_use]
+    pub const fn with_open_segment(mut self, lasting: Option<Duration>) -> Self {
+        self.open_segment = lasting;
         self
     }
 
@@ -1507,8 +1532,17 @@ struct Described {
     presentation_time_offset: Option<u64>,
 }
 
-/// `target_duration` in `timescale` ticks.
-fn nominal_ticks(
+/// How long the segment under way is stated: the target, or what it holds rounded up to a
+/// whole number of parts and one more.
+fn lasting_of_open_segment(held: Duration, target: Duration, part: Duration) -> Duration {
+    let parts = held.as_nanos().div_ceil(part.as_nanos().max(1)) + 1;
+    let covered =
+        u64::try_from(parts * part.as_nanos()).map_or(Duration::MAX, Duration::from_nanos);
+    target.max(covered)
+}
+
+/// `duration` in `timescale` ticks.
+fn ticks_of(
     target_duration: Duration,
     timescale: broadcast_core::timescale::Timescale,
 ) -> Result<u64, DurationError> {
@@ -1600,10 +1634,16 @@ fn render_representation(
     let part_target = period.part_target();
     let (skipped, parts) = track_timeline(run, source_track);
     let has_timeline = !parts.is_empty();
+    let mut parts = parts;
+    if let (true, Some(lasting)) = (has_timeline, period.open_segment) {
+        let (start, lasted) = parts[parts.len() - 1];
+        let open = lasting_of_open_segment(lasting, target_duration, part_target);
+        parts.push((start + lasted, ticks_of(open, timescale)?));
+    }
     let parts = if has_timeline {
         parts
     } else {
-        vec![(0, nominal_ticks(target_duration, timescale)?)]
+        vec![(0, ticks_of(target_duration, timescale)?)]
     };
     let mut log = SegmentSummaryLog::with_capacity(LogCapacity::Unbounded);
     for (start, duration) in &parts {

@@ -1459,3 +1459,109 @@ fn sound_states_its_own_times() {
     );
     assert_eq!(audio.multi.base.presentation_time_offset, Some(10 * 44_100));
 }
+
+struct Cutting {
+    anchor: PeriodAnchor,
+    held: Duration,
+}
+
+impl DashServing for Cutting {
+    fn retained_track_specs_at(&self, _: u64, _: SegmentSeq) -> Option<Vec<TrackSpec>> {
+        None
+    }
+
+    fn first_period(&self) -> PeriodAnchor {
+        self.anchor.clone()
+    }
+
+    fn current_init_generation(&self) -> Generation {
+        Generation::new(1)
+    }
+
+    fn open_segment(&self) -> Option<Duration> {
+        Some(self.held)
+    }
+}
+
+fn render_cutting(state: &DashState, flavour: DashFlavour, held: Duration) -> String {
+    let serving = Cutting {
+        anchor: state.first_period(Generation::new(1)),
+        held,
+    };
+    render_mpd_at(
+        "cam",
+        state,
+        &state.window_segments(),
+        origin(),
+        TARGET,
+        PART,
+        Duration::from_secs(2),
+        flavour,
+        Some(&serving),
+        &test_harness::limits::dash(),
+    )
+    .expect("renderable")
+    .expect("an MPD")
+}
+
+fn listed(xml: &str) -> Vec<(u64, u64, u64)> {
+    let mpd = mpd_of(xml);
+    let template = template_of(&mpd.periods[0].adaptation_sets[0].representations[0]);
+    let first = template.multi.start_number.expect("startNumber");
+    stated(template)
+        .into_iter()
+        .zip(first..)
+        .map(|((t, d), number)| (number, t, d))
+        .collect()
+}
+
+/// A low-latency MPD lists the segment under way last, as long as the target or, when it
+/// holds more, as what it holds and one part more; the closed ones keep their times from one
+/// MPD to the next, so nothing a player has been told moves when the open one closes.
+#[test]
+fn the_segment_under_way_is_listed_last_and_never_stated_shorter_than_it_holds() {
+    let secs = Duration::from_secs;
+    let lasting = millis(&[5000, 10_000, 4000, 5000, 1920]);
+    let mut told: std::collections::BTreeMap<u64, u64> = std::collections::BTreeMap::new();
+    for closed in 1..=lasting.len() {
+        let entries = entries_lasting(&lasting[..closed]);
+        let state = state_with(&entries, 16);
+        let end: Duration = lasting[..closed].iter().sum();
+        let next = lasting.get(closed).copied().unwrap_or(secs(4));
+        for held_ms in (0..=next.as_millis() as u64).step_by(500) {
+            let held = Duration::from_millis(held_ms);
+            let xml = render_cutting(&state, DashFlavour::LowLatency, held);
+            let segments = listed(&xml);
+            assert_eq!(segments.len(), closed + 1, "{xml}");
+            let (number, t, d) = *segments.last().expect("open segment");
+            assert_eq!(number, closed as u64 + 1, "{xml}");
+            assert_eq!(t, ticks(end), "{xml}");
+            assert!(d >= ticks(TARGET), "{xml}");
+            assert!(
+                d >= ticks(held),
+                "stated {d} ticks, the segment holds {held:?}: {xml}"
+            );
+            for (number, t, _) in &segments {
+                assert_eq!(*told.entry(*number).or_insert(*t), *t, "{xml}");
+            }
+        }
+        let standard = render_cutting(&state, DashFlavour::Standard, secs(1));
+        assert_eq!(listed(&standard).len(), closed, "{standard}");
+    }
+}
+
+/// Over two thousand segments of key frames 1 to 5 s apart, the segment under way starts where
+/// the closed ones end: the open-last timeline does not drift from the media.
+#[test]
+fn the_segment_under_way_starts_at_the_end_of_two_thousand_closed_ones() {
+    let irregular = millis(&[1000, 4000, 2400, 5000, 1920, 3000, 2000, 4400, 1000, 3840]);
+    let all: Vec<Duration> = irregular.iter().cycle().take(2000).copied().collect();
+    let total: Duration = all.iter().sum();
+    let state = state_with(&entries_lasting(&all), 2000);
+    let xml = render_cutting(&state, DashFlavour::LowLatency, Duration::from_millis(1500));
+    let segments = listed(&xml);
+    assert_eq!(segments.len(), 2001);
+    let (_, t, d) = segments[1999];
+    assert_eq!(t + d, ticks(total), "{xml}");
+    assert_eq!(segments[2000].1, ticks(total), "{xml}");
+}

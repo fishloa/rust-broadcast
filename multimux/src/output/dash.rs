@@ -258,6 +258,10 @@ impl dash_runtime::server::DashServing for RouteDash<'_> {
         self.serving.ll_hls().current_init_generation()
     }
 
+    fn open_segment(&self) -> Option<std::time::Duration> {
+        Some(self.serving.open_segment_lasting())
+    }
+
     fn serves_tracks(&self) -> bool {
         true
     }
@@ -333,6 +337,7 @@ mod tests {
         crate::testutil::assert_dash_continues_across_a_reconnect(
             Arc::new(DashOutput),
             "/cam/manifest.mpd",
+            false,
         )
         .await;
     }

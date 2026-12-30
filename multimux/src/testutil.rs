@@ -267,6 +267,7 @@ pub(crate) fn mpd_attribute(xml: &str, key: &str) -> String {
 pub(crate) async fn assert_dash_continues_across_a_reconnect(
     output: std::sync::Arc<dyn crate::output::Output>,
     manifest_path: &str,
+    lists_segment_under_way: bool,
 ) {
     use axum::http::StatusCode;
     const SEGMENT_TICKS: i64 = 90_000;
@@ -335,7 +336,7 @@ pub(crate) async fn assert_dash_continues_across_a_reconnect(
         "{after}"
     );
 
-    let listed: Vec<test_harness::dash::timeline::ListedSegment> = parsed
+    let mut listed: Vec<test_harness::dash::timeline::ListedSegment> = parsed
         .periods
         .iter()
         .flat_map(|period| {
@@ -344,6 +345,9 @@ pub(crate) async fn assert_dash_continues_across_a_reconnect(
             )
         })
         .collect();
+    if lists_segment_under_way {
+        listed.pop().expect("the segment under way");
+    }
     assert!(old_end <= t0 + 8 * SEGMENT_TICKS);
     for segment in &listed {
         let dts = served_first_dts(&app, segment.number).await;
