@@ -12,9 +12,10 @@ use buffering_runtime::Hint;
 
 use crate::ConnId;
 use crate::error::{Error, TransportError};
-use crate::events::{Action, Event};
+use crate::events::{Action, Event, Status};
 use crate::playout::Source as Playout;
 use crate::source::ts_http_hold::StreamKind;
+use crate::source::wake::WakeSlot;
 
 pub(crate) struct Cx<'a> {
     pub(crate) now: Instant,
@@ -79,6 +80,40 @@ pub(crate) trait Source: Send {
     }
     fn select_audio(&mut self, _choice: Option<usize>, _cx: &mut Cx<'_>) -> Result<(), Error> {
         Err(Error::NotHls)
+    }
+}
+
+/// What a source with its own engine has queued to say, and the wake it last armed: an earlier
+/// wake that is still to fire is not repeated.
+#[derive(Default)]
+pub(crate) struct Out {
+    pub(crate) read: Option<Said>,
+    pub(crate) events: VecDeque<Event>,
+    pub(crate) actions: VecDeque<Action>,
+    pub(crate) after: VecDeque<Said>,
+    pub(crate) wake: WakeSlot,
+}
+
+impl Out {
+    /// The next thing to say: the read, then the events, then the actions (the wake for
+    /// `deadline` among them), then what comes after.
+    pub(crate) fn next(&mut self, now: Instant, deadline: Option<Instant>) -> Option<Said> {
+        if let Some(read) = self.read.take() {
+            return Some(read);
+        }
+        if let Some(event) = self.events.pop_front() {
+            return Some(match event {
+                Event::Status(Status::Establishing) => Said::Connected,
+                event => Said::Event(event),
+            });
+        }
+        if let Some(deadline) = deadline
+            && let Some(wake) = self.wake.arm(now, deadline)
+        {
+            self.actions.push_back(wake);
+        }
+        let action = self.actions.pop_front().map(Said::Do);
+        action.or_else(|| self.after.pop_front())
     }
 }
 
