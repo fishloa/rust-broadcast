@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `track_select::segment_track_spans` and `TrackSpan`: where each track of a media segment starts (the `tfdt` of its first fragment) and how long it lasts (the sum of its sample durations), read without the init segment.
+
 ### Changed
 
 - `packed_language_code` is `const` and is `packed_language`: a character outside `a..=z` fills only its own 5-bit subfield instead of spilling into the neighbouring subfields and the pad bit (ISO/IEC 14496-12:2026 8.4.2.3, 8.10.2). Letters pack as before (#5349).

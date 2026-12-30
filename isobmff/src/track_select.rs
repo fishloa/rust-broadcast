@@ -136,6 +136,55 @@ pub fn segment_track_sizes(segment: &[u8], limits: &Limits) -> Result<Vec<(Track
     Ok(sizes)
 }
 
+/// Where one track's samples of a segment start and how long they last, in the
+/// track's timescale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TrackSpan {
+    /// The `tfdt` of the track's first fragment (§8.8.12).
+    pub start: u64,
+    /// The sum of the durations of every sample of the track (§8.8.8).
+    pub duration: u64,
+}
+
+/// The [`TrackSpan`] of each track `segment` has samples of, in the order the
+/// tracks first appear.
+///
+/// # Errors
+/// As [`segment_for_track`].
+pub fn segment_track_spans(segment: &[u8], limits: &Limits) -> Result<Vec<(TrackId, TrackSpan)>> {
+    let mut spans: Vec<(TrackId, TrackSpan)> = Vec::new();
+    for piece in pieces(segment, limits)? {
+        let Piece::Fragment { moof, .. } = piece else {
+            continue;
+        };
+        for traf in &moof.traf {
+            let default = u64::from(traf.tfhd.default_sample_duration.unwrap_or(0));
+            let lasting: u64 = traf
+                .trun
+                .iter()
+                .flat_map(|run| &run.samples)
+                .map(|sample| sample.sample_duration.map_or(default, u64::from))
+                .sum();
+            let track = traf.tfhd.track_id;
+            match spans.iter_mut().find(|(id, _)| *id == track) {
+                Some((_, span)) => span.duration += lasting,
+                None => {
+                    let start = traf.tfdt.map_or(0, |tfdt| tfdt.base_media_decode_time());
+                    spans.push((
+                        track,
+                        TrackSpan {
+                            start,
+                            duration: lasting,
+                        },
+                    ));
+                }
+            }
+        }
+    }
+    Ok(spans)
+}
+
 enum Piece<'a> {
     Fragment {
         moof: MovieFragmentBox,
