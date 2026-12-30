@@ -168,8 +168,6 @@ pub struct SegmenterTargets {
     pub window_segments_cap: std::num::NonZeroUsize,
     /// What an IDR-only TS-HLS output does when the stream carries no IDR.
     pub ts_idr_fallback: TsHlsIdrFallback,
-    /// Thresholds of the timeline-jump detector; `None` turns detection off.
-    pub timeline_jump: Option<transmux::TimelineJumpConfig>,
 }
 
 /// Configuration for one [`ProgramSegmenter`], replaceable on route reload:
@@ -190,8 +188,6 @@ pub struct SegmenterConfig {
     pub ts_cut_policy: transmux::SegmentCutPolicy,
     /// What to do when no IDR arrives within the TS-HLS fallback bound.
     pub ts_idr_fallback: TsHlsIdrFallback,
-    /// Timeline-jump detection thresholds; `None` disables detection.
-    pub timeline_jump: Option<transmux::TimelineJumpConfig>,
     /// Target duration of a closed segment, in wall-clock time.
     pub target_duration: Duration,
     /// Target duration of an LL-HLS part, in wall-clock time.
@@ -228,7 +224,6 @@ impl SegmenterConfig {
             container: transmux::Container::default(),
             ts_cut_policy: transmux::SegmentCutPolicy::default(),
             ts_idr_fallback: targets.ts_idr_fallback,
-            timeline_jump: targets.timeline_jump,
             target_duration: targets.target_duration,
             part_target: targets.part_target,
             window_segments_cap: targets.window_segments_cap,
@@ -1078,7 +1073,7 @@ pub struct ProgramSegmenter {
     /// stuck — `None` whenever `pending` is empty. Compared against
     /// [`PublishQueueLimits::max_wait`] in [`Self::drain_pending`].
     pub(crate) pending_since: Option<stage::Instant>,
-    /// Caller-supplied wall clock for the publish queue and the timeline jump detector.
+    /// Caller-supplied wall clock for the publish queue and the hole before a break.
     pub(crate) now: stage::Instant,
     /// The mapping from the trunk's internal segment timeline to the
     /// source's own media (90 kHz) clock — see [`MediaAnchor`]. Reported to
@@ -1093,9 +1088,6 @@ pub struct ProgramSegmenter {
     /// [`Self::queue_segment`] once that segment closes, so the following
     /// segment is anchored to the first post-jump sample.
     pub(crate) pending_anchor: Option<MediaAnchor>,
-    /// Per-track timeline-jump detector (broadcast-client semantics), moved
-    /// to transmux.
-    pub(crate) timeline: transmux::JumpDetector,
     /// The segments with time that the leading track had no media for.
     without_media: BTreeMap<u32, Duration>,
     /// The segments after which the source's clock is this much earlier than
@@ -1464,7 +1456,6 @@ impl ProgramSegmenter {
                 }
             }
             self.track_generation = generation;
-            self.timeline.on_tracks(&self.published_tracks);
             self.learn_tracks();
             self.caption_detectors.clear();
         }
@@ -1824,7 +1815,6 @@ impl ProgramSegmenter {
             caption_scan_started: HashMap::new(),
             captions_scan_complete: false,
             part_target_published: None,
-            timeline: transmux::JumpDetector::new(config.timeline_jump),
             without_media: BTreeMap::new(),
             anchor_moves: BTreeMap::new(),
             anchor_seen: None,
@@ -1838,7 +1828,6 @@ impl ProgramSegmenter {
             stepped: VecDeque::new(),
             ingest_origin: now,
         };
-        ps.timeline.on_tracks(&ps.published_tracks);
         ps.learn_tracks();
         (Some(ps), Vec::new())
     }
@@ -2127,10 +2116,8 @@ impl ProgramSegmenter {
     /// behind it.
     fn keep_time(&mut self, track_id: TrackId, sample: Sample) {
         let reached = self.clock.frontier_us();
-        let jump = self.leads(track_id)
-            && (self.timeline).is_jump(track_id, &sample, None, self.since_origin_us());
         let held = self.held_beyond_a_part(track_id, &sample);
-        let placed = self.clock.before(track_id, &sample, held, jump);
+        let placed = self.clock.before(track_id, &sample, held);
         let mut waiting = Waiting {
             track_id,
             sample,
@@ -2622,14 +2609,12 @@ impl ProgramSegmenter {
                 .map(|t| t.timescale)
             && timescale.get() > 0
         {
-            let now_us = self.since_origin_us();
             let leads = self.leads(track_id);
             let reported = leads && std::mem::take(&mut self.reported_break);
             let re_anchor = match self.anchor {
                 None => true,
                 Some(_) => leads && (reported || broke.is_some()),
             };
-            self.timeline.record(track_id, &sample, None, now_us);
             if re_anchor {
                 self.clock.anchored(track_id);
                 let fresh = MediaAnchor {
@@ -2697,19 +2682,22 @@ impl ProgramSegmenter {
         u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX)
     }
 
-    /// Whether `track_id` decides for the programme that the timeline jumps:
-    /// the first of the watched tracks, so that two video tracks which jump
-    /// together are one jump.
+    /// Whether `track_id` decides for the programme that the timeline breaks:
+    /// one track, so that two which step together are one break.
     fn leads(&self, track_id: TrackId) -> bool {
         self.leading_track() == Some(track_id)
     }
 
+    /// The first video track, or without one the first audio track.
     fn leading_track(&self) -> Option<TrackId> {
-        let watched = |t: &&TrackSpec| self.timeline.watches(t.track_id);
-        self.published_tracks
-            .iter()
-            .find(watched)
-            .map(|t| t.track_id)
+        let tracks = &self.published_tracks;
+        let video = tracks.iter().find(|t| t.config.is_video());
+        let sound = || {
+            tracks
+                .iter()
+                .find(|t| t.config.audio_sample_rate().is_some())
+        };
+        video.or_else(sound).map(|t| t.track_id)
     }
 
     /// Record a source-clock break: close the open segment and mark the next
@@ -3449,20 +3437,12 @@ fn test_idr_fallback() -> TsHlsIdrFallback {
 }
 
 #[cfg(test)]
-fn test_timeline_jump() -> transmux::TimelineJumpConfig {
-    transmux::TimelineJumpConfig::for_profile(broadcast_core::Profile::Headend)
-        .with_backward(Duration::from_secs(1))
-        .with_forward_slack(Duration::from_secs(5))
-}
-
-#[cfg(test)]
 fn test_targets() -> SegmenterTargets {
     SegmenterTargets {
         target_duration: Duration::from_secs(1),
         part_target: Duration::from_millis(250),
         window_segments_cap: std::num::NonZeroUsize::new(8).expect("the test window is non-zero"),
         ts_idr_fallback: test_idr_fallback(),
-        timeline_jump: Some(test_timeline_jump()),
     }
 }
 

@@ -386,16 +386,8 @@ impl ProgramClock {
         self.began.retain(|epoch, _| stays(epoch));
     }
 
-    /// Where `sample` of `id` goes. `None` for a track that has no place of its own. `jump` is
-    /// what the programme's jump rule says of the sample, which decides for a track that has no
-    /// other to be compared with.
-    pub(super) fn before(
-        &mut self,
-        id: TrackId,
-        sample: &Sample,
-        held: u32,
-        jump: bool,
-    ) -> Option<Placed> {
+    /// Where `sample` of `id` goes. `None` for a track that has no place of its own.
+    pub(super) fn before(&mut self, id: TrackId, sample: &Sample, held: u32) -> Option<Placed> {
         let mut track = self.tracks.get(&id)?.clone();
         let mut gap = None;
         let mut stepped = false;
@@ -424,16 +416,11 @@ impl ProgramClock {
                     track.off = track.off.saturating_add(lost);
                     gap = self.settle(&mut track, whole, other);
                 } else {
-                    let alone = other.is_none() && step > 0 && !jump && !track.reported;
                     let was = (track.plain_us(end), track.us(step));
-                    if alone {
-                        track.off = track.off.saturating_add(step);
-                    } else {
-                        let ahead = (step > 0)
-                            .then(|| self.ahead(id, &track, at, other))
-                            .flatten();
-                        self.step(&mut track, end, step, other, ahead);
-                    }
+                    let ahead = (step > 0)
+                        .then(|| self.ahead(id, &track, at, other))
+                        .flatten();
+                    self.step(&mut track, end, step, other, ahead);
                     stepped = true;
                     if step > 0 {
                         track.stepped = Some(was);
@@ -667,7 +654,6 @@ mod tests {
         specs: Vec<TrackSpec>,
         /// Where each track's last sample went on the programme's timeline, in milliseconds.
         placed: BTreeMap<u32, i64>,
-        jump: bool,
     }
 
     impl Rig {
@@ -682,7 +668,6 @@ mod tests {
                 clock,
                 specs,
                 placed: BTreeMap::new(),
-                jump: false,
             }
         }
 
@@ -711,7 +696,7 @@ mod tests {
             let sample = Sample::new(vec![0], Some(dts), Some(dts), lasts, true).expect("timing");
             let placed = self
                 .clock
-                .before(TrackId::new(id), &sample, 0, self.jump)
+                .before(TrackId::new(id), &sample, 0)
                 .expect("a place");
             assert!(!(placed.stepped && placed.gap.is_some()));
             self.placed.insert(id, (dts - placed.shift) * 1_000 / scale);
@@ -813,22 +798,16 @@ mod tests {
         assert_eq!(rig.apart_ms(), 0);
     }
 
-    /// Nothing says whether a track alone lost media or its source jumped, but the programme's
-    /// jump rule.
+    /// A track alone has no other to have media for the time it steps over: the step is taken
+    /// out.
     #[test]
-    fn a_track_alone_leaves_out_a_step_that_is_no_jump() {
-        for (jump, gap_ms) in [(false, 3_000), (true, 0)] {
-            let mut rig = Rig::new();
-            rig.specs.truncate(1);
-            rig.clock.on_tracks(&rig.specs);
-            assert!(rig.one(VIDEO, 0..100).is_empty());
-            rig.jump = jump;
-            assert_eq!(rig.at(VIDEO, 130), 0);
-            rig.jump = false;
-            assert_eq!(rig.at(VIDEO, 131), gap_ms);
-            assert!(rig.one(VIDEO, 132..140).is_empty());
-            assert_eq!(rig.placed[&VIDEO], 10_900 + gap_ms);
-        }
+    fn a_track_alone_takes_a_step_out() {
+        let mut rig = Rig::new();
+        rig.specs.truncate(1);
+        rig.clock.on_tracks(&rig.specs);
+        assert!(rig.one(VIDEO, 0..100).is_empty());
+        assert!(rig.one(VIDEO, 130..140).is_empty());
+        assert_eq!(rig.placed[&VIDEO], 10_900);
     }
 
     /// A source that starts again and again, its audio a little longer than its video each time:
@@ -915,10 +894,8 @@ mod tests {
     fn a_first_sample_from_before_a_step_is_placed_before_it() {
         for by in [30, 36_000, -100, -954_437] {
             let mut rig = Rig::new();
-            rig.jump = true;
             rig.one(VIDEO, 1_000_000..1_000_020);
             rig.one(VIDEO, 1_000_020 + by..1_000_060 + by);
-            rig.jump = false;
             assert_eq!(rig.at(AUDIO, 1_000_000), 0);
             assert_eq!(rig.placed[&AUDIO], 0, "{by}");
             rig.one(AUDIO, 1_000_001..1_000_020);
@@ -927,15 +904,13 @@ mod tests {
         }
     }
 
-    /// A step that a track took for a jump while it was alone is a gap when the track that
+    /// A step that a track took while it was alone is a gap when the track that
     /// starts later has media for that time.
     #[test]
     fn a_step_taken_alone_is_left_out_when_another_track_has_media_for_it() {
         let mut rig = Rig::new();
-        rig.jump = true;
         rig.one(VIDEO, 1_000..1_020);
         rig.one(VIDEO, 1_100..1_160);
-        rig.jump = false;
         assert!(rig.one(AUDIO, 1_000..1_160).is_empty());
         assert_eq!(rig.one(VIDEO, 1_160..1_163), [(1_160, 8_000)]);
         assert_eq!(rig.apart_ms(), -300);
@@ -1002,9 +977,9 @@ mod tests {
     fn the_same_step_at_the_same_place_is_taken_the_same_way() {
         let mut rig = Rig::new();
         rig.one(VIDEO, 1_000..1_020);
-        assert_eq!(rig.one(VIDEO, 1_050..1_090), [(1_051, 3_000)]);
+        assert!(rig.one(VIDEO, 1_050..1_090).is_empty());
         rig.one(AUDIO, 1_000..1_020);
-        assert_eq!(rig.one(AUDIO, 1_050..1_090), [(1_051, 3_000)]);
+        assert!(rig.one(AUDIO, 1_050..1_090).is_empty());
         assert_eq!(rig.apart_ms(), 0);
     }
 

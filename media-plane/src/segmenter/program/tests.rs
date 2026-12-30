@@ -100,7 +100,7 @@ pub(crate) mod segmenter_tests {
             )
             .expect("valid placeholder TS segmenter"),
         ));
-        let mut ps = ProgramSegmenter {
+        ProgramSegmenter {
             config: SegmenterConfig::new(test_limits(), test_targets()),
             extra_damage: parking_lot::Mutex::new(Vec::new()),
             parts_produced: 0,
@@ -144,7 +144,6 @@ pub(crate) mod segmenter_tests {
             caption_scan_started: HashMap::new(),
             captions_scan_complete: false,
             part_target_published: None,
-            timeline: transmux::JumpDetector::new(Some(test_timeline_jump())),
             without_media: Default::default(),
             anchor_moves: Default::default(),
             anchor_seen: None,
@@ -157,9 +156,7 @@ pub(crate) mod segmenter_tests {
             rebase: Rebase::at(0),
             stepped: std::collections::VecDeque::new(),
             ingest_origin: broadcast_core::stage::Instant::ZERO,
-        };
-        ps.timeline.on_tracks(&ps.published_tracks);
-        ps
+        }
     }
 
     /// Pre-populate `trunk`'s segment log with segments `1..=5`, as if
@@ -1650,23 +1647,21 @@ pub(crate) mod segmenter_tests {
             .collect()
     }
 
-    /// 8 s pass while the timeline moves 8 s: only a report tells that from
-    /// lost media. The report and the detector agree on one mark.
+    /// A step is found from the times; a report of the same break and the
+    /// times agree on one mark.
     #[test]
     fn a_reported_break_is_marked_once_whatever_the_clock_says() {
         let gop = i64::from(GOP);
         let late = stage::Instant::from_millis(20_000);
         let far = 1_000 * gop;
-        assert_eq!(
-            marks_after(&[(0, false), (far, false), (far + gop, false)], late),
-            [false, true, false],
-            "a step of 1000 s in 20 s is found from the times"
-        );
         let near = 9 * gop;
-        assert!(
-            !marks_after(&[(0, false), (near, false), (near + gop, false)], late).contains(&true),
-            "8 s in 20 s looks like lost media"
-        );
+        for start in [near, far] {
+            assert_eq!(
+                marks_after(&[(0, false), (start, false), (start + gop, false)], late),
+                [false, true, false],
+                "found from the times: {start}"
+            );
+        }
         for start in [near, far, -far] {
             assert_eq!(
                 marks_after(&[(0, false), (start, true), (start + gop, false)], late),

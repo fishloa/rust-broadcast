@@ -264,7 +264,6 @@ fn config(output: Output) -> SegmenterConfig {
             targets: 3,
             floor: Duration::from_secs(10),
         }),
-        timeline_jump: Some(transmux::TimelineJumpConfig::for_profile(Profile::Server)),
     };
     let config = SegmenterConfig::new(limits, targets);
     match output {
