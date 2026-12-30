@@ -809,6 +809,7 @@ impl SessionStep {
                     let task = tokio::spawn(read_stream(reader, conn, self.tx.clone()));
                     self.requests.insert(conn, task);
                     self.writers.insert(conn, writer);
+                    self.transport_error = None;
                     self.session.on_connected(conn);
                 }
                 Err(e) => self.fail_connection(conn, e),
