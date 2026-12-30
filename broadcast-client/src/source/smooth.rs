@@ -340,7 +340,59 @@ impl SmoothSource {
         self.retry_after = None;
     }
 
-    pub(crate) fn poll(&mut self, now: Instant, auth: &mut AuthState) {
+    pub(crate) fn media_bytes_in_flight(&self) -> u64 {
+        self.requests
+            .media_bytes(|purpose| matches!(purpose, ReqKind::Fragment))
+    }
+
+    fn send(&mut self, req: SmoothReq, auth: &mut AuthState, now: Instant) {
+        let headers = auth.request_headers(&req.url, now);
+        self.requests.send(req, headers, http::Method::GET, now);
+    }
+}
+
+use crate::source::api::{Cx, Said, Source as Pulled};
+
+impl Pulled for SmoothSource {
+    fn on_response(
+        &mut self,
+        conn: ConnId,
+        status: StatusCode,
+        headers: &HeaderMap,
+        cx: &mut Cx<'_>,
+    ) {
+        let (now, wall, auth) = (cx.now, cx.wall, &mut *cx.auth);
+        match self
+            .requests
+            .on_response(conn, status, headers, now, wall, auth)
+        {
+            Reply::Outcome(outcome) => self.outcome(auth, outcome, now),
+            Reply::Resend(req) => self.send(req, auth, now),
+            Reply::Waiting => {}
+        }
+        self.pump(auth, now);
+    }
+
+    fn on_data(&mut self, conn: ConnId, bytes: &[u8], cx: &mut Cx<'_>) {
+        self.read = Some(Said::Bytes {
+            payload: bytes.len(),
+            media: 0,
+        });
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        if let Some(outcome) = self.requests.on_data(conn, bytes, now) {
+            self.outcome(auth, outcome, now);
+        }
+    }
+
+    fn on_closed(&mut self, conn: ConnId, error: Option<&TransportError>, cx: &mut Cx<'_>) {
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        if let Some(outcome) = self.requests.on_closed(conn, error) {
+            self.outcome(auth, outcome, now);
+        }
+    }
+
+    fn on_deadline(&mut self, cx: &mut Cx<'_>) {
+        let (now, auth) = (cx.now, &mut *cx.auth);
         if self.client.is_fatal() || self.client.is_ended() {
             return;
         }
@@ -357,135 +409,20 @@ impl SmoothSource {
         self.pump(auth, now);
     }
 
-    pub(crate) fn on_response(
-        &mut self,
-        conn: ConnId,
-        status: StatusCode,
-        headers: &HeaderMap,
-        now: Instant,
-        wall: Option<&broadcast_net::mono_utc::MonoUtc>,
-        auth: &mut AuthState,
-    ) {
-        match self
-            .requests
-            .on_response(conn, status, headers, now, wall, auth)
-        {
-            Reply::Outcome(outcome) => self.outcome(auth, outcome, now),
-            Reply::Resend(req) => self.send(req, auth, now),
-            Reply::Waiting => {}
-        }
-        self.pump(auth, now);
-    }
-
-    pub(crate) fn on_data(
-        &mut self,
-        conn: ConnId,
-        bytes: &[u8],
-        now: Instant,
-        auth: &mut AuthState,
-    ) {
-        if let Some(outcome) = self.requests.on_data(conn, bytes, now) {
-            self.outcome(auth, outcome, now);
-        }
-    }
-
-    pub(crate) fn on_closed(
-        &mut self,
-        conn: ConnId,
-        error: Option<&TransportError>,
-        now: Instant,
-        auth: &mut AuthState,
-    ) {
-        if let Some(outcome) = self.requests.on_closed(conn, error) {
-            self.outcome(auth, outcome, now);
-        }
-    }
-
-    pub(crate) fn select_variant(
-        &mut self,
-        index: usize,
-        _now: Instant,
-        _auth: &mut AuthState,
-    ) -> Result<(), Error> {
-        if self.client.is_ended() {
-            return Ok(());
-        }
-        if self.client.select_video_quality(index) {
-            Ok(())
-        } else {
-            Err(Error::NoSuchVariant(index))
-        }
-    }
-
-    pub(crate) fn reconnect(&mut self, _now: Instant, _auth: &mut AuthState) {}
-
-    /// Hold or release new fragment fetches for the read-ahead gate. A fragment already requested
-    /// completes; a held one is requested once the gate reopens.
-    pub(crate) fn set_read_paused(&mut self, paused: bool) {
-        self.read_paused = paused;
-    }
-
-    pub(crate) fn media_bytes_in_flight(&self) -> u64 {
-        self.requests
-            .media_bytes(|purpose| matches!(purpose, ReqKind::Fragment))
-    }
-
-    fn send(&mut self, req: SmoothReq, auth: &mut AuthState, now: Instant) {
-        let headers = auth.request_headers(&req.url, now);
-        self.requests.send(req, headers, http::Method::GET, now);
-    }
-
-    pub(crate) fn resume(&mut self, now: Instant, auth: &mut AuthState) {
-        for req in self.requests.take_parked() {
-            self.send(req, auth, now);
-        }
-        self.pump(auth, now);
-    }
-}
-
-use crate::source::api::{Cx, Said, Source as Pulled};
-
-impl Pulled for SmoothSource {
-    fn on_response(
-        &mut self,
-        conn: ConnId,
-        status: StatusCode,
-        headers: &HeaderMap,
-        cx: &mut Cx<'_>,
-    ) {
-        SmoothSource::on_response(self, conn, status, headers, cx.now, cx.wall, cx.auth);
-    }
-
-    fn on_data(&mut self, conn: ConnId, bytes: &[u8], cx: &mut Cx<'_>) {
-        self.read = Some(Said::Bytes {
-            payload: bytes.len(),
-            media: 0,
-        });
-        SmoothSource::on_data(self, conn, bytes, cx.now, cx.auth);
-    }
-
-    fn on_closed(&mut self, conn: ConnId, error: Option<&TransportError>, cx: &mut Cx<'_>) {
-        SmoothSource::on_closed(self, conn, error, cx.now, cx.auth);
-    }
-
-    fn on_deadline(&mut self, cx: &mut Cx<'_>) {
-        self.poll(cx.now, cx.auth);
-    }
-
     fn on_credentials(&mut self, cx: &mut Cx<'_>) {
         if self.requests.waits() {
-            self.resume(cx.now, cx.auth);
+            let (now, auth) = (cx.now, &mut *cx.auth);
+            for req in self.requests.take_parked() {
+                self.send(req, auth, now);
+            }
+            self.pump(auth, now);
         }
-    }
-
-    fn reconnect(&mut self, cx: &mut Cx<'_>) {
-        SmoothSource::reconnect(self, cx.now, cx.auth);
     }
 
     fn set_read_paused(&mut self, paused: bool, cx: &mut Cx<'_>) {
-        SmoothSource::set_read_paused(self, paused);
+        self.read_paused = paused;
         if !paused {
-            self.poll(cx.now, cx.auth);
+            self.on_deadline(cx);
         }
     }
 
@@ -502,14 +439,22 @@ impl Pulled for SmoothSource {
         )
     }
 
-    fn select_variant(&mut self, index: usize, cx: &mut Cx<'_>) -> Result<(), Error> {
-        SmoothSource::select_variant(self, index, cx.now, cx.auth)
+    fn select_variant(&mut self, index: usize, _cx: &mut Cx<'_>) -> Result<(), Error> {
+        if self.client.is_ended() {
+            return Ok(());
+        }
+        if self.client.select_video_quality(index) {
+            Ok(())
+        } else {
+            Err(Error::NoSuchVariant(index))
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::source::api::Probe;
     use alloc::collections::VecDeque;
     use broadcast_net::backoff::BackoffSteps;
 
@@ -533,13 +478,9 @@ mod tests {
             },
             ..crate::test_support::config()
         };
-        let mut auth = AuthState::new(
-            url.clone(),
-            config.extra_headers.clone(),
-            config.auth_limits,
-        );
+        let mut probe = Probe::new();
         let mut source = SmoothSource::new(&url, &config, ConnAlloc::new(), 0).expect("source");
-        source.poll(Instant::ZERO, &mut auth);
+        source.on_deadline(&mut probe.at(Instant::ZERO));
         let first = requests(&core::mem::take(&mut source.requests.actions));
         assert_eq!(first.len(), 1, "the manifest request");
         source.on_closed(
@@ -547,8 +488,7 @@ mod tests {
             Some(&TransportError::Other {
                 reason: "reset".to_string(),
             }),
-            Instant::ZERO,
-            &mut auth,
+            &mut probe.at(Instant::ZERO),
         );
         let after = core::mem::take(&mut source.requests.actions);
         assert_eq!(

@@ -67,7 +67,7 @@ pub(crate) trait Source: Send {
     fn on_closed(&mut self, conn: ConnId, error: Option<&TransportError>, cx: &mut Cx<'_>);
     fn on_deadline(&mut self, cx: &mut Cx<'_>);
     fn on_credentials(&mut self, _cx: &mut Cx<'_>) {}
-    fn reconnect(&mut self, cx: &mut Cx<'_>);
+    fn reconnect(&mut self, _cx: &mut Cx<'_>) {}
     fn set_read_paused(&mut self, _paused: bool, _cx: &mut Cx<'_>) {}
     /// What is sent before the session closes the connections.
     fn farewell(&mut self, _now: Instant) -> Vec<Action> {
