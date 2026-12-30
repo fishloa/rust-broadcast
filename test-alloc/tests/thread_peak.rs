@@ -35,8 +35,7 @@ fn another_threads_allocations_stay_out_of_the_window() {
 #[test]
 fn growing_a_vec_counts_the_new_block_beside_the_old() {
     let (peak, ()) = test_alloc::ThreadPeak::peak_during(|| {
-        let mut v = Vec::<u8>::with_capacity(HELD);
-        v.resize(HELD, 0);
+        let mut v = vec![0u8; HELD];
         v.reserve_exact(HELD);
         drop(v);
     });
