@@ -3,7 +3,9 @@
 use core::time::Duration;
 
 use broadcast_core::stage::Instant;
-use buffering_runtime::pacer::{PacerConfig, RtpSendError, RtpSendPacer, RtpSpreadConfig};
+use buffering_runtime::pacer::{
+    PacerConfig, RTP_DEFAULT_CLOCK_RATE, RtpSendError, RtpSendPacer, RtpSpreadConfig,
+};
 use libfuzzer_sys::fuzz_target;
 
 const CONFIG_LEN: usize = 12;
@@ -57,7 +59,7 @@ fuzz_target!(|data: &[u8]| {
     let Some((core, spread)) = config(head) else {
         return;
     };
-    let Ok(mut pacer) = RtpSendPacer::<u64, 90_000>::new(core, spread) else {
+    let Ok(mut pacer) = RtpSendPacer::<u64>::new(core, spread, RTP_DEFAULT_CLOCK_RATE) else {
         return;
     };
     let mut now = Instant::from_nanos(1_000);
@@ -130,7 +132,7 @@ fuzz_target!(|data: &[u8]| {
 /// deadline, a frame's packets leave in ordinal order, and no packet is due
 /// after its frame's start + `max_hold` (`hold_until`).
 fn release(
-    pacer: &mut RtpSendPacer<u64, 90_000>,
+    pacer: &mut RtpSendPacer<u64>,
     mut now: Instant,
     limit: usize,
     last_packet: &mut [Option<u64>],

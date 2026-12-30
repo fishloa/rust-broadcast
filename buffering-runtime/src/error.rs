@@ -65,8 +65,6 @@ pub enum ConfigField {
     RtpBounds,
     /// RTP send pacer late threshold is not above the drift deadband.
     RtpLateThreshold,
-    /// An RTP clock rate is zero.
-    RtpClockRate,
 }
 
 impl ConfigField {
@@ -103,7 +101,6 @@ impl ConfigField {
             Self::RtpSpread => "rtp_spread",
             Self::RtpBounds => "rtp_bounds",
             Self::RtpLateThreshold => "late_threshold",
-            Self::RtpClockRate => "rtp_clock_rate",
         }
     }
 }

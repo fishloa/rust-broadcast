@@ -134,14 +134,14 @@ impl TlsClientConfig {
     }
 
     fn build(&self) -> Result<rustls::ClientConfig> {
-        use rustls_platform_verifier::BuilderVerifierExt;
-
         let builder =
             rustls::ClientConfig::builder_with_provider(crate::tls_provider::crypto_provider())
                 .with_safe_default_protocol_versions()
                 .map_err(config_error)?;
         let with_roots = match &self.roots {
-            TlsRoots::Platform => builder.with_platform_verifier().map_err(config_error)?,
+            TlsRoots::Platform => builder.dangerous().with_custom_certificate_verifier(
+                crate::tls_provider::platform_verifier().map_err(config_error)?,
+            ),
             TlsRoots::Certificates(certificates) => {
                 let mut store = rustls::RootCertStore::empty();
                 for certificate in certificates {

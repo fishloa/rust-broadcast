@@ -1,6 +1,6 @@
 [package]
 name    = "rtsp-runtime"
-version = "0.16.1"
+version = "0.17.0"
 edition = "2024"
 description = "Sans-IO RTSP 1.0 (RFC 2326) session engine — driveable client + server state machines, interleaved RTP/RTCP framing, Basic/Digest/Bearer auth (via broadcast-auth), over the rtsp-types codec; optional tokio (+ rustls) socket adapter."
 license      = "MIT OR Apache-2.0"
@@ -49,7 +49,7 @@ futures-util  = { workspace = true, optional = true, features = ["sink", "std"] 
 bytes         = { version = "1", default-features = false, features = ["std"] }
 # Send pacing for interleaved RTP in the tokio adapter (#5019): the sans-IO
 # pacer sits beside the PCR pacer in buffering-runtime; the core needs none.
-buffering-runtime = { path = "../buffering-runtime", version = "0.7.1", default-features = false, optional = true }
+buffering-runtime = { path = "../buffering-runtime", version = "0.8.0", default-features = false, optional = true }
 # RFC 7826 dates and UTC media times (feature `rtsp2`).
 jiff = { version = "1", default-features = false, features = ["std"], optional = true }
 
@@ -65,7 +65,7 @@ serde = ["dep:serde", "bytes/serde"]
 # Real-socket client + server IO over the sans-IO core (pulls tokio).
 tokio = ["dep:tokio", "dep:tokio-util", "dep:futures-util", "dep:buffering-runtime", "broadcast-net/driver"]
 # `rtsps://` (RTSP over TLS) on top of the tokio adapter.
-tls   = ["tokio", "dep:tokio-rustls", "dep:rustls", "dep:rustls-platform-verifier"]
+tls   = ["tokio", "tokio/rt-multi-thread", "dep:tokio-rustls", "dep:rustls", "dep:rustls-platform-verifier"]
 
 [dev-dependencies]
 test-harness = { path = "../test-harness" }

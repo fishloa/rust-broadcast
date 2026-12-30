@@ -271,9 +271,6 @@ pub(super) const MAX_FRAME_PERIOD_TICKS: u64 = VIDEO_TIMESCALE.get() as u64;
 /// dominate the middle value.
 pub(super) const FRAME_PERIOD_WINDOW: usize = 5;
 
-/// Divisor that indexes the middle element of a sorted window.
-pub(super) const MEDIAN_INDEX_DIVISOR: usize = 2;
-
 /// Fixed-size window of plausible inter-access-unit steps: insertion drops
 /// the oldest in place, and the median sorts a stack copy rather than cloning
 /// and sorting a heap Vec on every stamped access unit.
@@ -308,7 +305,7 @@ impl FramePeriodWindow {
         let mut sorted = [0u64; FRAME_PERIOD_WINDOW];
         sorted[..self.len].copy_from_slice(&self.slots[..self.len]);
         sorted[..self.len].sort_unstable();
-        sorted[self.len / MEDIAN_INDEX_DIVISOR]
+        sorted[self.len / 2]
     }
 
     #[cfg(test)]

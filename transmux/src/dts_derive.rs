@@ -92,8 +92,6 @@ pub(crate) const PROBE_AUS: usize = 8;
 
 #[cfg(feature = "rtp")]
 const AUS_PER_FIELD_PAIR: usize = 2;
-/// Two consecutive samples, for the arrival-step estimate.
-const CONSECUTIVE_SAMPLE_PAIR: usize = 2;
 
 #[cfg(feature = "rtp")]
 fn field_coded_depth(frames: usize) -> usize {
@@ -380,7 +378,7 @@ impl DtsDeriver {
             .filter(|&p| p > 0)
             .or_else(|| {
                 self.window
-                    .windows(CONSECUTIVE_SAMPLE_PAIR)
+                    .windows(2)
                     .map(|w| w[1] - w[0])
                     .filter(|&g| g > 0)
                     .min()

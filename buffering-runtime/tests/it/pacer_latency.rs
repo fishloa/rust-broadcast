@@ -9,7 +9,8 @@ use broadcast_common::clock33::{Clock27, PCR_HZ};
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
 use buffering_runtime::pacer::{
-    PacerConfig, PcrPacer, RtpPacingEvent, RtpSendPacer, RtpSpreadConfig,
+    PacerConfig, PcrPacer, RTP_DEFAULT_CLOCK_RATE as RATE, RtpPacingEvent, RtpSendPacer,
+    RtpSpreadConfig,
 };
 
 const NS_PER_MS: u64 = 1_000_000;
@@ -115,7 +116,7 @@ fn chunked_rtp_with(
     delay: Option<(u64, u64)>,
 ) -> RtpRun {
     let mut pacer: RtpSendPacer<u32> =
-        RtpSendPacer::new(config, RtpSpreadConfig::for_profile(Profile::Server)).unwrap();
+        RtpSendPacer::new(config, RtpSpreadConfig::for_profile(Profile::Server), RATE).unwrap();
     let frames = MINUTES * 60 * 1_000 / FRAME_MS;
     let arrivals: Vec<u64> = (0..frames)
         .map(|k| {
@@ -303,13 +304,13 @@ fn the_budget_must_sit_below_the_offset_cap_and_decay_needs_a_window() {
 
 #[test]
 fn the_held_latency_rises_at_once_and_decays_only_after_the_decay_windows() {
-    use buffering_runtime::pacer::{PacerCore, Reading, Rtp};
+    use buffering_runtime::pacer::{PacerClock, PacerCore, Reading};
     let config = PacerConfig::for_rtp_profile(Profile::Server)
         .with_latency_decay_windows(SHORT_DECAY_WINDOWS)
         .unwrap();
     let window_ms = u64::try_from(config.drift_rebase_interval.as_millis()).unwrap();
     let tolerance = config.drift_rebase_tolerance;
-    let mut core = PacerCore::<Rtp<90_000>>::new(config).unwrap();
+    let mut core = PacerCore::new(config, PacerClock::rtp(RATE)).unwrap();
     let readings_per_window = window_ms / FRAME_MS;
     let delayed = Duration::from_millis(300);
     let mut held = Vec::new();
@@ -323,7 +324,7 @@ fn the_held_latency_rises_at_once_and_decays_only_after_the_decay_windows() {
             .checked_add(late)
             .unwrap();
         let ts = u32::try_from(k * FRAME_MS * 90).unwrap();
-        core.observe(Reading::rtp(ts, 90_000, now)).unwrap();
+        core.observe(Reading::rtp(ts, RATE, now)).unwrap();
         if (k + 1) % readings_per_window == 0 {
             held.push(core.stats().latency);
         }
@@ -368,16 +369,16 @@ fn a_reanchor_keeps_the_held_latency_so_a_chunked_stream_never_bursts_after_it()
 
 #[test]
 fn an_offset_cap_reanchor_lands_on_the_held_latency() {
-    use buffering_runtime::pacer::{PacerCore, PacerEvent, Reading, Rtp};
+    use buffering_runtime::pacer::{PacerClock, PacerCore, PacerEvent, Reading};
     let config = PacerConfig::for_rtp_profile(Profile::Server);
-    let mut core = PacerCore::<Rtp<90_000>>::new(config).unwrap();
+    let mut core = PacerCore::new(config, PacerClock::rtp(RATE)).unwrap();
     let mut last_ms = 0;
     for k in 0..MINUTES * 60 * 1_000 / FRAME_MS / 10 {
         last_ms = chunk_arrival_ms(k);
         let ts = u32::try_from(k * FRAME_MS * 90).unwrap();
         core.observe(Reading::rtp(
             ts,
-            90_000,
+            RATE,
             Instant::from_nanos(last_ms * NS_PER_MS),
         ))
         .unwrap();
@@ -394,7 +395,7 @@ fn an_offset_cap_reanchor_lands_on_the_held_latency() {
     let release = core
         .observe(Reading::rtp(
             u32::try_from(next * FRAME_MS * 90).unwrap(),
-            90_000,
+            RATE,
             stalled,
         ))
         .unwrap();
@@ -453,7 +454,7 @@ fn a_decay_of_the_held_latency_slews_over_the_next_window_without_a_burst() {
     let frames_per_window = window / (FRAME_MS * NS_PER_MS);
     let held = 185 * NS_PER_MS;
     let mut pacer: RtpSendPacer<u32> =
-        RtpSendPacer::new(config, RtpSpreadConfig::for_profile(Profile::Server)).unwrap();
+        RtpSendPacer::new(config, RtpSpreadConfig::for_profile(Profile::Server), RATE).unwrap();
     let start = START_MS * NS_PER_MS;
     let frames = 900u64;
     let arrival = |k: u64| -> u64 {
@@ -563,7 +564,7 @@ fn clean_stream(
 ) -> Clean {
     let config = PacerConfig::for_rtp_profile(Profile::Server);
     let mut pacer: RtpSendPacer<u32> =
-        RtpSendPacer::new(config, RtpSpreadConfig::for_profile(Profile::Server)).unwrap();
+        RtpSendPacer::new(config, RtpSpreadConfig::for_profile(Profile::Server), RATE).unwrap();
     let mut rng = Lcg(seed);
     let end = hours * 3_600 * 1_000 * NS_PER_MS;
     let start = i128::from(START_MS * NS_PER_MS);
@@ -666,7 +667,7 @@ fn a_restart_mid_chunk_never_bursts_however_the_send_clock_restarts() {
 
 #[test]
 fn a_stale_now_mid_slew_never_reapplies_the_slew() {
-    use buffering_runtime::pacer::{PacerCore, Reading, Rtp};
+    use buffering_runtime::pacer::{PacerClock, PacerCore, Reading};
     let config = PacerConfig::for_rtp_profile(Profile::Server)
         .with_latency_decay_windows(SHORT_DECAY_WINDOWS)
         .unwrap();
@@ -674,7 +675,7 @@ fn a_stale_now_mid_slew_never_reapplies_the_slew() {
         u64::try_from(config.drift_rebase_interval.as_millis()).unwrap() / FRAME_MS;
     let slew_from = frames_per_window * (1 + u64::from(SHORT_DECAY_WINDOWS));
     let run = |stale: bool| -> Vec<Option<Instant>> {
-        let mut core = PacerCore::<Rtp<90_000>>::new(config).unwrap();
+        let mut core = PacerCore::new(config, PacerClock::rtp(RATE)).unwrap();
         let mut targets = Vec::new();
         for k in 0..slew_from + frames_per_window * 3 {
             let ideal = (START_MS + k * FRAME_MS) * NS_PER_MS;
@@ -690,7 +691,7 @@ fn a_stale_now_mid_slew_never_reapplies_the_slew() {
             }
             let ts = u32::try_from(k * FRAME_MS * 90).unwrap();
             targets.push(
-                core.observe(Reading::rtp(ts, 90_000, Instant::from_nanos(now)))
+                core.observe(Reading::rtp(ts, RATE, Instant::from_nanos(now)))
                     .unwrap()
                     .at(),
             );
@@ -753,7 +754,7 @@ fn drifting_stream(ppm: i64, minutes: u64) -> Drifting {
     const PPM: i128 = 1_000_000;
     let config = PacerConfig::for_rtp_profile(Profile::Server);
     let mut pacer: RtpSendPacer<u32> =
-        RtpSendPacer::new(config, RtpSpreadConfig::for_profile(Profile::Server)).unwrap();
+        RtpSendPacer::new(config, RtpSpreadConfig::for_profile(Profile::Server), RATE).unwrap();
     let frames = minutes * 60 * 1_000 / FRAME_MS;
     let arrival = |k: u64| -> u64 {
         let ideal = i128::from(k * FRAME_MS * NS_PER_MS);
@@ -837,7 +838,7 @@ fn a_late_threshold_within_the_drift_deadband_is_refused() {
         .with_late_threshold(core.drift_rebase_tolerance)
         .unwrap();
     assert_eq!(
-        RtpSendPacer::<u32>::new(core, within).err(),
+        RtpSendPacer::<u32>::new(core, within, RATE).err(),
         Some(buffering_runtime::Error::InvalidConfig(
             buffering_runtime::ConfigField::RtpLateThreshold
         ))
@@ -855,6 +856,7 @@ fn late_means_a_lag_beyond_the_late_threshold() {
         let mut pacer: RtpSendPacer<u32> = RtpSendPacer::new(
             PacerConfig::for_rtp_profile(Profile::Server),
             RtpSpreadConfig::for_profile(Profile::Server),
+            RATE,
         )
         .unwrap();
         let start = Instant::from_nanos(START_MS * NS_PER_MS);
@@ -887,7 +889,7 @@ fn slewing_restart(budget: Duration, lateness: Duration, at: u64, jump: bool) ->
     const FRAME_PACKETS: u32 = 10;
     let config = with_budget(PacerConfig::for_rtp_profile(Profile::Server), budget);
     let mut pacer: RtpSendPacer<u32> =
-        RtpSendPacer::new(config, RtpSpreadConfig::for_profile(Profile::Server)).unwrap();
+        RtpSendPacer::new(config, RtpSpreadConfig::for_profile(Profile::Server), RATE).unwrap();
     let frames = at + 600;
     let late = u64::try_from(lateness.as_nanos()).unwrap();
     let arrival = |k: u64| -> u64 {

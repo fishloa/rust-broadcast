@@ -107,78 +107,26 @@ impl FrameType {
     }
 }
 
-/// FLV video `CodecID` (§E.4.3, Table E.5).
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum CodecId {
-    /// 2: Sorenson H.263.
-    SorensonH263,
-    /// 3: Screen video.
-    ScreenVideo,
-    /// 4: On2 VP6.
-    On2Vp6,
-    /// 5: On2 VP6 with alpha channel.
-    On2Vp6Alpha,
-    /// 6: Screen video version 2.
-    ScreenVideoV2,
-    /// 7: AVC (H.264), carried as `AVCVIDEOPACKET` (§E.4.3.2).
-    Avc,
-    /// 12: HEVC (H.265), carried as `HEVCVIDEOPACKET`.
-    Hevc,
-    /// 0, 1, 8, 9 and 13–15: reserved by the specification.
-    Reserved(u8),
-    /// 10, 11: outside the table, carried as written.
-    Unknown(u8),
-}
-
-impl CodecId {
-    /// The code this codec id carries in the `VideoTagHeader` nibble.
-    pub fn to_code(self) -> u8 {
-        match self {
-            Self::SorensonH263 => 2,
-            Self::ScreenVideo => 3,
-            Self::On2Vp6 => 4,
-            Self::On2Vp6Alpha => 5,
-            Self::ScreenVideoV2 => 6,
-            Self::Avc => 7,
-            Self::Hevc => 12,
-            Self::Reserved(code) | Self::Unknown(code) => code,
-        }
-    }
-
-    /// The codec id a wire nibble names.
-    pub fn from_code(code: u8) -> Self {
-        match code {
-            2 => Self::SorensonH263,
-            3 => Self::ScreenVideo,
-            4 => Self::On2Vp6,
-            5 => Self::On2Vp6Alpha,
-            6 => Self::ScreenVideoV2,
-            7 => Self::Avc,
-            12 => Self::Hevc,
-            10 | 11 => Self::Unknown(code),
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The specification token for the tabled values (Table E.5).
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::SorensonH263 => "Sorenson H.263",
-            Self::ScreenVideo => "Screen video",
-            Self::On2Vp6 => "On2 VP6",
-            Self::On2Vp6Alpha => "On2 VP6 with alpha channel",
-            Self::ScreenVideoV2 => "Screen video version 2",
-            Self::Avc => "AVC",
-            Self::Hevc => "HEVC",
-            Self::Reserved(_) => "reserved",
-            Self::Unknown(_) => "unknown",
-        }
+broadcast_core::spec_enum! {
+    /// FLV video `CodecID` (§E.4.3, Table E.5).
+    #[non_exhaustive]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    pub enum CodecId: u8 = pub from_code / pub to_code {
+        2 => SorensonH263 "Sorenson H.263",
+        3 => ScreenVideo "Screen video",
+        4 => On2Vp6 "On2 VP6",
+        5 => On2Vp6Alpha "On2 VP6 with alpha channel",
+        6 => ScreenVideoV2 "Screen video version 2",
+        /// Carried as `AVCVIDEOPACKET` (§E.4.3.2).
+        7 => Avc "AVC",
+        /// Carried as `HEVCVIDEOPACKET`.
+        12 => Hevc "HEVC",
+        /// Outside the table, carried as written.
+        10..=11 => Unknown "unknown",
+        _ => Reserved,
     }
 }
-
-broadcast_core::impl_spec_display!(CodecId, Reserved, Unknown);
 
 broadcast_core::spec_enum! {
     /// `AVCPacketType` of an AVC `AVCVIDEOPACKET` (§E.4.3.2).
@@ -376,115 +324,35 @@ impl core::fmt::Debug for VideoTagHeader<'_> {
 
 // ── AudioTagHeader (§E.4.2) ─────────────────────────────────────────────
 
-/// `SoundFormat` of an `AudioTagHeader` (§E.4.2, Table E.6).
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum SoundFormat {
-    /// 0: linear PCM, platform endian.
-    LinearPcmPlatformEndian,
-    /// 1: ADPCM.
-    Adpcm,
-    /// 2: MP3.
-    Mp3,
-    /// 3: linear PCM, little endian.
-    LinearPcmLittleEndian,
-    /// 4: Nellymoser 16 kHz mono.
-    Nellymoser16KhzMono,
-    /// 5: Nellymoser 8 kHz mono.
-    Nellymoser8KhzMono,
-    /// 6: Nellymoser.
-    Nellymoser,
-    /// 7: G.711 A-law logarithmic PCM.
-    G711ALaw,
-    /// 8: G.711 mu-law logarithmic PCM.
-    G711MuLaw,
-    /// 9: `ExHeader`, the Enhanced RTMP audio header (E-RTMP v2 "Enhanced
-    /// Audio"): the low nibble is an `AudioPacketType` and a FourCC names
-    /// the codec ([`super::ExAudioTag`]).
-    ExHeader,
-    /// 10: AAC, carried as `AACAUDIODATA` (§E.4.2.2).
-    Aac,
-    /// 11: Speex.
-    Speex,
-    /// 14: MP3 8 kHz.
-    Mp3_8Khz,
-    /// 15: device-specific sound.
-    DeviceSpecific,
-    /// Reserved by the specification (no code is, since E-RTMP assigned 9).
-    Reserved(u8),
-    /// 12, 13: outside the table, carried as written.
-    Unknown(u8),
-}
-
-impl SoundFormat {
-    /// The code this sound format carries in the `AudioTagHeader` nibble.
-    pub fn to_code(self) -> u8 {
-        match self {
-            Self::LinearPcmPlatformEndian => 0,
-            Self::Adpcm => 1,
-            Self::Mp3 => 2,
-            Self::LinearPcmLittleEndian => 3,
-            Self::Nellymoser16KhzMono => 4,
-            Self::Nellymoser8KhzMono => 5,
-            Self::Nellymoser => 6,
-            Self::G711ALaw => 7,
-            Self::G711MuLaw => 8,
-            Self::ExHeader => 9,
-            Self::Aac => 10,
-            Self::Speex => 11,
-            Self::Mp3_8Khz => 14,
-            Self::DeviceSpecific => 15,
-            Self::Reserved(code) | Self::Unknown(code) => code,
-        }
-    }
-
-    /// The sound format a wire nibble names.
-    pub fn from_code(code: u8) -> Self {
-        match code {
-            0 => Self::LinearPcmPlatformEndian,
-            1 => Self::Adpcm,
-            2 => Self::Mp3,
-            3 => Self::LinearPcmLittleEndian,
-            4 => Self::Nellymoser16KhzMono,
-            5 => Self::Nellymoser8KhzMono,
-            6 => Self::Nellymoser,
-            7 => Self::G711ALaw,
-            8 => Self::G711MuLaw,
-            9 => Self::ExHeader,
-            10 => Self::Aac,
-            11 => Self::Speex,
-            14 => Self::Mp3_8Khz,
-            15 => Self::DeviceSpecific,
-            12 | 13 => Self::Unknown(code),
-            other => Self::Reserved(other),
-        }
-    }
-
-    /// The specification token for the tabled values (Table E.6).
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::LinearPcmPlatformEndian => "linear PCM, platform endian",
-            Self::Adpcm => "ADPCM",
-            Self::Mp3 => "MP3",
-            Self::LinearPcmLittleEndian => "linear PCM, little endian",
-            Self::Nellymoser16KhzMono => "Nellymoser 16 kHz mono",
-            Self::Nellymoser8KhzMono => "Nellymoser 8 kHz mono",
-            Self::Nellymoser => "Nellymoser",
-            Self::G711ALaw => "G.711 A-law",
-            Self::G711MuLaw => "G.711 mu-law",
-            Self::ExHeader => "ExHeader",
-            Self::Aac => "AAC",
-            Self::Speex => "Speex",
-            Self::Mp3_8Khz => "MP3 8 kHz",
-            Self::DeviceSpecific => "device-specific sound",
-            Self::Reserved(_) => "reserved",
-            Self::Unknown(_) => "unknown",
-        }
+broadcast_core::spec_enum! {
+    /// `SoundFormat` of an `AudioTagHeader` (§E.4.2, Table E.6).
+    #[non_exhaustive]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    pub enum SoundFormat: u8 = pub from_code / pub to_code {
+        0 => LinearPcmPlatformEndian "linear PCM, platform endian",
+        1 => Adpcm "ADPCM",
+        2 => Mp3 "MP3",
+        3 => LinearPcmLittleEndian "linear PCM, little endian",
+        4 => Nellymoser16KhzMono "Nellymoser 16 kHz mono",
+        5 => Nellymoser8KhzMono "Nellymoser 8 kHz mono",
+        6 => Nellymoser "Nellymoser",
+        7 => G711ALaw "G.711 A-law",
+        8 => G711MuLaw "G.711 mu-law",
+        /// `ExHeader`, the Enhanced RTMP audio header (E-RTMP v2 "Enhanced
+        /// Audio"): the low nibble is an `AudioPacketType` and a FourCC names
+        /// the codec ([`super::ExAudioTag`]).
+        9 => ExHeader "ExHeader",
+        /// Carried as `AACAUDIODATA` (§E.4.2.2).
+        10 => Aac "AAC",
+        11 => Speex "Speex",
+        /// Outside the table, carried as written.
+        12..=13 => Unknown "unknown",
+        14 => Mp3_8Khz "MP3 8 kHz",
+        15 => DeviceSpecific "device-specific sound",
+        _ => Reserved ("Reserved by the specification (no code is, since E-RTMP assigned 9)."),
     }
 }
-
-broadcast_core::impl_spec_display!(SoundFormat, Reserved, Unknown);
 
 /// `SoundRate` of an `AudioTagHeader` (§E.4.2, Table E.7).
 #[non_exhaustive]

@@ -178,11 +178,23 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "rtsp-runtime",
         allow: &[],
-        type_allow: &[(
-            "rustls",
-            "crypto::CryptoProvider",
-            "`tls_provider::crypto_provider` (hidden from the docs) is the workspace's one rustls provider, built where `multimux` and the tests can share it without a new crate; no other type from rustls is allowed in this API (#5317)",
-        )],
+        type_allow: &[
+            (
+                "rustls",
+                "crypto::CryptoProvider",
+                "`tls_provider::crypto_provider` (hidden from the docs) is the workspace's one rustls provider, built where `multimux` and the tests can share it without a new crate; no other type from rustls is allowed in this API (#5317)",
+            ),
+            (
+                "rustls",
+                "client::danger::ServerCertVerifier",
+                "`tls_provider::platform_verifier` (hidden from the docs) is the one platform certificate check, handed to the rustls client configurations of `multimux` and of this crate (#5370)",
+            ),
+            (
+                "rustls",
+                "Error",
+                "the error of `tls_provider::platform_verifier`, the one rustls error type in this API (#5370)",
+            ),
+        ],
         facade: &[],
     },
     plain!("rtmp-runtime"),

@@ -844,11 +844,6 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/pacer/clock.rs",
-                ".unwrap_or(Instant::from_nanos(u64::MAX))",
-                SENTINEL,
-            ),
-            (
-                "src/pacer/clock.rs",
                 "pub const RTP_DRIFT_REBASE_INTERVAL: Duration = Duration::from_secs(2);",
                 NAMED_RTP_PRESET,
             ),

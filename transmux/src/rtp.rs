@@ -146,7 +146,6 @@ pub const DEFAULT_KLV_PT: u8 = 98;
 
 #[cfg(feature = "rtp")]
 const DEFAULT_SSRC: u32 = 0x1234_5678;
-const PAIR_WINDOW_LEN: usize = 2;
 
 // ---------------------------------------------------------------------------
 // RtpMediaKind — which payload format a stream carries
@@ -1433,7 +1432,7 @@ use broadcast_common::hex::hex_encode;
 /// Hex-decode a string; rejects odd lengths and invalid nibbles.
 pub(crate) fn hex_decode(s: &str) -> Result<Vec<u8>> {
     broadcast_common::hex::hex_decode(s).ok_or_else(|| {
-        if !s.len().is_multiple_of(PAIR_WINDOW_LEN) {
+        if !s.len().is_multiple_of(2) {
             return Error::InvalidValue(InvalidValue::new(
                 "hex",
                 s.len() as u64,
@@ -1527,7 +1526,7 @@ mod tests {
     ///
     /// Returns `(dts, pts)` per sample, in wire order.
     fn decode_timeline(pts: &[i64]) -> (Vec<i64>, Vec<i64>) {
-        if pts.windows(PAIR_WINDOW_LEN).all(|w| w[1] >= w[0]) {
+        if pts.windows(2).all(|w| w[1] >= w[0]) {
             return (pts.to_vec(), pts.to_vec());
         }
         // The decode instants are the *presentation* instants, re-laid in wire
@@ -1979,7 +1978,7 @@ mod tests {
         let (dts, shifted) = decode_timeline(&pts);
 
         assert!(
-            !pts.windows(PAIR_WINDOW_LEN).all(|w| w[1] >= w[0]),
+            !pts.windows(2).all(|w| w[1] >= w[0]),
             "the fixture must actually be reordered"
         );
         assert!(

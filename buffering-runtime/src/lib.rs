@@ -164,8 +164,8 @@ pub use error::{ConfigField, Error};
 pub use events::{Event, EventRecord, Hint, Reason, State, Stats, kind};
 pub use jitter::{DeliveryJitter, JitterEstimate, SampleOutcome};
 pub use pacer::{
-    PacerConfig, PacerEvent, PacerStats, Pcr27, PcrPacer, Reading, ReanchorCause, Release, Rtp,
-    RtpPacingEvent, RtpSendError, RtpSendPacer, RtpSpreadConfig,
+    PacerConfig, PacerEvent, PacerStats, PcrPacer, Reading, ReanchorCause, Release, RtpPacingEvent,
+    RtpSendError, RtpSendPacer, RtpSpreadConfig,
 };
 pub use stall_memory::StallMemorySnapshot;
 pub use time::{
