@@ -110,3 +110,25 @@ impl Told {
         action.or_else(|| events.pop_front().map(Said::Event))
     }
 }
+
+#[cfg(test)]
+pub(crate) struct Probe(AuthState);
+
+#[cfg(test)]
+impl Probe {
+    pub(crate) fn new() -> Self {
+        Self(AuthState::new(
+            url::Url::parse("http://probe.test/").expect("URL"),
+            Vec::new(),
+            crate::test_support::config().auth_limits,
+        ))
+    }
+
+    pub(crate) fn at(&mut self, now: Instant) -> Cx<'_> {
+        Cx {
+            now,
+            auth: &mut self.0,
+            wall: None,
+        }
+    }
+}

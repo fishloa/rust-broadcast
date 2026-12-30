@@ -158,66 +158,6 @@ impl RtmpSource {
         Ok(source)
     }
 
-    #[cfg(test)]
-    pub(crate) fn take_actions(&mut self) -> VecDeque<Action> {
-        core::mem::take(&mut self.actions)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
-        core::mem::take(&mut self.events)
-    }
-
-    pub(crate) fn poll(&mut self, now: Instant) {
-        if self.ended {
-            return;
-        }
-        self.now = now;
-        let demux = &mut self.demux;
-        let mut finish_error = None;
-        let fed = self.demux_fed;
-        self.policy.on_deadline_with(now, |events| {
-            if fed && let Err(error) = demux.finish() {
-                finish_error = Some(error.to_string());
-            }
-            let mut sampled = false;
-            while let Some(ev) = demux.poll_event() {
-                sampled |= matches!(ev, DemuxEvent::Sample { .. });
-                events.push_back(crate::tshttp::Event::Demux(Box::new(ev)));
-            }
-            sampled
-        });
-        if let Some(reason) = finish_error {
-            self.events
-                .push_back(Event::Status(Status::DemuxError { reason }));
-        }
-        self.pump_policy(now);
-    }
-
-    pub(crate) fn on_connected(&mut self, conn: ConnId, now: Instant) {
-        if self.ended || self.conn != Some(conn) || self.client.is_some() {
-            return;
-        }
-        self.now = now;
-        // The engine's own timers are off: the start, stall and reconnect timers are the policy's.
-        let mut client = Engine::new(
-            self.client_config(),
-            Timings::for_profile(self.profile)
-                .with_handshake(Duration::ZERO)
-                .with_read_idle(Duration::ZERO),
-            EngineBounds::for_profile(self.profile),
-        )
-        .with_mode(ClientMode::Play);
-        if client.on_connected(now).is_err() {
-            return;
-        }
-        self.client = Some(client);
-        self.policy
-            .on_response(StatusCode::OK, &HeaderMap::new(), now);
-        self.pump_engine(conn, now);
-        self.pump_policy(now);
-    }
-
     /// Drains the RTMP engine on `conn`: the bytes it queued, then its events.
     fn pump_engine(&mut self, conn: ConnId, now: Instant) {
         loop {
@@ -290,76 +230,6 @@ impl RtmpSource {
             _ => {}
         }
         true
-    }
-
-    pub(crate) fn on_data(&mut self, conn: ConnId, bytes: &[u8], now: Instant) {
-        if self.ended || self.conn != Some(conn) {
-            return;
-        }
-        self.now = now;
-        let Some(client) = self.client.as_mut() else {
-            return;
-        };
-        Connection::on_data(client, bytes, now);
-        self.pump_engine(conn, now);
-        if self.client.is_none() {
-            return;
-        }
-        let sampled = self.drain_demux();
-        let media_bytes = self
-            .client
-            .as_ref()
-            .map_or(self.media_mark, |c| c.session().media_bytes_received());
-        let progressed = media_bytes > self.media_mark;
-        self.media_mark = media_bytes;
-        if progressed || sampled {
-            self.policy.on_bytes(bytes.len(), now, sampled);
-        }
-        self.pump_policy(now);
-    }
-
-    /// Whether the live connection ended and the next connection's media will be preceded by
-    /// [`Event::Discontinuity`].
-    pub(crate) fn on_closed(
-        &mut self,
-        conn: ConnId,
-        error: Option<&TransportError>,
-        now: Instant,
-    ) -> bool {
-        if self.ended || self.conn != Some(conn) {
-            return false;
-        }
-        self.now = now;
-        self.conn = None;
-        self.client = None;
-        self.flush_demux(now);
-        if error.is_some() {
-            self.policy.on_failure(now);
-        } else {
-            self.policy.on_eof(now);
-        }
-        self.pump_policy(now);
-        self.connection_count > 0
-    }
-
-    pub(crate) fn reconnect(&mut self, now: Instant) {
-        self.now = now;
-        self.ended = false;
-        self.flush_demux(now);
-        self.policy.reconnect(now);
-        self.pump_policy(now);
-    }
-
-    pub(crate) fn sync_wake(&mut self, now: Instant) {
-        if self.ended {
-            return;
-        }
-        let Some(deadline) = self.policy.next_deadline() else {
-            return;
-        };
-        if let Some(wake) = self.wake.arm(now, deadline) {
-            self.actions.push_back(wake);
-        }
     }
 
     fn client_config(&self) -> RtmpClientConfig {
@@ -614,20 +484,78 @@ use buffering_runtime::Hint;
 
 impl Source for RtmpSource {
     fn on_connected(&mut self, conn: ConnId, cx: &mut Cx<'_>) {
-        RtmpSource::on_connected(self, conn, cx.now);
+        let now = cx.now;
+        if self.ended || self.conn != Some(conn) || self.client.is_some() {
+            return;
+        }
+        self.now = now;
+        // The engine's own timers are off: the start, stall and reconnect timers are the policy's.
+        let mut client = Engine::new(
+            self.client_config(),
+            Timings::for_profile(self.profile)
+                .with_handshake(Duration::ZERO)
+                .with_read_idle(Duration::ZERO),
+            EngineBounds::for_profile(self.profile),
+        )
+        .with_mode(ClientMode::Play);
+        if client.on_connected(now).is_err() {
+            return;
+        }
+        self.client = Some(client);
+        self.policy
+            .on_response(StatusCode::OK, &HeaderMap::new(), now);
+        self.pump_engine(conn, now);
+        self.pump_policy(now);
     }
 
     fn on_data(&mut self, conn: ConnId, bytes: &[u8], cx: &mut Cx<'_>) {
-        RtmpSource::on_data(self, conn, bytes, cx.now);
+        let now = cx.now;
         let len = bytes.len();
         self.after.extend((len > 0).then(|| Said::Chunk {
             len,
             pcrs: Vec::new(),
         }));
+        if self.ended || self.conn != Some(conn) {
+            return;
+        }
+        self.now = now;
+        let Some(client) = self.client.as_mut() else {
+            return;
+        };
+        Connection::on_data(client, bytes, now);
+        self.pump_engine(conn, now);
+        if self.client.is_none() {
+            return;
+        }
+        let sampled = self.drain_demux();
+        let media_bytes = self
+            .client
+            .as_ref()
+            .map_or(self.media_mark, |c| c.session().media_bytes_received());
+        let progressed = media_bytes > self.media_mark;
+        self.media_mark = media_bytes;
+        if progressed || sampled {
+            self.policy.on_bytes(bytes.len(), now, sampled);
+        }
+        self.pump_policy(now);
     }
 
     fn on_closed(&mut self, conn: ConnId, error: Option<&TransportError>, cx: &mut Cx<'_>) {
-        if RtmpSource::on_closed(self, conn, error, cx.now) {
+        let now = cx.now;
+        if self.ended || self.conn != Some(conn) {
+            return;
+        }
+        self.now = now;
+        self.conn = None;
+        self.client = None;
+        self.flush_demux(now);
+        if error.is_some() {
+            self.policy.on_failure(now);
+        } else {
+            self.policy.on_eof(now);
+        }
+        self.pump_policy(now);
+        if self.connection_count > 0 {
             self.after.push_back(Said::Hint(if error.is_some() {
                 Hint::SourceError
             } else {
@@ -637,11 +565,39 @@ impl Source for RtmpSource {
     }
 
     fn on_deadline(&mut self, cx: &mut Cx<'_>) {
-        self.poll(cx.now);
+        let now = cx.now;
+        if self.ended {
+            return;
+        }
+        self.now = now;
+        let demux = &mut self.demux;
+        let mut finish_error = None;
+        let fed = self.demux_fed;
+        self.policy.on_deadline_with(now, |events| {
+            if fed && let Err(error) = demux.finish() {
+                finish_error = Some(error.to_string());
+            }
+            let mut sampled = false;
+            while let Some(ev) = demux.poll_event() {
+                sampled |= matches!(ev, DemuxEvent::Sample { .. });
+                events.push_back(crate::tshttp::Event::Demux(Box::new(ev)));
+            }
+            sampled
+        });
+        if let Some(reason) = finish_error {
+            self.events
+                .push_back(Event::Status(Status::DemuxError { reason }));
+        }
+        self.pump_policy(now);
     }
 
     fn reconnect(&mut self, cx: &mut Cx<'_>) {
-        RtmpSource::reconnect(self, cx.now);
+        let now = cx.now;
+        self.now = now;
+        self.ended = false;
+        self.flush_demux(now);
+        self.policy.reconnect(now);
+        self.pump_policy(now);
     }
 
     fn next(&mut self, cx: &mut Cx<'_>) -> Option<Said> {
@@ -651,7 +607,12 @@ impl Source for RtmpSource {
                 event => Said::Event(event),
             });
         }
-        self.sync_wake(cx.now);
+        if !self.ended
+            && let Some(deadline) = self.policy.next_deadline()
+            && let Some(wake) = self.wake.arm(cx.now, deadline)
+        {
+            self.actions.push_back(wake);
+        }
         let action = self.actions.pop_front().map(Said::Do);
         action.or_else(|| self.after.pop_front())
     }
@@ -660,6 +621,7 @@ impl Source for RtmpSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::source::api::Probe;
     use crate::tshttp::Event as TsEvent;
     use test_harness::collect::Collected as Media;
     use transmux::EventProvenance;
@@ -690,20 +652,20 @@ mod tests {
     fn on_connected_from_another_connection_or_a_repeat_is_ignored() {
         let mut source = rtmp_source();
         let conn = source.conn.expect("a connecting socket");
-        source.take_actions();
-        source.on_connected(ConnId::new(conn.0 + 1), at(0));
+        core::mem::take(&mut source.actions);
+        source.on_connected(ConnId::new(conn.0 + 1), &mut Probe::new().at(at(0)));
         assert!(
-            source.take_actions().is_empty(),
+            core::mem::take(&mut source.actions).is_empty(),
             "another connection must not start a handshake"
         );
-        source.on_connected(conn, at(0));
+        source.on_connected(conn, &mut Probe::new().at(at(0)));
         assert!(
-            !source.take_actions().is_empty(),
+            !core::mem::take(&mut source.actions).is_empty(),
             "the connecting socket sends the handshake"
         );
-        source.on_connected(conn, at(0));
+        source.on_connected(conn, &mut Probe::new().at(at(0)));
         assert!(
-            source.take_actions().is_empty(),
+            core::mem::take(&mut source.actions).is_empty(),
             "a repeated on_connected is ignored once the handshake is under way"
         );
     }
@@ -712,15 +674,19 @@ mod tests {
     fn on_data_and_on_closed_from_another_connection_are_ignored() {
         let mut source = rtmp_source();
         let conn = source.conn.expect("a connecting socket");
-        source.on_connected(conn, at(0));
-        source.take_actions();
-        source.on_data(ConnId::new(conn.0 + 1), &[0xFF; 8], at(0));
+        source.on_connected(conn, &mut Probe::new().at(at(0)));
+        core::mem::take(&mut source.actions);
+        source.on_data(
+            ConnId::new(conn.0 + 1),
+            &[0xFF; 8],
+            &mut Probe::new().at(at(0)),
+        );
         assert!(
-            source.take_actions().is_empty(),
+            core::mem::take(&mut source.actions).is_empty(),
             "another connection's bytes"
         );
         assert_eq!(source.conn, Some(conn));
-        source.on_closed(ConnId::new(conn.0 + 1), None, at(0));
+        source.on_closed(ConnId::new(conn.0 + 1), None, &mut Probe::new().at(at(0)));
         assert_eq!(source.conn, Some(conn), "another connection's close");
     }
 
@@ -730,26 +696,26 @@ mod tests {
         let conn = source.conn.expect("a connecting socket");
         source.ended = true;
         source.client = None;
-        source.take_actions();
-        source.on_connected(conn, at(0));
+        core::mem::take(&mut source.actions);
+        source.on_connected(conn, &mut Probe::new().at(at(0)));
         assert!(
-            source.take_actions().is_empty(),
+            core::mem::take(&mut source.actions).is_empty(),
             "an ended stream starts no handshake"
         );
 
         let mut source = rtmp_source();
         let conn = source.conn.expect("a connecting socket");
-        source.on_connected(conn, at(0));
-        source.take_actions();
+        source.on_connected(conn, &mut Probe::new().at(at(0)));
+        core::mem::take(&mut source.actions);
         source.ended = true;
         source.now = Instant::ZERO;
-        source.on_data(conn, &[0xFF; 8], at(12_345));
+        source.on_data(conn, &[0xFF; 8], &mut Probe::new().at(at(12_345)));
         assert_eq!(source.now, Instant::ZERO, "an ended stream ignores bytes");
 
         let mut source = rtmp_source();
         let conn = source.conn.expect("a connecting socket");
         source.ended = true;
-        assert!(!source.on_closed(conn, None, at(0)));
+        source.on_closed(conn, None, &mut Probe::new().at(at(0)));
         assert_eq!(source.conn, Some(conn), "an ended stream keeps no close");
     }
 
@@ -757,15 +723,14 @@ mod tests {
     fn on_closed_reports_established_only_after_a_connection_completed() {
         let mut source = rtmp_source();
         let conn = source.conn.expect("a connecting socket");
-        assert!(
-            !source.on_closed(conn, None, at(0)),
-            "nothing established yet"
-        );
+        source.on_closed(conn, None, &mut Probe::new().at(at(0)));
+        assert!(source.after.is_empty(), "nothing established yet");
         let mut source = rtmp_source();
         let conn = source.conn.expect("a connecting socket");
         source.map_event(TsEvent::Connected);
+        source.on_closed(conn, None, &mut Probe::new().at(at(0)));
         assert!(
-            source.on_closed(conn, None, at(0)),
+            matches!(source.after.front(), Some(Said::Hint(Hint::SourceEnded))),
             "a completed connection ended"
         );
     }
@@ -773,7 +738,7 @@ mod tests {
     #[test]
     fn a_removed_track_leaves_the_announced_set() {
         let mut source = rtmp_source();
-        source.take_events();
+        core::mem::take(&mut source.events);
         let spec = trailer_spec();
         let track = spec.track_id;
         source.tracks.insert(track, spec);
@@ -792,7 +757,7 @@ mod tests {
         use transmux::{DisplayChangeSet, DisplayInfo};
 
         let mut source = rtmp_source();
-        source.take_events();
+        core::mem::take(&mut source.events);
         let track = TrackId::new(1);
         source.map_event(TsEvent::Demux(Box::new(DemuxEvent::display_changed(
             track,
@@ -803,7 +768,7 @@ mod tests {
             true,
             EventProvenance::default(),
         ))));
-        assert!(source.take_events().iter().any(|e| matches!(
+        assert!(core::mem::take(&mut source.events).iter().any(|e| matches!(
             e,
             Event::DisplayChanged { track: t, pts: Some(42), .. } if *t == track
         )));
@@ -812,13 +777,13 @@ mod tests {
     #[test]
     fn drain_pending_tracks_announces_tracks_learned_just_before_the_end() {
         let mut source = rtmp_source();
-        source.take_events();
+        core::mem::take(&mut source.events);
         source
             .tracks
             .insert(trailer_spec().track_id, trailer_spec());
         source.tracks_dirty = true;
         source.drain_pending_tracks();
-        let events = source.take_events();
+        let events = core::mem::take(&mut source.events);
         assert!(
             events
                 .iter()
@@ -828,55 +793,48 @@ mod tests {
         assert!(!source.tracks_dirty);
     }
 
-    fn wakes(source: &mut RtmpSource) -> Vec<Instant> {
-        source
-            .take_actions()
-            .iter()
-            .filter_map(|a| match a {
-                Action::WakeAt(t) => Some(*t),
+    fn wakes(source: &mut RtmpSource, now: Instant) -> Vec<Instant> {
+        let mut probe = Probe::new();
+        core::iter::from_fn(|| source.next(&mut probe.at(now)))
+            .filter_map(|said| match said {
+                Said::Do(Action::WakeAt(t)) => Some(t),
                 _ => None,
             })
             .collect()
     }
 
     #[test]
-    fn sync_wake_arms_once_and_keeps_the_earlier_deadline() {
+    fn next_arms_the_wake_once_and_keeps_the_earlier_deadline() {
         let mut source = rtmp_source();
-        source.take_actions();
+        core::mem::take(&mut source.actions);
         let deadline = source.policy.next_deadline().expect("a deadline");
         source.wake = WakeSlot::default();
-        source.sync_wake(at(0));
-        assert_eq!(wakes(&mut source), vec![deadline]);
-        source.sync_wake(at(0));
+        assert_eq!(wakes(&mut source, at(0)), vec![deadline]);
         assert!(
-            wakes(&mut source).is_empty(),
+            wakes(&mut source, at(0)).is_empty(),
             "an outstanding wake is not re-armed"
         );
         source.wake = WakeSlot::asked_at(deadline.checked_add(Duration::from_secs(1)));
-        source.sync_wake(at(0));
         assert_eq!(
-            wakes(&mut source),
+            wakes(&mut source, at(0)),
             vec![deadline],
             "an earlier deadline replaces the later outstanding one"
         );
         source.wake = WakeSlot::asked_at(Some(Instant::ZERO));
-        source.sync_wake(at(0));
         assert_eq!(
-            wakes(&mut source),
+            wakes(&mut source, at(0)),
             vec![deadline],
             "a wake at the current instant is not outstanding"
         );
         source.wake = WakeSlot::asked_at(Some(Instant::from_micros(5)));
-        source.sync_wake(at(10));
         assert_eq!(
-            wakes(&mut source),
+            wakes(&mut source, at(10)),
             vec![deadline],
             "a wake already in the past is not outstanding"
         );
         source.wake = WakeSlot::asked_at(deadline.checked_sub(Duration::from_nanos(1)));
-        source.sync_wake(at(0));
         assert!(
-            wakes(&mut source).is_empty(),
+            wakes(&mut source, at(0)).is_empty(),
             "an outstanding wake before the deadline is not re-armed"
         );
     }
@@ -884,9 +842,9 @@ mod tests {
     #[test]
     fn an_exhausted_reconnect_budget_is_a_fatal_error() {
         let mut source = rtmp_source();
-        source.take_events();
+        core::mem::take(&mut source.events);
         source.map_event(TsEvent::GaveUp { attempts: 2 });
-        assert!(source.take_events().iter().any(|e| matches!(
+        assert!(core::mem::take(&mut source.events).iter().any(|e| matches!(
             e,
             Event::Error {
                 kind: ErrorKind::ReconnectAttemptsExhausted { attempts: 2 },
