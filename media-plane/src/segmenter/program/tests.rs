@@ -100,7 +100,7 @@ pub(crate) mod segmenter_tests {
             )
             .expect("valid placeholder TS segmenter"),
         ));
-        let mut ps = ProgramSegmenter {
+        ProgramSegmenter {
             config: SegmenterConfig::new(test_limits(), test_targets()),
             extra_damage: parking_lot::Mutex::new(Vec::new()),
             parts_produced: 0,
@@ -116,7 +116,6 @@ pub(crate) mod segmenter_tests {
             playlist: SegmentTimeline::default(),
             track_generation: trunk.track_generation(),
             published_tracks: trunk.tracks(),
-            reported_break: false,
             gate_video_only: false,
             pending: VecDeque::new(),
             now: stage::Instant::ZERO,
@@ -143,23 +142,12 @@ pub(crate) mod segmenter_tests {
             caption_scan_started: HashMap::new(),
             captions_scan_complete: false,
             part_target_published: None,
-            timeline: transmux::JumpDetector::new(Some(test_timeline_jump())),
             without_media: Default::default(),
-            anchor_moves: Default::default(),
-            anchor_seen: None,
-            returning: Vec::new(),
-            ahead: Vec::new(),
             held_over: None,
-            usual_lag_us: None,
-            heard: BTreeMap::new(),
             segment_earliest_pts: Default::default(),
-            clock: Default::default(),
+            places: Places::new(bounds(&SegmenterConfig::new(test_limits(), test_targets()))),
             rebase: Rebase::at(0),
-            stepped: std::collections::VecDeque::new(),
-            ingest_origin: broadcast_core::stage::Instant::ZERO,
-        };
-        ps.timeline.on_tracks(&ps.published_tracks);
-        ps
+        }
     }
 
     /// Pre-populate `trunk`'s segment log with segments `1..=5`, as if
@@ -1599,17 +1587,6 @@ pub(crate) mod segmenter_tests {
         );
     }
 
-    /// The timeline-jump detector's origin is the caller's instant, not a
-    /// clock read inside the segmenter.
-    #[test]
-    fn segmenter_uses_the_injected_clock_for_its_timeline_origin() {
-        let (trunk, _writer) = video_trunk();
-        let fixed = stage::Instant::ZERO;
-        let (segmenter, _) = ProgramSegmenter::try_new(&trunk, fmp4_config(), fixed);
-        let segmenter = segmenter.expect("a segmenter");
-        assert_eq!(segmenter.ingest_origin, fixed);
-    }
-
     /// Feeds one group of pictures per entry of `starts` (in frames), a break
     /// reported before each entry that says so, all read by one `pump` at
     /// `now`.
@@ -1757,7 +1734,7 @@ pub(crate) mod segmenter_tests {
                 video.timing.as_mut().expect("timed").shift(by);
                 writer.publish(TrackId::new(1), RetentionClass::Timed, video);
             }
-            for frame in 0..100u32 {
+            for frame in 0..94u32 {
                 let mut audio = audio_sample(frame);
                 let by = start_s * audio_scale;
                 audio.timing.as_mut().expect("timed").shift(by);

@@ -271,8 +271,8 @@ fn specs() -> Vec<TrackSpec> {
 }
 
 /// Where each sample stands against its source, from the first sample on, and
-/// whether each was served, once.
-fn misplaced(playlists: &[Playlist], arrivals: &[Arrival]) -> Option<String> {
+/// whether each but `left_out` was served, once.
+fn misplaced(playlists: &[Playlist], arrivals: &[Arrival], left_out: usize) -> Option<String> {
     let mut times: BTreeMap<usize, usize> = BTreeMap::new();
     let mut zero_s = None;
     for (track, id, at_s) in playlists.iter().flat_map(|p| &p.samples) {
@@ -289,7 +289,8 @@ fn misplaced(playlists: &[Playlist], arrivals: &[Arrival]) -> Option<String> {
     let missing = (first..arrivals.len())
         .filter(|id| arrivals[*id].source_s() >= since && !times.contains_key(id));
     let (missing, twice) = (missing.count(), times.values().filter(|n| **n > 1).count());
-    (missing + twice > 0).then(|| format!("{missing} samples missing, {twice} served twice"))
+    (missing > left_out || twice > 0)
+        .then(|| format!("{missing} samples missing, {twice} served twice"))
 }
 
 fn deliveries() -> Vec<Delivery> {
@@ -344,13 +345,18 @@ fn a_source_that_loses_nothing_is_served_as_it_is() {
         let ends = of_main.last().map_or(0.0, |s| {
             s.timeline_position.as_nanos() as f64 / 1e9 + s.duration.as_secs_f64()
         });
-        let lasts = LENGTH_MS as f64 / 1000.0;
+        // The last picture may be stated short, or the sound end after it.
+        let lasts = [0, 1].map(|track| {
+            let ends = |a: &Arrival| a.source_s() + a.lasts as f64 / SCALES[track] as f64;
+            let of_track = source.iter().filter(|a| a.track == track).map(ends);
+            of_track.fold(0.0, f64::max)
+        });
         let found = if breaks > 0 {
             Some(format!("{breaks} breaks"))
-        } else if !(lasts - 0.7..lasts + 5.1).contains(&ends) {
-            Some(format!("{ends:.3} s stated for {lasts:.3} s"))
+        } else if !(lasts[0] - 0.1..lasts[0].max(lasts[1]) + 0.1).contains(&ends) {
+            Some(format!("{ends:.3} s stated for {lasts:.3?} s"))
         } else {
-            misplaced(&playlists, source)
+            misplaced(&playlists, source, 0)
         };
         found.map(|found| format!("{found}: {name}"))
     };
@@ -414,7 +420,9 @@ fn an_ordinary_loss_is_a_break_with_its_hole() {
                             let playlists = serve(split, Duration::from_millis(500), &source);
                             let case =
                                 format!("{shape}, {lasts_ms} ms, {delivery:?}, split {split}");
-                            if let Some(found) = misplaced(&playlists, &source) {
+                            // The last picture comes when its time was served without pictures.
+                            let left_out = usize::from(split && with_the_next && ends[0] < 0);
+                            if let Some(found) = misplaced(&playlists, &source, left_out) {
                                 broken.push(format!("{found}: {case}"));
                             }
                             for (index, playlist) in playlists.iter().enumerate() {

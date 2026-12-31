@@ -155,11 +155,8 @@ pub struct AudioFollower {
     next_seq: u32,
     playlist: SegmentTimeline,
     first_discontinuous: bool,
-    /// What the programme's clock took from the times of the sample that
-    /// came last.
-    shift: Option<i64>,
-    /// The first sample after the clock took another time out of the track
-    /// decodes here: where a break of the leader is in this track.
+    /// Where a break of the leader is in this track: its first sample behind
+    /// it decodes here.
     resumes: Option<i64>,
     target_duration: Duration,
     part_target: Duration,
@@ -250,7 +247,6 @@ impl AudioFollower {
             next_seq,
             playlist: SegmentTimeline::default(),
             first_discontinuous: false,
-            shift: None,
             resumes: None,
             target_duration,
             part_target,
@@ -375,16 +371,10 @@ impl AudioFollower {
         self.playlist.break_before(seq, hole);
     }
 
-    /// The programme's clock takes `shift` from the times of the sample that
-    /// is pushed next. Where that changes by more than a frame, the track goes on after a hole:
-    /// what comes from there on is behind a break that the leader states for
-    /// the hole, whichever of the two returns first.
-    pub(crate) fn placed_by(&mut self, shift: i64, sample: &Sample) {
-        let was = self.shift.replace(shift).unwrap_or(shift);
-        let frame = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
-        if was.abs_diff(shift) > u64::from(frame) {
-            self.resumes = sample.timing.and_then(|t| t.dts());
-        }
+    /// `sample`, which is pushed next, is the first one behind the programme's
+    /// last break, whichever of the two returns first.
+    pub(crate) fn resumes_at(&mut self, sample: &Sample) {
+        self.resumes = sample.timing.and_then(|t| t.dts());
     }
 
     /// Feeds one source audio sample. Samples before the shared origin are

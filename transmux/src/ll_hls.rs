@@ -530,6 +530,8 @@ pub struct LlHlsSegmenter {
     /// the time it was pushed with ([`LlHlsSegmenter::push_held`]): it is
     /// written lasting that much longer.
     held: u64,
+    /// The same whether it is in a part or not, until the time is stated.
+    unstated: u64,
     /// Plan for the segment currently being built (its start time and parts).
     current_plan: Option<CutPlan>,
     /// Follower mode: the open segment is fed part by part via `follow_part`.
@@ -723,6 +725,7 @@ impl LlHlsSegmenter {
             record_part_cuts: false,
             ready_part_cuts: VecDeque::new(),
             held: 0,
+            unstated: 0,
             current_plan: None,
             incremental: false,
             inc_next_part: 0,
@@ -884,6 +887,12 @@ impl LlHlsSegmenter {
     /// to cut on — call [`flush`](Self::flush) to close a trailing partial
     /// segment).
     pub fn push(&mut self, track_id: TrackId, sample: Sample) -> Result<()> {
+        self.push_lasting(track_id, sample, 0)
+    }
+
+    /// [`Self::push`] for a sample that lasts `held` ticks longer than it
+    /// states.
+    fn push_lasting(&mut self, track_id: TrackId, sample: Sample, held: u64) -> Result<()> {
         let idx = self.index_of(track_id)?;
         self.tracks[idx].started = true;
 
@@ -938,6 +947,10 @@ impl LlHlsSegmenter {
             self.observe_frame(elapsed);
         }
         self.tracks[idx].pending.push(sample);
+        if idx == self.anchor {
+            self.held = held;
+            self.unstated = held;
+        }
 
         if idx == self.anchor
             && !self.frame_probe.is_measuring()
@@ -994,11 +1007,7 @@ impl LlHlsSegmenter {
         {
             *timing = timing.with_duration(counted);
         }
-        self.push(track_id, sample)?;
-        let t = &self.tracks[self.anchor];
-        if t.part_start < t.pending.len() {
-            self.held = held;
-        }
+        self.push_lasting(track_id, sample, held)?;
         Ok(held)
     }
 
@@ -1036,6 +1045,7 @@ impl LlHlsSegmenter {
         let last = self.tracks[idx].pending.len().checked_sub(1);
         if idx == self.anchor {
             self.held = 0;
+            self.unstated = 0;
         }
         if !last.is_some_and(|last| self.tracks[idx].pending.lengthen(last, ticks)) {
             if last.is_some() {
@@ -1580,6 +1590,9 @@ impl LlHlsSegmenter {
             let held = self.held;
             let track_id = self.tracks[self.anchor].spec.track_id;
             self.leave_gap(track_id, held)?;
+        } else if let Some(end) = self.anchor_end_dts().filter(|_| self.unstated > 0) {
+            let rest = ticks_to_i64(core::mem::take(&mut self.unstated));
+            self.lead_until_anchor(end.saturating_add(rest))?;
         }
         if self.tracks.iter().any(|t| !t.pending.is_empty()) {
             self.finish_segment()?;
