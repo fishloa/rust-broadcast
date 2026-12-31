@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A subtitle rendition after a break that left out time (an outage) writes its cues where the pictures of the same source time lie: each cue is later by the holes before it. They were early by the length of every outage (the playlist and the media went on later by the hole, the cues did not). A cue that spans the break is written as two, one on each side of the hole; `X-TIMESTAMP-MAP` stays one value for the rendition. A break without a hole changes nothing.
+
 ### Changed
 
 - **Breaking:** `AudioFollower::on_part_cuts` takes `&[LeaderPart]` (each cut with the duration of the leader's part) in place of `Vec<PartCutReady>`; `LeaderPart` is `Debug` and `Clone` (#5310).
