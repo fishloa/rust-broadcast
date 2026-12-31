@@ -346,10 +346,8 @@ impl Track {
     fn is_confirmed(&self) -> Option<bool> {
         let (first, next) = (self.waits.front()?, self.waits.get(1)?);
         let after = |at: i64| self.meet(next.at, at.saturating_add(first.lasts));
-        let goes_back = self
-            .end
-            .is_some_and(|end| self.meet(next.at, end) || after(end));
-        Some(after(first.at) || !goes_back)
+        let goes_back = |end: i64| self.meet(next.at, end) || after(end);
+        Some(after(first.at) || !self.end.is_some_and(goes_back))
     }
 
     fn find_run_end(&mut self) {
@@ -365,11 +363,8 @@ impl Track {
 
     /// Where it has media up to without a step, in microseconds.
     fn reach_us(&self, part_us: i128) -> Option<i128> {
-        let end = match self.absence(part_us) {
-            Some(absence) => absence.from,
-            None => self.run_end.or(self.end)?,
-        };
-        Some(self.place_us(end))
+        let end = self.absence(part_us).map(|absence| absence.from);
+        Some(self.place_us(end.or(self.run_end).or(self.end)?))
     }
 
     /// The first sample that waits goes where the track ended.
@@ -755,8 +750,7 @@ impl Places {
             self.before = self.heard.last;
         }
         let nothing = self.heard.at(now, short);
-        let first = self.back.is_none();
-        if first || (self.heard.ended == Some(now) && !nothing.is_usual()) {
+        if self.back.is_none() || (self.heard.ended == Some(now) && !nothing.is_usual()) {
             self.back = Some(now);
         }
         let shift_us = self.side().shift_us;
@@ -765,10 +759,8 @@ impl Places {
         let silence = track.heard.at(now, short);
         let lasts = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
         if track.waits.is_empty() && track.follows(at) && silence.is_usual() {
-            let place_us = match track.end {
-                Some(_) => track.place_us(at),
-                None => track.us(at) - shift_us,
-            };
+            let starts_us = track.us(at) - shift_us;
+            let place_us = track.end.map_or(starts_us, |_| track.place_us(at));
             let behind_us = furthest_us.map_or(0, |us| us - place_us).max(0);
             track.behind.observe(behind_us, track.us(lasts));
         }
@@ -960,6 +952,12 @@ impl Places {
         }
     }
 
+    /// Whether the playlist has a break where the clock jumps by `step_us`.
+    fn is_stated(&self, step_us: i128, reported: bool) -> bool {
+        let slight = |jump: TimelineJumpConfig| (-micros(jump.backward)..=0).contains(&step_us);
+        reported || self.bounds.jump.is_some_and(|jump| !slight(jump))
+    }
+
     /// Whether a step that no other track has to be compared with is one of the clock.
     fn jumps_alone(&self, n: usize, absence: &Absence) -> bool {
         let slack_us = (self.bounds.jump).map_or(JITTER_US, |jump| micros(jump.forward_slack));
@@ -1006,7 +1004,8 @@ impl Places {
         let whole = |(t, a): (&Track, &Absence)| a.by == By::LengthOfLast && t.whole;
         let of_all = lead.is_some() && !of.clone().any(whole);
         if of_all && jumps {
-            let stated = self.bounds.jump.is_some();
+            let reported = of.clone().any(|(t, _)| t.reported);
+            let stated = self.is_stated(to_us - from_us, reported);
             self.cut([from_us, to_us], None, stated, &waiting);
         } else if self.bounds.in_parts && of_all && !jumps && of.clone().all(same) {
             self.cut([from_us, to_us], Some(hole_us), true, &waiting);
@@ -1090,10 +1089,8 @@ impl Places {
         let side = self.side();
         let step_us = track.lasts_us(&absence);
         let (from_us, to_us) = (track.place_us(absence.from), track.place_us(absence.to));
-        let counts = self.bounds.jump.is_some_and(|jump| {
-            step_us > micros(jump.forward_slack) || -step_us > micros(jump.backward)
-        });
-        let stated = Some(track.id) == self.lead && (counts || track.reported);
+        let leads = Some(track.id) == self.lead;
+        let stated = leads && self.is_stated(step_us, track.reported);
         if self.others(n).next().is_none() {
             self.cut([from_us, to_us], None, stated, &[(n, absence)]);
             return;

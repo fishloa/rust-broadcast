@@ -756,7 +756,9 @@ fn outputs(container: Container) -> Vec<Arc<dyn Output>> {
 /// Segments of a route whose ring turns over within a run.
 const SHORT_WINDOW: usize = 2;
 const NONE: Turn = Turn::new("none", 0, 0);
-const FORWARD: Turn = Turn::new("forward 8 s", 8, 0);
+/// More than the pull can have missed: it had nothing for 5.8 s after it was opened and has nothing
+/// for 3 s between two segments, so 8.8 s without media could be lost.
+const FORWARD: Turn = Turn::new("forward 10 s", 10, 0);
 /// As much time passes as the timeline moves: from the sample times alone, lost media.
 const FORWARD_LATE: Turn = Turn::new("forward 8 s after 8 s", 8, 8);
 const BACK: Turn = Turn::new("back 8 s", -8, 0);
