@@ -827,12 +827,7 @@ impl SessionStep {
             }
             Action::Close { conn } => {
                 self.datagram_errors.remove(&conn);
-                self.writers.remove(&conn);
-                self.sockets.remove(&conn);
-                if let Some(task) = self.requests.remove(&conn) {
-                    task.abort();
-                    let _ = task.await;
-                }
+                self.release(conn).await;
             }
             Action::WakeAt(at) => {
                 self.wakes.insert(at.as_nanos().div_ceil(NANOS_PER_MICRO));
@@ -847,6 +842,17 @@ impl SessionStep {
             }
         }
         Ok(())
+    }
+
+    /// Lets the connection go: its writer, its socket and its reader task, waited for so that a
+    /// socket the reader held is free when the same port is bound again.
+    async fn release(&mut self, conn: ConnId) {
+        self.writers.remove(&conn);
+        self.sockets.remove(&conn);
+        if let Some(task) = self.requests.remove(&conn) {
+            task.abort();
+            let _ = task.await;
+        }
     }
 
     fn fail_connection(&mut self, conn: ConnId, error: String) {
@@ -867,7 +873,7 @@ impl SessionStep {
         self.sockets.insert(conn, socket);
     }
 
-    fn apply(&mut self, message: Message) -> bool {
+    async fn apply(&mut self, message: Message) -> bool {
         let now = self.now();
         #[cfg(all(test, feature = "whip", feature = "whep"))]
         {
@@ -896,9 +902,7 @@ impl SessionStep {
                 if let Some((url, sent)) = self.sent.remove(&conn) {
                     exchanges::note(&url, now.as_micros().saturating_sub(sent));
                 }
-                self.requests.remove(&conn);
-                self.sockets.remove(&conn);
-                self.writers.remove(&conn);
+                self.release(conn).await;
                 let held = self.datagram_errors.remove(&conn);
                 if let Some(error) = error.as_ref().or(held.as_ref()) {
                     self.transport_error = Some(error.clone());
@@ -1180,7 +1184,7 @@ impl IngestStep<EventIngest> for SessionStep {
         if matches!(verdict, Verdict::Continue) {
             let wait = self.wait_for_wake(self.now_us(), window);
             if let Ok(Some(message)) = tokio::time::timeout(wait, self.rx.recv()).await {
-                received = self.apply(message);
+                received = self.apply(message).await;
             }
             if let Err(e) = self.perform_actions().await {
                 return StepOutcome::Failed(e);
@@ -2280,7 +2284,8 @@ mod tests {
         step.apply(Message::Closed {
             conn: ConnId::new(1),
             error: Some("socket error".to_string()),
-        });
+        })
+        .await;
         step.perform(bind(ConnId::new(2), addr))
             .await
             .expect("the port is free as soon as the reader's end is taken");
@@ -2409,7 +2414,7 @@ mod tests {
     async fn a_refused_read_before_the_sessions_clean_close_is_a_clean_end() {
         let mut step = open_step(false);
         let (conn, message, _) = refused_read(&mut step).await;
-        step.apply(message);
+        step.apply(message).await;
         step.perform(Action::Close { conn })
             .await
             .expect("the close is performed");
@@ -2433,7 +2438,7 @@ mod tests {
             !step.sockets.contains_key(&conn) && !step.requests.contains_key(&conn),
             "the session's close deregisters the connection before its refused read is applied"
         );
-        step.apply(message);
+        step.apply(message).await;
         let verdict = verdict_after_reconnect(&mut step).await;
         assert!(
             matches!(verdict, Verdict::Ended),
@@ -2447,7 +2452,7 @@ mod tests {
     async fn a_refused_read_without_a_clean_end_fails_the_reconnect() {
         let mut step = open_step(false);
         let (_, message, _) = refused_read(&mut step).await;
-        step.apply(message);
+        step.apply(message).await;
         let verdict = verdict_after_reconnect(&mut step).await;
         assert!(
             connect_reason(&verdict).is_some_and(|r| r.contains("refused")),
@@ -2487,7 +2492,7 @@ mod tests {
     async fn a_datagram_received_after_a_refusal_clears_it() {
         let mut step = open_step(false);
         let (conn, refused, peer) = refused_read(&mut step).await;
-        step.apply(refused);
+        step.apply(refused).await;
         assert!(
             step.datagram_errors.contains_key(&conn),
             "the refusal is held"
@@ -2511,7 +2516,7 @@ mod tests {
         })
         .await
         .expect("the peer's answer is received");
-        step.apply(message);
+        step.apply(message).await;
         let verdict = verdict_after_reconnect(&mut step).await;
         assert!(
             matches!(verdict, Verdict::Ended),
@@ -2546,25 +2551,30 @@ mod tests {
             }
         };
         assert!(
-            !step.apply(Message::Response {
-                conn,
-                status: http::StatusCode::OK,
-                headers: http::HeaderMap::new(),
-            }),
+            !step
+                .apply(Message::Response {
+                    conn,
+                    status: http::StatusCode::OK,
+                    headers: http::HeaderMap::new(),
+                })
+                .await,
             "a response head is not payload"
         );
         assert!(
-            !step.apply(Message::Data {
-                conn: ConnId::new(4242),
-                bytes: vec![0x47; 10],
-            }),
+            !step
+                .apply(Message::Data {
+                    conn: ConnId::new(4242),
+                    bytes: vec![0x47; 10],
+                })
+                .await,
             "data for a connection the session does not know advances nothing"
         );
         assert!(
             step.apply(Message::Data {
                 conn,
                 bytes: vec![0x47; 10],
-            }),
+            })
+            .await,
             "accepted body bytes advance the payload counter"
         );
     }
