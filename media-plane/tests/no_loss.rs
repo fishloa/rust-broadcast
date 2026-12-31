@@ -323,7 +323,13 @@ fn a_source_that_loses_nothing_is_served_as_it_is() {
     const LENGTH_MS: i64 = 40_000;
     let mut cases = Vec::new();
     for (picture, pictures) in &pictures() {
+        let rests = ["pictures that rest", "motion now and then"].contains(picture);
         for (sound, sounds) in &sounds() {
+            // A pause in which the pictures rest too, for the first time, and nothing arrives is
+            // the same input as the losses below: nobody can tell the two apart.
+            if *picture == "pictures that rest" && *sound == "sound that pauses, stated short" {
+                continue;
+            }
             for delivery in deliveries() {
                 let source = Arc::new(arrivals([pictures, sounds], LENGTH_MS, delivery, |_, _| {
                     false
@@ -332,13 +338,18 @@ fn a_source_that_loses_nothing_is_served_as_it_is() {
                     for part_ms in [200, 500] {
                         let name =
                             format!("{picture}, {sound}, {delivery:?}, split {split}, {part_ms}");
-                        cases.push((name, split, part_ms, Arc::clone(&source)));
+                        // The first still after moving pictures comes when its time was served
+                        // without it, as the last picture before a loss of the pictures does: a
+                        // playlist of pictures alone leaves it out.
+                        let left_out = usize::from(rests && split && delivery.with_the_next);
+                        cases.push((name, split, part_ms, left_out, Arc::clone(&source)));
                     }
                 }
             }
         }
     }
-    let check = |(name, split, part_ms, source): &(String, bool, u64, Arc<Vec<Arrival>>)| {
+    type Of = (String, bool, u64, usize, Arc<Vec<Arrival>>);
+    let check = |(name, split, part_ms, left_out, source): &Of| {
         let playlists = serve(*split, Duration::from_millis(*part_ms), source);
         let of_main = &playlists[0].segments;
         let breaks = of_main.iter().filter(|s| s.discontinuous).count();
@@ -356,7 +367,7 @@ fn a_source_that_loses_nothing_is_served_as_it_is() {
         } else if !(lasts[0] - 0.1..lasts[0].max(lasts[1]) + 0.1).contains(&ends) {
             Some(format!("{ends:.3} s stated for {lasts:.3?} s"))
         } else {
-            misplaced(&playlists, source, 0)
+            misplaced(&playlists, source, *left_out)
         };
         found.map(|found| format!("{found}: {name}"))
     };
