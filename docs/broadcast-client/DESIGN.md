@@ -265,7 +265,7 @@ RTSP client source for SAT>IP tuners and IP cameras, built on `rtsp-runtime`'s s
   feature.
 - New actions: `Action::TcpConnect { conn, host, port, tls }` (IPv6 hosts without brackets; `tls` is true
   for `rtsps`: the HOST performs TLS and certificate validation, the session only sees plaintext) and
-  `Action::Send { conn, bytes }`; `Close { conn }` is unchanged. New host input `Session::on_connected(conn)`;
+  `Action::Send { conn, bytes }`; `Close { conn }` is unchanged. New host input `Session::on_connected(conn, now)`;
   a failed connect is the existing `on_closed(conn, Some(error), now)` before connected. `on_response` is
   not used for RTSP. Unknown or closed `conn` callbacks are ignored.
 - Handshake: on connect DESCRIBE, then SETUP per SDP media (interleaved `0-1`, `2-3`, ...; the channel the
@@ -525,8 +525,7 @@ None of these is a user-visible change in a supported flow, so the story proceed
 The HLS source used to emit every sample with `join: None`, so a stream whose first segment starts
 mid-GOP (a live join that is not PAT/IDR-aligned) delivered a non-sync first video sample and the host had
 to find the random-access point itself. The session now keeps one `transmux::LiveJoin` per video track of an
-HLS source (`source/hls_join.rs`, `LiveJoin::for_config` over `Event::Tracks`, the same helper the
-TS-over-HTTP path drives from `buffer.rs`). Every video sample is judged in delivery order before the
+HLS source (the buffer feeder's `VideoJoin`, over `Event::Tracks`, the one path every source takes). Every video sample is judged in delivery order before the
 timeline-jump check and the playout gate see it: the first random-access point is `Some(JoinPoint(_))`,
 everything before it (and the leading pictures the policy rejects) is `Some(Drop(_))`, later samples are
 `Some(Keep)`. As everywhere in this crate the session still emits `Drop` samples (it never drops samples);
@@ -908,7 +907,7 @@ A part is done only when every line of its list holds on a fresh run of the full
 - Events are the existing vocabulary. UDP, RTP and SRT sources deliver `Tracks`, `Sample`, `Status` (`Establishing`, `Live`, `Stalled`, `Reconnecting`, `Ended`), `Starved`, `Discontinuity` and the buffer/playout events exactly as TS-over-HTTP does, because they reuse its demux, hold and retry policy; only the transport differs.
 
 **UDP and RTP source (`udp://`, `rtp://`)**
-1. `Action::UdpBind` asks the host for a datagram socket. In receive mode it names the local address and port, and for a multicast group the optional interface and optional source address (source-specific multicast); in connect mode (SRT) it names the remote peer. The host reports success with `Session::on_connected(conn)` and failure with `on_closed(conn, Some(error), now)`. Each `Session::on_data(conn, bytes)` carries exactly one datagram; boundaries are never merged or split by the host.
+1. `Action::UdpBind` asks the host for a datagram socket. In receive mode it names the local address and port, and for a multicast group the optional interface and optional source address (source-specific multicast); in connect mode (SRT) it names the remote peer. The host reports success with `Session::on_connected(conn, now)` and failure with `on_closed(conn, Some(error), now)`. Each `Session::on_data(conn, bytes)` carries exactly one datagram; boundaries are never merged or split by the host.
 2. A plain UDP datagram must be a whole number of 188-byte TS packets, each starting with the sync byte. Anything else is dropped whole and counted as malformed, so one damaged datagram cannot desynchronise the demuxer.
 3. An RTP datagram is parsed with `rtp-packet`; only payload type 33 (MP2T) is accepted, the rest is counted as malformed. A bounded reorder buffer releases payloads in sequence order, tolerates 16-bit sequence wrap, drops duplicates and packets that arrive after their slot was given up on, and declares a gap lost when its oldest entry waited `reorder_wait_us`. A packet more than a window ahead of the delivery point gives up every gap held and counts the missing numbers lost. Lost, reordered, duplicate and late counts are readable from `Session::datagram_stats()`. A change of SSRC, or a backward jump of more than a window, flushes the buffer, counts a resync and emits `Event::Discontinuity`.
 4. Silence is handled by the TS-over-HTTP policy: the start timeout from bind to the first sample, `Starved(NoData)` and one `Stalled` per second after `stall_notice_ms`, `Live` on the next datagram, and a rebind (a new `UdpBind` after `Close`) after `stall_reconnect_ms`. A bind failure backs off as a TS-HTTP connect failure does. Timers are driven only by `poll(now_us)` and `WakeAt`.

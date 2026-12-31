@@ -17,6 +17,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `AuthState::handle_unauthorized` decides on a replay only when the credentials can answer the challenge with an `Authorization` header; otherwise it returns `Wait` with `AuthRejected`. Credentials that cannot be sent in a header (a bearer token outside ASCII, for example) used to be answered with `Replay` every time (#5334).
 - Digest: a server offering `qop="auth,auth-int"` is answered with `auth`, whatever the request body (#5152). `http-auth` 0.1 took `auth-int` over `auth` whenever it was given a body, which `RequestContext::new` always did (`Some(&[])`), and then hashed the body itself where RFC 7616 §3.4.3 puts `H(entity-body)` into `H(A2)`; the response never verified. When only `auth-int` is offered it is now computed correctly (MD5, SHA-256, SHA-512-256; an absent body is empty).
 
 ## [0.11.0] - 2026-12-08

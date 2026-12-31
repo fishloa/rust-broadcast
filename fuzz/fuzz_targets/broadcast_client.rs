@@ -997,7 +997,7 @@ fn rtsp_pump(
                 assert!(!watch.closed, "TcpConnect after close");
                 assert!(watch.live.insert(conn), "live conn id {conn} issued twice");
                 conns.push(conn);
-                session.on_connected(conn);
+                session.on_connected(conn, Instant::from_micros(now));
             }
             Action::Send { conn, bytes } => {
                 let reply = rtsp_reply(&bytes, status);
@@ -1114,7 +1114,7 @@ fn datagram_pump(session: &mut Session, watch: &mut Watch, now: u64, conn: &mut 
                 assert!(!watch.closed, "datagram bind after close");
                 assert!(watch.live.insert(c), "live conn id {c} issued twice");
                 *conn = Some(c);
-                session.on_connected(c);
+                session.on_connected(c, Instant::from_micros(now));
             }
             Action::Close { conn: c } => {
                 watch.live.remove(&c);
@@ -1286,7 +1286,7 @@ fn drive_ts_http(data: &[u8]) {
             4 => session.reconnect(Instant::from_micros(now)),
             _ => {
                 if let Some(conn) = conn {
-                    session.on_connected(conn);
+                    session.on_connected(conn, Instant::from_micros(now));
                 }
             }
         }

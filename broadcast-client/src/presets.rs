@@ -276,14 +276,6 @@ const RETRY_MAX_SEGMENT_FAILURES_DEVICE: u32 = 8;
 const RETRY_MAX_SEGMENT_FAILURES_SERVER: u32 = 8;
 /// Headend: 16 consecutive failures of one segment skip or end it.
 const RETRY_MAX_SEGMENT_FAILURES_HEADEND: u32 = 16;
-/// Embedded: 1 unauthenticated replay per request. No run-time cost: a timing or retry count.
-const RETRY_MAX_UNAUTHENTICATED_REPLAYS_EMBEDDED: u32 = 1;
-/// Device: 2 unauthenticated replays per request.
-const RETRY_MAX_UNAUTHENTICATED_REPLAYS_DEVICE: u32 = 2;
-/// Server: 2, the value the origin always used.
-const RETRY_MAX_UNAUTHENTICATED_REPLAYS_SERVER: u32 = 2;
-/// Headend: 4 unauthenticated replays per request.
-const RETRY_MAX_UNAUTHENTICATED_REPLAYS_HEADEND: u32 = 4;
 /// Embedded: 4 engine passes per instant. No run-time cost: a timing or retry count.
 const RETRY_MAX_PASSES_PER_INSTANT_EMBEDDED: u32 = 4;
 /// Device: 8 engine passes per instant.
@@ -1068,12 +1060,6 @@ impl RetryBounds {
                 RETRY_MAX_SEGMENT_FAILURES_SERVER,
                 RETRY_MAX_SEGMENT_FAILURES_HEADEND,
             ),
-            max_unauthenticated_replays: profile.select(
-                RETRY_MAX_UNAUTHENTICATED_REPLAYS_EMBEDDED,
-                RETRY_MAX_UNAUTHENTICATED_REPLAYS_DEVICE,
-                RETRY_MAX_UNAUTHENTICATED_REPLAYS_SERVER,
-                RETRY_MAX_UNAUTHENTICATED_REPLAYS_HEADEND,
-            ),
             max_passes_per_instant: profile.select(
                 RETRY_MAX_PASSES_PER_INSTANT_EMBEDDED,
                 RETRY_MAX_PASSES_PER_INSTANT_DEVICE,
@@ -1108,16 +1094,6 @@ impl RetryBounds {
     #[must_use]
     pub const fn with_max_segment_failures(mut self, max_segment_failures: u32) -> Self {
         self.max_segment_failures = max_segment_failures;
-        self
-    }
-
-    /// Replace [`Self::max_unauthenticated_replays`].
-    #[must_use]
-    pub const fn with_max_unauthenticated_replays(
-        mut self,
-        max_unauthenticated_replays: u32,
-    ) -> Self {
-        self.max_unauthenticated_replays = max_unauthenticated_replays;
         self
     }
 

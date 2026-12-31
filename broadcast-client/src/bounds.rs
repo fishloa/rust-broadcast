@@ -86,8 +86,6 @@ pub struct RetryBounds {
     pub max_key_failures: u32,
     /// See [`crate::Config::max_segment_failures`].
     pub max_segment_failures: u32,
-    /// See [`crate::Config::max_unauthenticated_replays`].
-    pub max_unauthenticated_replays: u32,
     /// See [`crate::Config::max_passes_per_instant`].
     pub max_passes_per_instant: u32,
 }

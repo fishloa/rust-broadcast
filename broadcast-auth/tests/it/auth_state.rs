@@ -330,3 +330,22 @@ fn stale_challenges_are_decided_identically_by_the_shared_reader_and_the_state()
         }
     }
 }
+
+#[test]
+fn credentials_that_cannot_sign_wait_instead_of_replaying() {
+    let challenge = map(&[("www-authenticate", "Bearer realm=\"r\"")]);
+    let mut state = state_with(Some(Credentials::bearer("t\u{f6}k")));
+    match state.handle_unauthorized(StatusCode::UNAUTHORIZED, &challenge, false, false) {
+        AuthDecision::Wait(events) => {
+            assert!(events.contains(&AuthEvent::AuthRejected {
+                status: StatusCode::UNAUTHORIZED
+            }));
+        }
+        other => panic!("expected Wait(AuthRejected), got {other:?}"),
+    }
+    state.set_credentials(Credentials::bearer("tok"));
+    assert!(matches!(
+        state.handle_unauthorized(StatusCode::UNAUTHORIZED, &challenge, false, false),
+        AuthDecision::Replay
+    ));
+}

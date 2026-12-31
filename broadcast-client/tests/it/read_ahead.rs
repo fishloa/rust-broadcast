@@ -725,3 +725,77 @@ fn a_data_track_at_pts_zero_does_not_pause_a_live_channel_before_playback() {
         "the fixture announces its data PIDs: {data_tracks:?}"
     );
 }
+
+fn new_connection(session: &mut Session, now: Instant) -> ConnId {
+    loop {
+        match session.poll(now) {
+            Some(Action::HttpRequest { conn, .. }) => {
+                session.on_response(conn, support::status(200), &support::ts_content_type(), now);
+                return conn;
+            }
+            Some(_) => continue,
+            None => panic!("the session issues a request"),
+        }
+    }
+}
+
+fn feed_until_pause(session: &mut Session, conn: ConnId) -> usize {
+    let bytes = fixture();
+    let mut media = Media::default();
+    for (index, chunk) in bytes.chunks(CHUNK).enumerate() {
+        session.on_data(conn, chunk, ts(0));
+        media.drain(session);
+        if pause_read(&pump(session, ts(0)), conn) {
+            return index + 1;
+        }
+    }
+    panic!("the session never paused");
+}
+
+fn resumes_within(session: &mut Session, conn: ConnId, seconds: u64) -> bool {
+    (1..=seconds * 10).any(|tenth| {
+        let at = tenth * 100_000;
+        session.on_playback_position(Some(clock(tenth * PCR_HZ / 10)), ts(at));
+        resume_read(&pump(session, ts(at)), conn)
+    })
+}
+
+#[test]
+fn a_late_close_of_an_old_connection_keeps_the_live_connections_pause() {
+    let mut session = open(limited(ReadAhead::time(seconds(2))));
+    let first = connect(&mut session);
+    session.on_playback_position(Some(clock(0)), ts(0));
+    session.reconnect(ts(0));
+    let second = new_connection(&mut session, ts(0));
+    assert_ne!(first, second);
+    feed_until_pause(&mut session, second);
+    session.on_closed(first, None, ts(0));
+    assert!(
+        resumes_within(&mut session, second, 10),
+        "the live connection's gate survived the old one's late close"
+    );
+}
+
+#[test]
+fn a_late_close_of_an_old_connection_keeps_the_live_connections_bound() {
+    let mut session = open(limited(ReadAhead::time(seconds(4))));
+    let first = connect(&mut session);
+    session.on_playback_position(Some(clock(0)), ts(0));
+    session.reconnect(ts(0));
+    let second = new_connection(&mut session, ts(0));
+    let bytes = fixture();
+    let mut chunks = bytes.chunks(CHUNK);
+    session.on_data(second, chunks.next().unwrap(), ts(0));
+    pump(&mut session, ts(0));
+    session.on_closed(first, None, ts(0));
+    let mut media = Media::default();
+    let paused = chunks.any(|chunk| {
+        session.on_data(second, chunk, ts(0));
+        media.drain(&mut session);
+        pause_read(&pump(&mut session, ts(0)), second)
+    });
+    assert!(
+        paused,
+        "the bound still holds after the old connection's late close"
+    );
+}

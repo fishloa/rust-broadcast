@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Ingest::next_deadline` names the instant `Ingest::poll` releases a packet: the wait of the packet that goes first, counted from its arrival. It named the oldest arrival among all held packets, so packets held in another order than they arrived woke the caller early, to release nothing (#5387).
 - `rtcp::Bye`: a Goodbye with a reason that does not end on a word boundary and padding behind it is read and written (RFC 3550 §6.6: the null fill after the reason is separate from the padding of the `P` bit). It was refused, and one built that way was written with a length that did not match its bytes (#5286).
 - `payload::h264::fu_a` never sets the start and the end bit in one FU header, which RFC 6184 §5.8 forbids: a NAL unit that fits one fragment is cut in two. `transmux` only fragments NAL units that do not fit, so its output is the same (#5286).
 - `payload::aac::fmtp` states the `profile-level-id` of the stream (ISO/IEC 14496-3 Table 1.14: 41 for stereo AAC-LC at 48 kHz) instead of always 1, which is Main Profile level 1; 254 where no AAC profile covers the configuration (#5286).

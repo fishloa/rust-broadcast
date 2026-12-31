@@ -100,7 +100,7 @@ impl SrtSim {
                         self.conn = Some(conn);
                         self.connected_to = self.binds.len() + 1;
                         self.binds.push(a);
-                        self.session.on_connected(conn);
+                        self.session.on_connected(conn, ts(self.now));
                     }
                     Action::Send { bytes, .. } => {
                         self.from_session.push((self.now, bytes.clone()));

@@ -23,7 +23,7 @@ fn run(policy: RtspVersionPolicy) -> Result<Vec<Event>, Box<dyn std::error::Erro
     let mut requests = Vec::new();
     while let Some(action) = session.poll(Instant::ZERO) {
         match action {
-            Action::TcpConnect { conn, .. } => session.on_connected(conn),
+            Action::TcpConnect { conn, .. } => session.on_connected(conn, Instant::ZERO),
             Action::Send { conn, bytes } => {
                 let text = String::from_utf8_lossy(&bytes).into_owned();
                 let first = text.lines().next().unwrap_or_default().to_owned();

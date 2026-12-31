@@ -5,6 +5,11 @@
 
 ### Fixed
 
+- An `rtsp` input with `rtsp_version: "auto"` against a server that resets the connection on the RTSP 2.0 probe no longer ends with `rtsp stream read: Connection reset by peer` when the later 1.0 connection ends: the error of the probe's connection is not kept for the next one.
+- A slow connect (over the probe's 2 s) no longer plays an RTSP 2.0 server in 1.0 with the reason `the server did not answer the probe`.
+- A UDP, RTP or SRT connection whose reader ended with a socket error is let go as a closed one is: its reader is waited for, so the same port can be bound again at once.
+- A TS-over-UDP, RTP or SRT input whose connection ended while the session asked for a new one at once (no media within `ingest_connect_timeout_secs` although datagrams arrived, or a stall) failed with `udp bind ...: Address already in use`, because the host still held the old socket in its reader task when it bound the new one; the route lost that attempt and its first picture each time (#5384). A closed connection now releases its socket before the next action runs.
+- An `rtsp` input with `rtsp_version: "auto"` plays against a server that does not answer the RTSP 2.0 probe (mediamtx closes the connection): the one more connection costs no failed attempt, and the handshake time starts with it (#5383). `broadcast-client` no longer reports the probe's connection as `Event::ConnectionLost`, and a connection that never stood (refused connect, failed lookup, refused certificate) says nothing about the version: no second connection, the error at once.
 - The first TLS connection to a server outside the configured roots, by an HTTP pull or push or an `rtsps://` input, no longer blocks the runtime's other tasks while the operating system checks the certificate (one admin request waited 5.6 s behind it on macOS) (#5370).
 - A WHEP answer refused by a limit (`413` body too large, `408` timeout, `503` over the concurrency cap) carries the `Access-Control-*` headers, as the WHIP one does, so a cross-origin browser player can read it.
 - Encrypted connections use rustls 0.23.49, still with *ring* (#5317). rustls prefers P-384 for the key exchange since 0.23.48, so the first connection to a server that takes only X25519 or P-256 costs one more round trip.

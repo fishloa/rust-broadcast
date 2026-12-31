@@ -30,7 +30,7 @@ use media_plane::ingress::{IngestDriver, IngestSession, SessionEvent};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::mpsc;
-use tokio::task::AbortHandle;
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use transmux::TrackSpec;
 
@@ -528,7 +528,7 @@ pub(crate) struct SessionStep {
     next_anchor_us: u64,
     tx: mpsc::Sender<Message>,
     rx: mpsc::Receiver<Message>,
-    requests: BTreeMap<ConnId, AbortHandle>,
+    requests: BTreeMap<ConnId, JoinHandle<()>>,
     #[cfg(all(test, feature = "whip", feature = "whep"))]
     sent: BTreeMap<ConnId, (String, u64)>,
     sockets: BTreeMap<ConnId, std::sync::Arc<UdpSocket>>,
@@ -757,7 +757,7 @@ impl SessionStep {
                 self.sent.insert(conn, (url.to_string(), self.told_at));
                 let tx = self.tx.clone();
                 let task = tokio::spawn(fetch(request, conn, tx));
-                self.requests.insert(conn, task.abort_handle());
+                self.requests.insert(conn, task);
             }
             Action::UdpBind {
                 conn,
@@ -767,7 +767,7 @@ impl SessionStep {
                 let merged = self.udp.merged(options);
                 let socket = self.udp.bind(addr, merged).await?;
                 self.register_socket(conn, socket);
-                self.session.on_connected(conn);
+                self.session.on_connected(conn, self.now());
             }
             Action::UdpConnect {
                 conn,
@@ -782,7 +782,7 @@ impl SessionStep {
                 match outcome {
                     Ok(socket) => {
                         self.register_socket(conn, socket);
-                        self.session.on_connected(conn);
+                        self.session.on_connected(conn, self.now());
                     }
                     Err(e) => {
                         self.transport_error = Some(e.to_string());
@@ -807,9 +807,10 @@ impl SessionStep {
             {
                 Ok((reader, writer)) => {
                     let task = tokio::spawn(read_stream(reader, conn, self.tx.clone()));
-                    self.requests.insert(conn, task.abort_handle());
+                    self.requests.insert(conn, task);
                     self.writers.insert(conn, writer);
-                    self.session.on_connected(conn);
+                    self.transport_error = None;
+                    self.session.on_connected(conn, self.now());
                 }
                 Err(e) => self.fail_connection(conn, e),
             },
@@ -826,11 +827,7 @@ impl SessionStep {
             }
             Action::Close { conn } => {
                 self.datagram_errors.remove(&conn);
-                self.writers.remove(&conn);
-                self.sockets.remove(&conn);
-                if let Some(task) = self.requests.remove(&conn) {
-                    task.abort();
-                }
+                self.release(conn).await;
             }
             Action::WakeAt(at) => {
                 self.wakes.insert(at.as_nanos().div_ceil(NANOS_PER_MICRO));
@@ -847,6 +844,17 @@ impl SessionStep {
         Ok(())
     }
 
+    /// Lets the connection go: its writer, its socket and its reader task, waited for so that a
+    /// socket the reader held is free when the same port is bound again.
+    async fn release(&mut self, conn: ConnId) {
+        self.writers.remove(&conn);
+        self.sockets.remove(&conn);
+        if let Some(task) = self.requests.remove(&conn) {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+
     fn fail_connection(&mut self, conn: ConnId, error: String) {
         self.transport_error = Some(error.clone());
         self.writers.remove(&conn);
@@ -861,11 +869,11 @@ impl SessionStep {
             conn,
             self.tx.clone(),
         ));
-        self.requests.insert(conn, task.abort_handle());
+        self.requests.insert(conn, task);
         self.sockets.insert(conn, socket);
     }
 
-    fn apply(&mut self, message: Message) -> bool {
+    async fn apply(&mut self, message: Message) -> bool {
         let now = self.now();
         #[cfg(all(test, feature = "whip", feature = "whep"))]
         {
@@ -894,9 +902,7 @@ impl SessionStep {
                 if let Some((url, sent)) = self.sent.remove(&conn) {
                     exchanges::note(&url, now.as_micros().saturating_sub(sent));
                 }
-                self.requests.remove(&conn);
-                self.sockets.remove(&conn);
-                self.writers.remove(&conn);
+                self.release(conn).await;
                 let held = self.datagram_errors.remove(&conn);
                 if let Some(error) = error.as_ref().or(held.as_ref()) {
                     self.transport_error = Some(error.clone());
@@ -1178,7 +1184,7 @@ impl IngestStep<EventIngest> for SessionStep {
         if matches!(verdict, Verdict::Continue) {
             let wait = self.wait_for_wake(self.now_us(), window);
             if let Ok(Some(message)) = tokio::time::timeout(wait, self.rx.recv()).await {
-                received = self.apply(message);
+                received = self.apply(message).await;
             }
             if let Err(e) = self.perform_actions().await {
                 return StepOutcome::Failed(e);
@@ -2205,12 +2211,16 @@ mod tests {
     #[tokio::test]
     async fn dropping_the_step_aborts_outstanding_tasks() {
         let mut step = open_step(false);
-        let task = tokio::spawn(std::future::pending::<()>());
-        step.requests.insert(ConnId::new(9), task.abort_handle());
+        let (held, released) = tokio::sync::oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        });
+        step.requests.insert(ConnId::new(9), task);
         drop(step);
-        let joined = tokio::time::timeout(Duration::from_secs(5), task).await;
+        let joined = tokio::time::timeout(Duration::from_secs(5), released).await;
         assert!(
-            matches!(joined, Ok(Err(e)) if e.is_cancelled()),
+            matches!(joined, Ok(Err(_))),
             "dropping the host must abort the connection tasks it owns"
         );
     }
@@ -2232,6 +2242,53 @@ mod tests {
             connect_reason(&verdict).is_some_and(|r| r.contains("boom")),
             "the recorded transport error is the reconnect's reason"
         );
+    }
+
+    #[tokio::test]
+    async fn a_closed_datagram_connection_has_let_its_port_go_when_the_next_bind_comes() {
+        let mut step = open_step(false);
+        let bind = |conn, addr| Action::UdpBind {
+            conn,
+            addr,
+            options: broadcast_net::net::UdpOptions::new(),
+        };
+        let any = "127.0.0.1:0".parse().expect("address");
+        step.perform(bind(ConnId::new(1), any))
+            .await
+            .expect("first bind");
+        let addr = step.sockets[&ConnId::new(1)].local_addr().expect("addr");
+        step.perform(Action::Close {
+            conn: ConnId::new(1),
+        })
+        .await
+        .expect("close");
+        step.perform(bind(ConnId::new(2), addr))
+            .await
+            .expect("the port is free as soon as the close is performed");
+    }
+
+    #[tokio::test]
+    async fn a_datagram_connection_whose_reader_ended_has_let_its_port_go_when_the_next_bind_comes()
+    {
+        let mut step = open_step(false);
+        let bind = |conn, addr| Action::UdpBind {
+            conn,
+            addr,
+            options: broadcast_net::net::UdpOptions::new(),
+        };
+        let any = "127.0.0.1:0".parse().expect("address");
+        step.perform(bind(ConnId::new(1), any))
+            .await
+            .expect("first bind");
+        let addr = step.sockets[&ConnId::new(1)].local_addr().expect("addr");
+        step.apply(Message::Closed {
+            conn: ConnId::new(1),
+            error: Some("socket error".to_string()),
+        })
+        .await;
+        step.perform(bind(ConnId::new(2), addr))
+            .await
+            .expect("the port is free as soon as the reader's end is taken");
     }
 
     #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -2357,7 +2414,7 @@ mod tests {
     async fn a_refused_read_before_the_sessions_clean_close_is_a_clean_end() {
         let mut step = open_step(false);
         let (conn, message, _) = refused_read(&mut step).await;
-        step.apply(message);
+        step.apply(message).await;
         step.perform(Action::Close { conn })
             .await
             .expect("the close is performed");
@@ -2381,7 +2438,7 @@ mod tests {
             !step.sockets.contains_key(&conn) && !step.requests.contains_key(&conn),
             "the session's close deregisters the connection before its refused read is applied"
         );
-        step.apply(message);
+        step.apply(message).await;
         let verdict = verdict_after_reconnect(&mut step).await;
         assert!(
             matches!(verdict, Verdict::Ended),
@@ -2395,7 +2452,7 @@ mod tests {
     async fn a_refused_read_without_a_clean_end_fails_the_reconnect() {
         let mut step = open_step(false);
         let (_, message, _) = refused_read(&mut step).await;
-        step.apply(message);
+        step.apply(message).await;
         let verdict = verdict_after_reconnect(&mut step).await;
         assert!(
             connect_reason(&verdict).is_some_and(|r| r.contains("refused")),
@@ -2435,7 +2492,7 @@ mod tests {
     async fn a_datagram_received_after_a_refusal_clears_it() {
         let mut step = open_step(false);
         let (conn, refused, peer) = refused_read(&mut step).await;
-        step.apply(refused);
+        step.apply(refused).await;
         assert!(
             step.datagram_errors.contains_key(&conn),
             "the refusal is held"
@@ -2459,7 +2516,7 @@ mod tests {
         })
         .await
         .expect("the peer's answer is received");
-        step.apply(message);
+        step.apply(message).await;
         let verdict = verdict_after_reconnect(&mut step).await;
         assert!(
             matches!(verdict, Verdict::Ended),
@@ -2494,25 +2551,30 @@ mod tests {
             }
         };
         assert!(
-            !step.apply(Message::Response {
-                conn,
-                status: http::StatusCode::OK,
-                headers: http::HeaderMap::new(),
-            }),
+            !step
+                .apply(Message::Response {
+                    conn,
+                    status: http::StatusCode::OK,
+                    headers: http::HeaderMap::new(),
+                })
+                .await,
             "a response head is not payload"
         );
         assert!(
-            !step.apply(Message::Data {
-                conn: ConnId::new(4242),
-                bytes: vec![0x47; 10],
-            }),
+            !step
+                .apply(Message::Data {
+                    conn: ConnId::new(4242),
+                    bytes: vec![0x47; 10],
+                })
+                .await,
             "data for a connection the session does not know advances nothing"
         );
         assert!(
             step.apply(Message::Data {
                 conn,
                 bytes: vec![0x47; 10],
-            }),
+            })
+            .await,
             "accepted body bytes advance the payload counter"
         );
     }

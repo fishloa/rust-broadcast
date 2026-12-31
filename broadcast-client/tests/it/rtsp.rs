@@ -257,7 +257,7 @@ fn handshake_sequence_describe_setup_per_track_play_in_order() {
         "nothing is sent before the host reports the connection"
     );
     let conn = host.conn.expect("connect requested");
-    host.session.on_connected(conn);
+    host.session.on_connected(conn, ts(host.now));
     host.drain();
     assert_eq!(
         host.server.methods(),
@@ -740,7 +740,7 @@ fn a_redirect_keeps_credentials_only_within_the_same_scheme_host_and_port() {
         let mut host = Host::new(BASE_URL, quiet_config(), s);
         host.drain();
         let conn = host.conn.expect("first TcpConnect");
-        host.session.on_connected(conn);
+        host.session.on_connected(conn, ts(host.now));
         host.drain();
         assert_eq!(host.server.count(DESCRIBE), 1, "{target}");
         host.session
@@ -763,7 +763,7 @@ fn a_redirect_keeps_credentials_only_within_the_same_scheme_host_and_port() {
         host.server.describe_status = None;
         host.server.describe_location = None;
         let conn = host.conn.expect("the redirect's TcpConnect");
-        host.session.on_connected(conn);
+        host.session.on_connected(conn, ts(host.now));
         host.drain();
         let after = host
             .server
@@ -1219,7 +1219,7 @@ fn late_callbacks_after_close_ignored() {
     host.drain();
     host.events();
     let seen = host.actions.len();
-    host.session.on_connected(conn);
+    host.session.on_connected(conn, ts(host.now));
     for frame in fixture().frames().iter().take(SOME_FRAMES) {
         host.session.on_data(conn, frame, ts(host.now));
     }
@@ -1242,7 +1242,7 @@ fn unknown_connection_callbacks_ignored() {
     let mut host = playing();
     host.events();
     let unknown = ConnId::new(host.conn.expect("live").get() + 100);
-    host.session.on_connected(unknown);
+    host.session.on_connected(unknown, ts(host.now));
     host.session
         .on_data(unknown, &fixture().frames()[0], ts(host.now));
     host.session.on_closed(
@@ -1272,7 +1272,7 @@ fn rtsps_requests_tls_flag_and_sends_plaintext() {
         }
     ));
     let conn = host.conn.expect("connect");
-    host.session.on_connected(conn);
+    host.session.on_connected(conn, ts(host.now));
     host.drain();
     let first = host
         .actions
