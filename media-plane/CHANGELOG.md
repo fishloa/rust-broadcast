@@ -51,7 +51,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SessionEvent::Discontinuity` and `ProgramTracker::discontinuity`: a session says that a programme's timeline breaks before its next sample; `TrunkWriter::mark_discontinuity` states it in the `Trunk`, where every cursor reports it as `SampleCursorItem::Discontinuity` (#5239).
 - `PartEntry::discontinuous` (`with_discontinuous`): the first part of a segment that opens a new timeline says so before the segment closes (#5239).
 - `TsIngestSession::damage`: a transport reports content it lost before the session saw it (#5187).
-- `SegmentEntry::without_media` (`with_time_without_media`): the part of a segment's duration for which the track that times it had no media (#5260).
 
 ### Changed
 
