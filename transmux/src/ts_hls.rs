@@ -886,6 +886,12 @@ impl StreamingTsHlsSegmenter {
                 self.pending_discontinuity = self.total_segments > 0;
                 self.discontinuity_at_resync = false;
             }
+            // What the others deliver from before this picture comes late.
+            self.leave_timeline();
+            for track in self.tracks.iter_mut().filter(|t| t.started) {
+                track.joins = true;
+            }
+            self.tracks[self.anchor].joins = false;
             idx = self.anchor;
         }
 
