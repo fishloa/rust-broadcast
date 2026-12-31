@@ -1427,9 +1427,6 @@ pub struct Config {
     /// poll, so the poll that fires it arms the next one instead of returning nothing forever.
     /// Must be non-zero.
     pub wake_tick: Duration,
-    /// Most replays of one request lineage a session signs without an `Authorization` header
-    /// (a challenge answered, a redirect followed): past it the connection fails.
-    pub max_unauthenticated_replays: u32,
     /// HLS pull: most times one `advance` pass issues work at the same instant (a zero retry
     /// delay releases its gate at once, so the loop must return to the caller between
     /// attempts). Must be non-zero.
@@ -1663,7 +1660,6 @@ impl Config {
             rtmp_play: engines.rtmp_play,
             keep_lane_ceiling: limits.keep_lane_ceiling,
             wake_tick: timings.wake_tick,
-            max_unauthenticated_replays: retry.max_unauthenticated_replays,
             max_passes_per_instant: retry.max_passes_per_instant,
             max_sdp_tracks: limits.max_sdp_tracks,
             request_timeout: timings.request_timeout,

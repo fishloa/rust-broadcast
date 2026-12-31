@@ -47,7 +47,9 @@ impl Version {
 
 impl RtspSource {
     pub(super) fn fatal(&mut self, kind: ErrorKind) {
-        self.events.push_back(Event::Error { kind, fatal: true });
+        self.out
+            .events
+            .push_back(Event::Error { kind, fatal: true });
         let now = self
             .live
             .as_ref()
@@ -69,7 +71,7 @@ impl RtspSource {
         if matches!(notice, RtspNotice::Redirect { .. }) {
             self.version.redirected = true;
         }
-        self.events.push_back(Event::RtspNotice(notice));
+        self.out.events.push_back(Event::RtspNotice(notice));
         let playing = self
             .live
             .as_ref()

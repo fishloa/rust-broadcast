@@ -550,7 +550,7 @@ fn a_refused_report_closes_the_connections_and_takes_no_more_input() {
                     conn = Some(c);
                 }
                 Action::UdpBind { conn: c, .. } => {
-                    session.on_connected(c);
+                    session.on_connected(c, ts(0));
                     conn = Some(c);
                 }
                 _ => {}
@@ -581,4 +581,35 @@ fn a_refused_report_closes_the_connections_and_takes_no_more_input() {
         );
         assert_eq!(session.payload_bytes(), read, "{kind:?}: input was read");
     }
+}
+
+#[test]
+fn payload_released_with_a_refused_report_is_not_counted() {
+    let media = test_fixtures::read("ts/h264-aac-40s.ts");
+    let mut sent = rtp_datagrams(&media, PACKETS_PER_DATAGRAM, 10, 7);
+    let lost = sent.len() / 2;
+    let before: u64 = ts_datagrams(&media, PACKETS_PER_DATAGRAM)[..lost]
+        .iter()
+        .map(|datagram| datagram.len() as u64)
+        .sum();
+    sent.remove(lost);
+    let mut host = UdpHost::open(
+        "rtp://239.1.1.1:5000",
+        on_the_session(test_harness::client::config()),
+    );
+    for datagram in &sent {
+        host.datagram(datagram);
+    }
+    host.advance_to(host.now + SEC);
+    assert_eq!(
+        refusals(
+            &host
+                .events
+                .iter()
+                .map(|e| e.event.clone())
+                .collect::<Vec<_>>()
+        ),
+        1
+    );
+    assert_eq!(host.session.payload_bytes(), before);
 }

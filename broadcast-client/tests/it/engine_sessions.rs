@@ -329,7 +329,7 @@ impl Runner {
                 self.conn = Some(conn);
                 self.connects += 1;
                 self.inbound.clear();
-                self.session.on_connected(conn);
+                self.session.on_connected(conn, at(self.now));
                 true
             }
             Action::Send { conn, bytes } => {
@@ -965,7 +965,7 @@ impl RtmpRunner {
                 self.peer = Some(support::rtmp_host::PlayPeer::new(
                     support::rtmp_host::peer_config(),
                 ));
-                self.session.on_connected(conn);
+                self.session.on_connected(conn, at(self.now));
             }
             Action::Send { conn, bytes } => {
                 if self.conn != Some(conn) || self.silent {
@@ -1557,7 +1557,7 @@ fn the_default_config_asks_the_version_first_and_keeps_1_0_as_the_callers_choice
         match action {
             Action::TcpConnect { conn: c, .. } => {
                 conn = Some(c);
-                session.on_connected(c);
+                session.on_connected(c, at(0));
             }
             Action::Send { bytes, .. } => sent.push(bytes),
             _ => {}
@@ -1584,7 +1584,7 @@ fn the_default_config_asks_the_version_first_and_keeps_1_0_as_the_callers_choice
     let mut sent = Vec::new();
     while let Some(action) = session.poll(at(0)) {
         match action {
-            Action::TcpConnect { conn: c, .. } => session.on_connected(c),
+            Action::TcpConnect { conn: c, .. } => session.on_connected(c, at(0)),
             Action::Send { bytes, .. } => sent.push(bytes),
             _ => {}
         }

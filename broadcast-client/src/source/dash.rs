@@ -31,7 +31,8 @@ use url::Url;
 use crate::ConnId;
 use crate::error::{Error, TransportError};
 use crate::events::{Action, Config, ErrorKind, Event, ReadAhead, Status};
-use crate::playout::Source;
+use crate::playout::Liveness;
+use crate::source::api::{Cx, Said, Source};
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::deadline;
 use crate::source::fetch::inflight::{PurposeKind, TimeoutClass};
@@ -41,7 +42,6 @@ use broadcast_auth::AuthState;
 use broadcast_core::stage::Instant;
 use broadcast_core::units::MICROS_PER_MILLI;
 use broadcast_net::failures::{Attempts, Verdict, verdict};
-use broadcast_net::mono_utc::MonoUtc;
 
 const METHOD_GET: http::Method = http::Method::GET;
 const METHOD_HEAD: http::Method = http::Method::HEAD;
@@ -178,6 +178,7 @@ struct Known {
 }
 
 pub(crate) struct DashSource {
+    told: crate::source::api::Told,
     client: DashClient,
     mpd_url: Url,
     dash_config: dash_runtime::client::DashConfig,
@@ -270,6 +271,7 @@ impl DashSource {
             .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
         let settings = Settings::from_config(config);
         let mut source = Self {
+            told: crate::source::api::Told::default(),
             client,
             mpd_url: url.clone(),
             dash_config: config.dash,
@@ -318,27 +320,11 @@ impl DashSource {
         Ok(source)
     }
 
-    pub(crate) fn take_actions(&mut self) -> VecDeque<Action> {
-        core::mem::take(&mut self.requests.actions)
-    }
-
-    pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
-        core::mem::take(&mut self.requests.events)
-    }
-
-    pub(crate) fn conns(&self) -> Vec<ConnId> {
-        self.requests.connects()
-    }
-
-    pub(crate) fn is_ended(&self) -> bool {
-        self.ended
-    }
-
-    pub(crate) fn playout_source(&self) -> Source {
+    pub(crate) fn playout_source(&self) -> Liveness {
         if self.client.is_static() == Some(true) {
-            Source::Vod
+            Liveness::Vod
         } else {
-            Source::Live {
+            Liveness::Live {
                 target_duration_secs: self
                     .client
                     .max_segment_duration_secs()
@@ -369,175 +355,16 @@ impl DashSource {
         self.drain_outputs();
     }
 
-    pub(crate) fn poll(&mut self, now: Instant, auth: &mut AuthState) {
-        if self.fatal || auth.is_waiting() {
-            return;
-        }
-        self.expire(now);
-        self.advance(now, auth);
-    }
-
-    /// Hold or release new segment fetches for the read-ahead gate. A request already in flight
-    /// completes; a held segment is issued once the gate reopens.
-    pub(crate) fn set_read_paused(&mut self, paused: bool) {
-        self.read_paused = paused;
-    }
-
     pub(crate) fn media_bytes_in_flight(&self) -> u64 {
         self.requests
             .media_bytes(|purpose| matches!(purpose, Purpose::Resource(_)))
-    }
-
-    pub(crate) fn select_variant(
-        &mut self,
-        index: usize,
-        now: Instant,
-        auth: &mut AuthState,
-    ) -> Result<(), Error> {
-        let Some(key) = self.known.variants.get(index).cloned() else {
-            return Err(Error::NoSuchVariant(index));
-        };
-        if self.fatal || self.ended {
-            return Ok(());
-        }
-        self.manual_variant = Some(key);
-        self.pending_variant = Some(index);
-        self.try_pending();
-        self.drain_outputs();
-        if !auth.is_waiting() {
-            self.advance(now, auth);
-        }
-        Ok(())
-    }
-
-    pub(crate) fn select_audio(
-        &mut self,
-        choice: Option<usize>,
-        now: Instant,
-        auth: &mut AuthState,
-    ) -> Result<(), Error> {
-        if self.known.audio.is_empty() || choice.is_some_and(|i| i >= self.known.audio.len()) {
-            return Err(Error::NoSuchRendition);
-        }
-        if self.fatal || self.ended {
-            return Ok(());
-        }
-        self.audio_mode = AudioMode::Manual(choice);
-        self.manual_audio = choice.and_then(|i| self.known.audio.get(i).cloned());
-        self.pending_audio = Some(choice);
-        self.try_pending();
-        self.drain_outputs();
-        if !auth.is_waiting() {
-            self.advance(now, auth);
-        }
-        Ok(())
-    }
-
-    pub(crate) fn reconnect(&mut self, now: Instant, auth: &mut AuthState) {
-        if self.fatal || self.ended {
-            return;
-        }
-        self.reset_in_flight();
-        let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
-            self.mpd_url.clone(),
-            self.dash_config,
-            (self.pull.clone()).with_max_queued_output_bytes(self.output_bound),
-        ));
-        if let Some((mono, unix)) = self.anchor {
-            client.set_wall_clock(unix, mono);
-        }
-        self.client = client;
-        self.mpd_accepted = false;
-        self.mpd_failures.reset();
-        self.init_undecodable.clear();
-        self.known = Known::default();
-        self.announced_audio = None;
-        self.pending_variant = None;
-        self.pending_audio = None;
-        self.requests.events.push_back(Event::Discontinuity);
-        self.drain_outputs();
-        if !auth.is_waiting() {
-            self.advance(now, auth);
-        }
-    }
-
-    pub(crate) fn resume(&mut self, now: Instant, auth: &mut AuthState) {
-        if self.fatal {
-            return;
-        }
-        let parked = self.requests.take_parked();
-        for req in parked {
-            self.send(req, auth, now);
-        }
-        self.advance(now, auth);
-    }
-
-    pub(crate) fn on_response(
-        &mut self,
-        conn: ConnId,
-        status: StatusCode,
-        headers: &HeaderMap,
-        now: Instant,
-        wall: Option<&MonoUtc>,
-        auth: &mut AuthState,
-    ) {
-        if self.fatal {
-            return;
-        }
-        match self
-            .requests
-            .on_response(conn, status, headers, now, wall, auth)
-        {
-            Reply::Outcome(outcome) => self.outcome(outcome, now),
-            Reply::Resend(req) => self.send(req, auth, now),
-            Reply::Waiting => {}
-        }
-        if !auth.is_waiting() {
-            self.advance(now, auth);
-        }
-    }
-
-    pub(crate) fn on_data(
-        &mut self,
-        conn: ConnId,
-        bytes: &[u8],
-        now: Instant,
-        auth: &mut AuthState,
-    ) {
-        if self.fatal {
-            return;
-        }
-        if let Some(outcome) = self.requests.on_data(conn, bytes, now) {
-            self.outcome(outcome, now);
-            if !auth.is_waiting() {
-                self.advance(now, auth);
-            }
-        }
-    }
-
-    pub(crate) fn on_closed(
-        &mut self,
-        conn: ConnId,
-        error: Option<&TransportError>,
-        now: Instant,
-        auth: &mut AuthState,
-    ) {
-        if self.fatal {
-            return;
-        }
-        if let Some(outcome) = self.requests.on_closed(conn, error) {
-            self.outcome(outcome, now);
-        }
-        if !auth.is_waiting() {
-            self.advance(now, auth);
-        }
     }
 
     fn deliver(&mut self, req: Req, now: Instant) {
         match req.purpose {
             Purpose::Mpd => self.deliver_mpd(&req, now),
             Purpose::Imported(id) => {
-                let final_url = req.url.as_str();
+                let final_url = req.lineage.url.as_str();
                 if self
                     .client
                     .on_imported_mpd_with(id, req.body.as_slice(), Some(final_url), now)
@@ -587,7 +414,8 @@ impl DashSource {
     }
 
     fn deliver_mpd(&mut self, req: &Req, now: Instant) {
-        let final_url = (req.url.as_str() != req.original_url).then(|| req.url.to_string());
+        let final_url =
+            (req.lineage.url.as_str() != req.original_url).then(|| req.lineage.url.to_string());
         let meta = Self::meta(req, final_url.as_deref());
         match self.client.on_mpd_with(req.body.as_slice(), &meta, now) {
             Ok(()) => {
@@ -973,7 +801,7 @@ impl DashSource {
     }
 
     fn send(&mut self, req: Req, auth: &mut AuthState, now: Instant) {
-        let mut headers = auth.request_headers(&req.url, now);
+        let mut headers = auth.request_headers(&req.lineage.url, now);
         if !self.utc_credentials && matches!(req.purpose, Purpose::Utc(_)) {
             headers.retain(|(name, _)| !is_credential_header(name));
         }
@@ -1402,6 +1230,162 @@ fn is_credential_header(name: &str) -> bool {
     ["authorization", "proxy-authorization", "cookie"]
         .iter()
         .any(|credential| name.eq_ignore_ascii_case(credential))
+}
+
+impl Source for DashSource {
+    fn on_response(
+        &mut self,
+        conn: ConnId,
+        status: StatusCode,
+        headers: &HeaderMap,
+        cx: &mut Cx<'_>,
+    ) {
+        let (now, wall, auth) = (cx.now, cx.wall, &mut *cx.auth);
+        if self.fatal {
+            return;
+        }
+        match self
+            .requests
+            .on_response(conn, status, headers, now, wall, auth)
+        {
+            Reply::Outcome(outcome) => self.outcome(outcome, now),
+            Reply::Resend(req) => self.send(req, auth, now),
+            Reply::Waiting => {}
+        }
+        if !auth.is_waiting() {
+            self.advance(now, auth);
+        }
+    }
+
+    fn on_data(&mut self, conn: ConnId, bytes: &[u8], cx: &mut Cx<'_>) {
+        self.told.read(bytes.len());
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        if self.fatal {
+            return;
+        }
+        if let Some(outcome) = self.requests.on_data(conn, bytes, now) {
+            self.outcome(outcome, now);
+            if !auth.is_waiting() {
+                self.advance(now, auth);
+            }
+        }
+    }
+
+    fn on_closed(&mut self, conn: ConnId, error: Option<&TransportError>, cx: &mut Cx<'_>) {
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        if self.fatal {
+            return;
+        }
+        if let Some(outcome) = self.requests.on_closed(conn, error) {
+            self.outcome(outcome, now);
+        }
+        if !auth.is_waiting() {
+            self.advance(now, auth);
+        }
+    }
+
+    fn on_deadline(&mut self, cx: &mut Cx<'_>) {
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        if self.fatal || auth.is_waiting() {
+            return;
+        }
+        self.expire(now);
+        self.advance(now, auth);
+    }
+
+    fn on_credentials(&mut self, cx: &mut Cx<'_>) {
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        if self.fatal {
+            return;
+        }
+        for req in self.requests.take_parked() {
+            self.send(req, auth, now);
+        }
+        self.advance(now, auth);
+    }
+
+    fn reconnect(&mut self, cx: &mut Cx<'_>) {
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        if self.fatal || self.ended {
+            return;
+        }
+        self.reset_in_flight();
+        let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+            self.mpd_url.clone(),
+            self.dash_config,
+            (self.pull.clone()).with_max_queued_output_bytes(self.output_bound),
+        ));
+        if let Some((mono, unix)) = self.anchor {
+            client.set_wall_clock(unix, mono);
+        }
+        self.client = client;
+        self.mpd_accepted = false;
+        self.mpd_failures.reset();
+        self.init_undecodable.clear();
+        self.known = Known::default();
+        self.announced_audio = None;
+        self.pending_variant = None;
+        self.pending_audio = None;
+        self.requests.events.push_back(Event::Discontinuity);
+        self.drain_outputs();
+        if !auth.is_waiting() {
+            self.advance(now, auth);
+        }
+    }
+
+    fn set_read_paused(&mut self, paused: bool, cx: &mut Cx<'_>) {
+        self.read_paused = paused;
+        if !paused {
+            self.on_deadline(cx);
+        }
+    }
+
+    fn next(&mut self, _cx: &mut Cx<'_>) -> Option<Said> {
+        let (playout, in_flight) = (self.playout_source(), self.media_bytes_in_flight());
+        self.told.next(
+            playout,
+            in_flight,
+            &mut self.requests.actions,
+            &mut self.requests.events,
+        )
+    }
+
+    fn select_variant(&mut self, index: usize, cx: &mut Cx<'_>) -> Result<(), Error> {
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        let Some(key) = self.known.variants.get(index).cloned() else {
+            return Err(Error::NoSuchVariant(index));
+        };
+        if self.fatal || self.ended {
+            return Ok(());
+        }
+        self.manual_variant = Some(key);
+        self.pending_variant = Some(index);
+        self.try_pending();
+        self.drain_outputs();
+        if !auth.is_waiting() {
+            self.advance(now, auth);
+        }
+        Ok(())
+    }
+
+    fn select_audio(&mut self, choice: Option<usize>, cx: &mut Cx<'_>) -> Result<(), Error> {
+        let (now, auth) = (cx.now, &mut *cx.auth);
+        if self.known.audio.is_empty() || choice.is_some_and(|i| i >= self.known.audio.len()) {
+            return Err(Error::NoSuchRendition);
+        }
+        if self.fatal || self.ended {
+            return Ok(());
+        }
+        self.audio_mode = AudioMode::Manual(choice);
+        self.manual_audio = choice.and_then(|i| self.known.audio.get(i).cloned());
+        self.pending_audio = Some(choice);
+        self.try_pending();
+        self.drain_outputs();
+        if !auth.is_waiting() {
+            self.advance(now, auth);
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

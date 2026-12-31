@@ -600,8 +600,8 @@ Needs spec clarification FIRST: nothing blocks (the public notes cover every cla
 
 ## 12.2 W-e implementation notes (broadcast-client adapter, as built)
 
-`broadcast-client/src/source/dash.rs` is the adapter over `DashClient` (section 6); `Session` drives HLS and DASH through one internal interface
-(`source/adaptive.rs`). The points the design left open or got wrong, with the decision taken:
+`broadcast-client/src/source/dash.rs` is the adapter over `DashClient` (section 6); `Session` drives every source through one internal interface
+(`source/api.rs`, the `Source` trait). The points the design left open or got wrong, with the decision taken:
 
 | Topic | Decision | Section |
 |---|---|---|

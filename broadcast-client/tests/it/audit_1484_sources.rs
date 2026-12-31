@@ -94,7 +94,7 @@ fn rtsp_close_drops_queued_sends_and_closes_the_connection_once() {
         Some(Action::TcpConnect { conn, .. }) => conn,
         other => panic!("{other:?}"),
     };
-    session.on_connected(conn);
+    session.on_connected(conn, ts(0));
     session.close(ts(0));
     let rest = actions(&mut session, 0);
     assert!(
@@ -157,7 +157,7 @@ fn rtsp_stale_rechallenge_is_replayed_at_most_once_then_rejected() {
         }
         for action in batch {
             match action {
-                Action::TcpConnect { conn, .. } => session.on_connected(conn),
+                Action::TcpConnect { conn, .. } => session.on_connected(conn, ts(0)),
                 Action::Send { conn, bytes } => {
                     if bytes.starts_with(b"DESCRIBE") {
                         describes += 1;
@@ -854,7 +854,7 @@ fn rtsp_never_emits_a_wake_at_or_before_now() {
         Some(Action::TcpConnect { conn, .. }) => conn,
         other => panic!("{other:?}"),
     };
-    session.on_connected(conn);
+    session.on_connected(conn, ts(0));
     for now in [1_000_000u64, 2_000_000, u64::MAX] {
         session.reconnect(ts(now));
         let batch: Vec<Action> = std::iter::from_fn(|| session.poll(ts(now)))

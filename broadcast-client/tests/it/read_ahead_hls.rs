@@ -10,7 +10,7 @@ use crate::support::hls_host::{
 use crate::support::read_ahead_pace::{
     Media, assert_gate_held, clock, drive, requests, segment_count,
 };
-use broadcast_client::{Config, ReadAhead, SourceKind};
+use broadcast_client::{Action, Config, ReadAhead, SourceKind};
 use broadcast_common::clock33::PCR_HZ;
 use broadcast_core::stage::Instant;
 
@@ -156,6 +156,32 @@ fn a_vod_presentation_stops_fetching_at_the_time_cap() {
     assert!(
         total < generated_presentation().len(),
         "the presentation ended before the gate closed again"
+    );
+}
+
+#[test]
+fn the_position_that_opens_the_gate_queues_the_held_request_before_the_wake() {
+    let cap = seconds(10);
+    let Vod { mut host, .. } = vod_host(ReadAhead::time(core::time::Duration::from_secs(10)));
+    let mut media = Media::default();
+    drive(&mut host, &mut media, 400, |_| Some(clock(0)));
+    host.collect();
+    let anchor = media.end_ticks();
+    assert!(anchor >= cap, "the gate closed at {anchor} ticks");
+    host.session
+        .on_playback_position(Some(clock(anchor)), ts(host.now));
+    let actions: Vec<Action> = core::iter::from_fn(|| host.session.poll(ts(host.now))).collect();
+    let request = actions
+        .iter()
+        .position(|a| matches!(a, Action::HttpRequest { url, .. } if url.path().contains("/seg")));
+    let wake = actions.iter().position(|a| matches!(a, Action::WakeAt(_)));
+    assert!(
+        request.is_some(),
+        "the held segment is requested: {actions:?}"
+    );
+    assert!(
+        wake.is_none_or(|wake| request < Some(wake)),
+        "the request comes before the wake: {actions:?}"
     );
 }
 

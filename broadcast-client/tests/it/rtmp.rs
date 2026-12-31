@@ -222,6 +222,22 @@ fn the_samples_equal_the_direct_flv_demux_of_the_source_capture() {
 }
 
 #[test]
+fn every_byte_the_connection_delivers_is_counted() {
+    let mut h = host();
+    connect_and_play(&mut h);
+    let before = h.session.payload_bytes();
+    let (tag_type, at, body) = fixture_tags().remove(0);
+    let bytes = h
+        .peer
+        .as_mut()
+        .expect("peer")
+        .media(tag_type.into(), at, &body)
+        .expect("media");
+    h.send_to_session(&bytes);
+    assert_eq!(h.session.payload_bytes() - before, bytes.len() as u64);
+}
+
+#[test]
 fn establishing_precedes_tracks_and_live_comes_with_the_first_sample() {
     let mut h = host();
     connect_and_play(&mut h);
