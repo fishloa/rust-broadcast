@@ -1518,6 +1518,10 @@ fn a_sample_to_chunk_run_longer_than_the_track_is_trimmed_by_the_rewrite() {
 /// byte for byte.
 const MIN_SWEEP_IDENTICAL: usize = 100;
 
+/// Under the default sweep of [`SWEEP_STRIDE`]: at least this many files
+/// rewrite identically, and every listed class is still seen.
+const MIN_SWEEP_IDENTICAL_DEFAULT: usize = 40;
+
 const SWEEP_SUFFIXES: [&str; 8] = ["mp4", "m4a", "m4v", "mov", "m4s", "cmfv", "cmfa", "3gp"];
 
 fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -1559,6 +1563,26 @@ fn sweep_files() -> Vec<(String, std::path::PathBuf)> {
         }
     }
     found
+}
+
+/// How many files of the sweep run by default: every file is `1`, and the
+/// whole sweep runs under `RUST_BROADCAST_SOAK=1`.
+const SWEEP_STRIDE: usize = 8;
+
+/// `files` thinned to every `SWEEP_STRIDE`-th, one after the other, and every
+/// listed file, which must always be seen.
+fn swept_files(files: Vec<(String, std::path::PathBuf)>) -> Vec<(String, std::path::PathBuf)> {
+    if test_fixtures::process::browser::long_runs_enabled() {
+        return files;
+    }
+    files
+        .into_iter()
+        .enumerate()
+        .filter(|(n, (name, _))| {
+            n % SWEEP_STRIDE == 0 || NOT_IDENTICAL.iter().any(|(listed, _)| listed == name)
+        })
+        .map(|(_, file)| file)
+        .collect()
 }
 
 /// What a rewrite of one file came to.
@@ -1799,7 +1823,7 @@ fn every_movie_fixture_rewrites_identically_or_is_a_listed_class() {
     let mut identical = 0usize;
     let mut listed_count = 0usize;
     let mut problems: Vec<String> = Vec::new();
-    for (name, path) in sweep_files() {
+    for (name, path) in swept_files(sweep_files()) {
         let bytes = std::fs::read(&path).expect("read");
         let outcome = sweep_one(&bytes);
         let known = NOT_IDENTICAL.iter().find(|(listed, _)| *listed == name);
@@ -1830,10 +1854,12 @@ fn every_movie_fixture_rewrites_identically_or_is_a_listed_class() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
-    assert!(
-        identical > MIN_SWEEP_IDENTICAL,
-        "{identical} files rewrote identically"
-    );
+    let least = if test_fixtures::process::browser::long_runs_enabled() {
+        MIN_SWEEP_IDENTICAL
+    } else {
+        MIN_SWEEP_IDENTICAL_DEFAULT
+    };
+    assert!(identical > least, "{identical} files rewrote identically");
     assert!(listed_count > 0, "no listed file was seen");
 }
 
