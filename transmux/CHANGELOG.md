@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- LL-HLS: a sample that lasts longer than the part it starts in (the last one before a gap in its track) is in that part, not in the one it ends in, behind parts listed without media.
 - `StreamingTsHlsSegmenter` with `SegmentCutPolicy::IdrOnly`: after a discontinuity the other tracks go on beside the key frame that ends the wait, by their times. They went on where they had stopped, so sound that is delivered later or earlier than its picture was off by that much for good (#5267).
 - `SmoothPackager::package_track_fragment` rounds each sample's time from its absolute decode time to 10 MHz, so a fragment's duration ends where the next one of a continuous track starts; it used to end up to one tick later, which overlapped the next chunk in a Manifest that states every chunk's own start.
 - LL-HLS: a video gap no longer gives one part and one segment as long as the gap. `LlHlsSegmenter::lead_without_anchor` and `lead_until_anchor` cut parts of the part target for the time without video, with what the other tracks have for it, in segments of the target duration; time for which no track has media becomes segments without bytes and without parts. Video that comes late goes in the next part and adds no duration. A loss shorter than a segment makes no extra segment (#5267, #5310).

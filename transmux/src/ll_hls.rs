@@ -3176,13 +3176,14 @@ impl Stage for LlHlsSegmenter {
     }
 }
 /// The end of the samples of `t` not yet in a part that last no longer than
-/// `ticks` together: none when the first one is longer.
+/// `ticks` together, and of one that starts within them and lasts longer than
+/// all of them: it is what the track has up to its next media.
 fn take_span_within(t: &TrackState, ticks: u64) -> usize {
     let fits = |&end: &usize| t.span(t.part_start..end) <= ticks;
-    (t.part_start..=t.pending.len())
-        .take_while(fits)
-        .last()
-        .unwrap_or(t.part_start)
+    let end = (t.part_start..=t.pending.len()).take_while(fits).last();
+    let end = end.unwrap_or(t.part_start);
+    let within = end < t.pending.len() && t.span(t.part_start..end) < ticks;
+    end + usize::from(within && t.span(end..end + 1) > ticks)
 }
 
 /// How many of `t`'s un-parted samples (`pending[part_start..]`) fit inside a
