@@ -2216,6 +2216,17 @@ impl LlHlsSegmenter {
                 room => self.part_target_ticks.min(room).max(unparted),
             };
             let next = stated_end.saturating_add(step);
+            // The short part that fills the segment would not be its last one
+            // when the rest fits in too, and holds a late picture.
+            let rest = u64::try_from(reach).unwrap_or(0).saturating_sub(next);
+            let next = if step + rest < self.part_target_ticks
+                && self.rounds_as_the_target(rest)
+                && self.holds_late_media(&self.ends_before(next))
+            {
+                next + rest
+            } else {
+                next
+            };
             if next < pushed_end || ticks_to_i64(next) > reach {
                 return Ok(());
             }
@@ -2259,7 +2270,8 @@ impl LlHlsSegmenter {
     /// samples in its ticks: the parts cut without it
     /// ([`Self::lead_without_anchor`]) go on up to there, the last one
     /// shorter than the part target; the anchor's next part states that rest
-    /// where no other track has media for it. Nothing is cut before the
+    /// where no other track has media for it, or where the part would hold
+    /// late media of the anchor and be shorter than 85% of the target. Nothing is cut before the
     /// anchor's first sample. Call before [`Self::leave_gap`] for the anchor.
     ///
     /// # Errors
@@ -2272,13 +2284,16 @@ impl LlHlsSegmenter {
         let stated_end = self.stated_end;
         let reach = u64::try_from(self.on_timeline(resumes, end_dts)).unwrap_or(0);
         let rest = reach.saturating_sub(stated_end);
-        if rest > 0 && self.led() > 0 {
+        // The anchor's next part holds a sample more than the rest.
+        let too_much = rest.saturating_add(self.anchor_last_frame) > self.part_target_ticks;
+        if rest > 0 && (self.led() > 0 || too_much) {
             if !self.rounds_as_the_target(rest) {
                 self.close_full_led_segment()?;
             }
             let take_ends = self.ends_before(reach);
-            if self.others_have_media(&take_ends) {
-                let independent = self.any_sync(&take_ends);
+            let independent = self.any_sync(&take_ends);
+            let short = self.holds_late_media(&take_ends) && reach < self.least_part_end();
+            if !short && self.others_have_media(&take_ends) {
                 self.publish_led_part(&take_ends, stated_end, reach, independent)?;
             }
         }
@@ -2348,6 +2363,14 @@ impl LlHlsSegmenter {
                 }
             })
             .collect()
+    }
+
+    /// Whether a part cut without the anchor that ends at `take_ends` holds
+    /// late media of it, and no key frame: 85% of the part target holds for
+    /// it, as it is not independent.
+    fn holds_late_media(&self, take_ends: &[usize]) -> bool {
+        let anchor = &self.tracks[self.anchor];
+        take_ends[self.anchor] > anchor.part_start && !anchor.sync_before(take_ends[self.anchor])
     }
 
     /// Whether a part that ends at `take_ends` starts on a sync sample: of the
