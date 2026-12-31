@@ -2288,7 +2288,7 @@ impl LlHlsSegmenter {
             let take_ends = self.ends_before(reach);
             let independent = self.any_sync(&take_ends);
             let short = self.holds_late_media(&take_ends) && reach < self.least_part_end();
-            if !short && self.others_have_media(&take_ends) {
+            if !short && (too_much || self.others_have_media(&take_ends)) {
                 self.publish_led_part(&take_ends, stated_end, reach, independent)?;
             }
         }
