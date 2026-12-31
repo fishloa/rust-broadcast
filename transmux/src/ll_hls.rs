@@ -530,6 +530,8 @@ pub struct LlHlsSegmenter {
     /// the time it was pushed with ([`LlHlsSegmenter::push_held`]): it is
     /// written lasting that much longer.
     held: u64,
+    /// The same whether it is in a part or not, until the time is stated.
+    unstated: u64,
     /// Plan for the segment currently being built (its start time and parts).
     current_plan: Option<CutPlan>,
     /// Follower mode: the open segment is fed part by part via `follow_part`.
@@ -723,6 +725,7 @@ impl LlHlsSegmenter {
             record_part_cuts: false,
             ready_part_cuts: VecDeque::new(),
             held: 0,
+            unstated: 0,
             current_plan: None,
             incremental: false,
             inc_next_part: 0,
@@ -884,6 +887,12 @@ impl LlHlsSegmenter {
     /// to cut on — call [`flush`](Self::flush) to close a trailing partial
     /// segment).
     pub fn push(&mut self, track_id: TrackId, sample: Sample) -> Result<()> {
+        self.push_lasting(track_id, sample, 0)
+    }
+
+    /// [`Self::push`] for a sample that lasts `held` ticks longer than it
+    /// states.
+    fn push_lasting(&mut self, track_id: TrackId, sample: Sample, held: u64) -> Result<()> {
         let idx = self.index_of(track_id)?;
         self.tracks[idx].started = true;
 
@@ -938,6 +947,10 @@ impl LlHlsSegmenter {
             self.observe_frame(elapsed);
         }
         self.tracks[idx].pending.push(sample);
+        if idx == self.anchor {
+            self.held = held;
+            self.unstated = held;
+        }
 
         if idx == self.anchor
             && !self.frame_probe.is_measuring()
@@ -983,35 +996,29 @@ impl LlHlsSegmenter {
     /// As [`Self::push`].
     pub fn push_held(&mut self, track_id: TrackId, mut sample: Sample) -> Result<u64> {
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
-        let held = self.held_ticks(track_id, u64::from(lasts));
-        if held == 0 {
+        let long = u64::from(lasts) > self.part_target_ticks;
+        let anchors = self.tracks[self.anchor].spec.track_id == track_id;
+        if !long || !anchors || !self.holds_long_samples() {
             self.push(track_id, sample)?;
             return Ok(0);
         }
-        let counted = u32::try_from(u64::from(lasts) - held).ok();
+        let frame = self.anchor_last_frame.clamp(1, self.part_target_ticks);
+        let held = u64::from(lasts) - frame;
+        let counted = u32::try_from(frame).ok();
         if let (Some(timing), Some(counted)) =
             (&mut sample.timing, counted.and_then(NonZeroU32::new))
         {
             *timing = timing.with_duration(counted);
         }
-        self.push(track_id, sample)?;
-        let t = &self.tracks[self.anchor];
-        if t.part_start < t.pending.len() {
-            self.held = held;
-        }
+        self.push_lasting(track_id, sample, held)?;
         Ok(held)
     }
 
-    /// What [`Self::push_held`] would return now for a sample that `lasts` so
-    /// many ticks.
+    /// Whether [`Self::push_held`] holds the rest of a long sample of the
+    /// anchor: not while the first ones tell how long a frame lasts.
     #[must_use]
-    pub fn held_ticks(&self, track_id: TrackId, lasts: u64) -> u64 {
-        let settled = !self.frame_probe.is_measuring();
-        let anchors = self.tracks[self.anchor].spec.track_id == track_id;
-        if self.external_cuts || !settled || !anchors || lasts <= self.part_target_ticks {
-            return 0;
-        }
-        lasts - self.anchor_last_frame.clamp(1, self.part_target_ticks)
+    pub fn holds_long_samples(&self) -> bool {
+        !self.external_cuts && !self.frame_probe.is_measuring()
     }
 
     /// The track has no media for `ticks` of its timescale after the last
@@ -1036,6 +1043,7 @@ impl LlHlsSegmenter {
         let last = self.tracks[idx].pending.len().checked_sub(1);
         if idx == self.anchor {
             self.held = 0;
+            self.unstated = 0;
         }
         if !last.is_some_and(|last| self.tracks[idx].pending.lengthen(last, ticks)) {
             if last.is_some() {
@@ -1580,6 +1588,9 @@ impl LlHlsSegmenter {
             let held = self.held;
             let track_id = self.tracks[self.anchor].spec.track_id;
             self.leave_gap(track_id, held)?;
+        } else if let Some(end) = self.anchor_end_dts().filter(|_| self.unstated > 0) {
+            let rest = ticks_to_i64(core::mem::take(&mut self.unstated));
+            self.lead_until_anchor(end.saturating_add(rest))?;
         }
         if self.tracks.iter().any(|t| !t.pending.is_empty()) {
             self.finish_segment()?;
@@ -1843,14 +1854,15 @@ impl LlHlsSegmenter {
     }
 
     /// Every track's decode clock goes on `by` later: time for which the
-    /// source had nothing, which no part and no segment states. Call after a
+    /// source had nothing, which no part and no segment states, though the
+    /// samples' decode times count it. Call after a
     /// [`MuxInput::Discontinuity`] with no named track, before the next
     /// sample.
     pub fn start_later(&mut self, by: Duration) {
         for t in &mut self.tracks {
             let nanos = u64::try_from(by.as_nanos()).unwrap_or(u64::MAX);
             let scale = t.spec.timescale;
-            t.pending.start_later(rescale_u64(
+            t.pending.skip(rescale_u64(
                 nanos,
                 Timescale::NANOS,
                 scale,
@@ -2275,7 +2287,7 @@ impl LlHlsSegmenter {
             let take_ends = self.ends_before(reach);
             let independent = self.any_sync(&take_ends);
             let short = self.holds_late_media(&take_ends) && reach < self.least_part_end();
-            if !short && self.others_have_media(&take_ends) {
+            if !short && (too_much || self.others_have_media(&take_ends)) {
                 self.publish_led_part(&take_ends, stated_end, reach, independent)?;
             }
         }
@@ -2705,11 +2717,16 @@ impl LlHlsSegmenter {
     }
 
     /// The time a final part states whose samples add none: one frame of the
-    /// anchor, at most the part target, in the anchor's ticks.
+    /// anchor, at most the part target, or what the other tracks have in it if
+    /// that is less, in the anchor's ticks.
     fn timeless_part_ticks(&self) -> u64 {
-        match self.anchor_last_frame {
+        let frame = match self.anchor_last_frame {
             0 => self.part_target_ticks,
             frame => frame.min(self.part_target_ticks),
+        };
+        match self.unparted_beside_anchor() {
+            (_, 0) => frame,
+            (_, beside) => frame.min(beside),
         }
     }
 
@@ -3159,13 +3176,14 @@ impl Stage for LlHlsSegmenter {
     }
 }
 /// The end of the samples of `t` not yet in a part that last no longer than
-/// `ticks` together: none when the first one is longer.
+/// `ticks` together, and of one that starts within them and lasts longer than
+/// all of them: it is what the track has up to its next media.
 fn take_span_within(t: &TrackState, ticks: u64) -> usize {
     let fits = |&end: &usize| t.span(t.part_start..end) <= ticks;
-    (t.part_start..=t.pending.len())
-        .take_while(fits)
-        .last()
-        .unwrap_or(t.part_start)
+    let end = (t.part_start..=t.pending.len()).take_while(fits).last();
+    let end = end.unwrap_or(t.part_start);
+    let within = end < t.pending.len() && t.span(t.part_start..end) < ticks;
+    end + usize::from(within && t.span(end..end + 1) > ticks)
 }
 
 /// How many of `t`'s un-parted samples (`pending[part_start..]`) fit inside a

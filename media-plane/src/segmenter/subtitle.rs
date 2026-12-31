@@ -21,11 +21,9 @@
 //! use), so cue time `t` is the cue's PTS minus that origin and
 //! `LOCAL 0` is output time `0` (`MPEGTS_AT_ORIGIN`).
 //!
-//! A break that left out time (a hole) moves the leader's decode times later
-//! by it; the cues stay on the source's clock, so each is written later by
-//! the holes before it, and the map stays: a cue lies where the pictures of
-//! its source time lie. A cue that spans a break is written as two, one on
-//! each side, none in the hole.
+//! The cues and the leader's samples come on one timeline, on which a time for
+//! which the source had nothing (a hole) has its place: a cue lies where the
+//! pictures of its source time lie.
 //!
 //! # Partial segments and open cues
 //!
@@ -273,31 +271,14 @@ pub struct LeaderPart {
     pub duration: Duration,
 }
 
-/// Where the source had nothing for `hole` ticks, `at` ticks into the
-/// timeline without such holes.
-#[derive(Clone, Copy)]
-struct Break {
-    at: i64,
-    hole: i64,
-}
-
 /// Cue bookkeeping and the part and segment ranges, in 90 kHz ticks relative
-/// to the timeline origin ("local" ticks), the time for which the source had
-/// nothing taken out: the cues are on the source's clock, which goes on
-/// through a hole. A cue is written where the leader's media of the same
-/// source time lies, later by every hole before it ([`Core::render`]).
+/// to the timeline origin ("local" ticks): the cues and the leader's cuts are
+/// on the programme's one timeline.
 struct Core<D: CueDecoder> {
     decoder: D,
     origin_raw: Option<u64>,
     origin_dts: Option<(i64, Timescale)>,
     spans: BTreeMap<MediaSequence, Span>,
-    /// Ticks of each segment that the leader has no media for.
-    without_media: BTreeMap<MediaSequence, i64>,
-    /// The hole before each segment the leader has marked as opened by a
-    /// break, until its first cut is known.
-    holes_due: BTreeMap<MediaSequence, i64>,
-    holes: i64,
-    breaks: Vec<Break>,
     next_msn: Option<MediaSequence>,
     closed: Vec<Cue>,
     edge: i64,
@@ -325,10 +306,6 @@ impl<D: CueDecoder> Core<D> {
             origin_raw: None,
             origin_dts: None,
             spans: BTreeMap::new(),
-            without_media: BTreeMap::new(),
-            holes_due: BTreeMap::new(),
-            holes: 0,
-            breaks: Vec::new(),
             next_msn: None,
             closed: Vec::new(),
             edge: 0,
@@ -380,8 +357,6 @@ impl<D: CueDecoder> Core<D> {
             return None;
         };
         let local = rescale_90k(delta, cut.timescale);
-        self.take_breaks_up_to(cut.msn, local);
-        let local = local - self.holes;
         self.edge = self.edge.max(local);
         self.spans.entry(cut.msn).or_insert(Span {
             start: local,
@@ -398,71 +373,6 @@ impl<D: CueDecoder> Core<D> {
         Some(local)
     }
 
-    /// The leader's decode times include every hole before `msn`: from the
-    /// segment a break opened on, a time on the leader's clock is later by
-    /// the hole than the same time on the source's.
-    fn take_breaks_up_to(&mut self, msn: MediaSequence, leader_local: i64) {
-        while let Some(entry) = self.holes_due.first_entry()
-            && *entry.key() <= msn
-        {
-            let hole = entry.remove();
-            self.holes = self.holes.saturating_add(hole);
-            self.breaks.push(Break {
-                at: leader_local - self.holes,
-                hole,
-            });
-        }
-    }
-
-    /// The segment before the one a break opens ends where the hole is: it
-    /// is written with the break in place, though the next cut has not come.
-    fn take_break_at_end_of(&mut self, msn: MediaSequence, end: i64) {
-        if let Some(hole) = msn.checked_next().and_then(|n| self.holes_due.remove(&n)) {
-            self.holes = self.holes.saturating_add(hole);
-            self.breaks.push(Break { at: end, hole });
-        }
-    }
-
-    /// `t`, source time, as leader time: after the holes up to it, those at
-    /// `t` itself only for the start of a range.
-    fn placed(&self, t: i64, from_break: bool) -> i64 {
-        let holes: i64 = self
-            .breaks
-            .iter()
-            .filter(|b| if from_break { b.at <= t } else { b.at < t })
-            .map(|b| b.hole)
-            .sum();
-        t.saturating_add(holes)
-    }
-
-    /// The cue `start..end` of source time, in the stretches of leader time
-    /// it has: one on each side of a break inside it, the hole between them
-    /// without cue. Only those that meet `range` are written.
-    fn place_cue(
-        &self,
-        (start, end): (i64, i64),
-        text: &str,
-        range: (i64, i64),
-        cues: &mut Vec<Cue>,
-    ) {
-        let mut from = start;
-        let inside = self
-            .breaks
-            .iter()
-            .map(|b| b.at)
-            .filter(|at| *at > start && *at < end);
-        for to in inside.chain(std::iter::once(end)) {
-            if to > range.0 && from < range.1 {
-                cues.push(Cue {
-                    start: to_media_time(self.placed(from, true)),
-                    end: to_media_time(self.placed(to, false)),
-                    text: text.to_string(),
-                });
-            }
-            from = to;
-        }
-    }
-
     /// Publishes the part of every cut in `parts`, and each segment as soon
     /// as the leader has closed it, in the order the leader produced them:
     /// a segment never follows a part of a later segment.
@@ -474,11 +384,7 @@ impl<D: CueDecoder> Core<D> {
             };
             self.close_spans(leaders);
             self.publish_segments(Some(part.cut.msn), leaders, &mut ready);
-            let ticks = duration_ticks(part.duration);
-            let gap = self.without_media.get(&part.cut.msn).copied();
-            let gap = gap.filter(|gap| *gap < ticks);
-            let ticks = ticks - gap.unwrap_or(0);
-            let end = start.saturating_add(ticks.max(1));
+            let end = start.saturating_add(duration_ticks(part.duration).max(1));
             self.edge = self.edge.max(end);
             ready.push(Ready::Part(ReadyPart {
                 msn: part.cut.msn,
@@ -497,8 +403,7 @@ impl<D: CueDecoder> Core<D> {
             if span.end.is_none()
                 && let Some(duration) = leaders.get(&u32::try_from(msn.value()).unwrap_or(u32::MAX))
             {
-                let gap = self.without_media.get(msn).copied().unwrap_or(0);
-                span.end = Some(span.start + duration_ticks(*duration) - gap);
+                span.end = Some(span.start + duration_ticks(*duration));
             }
             if let Some(end) = span.end {
                 self.edge = self.edge.max(end);
@@ -523,7 +428,6 @@ impl<D: CueDecoder> Core<D> {
             && let Some(span) = self.spans.get(&msn).copied()
             && let Some(end) = span.end
         {
-            self.take_break_at_end_of(msn, end);
             ready.push(Ready::Segment(ReadySegment {
                 msn,
                 duration: leaders
@@ -533,7 +437,6 @@ impl<D: CueDecoder> Core<D> {
                 body: self.render(span.start, end),
             }));
             self.spans.remove(&msn);
-            self.without_media.remove(&msn);
             self.next_msn = msn.checked_next();
             let boundary = end;
             let retained: Vec<Cue> = std::mem::take(&mut self.closed)
@@ -554,20 +457,25 @@ impl<D: CueDecoder> Core<D> {
     /// with the same start in each later range until it closes.
     fn render(&self, start: i64, end: i64) -> String {
         let mut cues: Vec<Cue> = Vec::new();
+        let placed = |start: i64, end: i64, text: &str| Cue {
+            start: to_media_time(start),
+            end: to_media_time(end),
+            text: text.to_string(),
+        };
         for cue in &self.closed {
             let (cue_start, cue_end) = (
                 self.local_of(cue.start.ticks_90khz()),
                 self.local_of(cue.end.ticks_90khz()),
             );
             if cue_end > start && cue_start < end && cue_end > cue_start.max(0) {
-                self.place_cue((cue_start, cue_end), &cue.text, (start, end), &mut cues);
+                cues.push(placed(cue_start, cue_end, &cue.text));
             }
         }
         if let Some((cue_start, text)) = self.open_cue()
             && cue_start < end
             && end > cue_start.max(0)
         {
-            self.place_cue((cue_start, end), &text, (start, end), &mut cues);
+            cues.push(placed(cue_start, end, &text));
         }
         cues.sort_by_key(|c| c.start.ticks_90khz());
         write_mapped_document(&cues, MediaTime::from_90khz_ticks(self.mpegts_at_origin))
@@ -661,22 +569,6 @@ impl SubtitleFollower {
     /// had nothing: the rendition's timeline is that much later from there.
     pub(crate) fn mark_discontinuous(&mut self, seq: u32, hole: Duration) {
         self.playlist.break_before(seq, hole);
-        if !hole.is_zero() {
-            *self
-                .core
-                .holes_due
-                .entry(MediaSequence::new(seq.into()))
-                .or_default() += duration_ticks(hole);
-        }
-    }
-
-    /// The leader's segment `seq` lasts `time` longer than its media.
-    pub(crate) fn time_without_media(&mut self, seq: u32, time: Duration) {
-        let gap = self
-            .core
-            .without_media
-            .entry(MediaSequence::new(seq.into()));
-        *gap.or_default() += duration_ticks(time);
     }
 
     /// Consumes one teletext PES sample, taking its 33-bit PTS if present and
@@ -1412,37 +1304,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_follower_places_a_leader_break_with_its_hole_on_the_source_clock() {
-        let trunk = subtitle_trunk();
-        let mut follower = SubtitleFollower::try_new(
-            &page(),
-            Timescale::try_new(90_000).expect("non-zero timescale"),
-            &trunk,
-            crate::publish_queue::test_publish_limits(),
-            stage::Instant::ZERO,
-        )
-        .expect("follower");
-        let none = LeaderDurations::new();
-        follower.mark_discontinuous(2, Duration::from_secs(5));
-        follower.on_part_cuts(&[part(MediaSequence::new(1), 0, 1_000)], &none);
-        follower.on_part_cuts(
-            &[part(
-                MediaSequence::new(2),
-                0,
-                1_000 + SEG_TICKS + 5 * 90_000,
-            )],
-            &none,
-        );
-        let breaks: Vec<(i64, i64)> = follower
-            .core
-            .breaks
-            .iter()
-            .map(|b| (b.at, b.hole))
-            .collect();
-        assert_eq!(breaks, [(SEG_TICKS, 5 * 90_000)]);
-    }
-
     fn core() -> Core<Scripted> {
         Core::new(Scripted::default())
     }
@@ -1535,33 +1396,6 @@ mod tests {
             "third part carries the real end:\n{}",
             parts(&ready)[0].body
         );
-    }
-
-    /// The segment lasts 2 s, one of them without media, and so does its second part.
-    #[test]
-    fn an_open_cue_does_not_last_through_the_time_without_media() {
-        let one = MediaSequence::new(1);
-        let mut core = core();
-        let mut leaders = LeaderDurations::new();
-        core.decoder.open = Some((10_000, "hello".into()));
-        core.without_media.insert(one, 90_000);
-        let mut long = part(one, 1, PART_TICKS);
-        long.duration = Duration::from_millis(1_500);
-        let ready = core.on_parts(&[part(one, 0, 0), long], &leaders);
-        for part in parts(&ready) {
-            let end = if part.part_index == HlsPartIndex::ZERO {
-                "00:00:00.111 --> 00:00:00.500\nhello"
-            } else {
-                "00:00:00.111 --> 00:00:01.000\nhello"
-            };
-            assert!(part.body.contains(end), "{}", part.body);
-        }
-        let ready = close_segment(&mut core, &mut leaders, one);
-        let closed = segments(&ready)[0];
-        assert_eq!(closed.duration, TARGET_SECS);
-        let end = "00:00:00.111 --> 00:00:01.000\nhello";
-        assert!(closed.body.contains(end), "{}", closed.body);
-        assert!(core.without_media.is_empty());
     }
 
     #[test]
@@ -1726,34 +1560,16 @@ mod tests {
 
     const SECOND: i64 = 90_000;
 
-    /// The bodies of `segments` leader segments of 2 s, each break opening
-    /// the segment it names after the given hole (in seconds), with the
-    /// leader's decode times later by every hole before them. `closed` and
-    /// `open` are on the source's clock, which goes on through a hole.
-    fn through_breaks(
-        origin: i64,
-        breaks: &[(u64, i64)],
-        count: u64,
-        closed: Vec<Cue>,
-        open: Option<(u64, String)>,
-    ) -> Vec<String> {
+    /// The bodies of two leader segments of 2 s with a hole of 5 s between them.
+    fn around_a_hole(closed: Vec<Cue>, open: Option<(u64, String)>) -> Vec<String> {
         let mut core = core();
         core.decoder.closed = closed;
         core.decoder.open = open;
         core.push_sample(0, &[]);
-        for (at, hole) in breaks {
-            core.holes_due
-                .insert(MediaSequence::new(*at), hole * SECOND);
-        }
         let mut leaders = LeaderDurations::new();
         let mut bodies = Vec::new();
-        let mut holes = 0;
-        for n in 1..=count {
-            let msn = MediaSequence::new(n);
-            if let Some((_, hole)) = breaks.iter().find(|(at, _)| *at == n) {
-                holes += hole * SECOND;
-            }
-            let start = origin + (n as i64 - 1) * SEG_TICKS + holes;
+        for (msn, start) in [(1, 0), (2, 7 * SECOND)] {
+            let msn = MediaSequence::new(msn);
             core.on_parts(&four_parts(msn, start), &leaders);
             let ready = close_segment(&mut core, &mut leaders, msn);
             bodies.extend(segments(&ready).iter().map(|s| s.body.clone()));
@@ -1762,79 +1578,22 @@ mod tests {
     }
 
     #[test]
-    fn a_cue_after_a_break_lies_where_the_pictures_of_its_time_lie() {
-        let after = || vec![cue(2 * 90_000 + 9_000, 2 * 90_000 + 90_000, "after")];
-        let none = through_breaks(0, &[], 2, after(), None);
-        assert!(
-            none[1].contains("00:00:02.100 --> 00:00:03.000\nafter"),
-            "{}",
-            none[1]
-        );
-        let none = through_breaks(0, &[(2, 0)], 2, after(), None);
-        assert!(
-            none[1].contains("00:00:02.100 --> 00:00:03.000\nafter"),
-            "{}",
-            none[1]
-        );
-
-        let held = through_breaks(0, &[(2, 5)], 2, after(), None);
-        assert!(
-            held[1].contains("00:00:07.100 --> 00:00:08.000\nafter"),
-            "{}",
-            held[1]
-        );
-        assert!(held[1].starts_with(HEADER), "the map stays: {}", held[1]);
-        assert!(!held[0].contains("after"), "{}", held[0]);
+    fn a_cue_behind_a_hole_lies_at_its_time() {
+        let after = vec![cue(7 * SECOND as u64 + 9_000, 8 * SECOND as u64, "after")];
+        let bodies = around_a_hole(after, None);
+        assert!(!bodies[0].contains("after"), "{}", bodies[0]);
+        assert!(bodies[1].starts_with(HEADER), "{}", bodies[1]);
+        let times = "00:00:07.100 --> 00:00:08.000\nafter";
+        assert!(bodies[1].contains(times), "{}", bodies[1]);
     }
 
     #[test]
-    fn two_breaks_in_a_row_add_their_holes() {
-        let closed = vec![
-            cue(2 * SECOND as u64 + 9_000, 3 * SECOND as u64, "one"),
-            cue(4 * SECOND as u64 + 9_000, 5 * SECOND as u64, "two"),
-        ];
-        let bodies = through_breaks(0, &[(2, 5), (3, 3)], 3, closed, None);
-        assert!(
-            bodies[1].contains("00:00:07.100 --> 00:00:08.000\none"),
-            "{}",
-            bodies[1]
-        );
-        assert!(!bodies[1].contains("two"), "{}", bodies[1]);
-        assert!(
-            bodies[2].contains("00:00:12.100 --> 00:00:13.000\ntwo"),
-            "{}",
-            bodies[2]
-        );
-    }
-
-    #[test]
-    fn a_cue_open_across_a_break_is_shown_on_both_sides_but_not_through_the_hole() {
-        let open = Some((SECOND as u64, "across".to_string()));
-        let bodies = through_breaks(0, &[(2, 5)], 2, vec![], open);
-        assert!(
-            bodies[0].contains("00:00:01.000 --> 00:00:02.000\nacross"),
-            "{}",
-            bodies[0]
-        );
-        assert!(
-            bodies[1].contains("00:00:07.000 --> 00:00:09.000\nacross"),
-            "{}",
-            bodies[1]
-        );
-
-        let closed = vec![cue(SECOND as u64, 3 * SECOND as u64, "across")];
-        let bodies = through_breaks(0, &[(2, 5)], 2, closed, None);
-        assert!(
-            bodies[0].contains("00:00:01.000 --> 00:00:02.000\nacross"),
-            "{}",
-            bodies[0]
-        );
-        assert!(
-            bodies[1].contains("00:00:07.000 --> 00:00:08.000\nacross"),
-            "{}",
-            bodies[1]
-        );
-        assert!(!bodies[1].contains("00:00:01.000"), "{}", bodies[1]);
+    fn a_cue_that_is_open_through_a_hole_is_in_the_segments_on_both_sides() {
+        let bodies = around_a_hole(vec![], Some((SECOND as u64, "across".to_string())));
+        for (body, end) in bodies.iter().zip(["02", "09"]) {
+            let times = format!("00:00:01.000 --> 00:00:{end}.000\nacross");
+            assert!(body.contains(&times), "{body}");
+        }
     }
 
     #[test]
@@ -1843,8 +1602,8 @@ mod tests {
         let origin = i64::try_from(wrap).expect("fits") - SECOND;
         let at = |s: u64| (wrap - SECOND as u64 + s) % wrap;
         let closed = vec![cue(
-            at(2 * SECOND as u64 + 9_000),
-            at(3 * SECOND as u64),
+            at(7 * SECOND as u64 + 9_000),
+            at(8 * SECOND as u64),
             "after",
         )];
         let mut core = core();
@@ -1854,7 +1613,6 @@ mod tests {
         let mut leaders = LeaderDurations::new();
         core.on_parts(&four_parts(MediaSequence::new(1), origin), &leaders);
         close_segment(&mut core, &mut leaders, MediaSequence::new(1));
-        core.holes_due.insert(MediaSequence::new(2), 5 * SECOND);
         let start = origin + SEG_TICKS + 5 * SECOND;
         core.on_parts(&four_parts(MediaSequence::new(2), start), &leaders);
         let ready = close_segment(&mut core, &mut leaders, MediaSequence::new(2));
