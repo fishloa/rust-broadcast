@@ -907,9 +907,8 @@ async fn a_picture_that_is_lost_while_the_sound_goes_on() {
 }
 
 /// After it a Period starts where its media does: later than the end of the one before by the time
-/// for which nothing came. Around the hole a sound frame may be on the wrong side of it, and the
-/// sound after it a step of the programme's clock (0.1 s) from its place; that is how the segments
-/// are cut, and the MPD states them as they are.
+/// for which nothing came. The sound after the hole may be a step of the programme's clock (0.1 s)
+/// from its place; that is how the segments are cut, and the MPD states them as they are.
 #[tokio::test]
 async fn an_outage_of_every_track() {
     let scenario = Scenario {
@@ -920,11 +919,8 @@ async fn an_outage_of_every_track() {
         },
         ..STEADY
     };
-    let of_the_cut = [Rule::Together, Rule::InTime];
-    holds(scenario, |rule| {
-        not_old(rule) && !of_the_cut.contains(&rule)
-    })
-    .await;
+    // InTime stays out: 7 ms, within the clock's jitter allowance.
+    holds(scenario, |rule| not_old(rule) && rule != Rule::InTime).await;
 }
 
 #[tokio::test]
