@@ -331,7 +331,8 @@ impl Track {
     }
 
     /// For how long media of the track may have been lost before the first sample that waits: the
-    /// silence, and as much more as it usually has nothing.
+    /// silence, and as much more as it usually has nothing. The silence before its first sample
+    /// counts there: a healthy track that opens late comes in as long steps, which are no jumps.
     fn lost_us(&self) -> i128 {
         let first = self.waits.front();
         first.map_or(0, |held| held.silent_us + held.usually_us)

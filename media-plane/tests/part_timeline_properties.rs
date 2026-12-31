@@ -341,7 +341,14 @@ fn waiting_for_a_key_frame(playlist: &Playlist, arrivals: &[Arrival]) -> BTreeSe
         let key_frames = late.filter(|id| arrivals[**id as usize].sync).count();
         key_frames == 0 && lasts + 0.001 >= segment.duration.as_secs_f64()
     };
-    let waiting = playlist.segments.iter().filter(waits);
+    // Parts without media stand in segments of their own, and one after those waits for its key
+    // frame.
+    let mut gaps = playlist.segments.iter().filter(|s| s.bytes.is_empty());
+    let gap = gaps.next().map_or(u32::MAX, |s| s.number);
+    let waiting = playlist
+        .segments
+        .iter()
+        .filter(|s| s.number > gap || waits(s));
     waiting.map(|s| s.number).collect()
 }
 
