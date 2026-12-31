@@ -15,7 +15,7 @@ use broadcast_core::stage::Instant;
 use broadcast_core::timescale::Timescale;
 use media_plane::ingress::ProgramId;
 use media_plane::segmenter::audio::AudioFollower;
-use media_plane::segmenter::program::ProgramSegmenter;
+use media_plane::segmenter::program::{ProgramSegmenter, SegmenterEvent};
 use media_plane::trunk::{RetentionClass, SegmentCursorItem, SegmentEntry, Trunk};
 use test_harness::collect::{CollectMode, media_from_mp4, media_from_ts};
 use transmux::{Sample, TrackSpec};
@@ -27,6 +27,7 @@ const PART_TARGET: Duration = Duration::from_millis(500);
 /// The pictures, and two sounds.
 const SCALES: [i64; 3] = [90_000, 48_000, 44_100];
 const FRAMES: [i64; 3] = [3600, 1024, 1024];
+const AT_25_FPS: &[i64] = &[3600];
 /// What the clock takes for jitter, and a frame of either kind.
 const APART_S: f64 = 0.13;
 
@@ -48,6 +49,20 @@ struct Case {
     sounds_late_ms: [i64; 2],
     outages: Vec<Outage>,
     length_ms: i64,
+    /// The ticks that the pictures last, one after the other.
+    pictures: &'static [i64],
+    /// What comes from a time on comes so much later, or, for a backlog,
+    /// not before then.
+    delayed: Option<Delay>,
+}
+
+/// How a source delivers after an outage that it has media for.
+#[derive(Clone, Copy, Debug)]
+enum Delay {
+    /// All from the first time on comes later by the second.
+    Later(i64, i64),
+    /// What is from the first time on comes at the second, at once.
+    Backlog(i64, i64),
 }
 
 struct Arrival {
@@ -65,14 +80,31 @@ impl Case {
         for track in (0..3).filter(|track| self.tracks[*track]) {
             let (scale, frame) = (SCALES[track], FRAMES[track]);
             let late_ms = track.checked_sub(1).map_or(0, |n| self.sounds_late_ms[n]);
-            let mut of_track: Vec<Arrival> = (0..self.length_ms * scale / 1000 / frame)
-                .map(|n| Arrival {
+            let lasts: Vec<i64> = match track {
+                0 => self.pictures.to_vec(),
+                _ => vec![frame],
+            };
+            let mut lasts = lasts.into_iter().cycle();
+            let mut at = 0;
+            let mut key = -scale;
+            let frames = std::iter::from_fn(|| {
+                let lasts = lasts.next()?;
+                let starts = at;
+                at += lasts;
+                let sync = track > 0 || starts >= key + 2 * scale - 1 || starts == 0;
+                if sync {
+                    key = starts;
+                }
+                (starts < self.length_ms * scale / 1000).then_some((starts, lasts, sync))
+            });
+            let mut of_track: Vec<Arrival> = frames
+                .map(|(starts, lasts, sync)| Arrival {
                     track,
-                    at_us: n * frame * 1_000_000 / scale + late_ms * 1000,
-                    source_s: (n * frame) as f64 / scale as f64,
-                    dts: scale + n * frame,
-                    lasts: frame,
-                    sync: track > 0 || n % 50 == 0,
+                    at_us: starts * 1_000_000 / scale + late_ms * 1000,
+                    source_s: starts as f64 / scale as f64,
+                    dts: scale + starts,
+                    lasts,
+                    sync,
                 })
                 .filter(|a| {
                     let ms = (a.source_s * 1000.0) as i64;
@@ -84,6 +116,17 @@ impl Case {
                 for n in 1..of_track.len() {
                     of_track[n - 1].lasts = of_track[n].dts - of_track[n - 1].dts;
                     of_track[n - 1].at_us = (of_track[n].source_s * 1e6) as i64;
+                }
+            }
+            for arrival in &mut of_track {
+                match self.delayed {
+                    Some(Delay::Later(from_ms, by_ms)) if arrival.at_us >= from_ms * 1000 => {
+                        arrival.at_us += by_ms * 1000;
+                    }
+                    Some(Delay::Backlog(from_ms, at_ms)) if arrival.at_us >= from_ms * 1000 => {
+                        arrival.at_us = arrival.at_us.max(at_ms * 1000);
+                    }
+                    _ => {}
                 }
             }
             all.extend(of_track);
@@ -102,7 +145,7 @@ impl Case {
 
     fn check(&self) -> Vec<String> {
         let arrivals = self.arrivals();
-        let playlists = self.serve(&arrivals);
+        let (playlists, part_target) = self.serve(&arrivals);
         let mut broken = Vec::new();
         let mut moved: [Option<f64>; 3] = [None; 3];
         for (index, playlist) in playlists.iter().enumerate() {
@@ -113,12 +156,12 @@ impl Case {
                 for (n, part) in segment.parts.iter().enumerate() {
                     let lasts = part.lasts.as_secs_f64();
                     let last = n + 1 == segment.parts.len();
-                    let short = lasts < 0.85 * PART_TARGET.as_secs_f64() - 1e-6;
+                    let short = lasts < 0.85 * part_target.as_secs_f64() - 1e-6;
                     if index == 0 && !last && !part.independent && !part.tracks.is_empty() && short
                     {
                         broken.push(format!("a part of {lasts:.3} s"));
                     }
-                    if part.lasts > PART_TARGET + Duration::from_millis(13) {
+                    if part.lasts > part_target + Duration::from_millis(13) {
                         broken.push(format!("a part of {lasts:.3} s"));
                     }
                     for (track, samples) in &part.tracks {
@@ -142,7 +185,8 @@ impl Case {
             }
             let of_playlist = || arrivals.iter().filter(|a| in_playlist[a.track]);
             let first = of_playlist().map(|a| a.source_s).fold(f64::MAX, f64::min);
-            let last = of_playlist().map(|a| a.source_s).fold(0.0, f64::max);
+            let ends_s = |a: &Arrival| a.source_s + a.lasts as f64 / SCALES[a.track] as f64;
+            let last = of_playlist().map(ends_s).fold(0.0, f64::max);
             let ends = playlist.segments.last().map_or(0.0, |s| {
                 let starts = s.entry.timeline_position.as_nanos() as f64 / 1e9;
                 starts + s.entry.duration.as_secs_f64()
@@ -165,7 +209,9 @@ impl Case {
         broken
     }
 
-    fn serve(&self, arrivals: &[Arrival]) -> Vec<Playlist> {
+    /// The playlists and the longest part target that the segmenter announced:
+    /// whole pictures.
+    fn serve(&self, arrivals: &[Arrival]) -> (Vec<Playlist>, Duration) {
         let (main, writer) = trunk();
         let sounds = [trunk(), trunk()];
         writer.set_tracks(specs(self.tracks));
@@ -188,6 +234,7 @@ impl Case {
         }
         let mut playlists: Vec<Playlist> = inits.into_iter().map(Playlist::new).collect();
         let mut now = Instant::ZERO;
+        let mut part_target = PART_TARGET;
         for (id, arrival) in arrivals.iter().enumerate() {
             now = Instant::from_micros(arrival.at_us as u64);
             let id = (id as u32).to_be_bytes();
@@ -197,7 +244,13 @@ impl Case {
             let sample = Sample::new(data, dts, dts, lasts, arrival.sync).expect("a sample");
             let track = TrackId::new(arrival.track as u32 + 1);
             writer.publish(track, RetentionClass::Timed, sample);
-            segmenter.pump(ProgramId::new(0), &main, &mut Vec::new(), &siblings, now);
+            let mut events = Vec::new();
+            segmenter.pump(ProgramId::new(0), &main, &mut events, &siblings, now);
+            for event in events {
+                if let SegmenterEvent::PartTarget(target) = event {
+                    part_target = part_target.max(target);
+                }
+            }
         }
         segmenter.flush(now);
         for (playlist, (trunk, mut cursor)) in playlists.iter_mut().zip(cursors) {
@@ -208,7 +261,7 @@ impl Case {
                 playlist.close(&trunk, entry);
             }
         }
-        playlists
+        (playlists, part_target)
     }
 }
 
@@ -346,6 +399,8 @@ fn tracks_that_end_and_return_apart() {
                             outage(SOUNDS, sound_from, to + back_ms),
                         ],
                         length_ms: 17_000,
+                        pictures: AT_25_FPS,
+                        delayed: None,
                     });
                 }
             }
@@ -374,6 +429,8 @@ fn tracks_that_return_within_a_frame_of_each_other() {
                             outage(SOUNDS, 5000, to + back_ms),
                         ],
                         length_ms: to + 5000,
+                        pictures: AT_25_FPS,
+                        delayed: None,
                     });
                 }
             }
@@ -402,9 +459,67 @@ fn a_second_outage_of_some_tracks() {
                                 outage(second, 9000, 10_200),
                             ],
                             length_ms: 14_000,
+                            pictures: AT_25_FPS,
+                            delayed: None,
                         });
                     }
                 }
+            }
+        }
+    }
+    assert_none_broken(cases.into_iter());
+}
+
+/// An outage of everything beside pictures that come slower than the sound
+/// goes on, or each after another time.
+#[test]
+fn slow_and_uneven_pictures() {
+    let mut cases = Vec::new();
+    for pictures in [&[18_000][..], &[11_250], &[3600, 7200, 14_400, 3000]] {
+        for lasts_ms in [1300, 6000] {
+            for sounds in [false, true] {
+                for (split, in_ts) in [(false, false), (false, true), (true, false), (true, true)] {
+                    cases.push(Case {
+                        tracks: [true, true, sounds],
+                        split,
+                        in_ts,
+                        sounds_late_ms: [0, 100],
+                        outages: vec![outage(ALL, 6000, 6000 + lasts_ms)],
+                        length_ms: 13_000 + lasts_ms,
+                        pictures,
+                        delayed: None,
+                    });
+                }
+            }
+        }
+    }
+    assert_none_broken(cases.into_iter());
+}
+
+/// After the outage the source delivers late, for a while or from then on:
+/// the time that the break states is the one without media.
+#[test]
+fn a_source_that_delivers_late_after_the_outage() {
+    let mut cases = Vec::new();
+    for lasts_ms in [1300, 6000] {
+        let back = 6000 + lasts_ms;
+        for delay in [
+            Delay::Later(back, 1000),
+            Delay::Later(back, 2000),
+            Delay::Backlog(back, back + 1500),
+            Delay::Backlog(back, back + 4000),
+        ] {
+            for (split, in_ts) in [(false, false), (false, true), (true, false), (true, true)] {
+                cases.push(Case {
+                    tracks: [true, true, false],
+                    split,
+                    in_ts,
+                    sounds_late_ms: [0, 0],
+                    outages: vec![outage(ALL, 6000, back)],
+                    length_ms: back + 7000,
+                    pictures: AT_25_FPS,
+                    delayed: Some(delay),
+                });
             }
         }
     }
@@ -426,6 +541,8 @@ fn an_outage_at_the_start() {
                     sounds_late_ms: [100, 0],
                     outages: vec![outage(lost, from_ms, from_ms + 3000)],
                     length_ms: 9000,
+                    pictures: AT_25_FPS,
+                    delayed: None,
                 });
             }
         }

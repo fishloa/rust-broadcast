@@ -17,7 +17,7 @@
 //! goes before it. After a sample that is held, the next one is expected later and is no wrong
 //! time stamp: what it leaves out on the timeline its track stays on is known at once.
 //!
-//! A step by as much as nothing had arrived is an outage. It begins where the last track ended, not
+//! A step no longer than nothing had arrived is an outage. It begins where the last track ended, not
 //! where the one that steps did: up to there that one alone had no media ([`Placed::gap`]).
 
 use std::collections::BTreeMap;
@@ -50,6 +50,25 @@ pub(super) struct Gap {
     pub(super) past_anchor: i64,
 }
 
+/// The time for which nothing of a track arrived before a sample.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Silence {
+    pub(super) lasted: Duration,
+    /// The one before it, when it was not long ago: a source that is fetched in pieces is silent
+    /// between them.
+    pub(super) usual: Duration,
+}
+
+impl Silence {
+    /// Whether media of `step_us` may have been lost in it. What is late after an outage makes
+    /// the silence longer than the loss; a longer step than the silence is one of the clock.
+    fn may_hide(&self, step_us: i128) -> bool {
+        let longest = self.lasted.saturating_add(self.usual).as_micros();
+        let longest_us = i128::try_from(longest).unwrap_or(i128::MAX);
+        self.lasted > self.usual && step_us <= longest_us.saturating_add(APART_US)
+    }
+}
+
 /// Where a sample goes on the programme's timeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Placed {
@@ -63,8 +82,8 @@ pub(super) struct Placed {
     /// without a step, on the same timeline, for all the time that the sample before it lasts:
     /// no time is missing before it.
     pub(super) follows: bool,
-    /// The sample stepped by as much as nothing had come of its track before it: that much of
-    /// the source's time, in microseconds, has no media of the track.
+    /// The sample stepped over an outage: for that much of the source's time, in microseconds,
+    /// its track has no media.
     pub(super) missing_us: Option<i128>,
 }
 
@@ -453,7 +472,7 @@ impl ProgramClock {
         sample: &Sample,
         held: u32,
         jump: bool,
-        quiet: Duration,
+        silence: Silence,
     ) -> Option<Placed> {
         let mut track = self.tracks.get(&id)?.clone();
         let mut gap = None;
@@ -502,14 +521,16 @@ impl ProgramClock {
                         track.off = track.off.saturating_add(step);
                     } else {
                         let step_us = track.us(step);
-                        let quiet_us = i128::try_from(quiet.as_micros()).unwrap_or(i128::MAX);
-                        let outage = step > 0 && (step_us - quiet_us).abs() <= APART_US;
+                        let outage = step > 0 && silence.may_hide(step_us);
                         missing_us = outage.then_some(step_us);
                         let programme_us = missing_us.and_then(|_| self.beside_us(id));
                         let opened = self.opened;
                         self.step(id, &mut track, end, step, other);
                         if let Some(programme_us) = programme_us.filter(|_| self.opened != opened) {
                             gap = self.go_on_behind(&mut track, at, programme_us);
+                        }
+                        if track.epoch == on {
+                            missing_us = None;
                         }
                     }
                     if step > 0 {
@@ -796,7 +817,7 @@ mod tests {
             let sample = Sample::new(vec![0], Some(dts), Some(dts), lasts, true).expect("timing");
             let placed = self
                 .clock
-                .before(TrackId::new(id), &sample, 0, self.jump, Duration::ZERO)
+                .before(TrackId::new(id), &sample, 0, self.jump, Silence::default())
                 .expect("a place");
             assert!(!(placed.stepped && placed.gap.is_some()));
             self.placed.insert(id, (dts - placed.shift) * 1_000 / scale);

@@ -1076,10 +1076,9 @@ pub struct ProgramSegmenter {
     held_over: Option<(TrackId, u64, i64)>,
     /// [`Self::lag_us`] when the first segment was queued.
     usual_lag_us: Option<i128>,
-    /// When each track's last sample arrived, and the last time for which it
-    /// had none for longer than a part target: when that ended and how long
-    /// it was.
-    heard: BTreeMap<TrackId, (stage::Instant, Option<(stage::Instant, Duration)>)>,
+    /// When each track's last sample arrived, its last silence of more than a
+    /// part target, and when that ended.
+    heard: BTreeMap<TrackId, (stage::Instant, clock::Silence, stage::Instant)>,
     /// Each segment's earliest presentation time among the leading track's
     /// samples, on the source's 90 kHz clock: the segment's start on the source
     /// clock that [`SegmentWriter::note_segment_start`] reports for it.
@@ -2145,8 +2144,8 @@ impl ProgramSegmenter {
         let jump = self.leads(track_id)
             && (self.timeline).is_jump(track_id, &sample, None, self.since_origin_us());
         let held = self.held_beyond_a_part(track_id, &sample);
-        let quiet = self.quiet_before(track_id);
-        let placed = self.clock.before(track_id, &sample, held, jump, quiet);
+        let silence = self.silence_before(track_id);
+        let placed = self.clock.before(track_id, &sample, held, jump, silence);
         let mut waiting = Waiting {
             track_id,
             sample,
@@ -2160,7 +2159,7 @@ impl ProgramSegmenter {
             reached,
             clocked: placed.is_some(),
             holds: held,
-            quiet,
+            quiet: silence.lasted,
             alone_after: 0,
             broke: None,
         };
@@ -2169,8 +2168,14 @@ impl ProgramSegmenter {
             self.settle_step(index, &mut waiting.place);
         }
         if !waiting.place.stepped && self.went_on_without(&waiting) {
-            for stepped in &mut self.stepped {
-                stepped.place.stepped = false;
+            for index in 0..self.stepped.len() {
+                if self.stepped[index].place.stepped {
+                    let mut none = clock::Placed {
+                        gap: None,
+                        ..self.stepped[index].place
+                    };
+                    self.settle_step(index, &mut none);
+                }
             }
         }
         self.stepped.push_back(waiting);
@@ -2218,19 +2223,29 @@ impl ProgramSegmenter {
         }
     }
 
-    /// The time for which the track of a sample that arrives now had nothing,
-    /// when that ended no longer than a part target ago.
-    fn quiet_before(&mut self, track_id: TrackId) -> Duration {
+    /// For how long the track of a sample that arrives now had nothing, when
+    /// that ended no longer than a part target ago.
+    fn silence_before(&mut self, track_id: TrackId) -> clock::Silence {
         let (now, short) = (self.now, self.config.part_target);
-        let (heard, paused) = self.heard.entry(track_id).or_insert((now, None));
-        let pause = now.saturating_duration_since(*heard);
-        *heard = now;
-        if pause > short {
-            *paused = Some((now, pause));
+        let (heard, silence, ended) =
+            (self.heard.entry(track_id)).or_insert((now, clock::Silence::default(), now));
+        let lasted = now.saturating_duration_since(*heard);
+        if lasted > short {
+            let since = heard.saturating_duration_since(*ended);
+            let recent = since <= silence.lasted.saturating_mul(2);
+            let usual = if recent {
+                silence.lasted
+            } else {
+                Duration::ZERO
+            };
+            (*silence, *ended) = (clock::Silence { lasted, usual }, now);
         }
-        paused
-            .filter(|(ended, _)| now.saturating_duration_since(*ended) <= short)
-            .map_or(Duration::ZERO, |(_, quiet)| quiet)
+        *heard = now;
+        if now.saturating_duration_since(*ended) <= short {
+            *silence
+        } else {
+            clock::Silence::default()
+        }
     }
 
     /// The track of `sample` has gone on for longer than a sample lasts while
