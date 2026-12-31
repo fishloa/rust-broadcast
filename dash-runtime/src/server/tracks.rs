@@ -93,18 +93,6 @@ pub(super) fn render_period(
 /// earlier or later than another still presents where its own media says
 /// (§5.3.9.4.4).
 fn presentation_time_offsets(anchor: &PeriodAnchor, specs: &[&TrackSpec]) -> Vec<Option<u64>> {
-    eprintln!(
-        "DEBUG pto: number={} position_ns={} media_start_ns={:?} tracks={:?}",
-        anchor.first.number,
-        anchor.first.position_ns,
-        anchor.first.media_start_ns,
-        anchor
-            .first
-            .tracks
-            .iter()
-            .map(|(t, s)| (t.value(), s.start))
-            .collect::<Vec<_>>()
-    );
     match anchor.first.media_start_ns {
         Some(media_start_ns) => specs
             .iter()
