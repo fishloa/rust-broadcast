@@ -958,7 +958,6 @@ impl Places {
         let of = waiting.iter().map(|(n, a)| (&self.tracks[*n], a));
         let ends_us = of.clone().map(|(t, a)| t.served_us(a.from)).max();
         let begins_us = of.clone().map(|(t, a)| t.place_us(a.to)).min();
-        let furthest_us = of.clone().map(|(t, a)| t.place_us(a.to)).max();
         let lead = of.clone().find(|(t, _)| Some(t.id) == self.lead);
         let (Some(mut from_us), Some(mut to_us)) = (ends_us, begins_us) else {
             return false;
@@ -990,10 +989,9 @@ impl Places {
         let whole =
             |(t, a): (&Track, &Absence)| a.by == By::LengthOfLast && Some(t.id) != self.lead;
         let of_all = lead.is_some() && !of.clone().any(whole);
-        let near = furthest_us.is_some_and(|us| us - to_us <= WINDOW_US);
         let nothing_us = of.clone().filter_map(|(t, _)| t.waits.front());
         let nothing_us = nothing_us.map(|held| held.nothing_us).max();
-        if of_all && jumps && near {
+        if of_all && jumps {
             let states = self.bounds.jump.is_some();
             let hole_us = nothing_us.unwrap_or(0);
             self.cut(from_us, to_us, hole_us, states, &waiting);
@@ -1165,7 +1163,6 @@ impl Places {
     /// The programme has media for `absence`: the track at `n` lasts through it as it is stated,
     /// or that is a gap.
     fn leave_gap(&mut self, n: usize, absence: &Absence) {
-        self.tracks[n].rests = self.tracks[n].usual.0 > self.part_us();
         if absence.by == By::Length {
             let beside = self.others(n).next().is_some();
             self.hand_out_first(n);
@@ -1269,7 +1266,7 @@ impl Places {
         let (follows, forward) = (track.follows(at), at >= end);
         let (old_us, ends_us) = (track.place_us(at), track.place_us(end));
         if old_us < cut.at_us && (follows || (forward && !cut.jump)) {
-            if track.followed || !cut.states {
+            if track.followed {
                 return false;
             }
             track.waits.pop_front();
