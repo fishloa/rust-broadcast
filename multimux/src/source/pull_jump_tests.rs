@@ -871,14 +871,24 @@ fn marked(playlist: &broadcast_hls::MediaPlaylist) -> Vec<usize> {
         .collect()
 }
 
-fn assert_periods(case: &str, xml: &str, periods: usize) {
+/// A Period starts where the one before it ends, later by the time for which nothing came as the
+/// segment before it states.
+fn assert_periods(case: &str, route: &RouteHandle, xml: &str, periods: usize) {
+    use test_harness::dash::timeline::template_of;
     let mpd = broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
         .expect("the MPD parses");
     assert_eq!(mpd.periods.len(), periods, "{case}:\n{xml}");
-    let mut start = Duration::ZERO;
+    let serving = route.serving(crate::route::SPTS_PROGRAM_ID);
+    let trunk = serving.expect("the program").trunk();
+    let mut end = Duration::ZERO;
     for period in &mpd.periods {
-        assert_eq!(period.start, Some(start), "{case}: a hole:\n{xml}");
-        start += period.duration.unwrap_or_default();
+        let first = template_of(period).multi.start_number.expect("a number");
+        let before = u32::try_from(first - 1).expect("fits");
+        let before = trunk.segment(media_plane::ids::SegmentSeq::new(before));
+        let hole = before.and_then(|entry| entry.break_after);
+        let start = end + hole.unwrap_or_default();
+        assert_eq!(period.start, Some(start), "{case}: {hole:?}\n{xml}");
+        end = start + period.duration.unwrap_or_default();
     }
 }
 
@@ -933,8 +943,13 @@ async fn assert_every_output(kind: Kind) {
             let archived = served.playlist("catchup.m3u8").await;
             assert_eq!(marked(&archived).len(), marks, "{case}: catch-up");
             if kind.container() == Container::Fmp4 {
-                assert_periods(&case, &served.text("manifest.mpd").await, marks + 1);
-                assert_periods(&case, &served.text("manifest-ll.mpd").await, marks + 1);
+                assert_periods(&case, &route, &served.text("manifest.mpd").await, marks + 1);
+                assert_periods(
+                    &case,
+                    &route,
+                    &served.text("manifest-ll.mpd").await,
+                    marks + 1,
+                );
                 assert_smooth_goes_forward(&case, &served.text("Manifest").await);
             }
         }
