@@ -1567,7 +1567,7 @@ impl LlHlsSegmenter {
         }
         if self.tracks.iter().any(|t| !t.pending.is_empty()) {
             self.finish_segment()?;
-        } else if self.opened == Opened::Led && self.next_part_index > 0 {
+        } else if self.next_part_index > 0 {
             self.close_led_segment()?;
         }
         Ok(())
