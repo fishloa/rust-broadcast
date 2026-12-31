@@ -11,7 +11,6 @@
 
 ### Changed
 
-- Dependencies: `quick-xml` 0.42 to 0.43. The XML readers report a quick-xml fault with its full description again (`xml_error::describe_reader`, `xml_error::describe_write`), since quick-xml 0.43 prints only "ill-formed XML" or "syntax error"; limits, DOCTYPE refusal, entity handling, duplicate attributes and error positions are unchanged (tests added for the behaviours 0.43 changed).
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 
 ### Security

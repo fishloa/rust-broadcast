@@ -15,7 +15,6 @@ All notable changes to dash-runtime will be documented in this file.
 ### Changed
 
 - The reference pages moved from the README into one page per subject under `docs/` (`CLIENT.md`, `MUTATION-TABLES.md`, with `COVERAGE.md`), shown in the rustdoc through `pages`; the README is now a short guide with a compiling quick start (#5269).
-- Dependencies: `quick-xml` 0.43 (tests only); the MPD output and errors are unchanged.
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (sizes 16 times apart), so a busy machine does not fail them.
 - Technically breaking: `DashServing::serves_tracks` is a new provided method of the origin trait, and `Representation@bandwidth` is now measured (`DashState::rates`, `TrackRates::measure_tracks`) instead of always `1` (#5276).
 - Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
