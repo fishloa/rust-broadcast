@@ -87,7 +87,7 @@ use broadcast_common::clock33::PTS_TIMESCALE;
 use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::{Rounding, Timescale, rescale, rescale_i64, rescale_u64};
-use broadcast_core::units::MILLIS_PER_SEC;
+use broadcast_core::units::{MILLIS_PER_SEC, NANOS_PER_MICRO};
 
 use crate::ingress::ProgramId;
 use crate::publish_queue::{PendingPublish, PublishQueueLimits, drain_publish_queue, part_entry};
@@ -2115,6 +2115,8 @@ impl ProgramSegmenter {
             self.rebase.starting.push(placed);
             if self.start_is_known() {
                 self.release_start();
+            } else if self.rebase.starting.len() > self.config.limits.pending.max_samples.get() {
+                self.rebase.starting.remove(0);
             }
             return;
         }
@@ -2130,35 +2132,21 @@ impl ProgramSegmenter {
 
     /// Every track that the clock places has shown its first sample, or the
     /// one that times the segments has, and one has gone on too far for
-    /// another to be beside it. Until that one comes, no more is kept than a
-    /// source is fetched ahead.
-    fn start_is_known(&mut self) -> bool {
-        let timed = self.timed_by().map(|t| t.track_id);
-        let held = &self.rebase.starting;
-        let of = |id: TrackId| held.iter().filter(move |w| w.track_id == id);
+    /// another to be beside it.
+    fn start_is_known(&self) -> bool {
+        let of = |id: TrackId| {
+            let held = self.rebase.starting.iter();
+            held.filter(move |placed| placed.track_id == id)
+        };
         let span = |id: TrackId| {
-            let first = of(id).next().and_then(|w| self.placed_at_us(w));
-            let last = of(id).last().and_then(|w| self.placed_at_us(w));
+            let first = of(id).next().and_then(|placed| self.placed_at_us(placed));
+            let last = of(id).last().and_then(|placed| self.placed_at_us(placed));
             first.zip(last).map_or(0, |(first, last)| last - first)
         };
-        let clocked = self.clocked_tracks();
-        if clocked.clone().all(|t| of(t.track_id).next().is_some()) {
-            return true;
-        }
-        if timed.is_some_and(|timed| of(timed).next().is_some()) {
-            return clocked
-                .clone()
-                .any(|t| span(t.track_id) > places::JITTER_US);
-        }
-        let long = clocked.map(|t| t.track_id);
-        let long: Vec<TrackId> = long.filter(|id| span(*id) > places::WINDOW_US).collect();
-        for id in long {
-            let starting = &mut self.rebase.starting;
-            if let Some(oldest) = starting.iter().position(|w| w.track_id == id) {
-                starting.remove(oldest);
-            }
-        }
-        false
+        let has_come = |track: &TrackSpec| of(track.track_id).next().is_some();
+        let far = |track: &TrackSpec| span(track.track_id) > places::JITTER_US;
+        let mut clocked = self.clocked_tracks();
+        clocked.clone().all(has_come) || (self.timed_by().is_some_and(has_come) && clocked.any(far))
     }
 
     /// Start the programme at the first sample of the track that times the
@@ -2196,15 +2184,13 @@ impl ProgramSegmenter {
         }
     }
 
-    fn segment_now(&mut self, mut placed: Placed) {
+    fn segment_now(&mut self, placed: Placed) {
         let track_id = placed.track_id;
         if self.is_subtitles(track_id) {
-            if let Some(timing) = &mut placed.sample.timing {
-                timing.shift(placed.shift.saturating_neg());
-            }
+            let sample = placed.on_programme_time();
             let of = |f: &&mut SubtitleFollower| f.source_track_id == track_id;
             let followers = self.subtitle_followers.iter_mut();
-            return followers.filter(of).for_each(|f| f.push(&placed.sample));
+            return followers.filter(of).for_each(|f| f.push(&sample));
         }
         let built = &mut self.rebase.built;
         let tracks = self.published_tracks.iter().map(|t| t.track_id);
@@ -2284,12 +2270,7 @@ impl ProgramSegmenter {
             return false;
         }
         self.rebase.placed.insert(track_id);
-        let start_us = rescale(
-            i128::from(self.rebase.start_ns),
-            Timescale::NANOS,
-            Timescale::MICROS,
-            Rounding::Nearest,
-        );
+        let start_us = i128::from(self.rebase.start_ns / NANOS_PER_MICRO);
         let declared = self.timescale_moves.get(&track_id);
         let declared = declared.map_or(spec.timescale, |(_, declared)| *declared);
         let base = rescale(
@@ -2385,26 +2366,16 @@ impl ProgramSegmenter {
     /// Anchor the media timeline on `placed` and push it through the
     /// segmenter, on the programme's timeline.
     fn ingest_placed(&mut self, placed: Placed) {
-        let Placed {
-            track_id,
-            sample,
-            shift,
-            resumes,
-            ..
-        } = placed;
-        let on_programme_time = |mut sample: Sample| {
-            if let Some(timing) = &mut sample.timing {
-                timing.shift(shift.saturating_neg());
-            }
-            sample
-        };
+        let (track_id, resumes) = (placed.track_id, placed.resumes);
+        let pts = placed.sample.timing.and_then(|t| t.pts());
+        let place = placed.at().unwrap_or(0);
+        let sample = placed.on_programme_time();
+        let sample = in_declared_timescale(&self.timescale_moves, track_id, sample);
         if let Some(follower) = self
             .followers
             .iter_mut()
             .find(|f| f.source_track_id == track_id)
         {
-            let sample = on_programme_time(sample);
-            let sample = in_declared_timescale(&self.timescale_moves, track_id, sample);
             if resumes {
                 follower.resumes_at(&sample);
             }
@@ -2415,24 +2386,16 @@ impl ProgramSegmenter {
         // 90 kHz clock (issue #1083, E); a break anchors it anew ([`Self::break_at`]).
         // So `note_segment_start` reports the source clock that the SCTE-35
         // events are on.
-        if let Some(pts) = sample.timing.and_then(|t| t.pts())
-            && let Some(timescale) = self.spec_of(track_id).map(|t| t.timescale)
-            && timescale.get() > 0
-        {
+        let scale = self.scale_of(track_id).filter(|scale| scale.get() > 0);
+        let source_90k = pts
+            .zip(scale)
+            .map(|(pts, scale)| rescale_to_90k(pts, scale));
+        if let Some(source_90k) = source_90k {
             self.anchor.get_or_insert(MediaAnchor {
-                source_90k: rescale_to_90k(pts, timescale),
+                source_90k,
                 timeline_ns: self.playlist.end_ns(),
             });
         }
-        let leading_pts_90k = self.leads(track_id).then(|| {
-            let timescale = self.spec_of(track_id)?.timescale;
-            let pts = sample.timing.and_then(|t| t.pts())?;
-            (timescale.get() > 0).then(|| rescale_to_90k(pts, timescale))
-        });
-        let place = sample.timing.and_then(|t| t.dts());
-        let place = place.map_or(0, |at| at.saturating_sub(shift));
-        let sample = on_programme_time(sample);
-        let sample = in_declared_timescale(&self.timescale_moves, track_id, sample);
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
         let others = self.places.has_others(track_id);
         let pushed = match self.seg.ll_hls().filter(|_| others) {
@@ -2457,18 +2420,11 @@ impl ProgramSegmenter {
             {
                 tracing::warn!(error = %e, %track_id, "segmenter refused a gap in a track");
             }
-        } else if let Some(Some(pts)) = leading_pts_90k {
+        } else if let Some(pts) = source_90k.filter(|_| self.times(track_id)) {
             let open = self.seg.open_segment();
             let earliest = self.segment_earliest_pts.entry(open).or_insert(pts);
             *earliest = (*earliest).min(pts);
         }
-    }
-
-    /// Whether `track_id` decides for the programme that the timeline jumps:
-    /// the first of the watched tracks, so that two video tracks which jump
-    /// together are one jump.
-    fn leads(&self, track_id: TrackId) -> bool {
-        self.times(track_id)
     }
 
     /// Record a source-clock break: close the open segment and mark the next

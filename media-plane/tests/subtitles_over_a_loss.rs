@@ -6,7 +6,6 @@
 mod rig;
 
 use std::collections::BTreeMap;
-use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -79,7 +78,7 @@ struct Delivery {
 /// What happens to the source, in milliseconds: when nothing of it comes, and from when on its
 /// clock is off by how much.
 struct Happens<'a> {
-    lost: &'a [Range<i64>],
+    lost: &'a [(i64, i64)],
     jump: (i64, i64),
 }
 
@@ -101,7 +100,12 @@ fn serve(teletext: &CollectedTrack, happens: &Happens, delivery: Delivery) -> Se
     let mut of_text = teletext.spec.clone();
     of_text.track_id = TrackId::new(TRACKS as u32);
     let specs = [spec(true, 1), spec(false, 2), of_text];
-    let there = |at: &i64| !happens.lost.iter().any(|lost| lost.contains(at));
+    let there = |at: &i64| {
+        !happens
+            .lost
+            .iter()
+            .any(|(from, to)| (*from..*to).contains(at))
+    };
     let ticks = |track: usize, ms: i64| ms * i64::from(specs[track].timescale.get()) / 1000;
     let clock = |at: i64| {
         START_MS
@@ -229,9 +233,9 @@ fn a_cue_lies_where_the_pictures_of_its_time_lie() {
     assert!(clean.len() >= 8, "{clean:?}");
     let jump = |jump| Happens { lost: &[], jump };
     let all = [
-        ("one outage", whole(&[11_960..15_800])),
-        ("an early outage", whole(&[1720..8000])),
-        ("two outages", whole(&[8960..10_200, 13_000..18_800])),
+        ("one outage", whole(&[(11_960, 15_800)])),
+        ("an early outage", whole(&[(1720, 8000)])),
+        ("two outages", whole(&[(8960, 10_200), (13_000, 18_800)])),
         ("a jump on", jump((13_000, 100_000))),
         ("a jump back", jump((13_000, -15_000))),
     ];
@@ -252,7 +256,7 @@ fn a_cue_lies_where_the_pictures_of_its_time_lie() {
                         continue;
                     };
                     let own_ms = (own_s * 1000.0) as i64;
-                    let near = |lost: &Range<i64>| (lost.start..lost.end + 500).contains(&own_ms);
+                    let near = |(from, to): &(i64, i64)| (*from..to + 500).contains(&own_ms);
                     if happens.lost.iter().any(near) {
                         continue;
                     }

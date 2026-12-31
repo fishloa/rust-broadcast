@@ -307,12 +307,9 @@ impl Track {
                 by: By::Step,
             });
         }
+        let (to, by) = (held.at, By::LengthOfLast);
         if let Some(from) = self.in_doubt {
-            return Some(Absence {
-                from,
-                to: held.at,
-                by: By::LengthOfLast,
-            });
+            return Some(Absence { from, to, by });
         }
         let lasts_us = self.us(held.lasts);
         let long = held.lasts > self.frame && lasts_us > part_us && self.is_unusual(lasts_us);
@@ -373,16 +370,6 @@ impl Track {
             None => self.run_end.or(self.end)?,
         };
         Some(self.place_us(end))
-    }
-
-    /// The same, counting a sample that lasts longer than a part as a part: the others are not
-    /// that much behind when it comes.
-    fn sure_us(&self, part_us: i128) -> Option<i128> {
-        let rest_us = match self.waits.is_empty() {
-            true => self.us(self.lasted) - part_us,
-            false => 0,
-        };
-        Some(self.reach_us(part_us)? - rest_us.max(0))
     }
 
     /// The first sample that waits goes where the track ended.
@@ -492,6 +479,14 @@ impl Placed {
         let dts = self.sample.timing.and_then(|t| t.dts())?;
         Some(dts.saturating_sub(self.shift))
     }
+
+    /// The sample with its times on the programme's timeline.
+    pub(super) fn on_programme_time(mut self) -> Sample {
+        if let Some(timing) = &mut self.sample.timing {
+            timing.shift(self.shift.saturating_neg());
+        }
+        self.sample
+    }
 }
 
 /// The programme breaks after all samples handed out before.
@@ -585,19 +580,19 @@ impl Places {
             |t: &Track, s: &TrackSpec| t.id == s.track_id && t.is_video == s.config.is_video();
         let stays = |t: &Track| media.iter().any(|s| same(t, s));
         let (mut stay, mut left): (Vec<_>, Vec<_>) = had.into_iter().partition(stays);
-        let of_kind = |t: &Track, video: bool| t.is_video == video;
+        let is_new = |s: &&&TrackSpec| !stay.iter().any(|t| same(t, s));
+        let new: Vec<&TrackSpec> = media.iter().filter(is_new).copied().collect();
         for spec in &media {
             let is_video = spec.config.is_video();
-            let known = stay.iter().position(|t| same(t, spec));
-            let came = media.iter().filter(|s| s.config.is_video() == is_video);
-            let kept = stay.iter().filter(|t| of_kind(t, is_video)).count();
-            let replaces = left.iter().filter(|t| of_kind(t, is_video)).count() == 1
-                && came.count() == kept + 1;
-            let gone = left.iter().position(|t| replaces && of_kind(t, is_video));
-            let track = match (known, gone) {
-                (Some(known), _) => stay.swap_remove(known),
-                (None, Some(gone)) => left.swap_remove(gone),
-                (None, None) => Track::new(spec.track_id, spec.timescale, is_video),
+            let of_kind = |t: &Track| t.is_video == is_video;
+            let come = new.iter().filter(|s| s.config.is_video() == is_video);
+            let replaces = come.count() == 1 && left.iter().filter(|t| of_kind(t)).count() == 1;
+            let track = if let Some(known) = stay.iter().position(|t| same(t, spec)) {
+                stay.swap_remove(known)
+            } else if let Some(gone) = left.iter().position(|t| replaces && of_kind(t)) {
+                left.swap_remove(gone)
+            } else {
+                Track::new(spec.track_id, spec.timescale, is_video)
             };
             let mut track = track.in_timescale(spec.timescale);
             track.id = spec.track_id;
@@ -707,7 +702,10 @@ impl Places {
             return None;
         }
         let part_us = self.part_us();
-        let sure_us = self.others(n).filter_map(|t| t.sure_us(part_us)).max()?;
+        // A sample that lasts longer than a part counts as a part: the others are not that much
+        // behind when it comes.
+        let sure_us = |t: &Track| Some(t.reach_us(part_us)? - (t.us(t.lasted) - part_us).max(0));
+        let sure_us = self.others(n).filter_map(sure_us).max()?;
         let due_us = sure_us - lead.behind.0;
         let ends_us = ends.map(|ends| lead.us(ends) - lead.holes_us);
         let ends_us = ends_us.or(lead.end_us())?;
@@ -898,8 +896,8 @@ impl Places {
             let part_us = micros(self.longest_part);
             let over = self.ending || self.quiet_us(track, None) > part_us;
             let passed = |next: &Held| next.silent_us + next.usually_us + JITTER_US >= lasts_us;
-            let slack_us = self.bounds.jump.map(|jump| micros(jump.forward_slack));
-            let jumps = slack_us.is_some_and(|slack_us| lasts_us > slack_us);
+            let jumps = |jump: TimelineJumpConfig| lasts_us > micros(jump.forward_slack);
+            let jumps = self.bounds.jump.is_some_and(jumps);
             match track.waits.get(1) {
                 Some(next) if jumps && !passed(next) => {}
                 None if jumps && !over => return Verdict::Wait,
@@ -955,10 +953,8 @@ impl Places {
         if awaited {
             return Verdict::Wait;
         }
-        if !alone {
-            return Verdict::Common;
-        }
         match self.jumps_alone(n, absence) {
+            _ if !alone => Verdict::Common,
             true => Verdict::Jump,
             false => Verdict::Gap,
         }
