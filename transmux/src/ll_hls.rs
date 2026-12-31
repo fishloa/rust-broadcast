@@ -1596,6 +1596,8 @@ impl LlHlsSegmenter {
             if self.led() > 0 && self.next_part_index > 0 {
                 self.lead_last_part()?;
             }
+        }
+        if self.tracks.iter().any(|t| !t.pending.is_empty()) {
             self.finish_segment()?;
         } else if self.next_part_index > 0 {
             self.close_led_segment()?;
@@ -3746,6 +3748,45 @@ mod discontinuity_tests {
             let finding = part.finding.expect("a finding");
             assert_eq!(finding.what(), PART_TARGET_UNFIT);
         }
+    }
+
+    /// Two sounds, the first one silent (fuzzing): time that the segment before stated beyond its
+    /// media kept the second one in a single part.
+    #[test]
+    fn sound_beside_a_silent_first_track_is_cut_into_parts() {
+        let mut seg = settled_two_tracks(4000);
+        for dts in (4000..4600).step_by(100) {
+            seg.push(TrackId::new(2), lasting(dts, 100, true))
+                .expect("push");
+        }
+        seg.lead_without_anchor(4600).expect("lead");
+        seg.flush().expect("flush");
+        for dts in (4600..6600).step_by(100) {
+            seg.push(TrackId::new(2), lasting(dts, 100, true))
+                .expect("push");
+        }
+        seg.flush().expect("flush");
+        for part in seg.take_ready_parts() {
+            assert!(part.duration <= Duration::from_millis(500), "{part:?}");
+        }
+    }
+
+    /// The last part before a flush holds late pictures that are no key frames, and sound.
+    #[test]
+    fn a_last_part_with_dependent_pictures_is_not_independent() {
+        let mut seg = settled_two_tracks(4000);
+        for dts in (4000..4700).step_by(100) {
+            seg.push(TrackId::new(2), lasting(dts, 100, true))
+                .expect("push");
+        }
+        seg.lead_without_anchor(4500).expect("lead");
+        seg.push(TrackId::new(1), lasting(4000, 100, false))
+            .expect("push");
+        seg.take_ready_parts();
+        seg.flush().expect("flush");
+        let parts = seg.take_ready_parts();
+        assert_eq!(parts.len(), 1);
+        assert!(!parts[0].independent);
     }
 
     #[test]
