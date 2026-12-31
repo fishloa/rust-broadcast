@@ -1006,12 +1006,15 @@ impl Places {
             By::LengthOfLast => t.lasts_us(a) <= hole_us + part_us,
             By::Step | By::Length => t.lasts_us(a) <= 2 * hole_us,
         };
-        let has_lead = lead.is_some();
-        if has_lead && jumps {
-            let reported = of.clone().any(|(t, _)| t.reported);
-            let stated = self.is_stated(to_us - from_us, reported);
-            self.cut([from_us, to_us], None, stated, &waiting);
-        } else if self.bounds.in_parts && has_lead && !jumps && of.clone().all(same) {
+        if let Some((lead, absence)) = lead.filter(|_| jumps) {
+            // The smallest step is how far the clock jumped, any more of it time without media.
+            let step_us = of.clone().map(|(t, a)| t.lasts_us(a)).min().unwrap_or(0);
+            if lead.lasts_us(absence) <= step_us + STEP_US {
+                from_us = lead.served_us(absence.from);
+            }
+            let stated = self.is_stated(step_us, of.clone().any(|(t, _)| t.reported));
+            self.cut([from_us, from_us + step_us], None, stated, &waiting);
+        } else if self.bounds.in_parts && lead.is_some() && !jumps && of.clone().all(same) {
             self.cut([from_us, to_us], Some(hole_us), true, &waiting);
         } else {
             for (n, absence) in waiting {
