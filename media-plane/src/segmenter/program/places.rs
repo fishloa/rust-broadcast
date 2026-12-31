@@ -138,7 +138,8 @@ struct Held {
     usually_us: i128,
     /// For how much longer than usual the programme had nothing.
     nothing_us: i128,
-    /// Where the others had got, in microseconds of the programme.
+    /// Where the others had got, in microseconds of the programme; unknown for what comes with the
+    /// first sample of its track, which says nothing about where that usually is.
     others_us: Option<i128>,
     /// The programme leaves it out: its time is a gap.
     dropped: bool,
@@ -196,6 +197,7 @@ struct Track {
     usual: Lately,
     behind: Lately,
     heard: Heard,
+    first: Option<Instant>,
     /// The source said that its timeline breaks before the next sample.
     reported: bool,
     /// Its next sample is its first one behind a break.
@@ -229,6 +231,7 @@ impl Track {
             usual: Lately::default(),
             behind: Lately::default(),
             heard: Heard::default(),
+            first: None,
             reported: false,
             resumes: false,
             from_us: None,
@@ -681,6 +684,7 @@ impl Places {
             self.back = Some(now);
         }
         let track = &mut self.tracks[n];
+        let first = *track.first.get_or_insert(now);
         let silence = track.heard.at(now, short);
         let lasts = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
         if track.waits.is_empty() && track.follows(at) && silence.is_usual() {
@@ -698,7 +702,7 @@ impl Places {
             silent_us: silence.lasted_us,
             usually_us: track.heard.usually.0,
             nothing_us: (nothing.lasted_us - nothing.before_us).max(0),
-            others_us: furthest_us,
+            others_us: furthest_us.filter(|_| first < now),
             dropped,
         });
         track.find_run_end();
