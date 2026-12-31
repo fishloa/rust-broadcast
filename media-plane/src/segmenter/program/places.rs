@@ -1167,8 +1167,9 @@ impl Places {
     fn leave_gap(&mut self, n: usize, absence: &Absence) {
         self.tracks[n].rests = self.tracks[n].usual.0 > self.part_us();
         if absence.by == By::Length {
+            let beside = self.others(n).next().is_some();
             self.hand_out_first(n);
-            self.tracks[n].in_doubt = Some(absence.from);
+            self.tracks[n].in_doubt = Some(absence.from).filter(|_| beside);
             return;
         }
         let track = &mut self.tracks[n];

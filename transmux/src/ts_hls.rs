@@ -281,6 +281,9 @@ struct StreamTrackState {
     /// The next sample is placed by its source time, beside the other tracks,
     /// and not where this track's own media ended.
     joins: bool,
+    /// The source's time of the picture that ended a wait for one, and where
+    /// that is on the segmentation timeline.
+    resync: Option<(f64, f64)>,
     /// Where the track's media on the timeline that the source is on starts
     /// and ends, in seconds of the source's clock.
     source: Option<(f64, f64)>,
@@ -299,6 +302,7 @@ impl StreamTrackState {
             waits: false,
             needs_rap: false,
             joins: false,
+            resync: None,
             source: None,
             spec,
             pending: PendingBuf::new(),
@@ -887,12 +891,15 @@ impl StreamingTsHlsSegmenter {
                 self.discontinuity_at_resync = false;
             }
             // What the others deliver from before this picture comes late.
-            self.leave_timeline();
-            for track in self.tracks.iter_mut().filter(|t| t.started) {
-                track.joins = true;
-            }
-            self.tracks[self.anchor].joins = false;
+            let anchor = &self.tracks[self.anchor];
+            let at = source_secs(&sample, anchor.spec.timescale);
+            let resync = at.map(|at| (at, anchor.end_secs()));
             idx = self.anchor;
+            let others = self.tracks.iter_mut().enumerate();
+            for (_, track) in others.filter(|(n, t)| *n != idx && t.started) {
+                track.joins |= resync.is_some();
+                track.resync = resync;
+            }
         }
 
         let target_ticks = if self.break_at_rap {
@@ -1037,6 +1044,9 @@ impl StreamingTsHlsSegmenter {
             return track.end_secs();
         }
         let at = source_secs(sample, track.spec.timescale);
+        if let Some((at, (since, place))) = at.zip(track.resync) {
+            return track.secs(track.ticks(place + at - since));
+        }
         let start = match at.and_then(|at| self.beside(idx, at)) {
             Some((other, apart)) => (self.tracks[other].end_secs() + apart).max(0.0),
             None => {
@@ -1072,6 +1082,7 @@ impl StreamingTsHlsSegmenter {
             return false;
         }
         track.joins = false;
+        track.resync = None;
         let gap = at.saturating_sub(end);
         if !track.pending.lengthen_last(gap) {
             track.pending.skip(gap);
