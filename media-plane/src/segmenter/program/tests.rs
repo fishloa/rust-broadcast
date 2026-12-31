@@ -147,6 +147,7 @@ pub(crate) mod segmenter_tests {
             anchor_moves: Default::default(),
             anchor_seen: None,
             returning: Vec::new(),
+            ahead: Vec::new(),
             held_over: None,
             usual_lag_us: None,
             heard: BTreeMap::new(),

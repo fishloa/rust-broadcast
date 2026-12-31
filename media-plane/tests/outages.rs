@@ -1,0 +1,391 @@
+//! After any outage every track stands where the source has it against the
+//! others, and the time that a playlist states is the source's: whichever
+//! tracks are lost, whichever ends or returns first, however late the sound
+//! comes, through MPEG-TS or not, in one playlist or with the sound in
+//! renditions, also when one outage follows another.
+#![cfg(feature = "test-support")]
+
+mod rig;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use broadcast_core::ids::TrackId;
+use broadcast_core::stage::Instant;
+use broadcast_core::timescale::Timescale;
+use media_plane::ingress::ProgramId;
+use media_plane::segmenter::audio::AudioFollower;
+use media_plane::segmenter::program::ProgramSegmenter;
+use media_plane::trunk::{RetentionClass, SegmentCursorItem, SegmentEntry, Trunk};
+use test_harness::collect::{CollectMode, media_from_mp4, media_from_ts};
+use transmux::{Sample, TrackSpec};
+
+use rig::{AudioTrunks, config, trunk};
+
+const TARGET: Duration = Duration::from_secs(2);
+const PART_TARGET: Duration = Duration::from_millis(500);
+/// The pictures, and two sounds.
+const SCALES: [i64; 3] = [90_000, 48_000, 44_100];
+const FRAMES: [i64; 3] = [3600, 1024, 1024];
+/// What the clock takes for jitter, and a frame of either kind.
+const APART_S: f64 = 0.13;
+
+/// The tracks in `tracks` have nothing from one time to another.
+#[derive(Clone, Copy, Debug)]
+struct Outage {
+    tracks: [bool; 3],
+    from_ms: i64,
+    to_ms: i64,
+}
+
+#[derive(Clone, Debug)]
+struct Case {
+    tracks: [bool; 3],
+    split: bool,
+    /// The source comes through MPEG-TS: a picture lasts until the next one
+    /// and comes with it.
+    in_ts: bool,
+    sounds_late_ms: [i64; 2],
+    outages: Vec<Outage>,
+    length_ms: i64,
+}
+
+struct Arrival {
+    track: usize,
+    at_us: i64,
+    source_s: f64,
+    dts: i64,
+    lasts: i64,
+    sync: bool,
+}
+
+impl Case {
+    fn arrivals(&self) -> Vec<Arrival> {
+        let mut all = Vec::new();
+        for track in (0..3).filter(|track| self.tracks[*track]) {
+            let (scale, frame) = (SCALES[track], FRAMES[track]);
+            let late_ms = track.checked_sub(1).map_or(0, |n| self.sounds_late_ms[n]);
+            let mut of_track: Vec<Arrival> = (0..self.length_ms * scale / 1000 / frame)
+                .map(|n| Arrival {
+                    track,
+                    at_us: n * frame * 1_000_000 / scale + late_ms * 1000,
+                    source_s: (n * frame) as f64 / scale as f64,
+                    dts: scale + n * frame,
+                    lasts: frame,
+                    sync: track > 0 || n % 50 == 0,
+                })
+                .filter(|a| {
+                    let ms = (a.source_s * 1000.0) as i64;
+                    let lost = |o: &Outage| o.tracks[track] && (o.from_ms..o.to_ms).contains(&ms);
+                    !self.outages.iter().any(lost)
+                })
+                .collect();
+            if self.in_ts && track == 0 {
+                for n in 1..of_track.len() {
+                    of_track[n - 1].lasts = of_track[n].dts - of_track[n - 1].dts;
+                    of_track[n - 1].at_us = (of_track[n].source_s * 1e6) as i64;
+                }
+            }
+            all.extend(of_track);
+        }
+        all.sort_by_key(|a| a.at_us);
+        all
+    }
+
+    fn check(&self) -> Vec<String> {
+        let arrivals = self.arrivals();
+        let playlists = self.serve(&arrivals);
+        let mut broken = Vec::new();
+        let mut moved: [Option<f64>; 3] = [None; 3];
+        for (index, playlist) in playlists.iter().enumerate() {
+            let mut in_playlist = [false; 3];
+            for segment in &playlist.segments {
+                let mut place = segment.entry.timeline_position.as_nanos() as f64 / 1e9;
+                for (n, part) in segment.parts.iter().enumerate() {
+                    let lasts = part.lasts.as_secs_f64();
+                    let last = n + 1 == segment.parts.len();
+                    let short = lasts < 0.85 * PART_TARGET.as_secs_f64() - 1e-6;
+                    if index == 0 && !last && !part.independent && !part.first.is_empty() && short {
+                        broken.push(format!("a part of {lasts:.3} s"));
+                    }
+                    if part.lasts > PART_TARGET + Duration::from_millis(13) {
+                        broken.push(format!("a part of {lasts:.3} s"));
+                    }
+                    for (track, id, starts) in &part.first {
+                        in_playlist[*track] = true;
+                        moved[*track] = Some(starts - arrivals[*id as usize].source_s);
+                    }
+                    if let Some((_, _, starts)) = part.first.first() {
+                        playlist_ends_apart(&mut broken, index, segment, starts - place, playlist);
+                    }
+                    place += lasts;
+                }
+            }
+            let of_playlist = || arrivals.iter().filter(|a| in_playlist[a.track]);
+            let first = of_playlist().map(|a| a.source_s).fold(f64::MAX, f64::min);
+            let last = of_playlist().map(|a| a.source_s).fold(0.0, f64::max);
+            let ends = playlist.segments.last().map_or(0.0, |s| {
+                let starts = s.entry.timeline_position.as_nanos() as f64 / 1e9;
+                starts + s.entry.duration.as_secs_f64()
+            });
+            let source = last - first;
+            // An outage of everything that is shorter than a part is no
+            // break: its time is not stated.
+            let short = self.outages.iter().filter(|o| {
+                let lasts = Duration::from_millis((o.to_ms - o.from_ms) as u64);
+                o.tracks == ALL && lasts <= PART_TARGET
+            });
+            let not_stated: f64 = short.map(|o| (o.to_ms - o.from_ms) as f64 / 1000.0).sum();
+            if ends - source > 0.2 || source - ends > 0.2 + not_stated {
+                broken.push(format!(
+                    "playlist {index} states {ends:.3} s for {source:.3} s"
+                ));
+            }
+        }
+        let tracks: Vec<(usize, f64)> = (0..3).filter_map(|n| Some((n, moved[n]?))).collect();
+        for (track, by) in &tracks {
+            let apart = by - tracks[0].1;
+            if apart.abs() > APART_S {
+                let first = tracks[0].0;
+                broken.push(format!("track {track} is {apart:.3} s off against {first}"));
+            }
+        }
+        broken
+    }
+
+    fn serve(&self, arrivals: &[Arrival]) -> Vec<Playlist> {
+        let (main, writer) = trunk();
+        let sounds = [trunk(), trunk()];
+        writer.set_tracks(specs(self.tracks));
+        let siblings = AudioTrunks(sounds.iter().map(|(trunk, _)| Arc::clone(trunk)).collect());
+        let mut configured = config(false, TARGET, PART_TARGET);
+        let split = self.split && self.tracks[0];
+        if split {
+            let sounds = u32::from(self.tracks[1]) + u32::from(self.tracks[2]);
+            let of = transmux::audio_profile::AudioTrackSelector::Index;
+            configured = configured.with_audio_rendition_sources((0..sounds).map(of).collect());
+        }
+        let mut cursors = vec![(Arc::clone(&main), main.subscribe_segments())];
+        let (segmenter, _) =
+            ProgramSegmenter::try_new_with_siblings(&main, configured, &siblings, Instant::ZERO);
+        let mut segmenter = segmenter.expect("a segmenter");
+        let mut inits = vec![segmenter.init_segment().expect("init")];
+        for (follower, (trunk, _)) in segmenter.followers.iter_mut().zip(&sounds) {
+            inits.extend(AudioFollower::take_init(follower));
+            cursors.push((Arc::clone(trunk), trunk.subscribe_segments()));
+        }
+        let mut playlists: Vec<Playlist> = inits.into_iter().map(Playlist::new).collect();
+        let mut now = Instant::ZERO;
+        for (id, arrival) in arrivals.iter().enumerate() {
+            now = Instant::from_micros(arrival.at_us as u64);
+            let id = (id as u32).to_be_bytes();
+            let nal = if arrival.sync { 0x65 } else { 0x41 };
+            let data = [&[0, 0, 0, 5, nal], &id[..]].concat();
+            let (dts, lasts) = (Some(arrival.dts), u32::try_from(arrival.lasts).ok());
+            let sample = Sample::new(data, dts, dts, lasts, arrival.sync).expect("a sample");
+            let track = TrackId::new(arrival.track as u32 + 1);
+            writer.publish(track, RetentionClass::Timed, sample);
+            segmenter.pump(ProgramId::new(0), &main, &mut Vec::new(), &siblings, now);
+        }
+        segmenter.flush(now);
+        for (playlist, (trunk, mut cursor)) in playlists.iter_mut().zip(cursors) {
+            while let Some(item) = cursor.poll() {
+                let SegmentCursorItem::Segment(entry) = item else {
+                    panic!("the test's cursor fell behind");
+                };
+                playlist.close(&trunk, entry);
+            }
+        }
+        playlists
+    }
+}
+
+/// At its end a playlist has its media where it puts it.
+fn playlist_ends_apart(
+    broken: &mut Vec<String>,
+    index: usize,
+    segment: &Segment,
+    off_s: f64,
+    playlist: &Playlist,
+) {
+    let last = playlist.segments.len().saturating_sub(2);
+    let of_the_last = playlist.segments[last..]
+        .iter()
+        .any(|s| s.entry.sequence_number == segment.entry.sequence_number);
+    if of_the_last && off_s.abs() > PART_TARGET.as_secs_f64() + APART_S {
+        broken.push(format!("playlist {index} ends {off_s:.3} s off its media"));
+    }
+}
+
+struct Part {
+    lasts: Duration,
+    independent: bool,
+    /// Of each track the first sample and where it starts, in seconds.
+    first: Vec<(usize, u32, f64)>,
+}
+
+struct Segment {
+    entry: SegmentEntry,
+    parts: Vec<Part>,
+}
+
+struct Playlist {
+    init: Vec<u8>,
+    segments: Vec<Segment>,
+}
+
+impl Playlist {
+    fn new(init: Vec<u8>) -> Self {
+        Self {
+            init,
+            segments: Vec::new(),
+        }
+    }
+
+    fn close(&mut self, trunk: &Trunk, entry: SegmentEntry) {
+        let parts = trunk.parts_in_segment(entry.sequence_number);
+        let parts = parts.iter().map(|part| Part {
+            lasts: part.duration,
+            independent: part.independent,
+            first: self.first_samples(&part.bytes),
+        });
+        let parts = parts.collect();
+        self.segments.push(Segment { entry, parts });
+    }
+
+    fn first_samples(&self, bytes: &[u8]) -> Vec<(usize, u32, f64)> {
+        if bytes.is_empty() {
+            return Vec::new();
+        }
+        let whole = [&self.init[..], bytes].concat();
+        let media = media_from_mp4(&whole, CollectMode::Seekable).expect("served fMP4");
+        let first = |t: &test_harness::collect::CollectedTrack| {
+            let sample = t.samples.first()?;
+            let dts = sample.timing.and_then(|t| t.dts())?;
+            let id = sample.data[5..9].try_into().expect("an id");
+            let track = t.spec.track_id.value() as usize - 1;
+            let starts = dts as f64 / f64::from(t.spec.timescale.get());
+            Some((track, u32::from_be_bytes(id), starts))
+        };
+        media.tracks.iter().filter_map(first).collect()
+    }
+}
+
+fn specs(tracks: [bool; 3]) -> Vec<TrackSpec> {
+    let capture = media_from_ts(&test_fixtures::read("ts/h264-aac-40s.ts")).expect("demux");
+    let spec = |track: usize| {
+        let mut of_kind = capture.tracks.iter().map(|t| &t.spec);
+        let of_kind = of_kind.find(|spec| spec.config.is_video() == (track == 0));
+        let mut spec = of_kind.expect("a track of each kind").clone();
+        spec.track_id = TrackId::new(track as u32 + 1);
+        spec.timescale = Timescale::try_new(SCALES[track] as u32).expect("non-zero");
+        spec
+    };
+    (0..3).filter(|track| tracks[*track]).map(spec).collect()
+}
+
+const PICTURES: [bool; 3] = [true, false, false];
+const SOUNDS: [bool; 3] = [false, true, true];
+const ALL: [bool; 3] = [true; 3];
+
+fn outage(tracks: [bool; 3], from_ms: i64, to_ms: i64) -> Outage {
+    Outage {
+        tracks,
+        from_ms,
+        to_ms,
+    }
+}
+
+fn assert_none_broken(cases: impl Iterator<Item = Case>) {
+    let mut broken = Vec::new();
+    for case in cases {
+        let found = case.check();
+        if let Some(first) = found.first() {
+            broken.push(format!("{first} ({} in all): {case:?}", found.len()));
+        }
+    }
+    let count = broken.len();
+    broken.truncate(12);
+    assert!(broken.is_empty(), "{count} cases\n{}", broken.join("\n"));
+}
+
+/// The pictures are lost `lead_ms` before the sound (after it, when below
+/// zero), and the sound returns `back_ms` after them.
+#[test]
+fn tracks_that_end_and_return_apart() {
+    let mut cases = Vec::new();
+    for lead_ms in [-3000, -1000, -300, 0, 500, 1500, 3000] {
+        for back_ms in [-600, 0, 600] {
+            for late_ms in [0, 100, 300] {
+                for (split, in_ts) in [(false, false), (false, true), (true, false), (true, true)] {
+                    let pictures_from = 6000 - lead_ms.min(0);
+                    let sound_from = 6000 + lead_ms.max(0);
+                    let to = pictures_from.max(sound_from) + 3000;
+                    cases.push(Case {
+                        tracks: [true, true, false],
+                        split,
+                        in_ts,
+                        sounds_late_ms: [late_ms, 0],
+                        outages: vec![
+                            outage(PICTURES, pictures_from, to),
+                            outage(SOUNDS, sound_from, to + back_ms),
+                        ],
+                        length_ms: 17_000,
+                    });
+                }
+            }
+        }
+    }
+    assert_none_broken(cases.into_iter());
+}
+
+/// An outage of everything, then one of some of the tracks: all are on one
+/// timeline again after the first.
+#[test]
+fn a_second_outage_of_some_tracks() {
+    let mut cases = Vec::new();
+    for tracks in [ALL, [true, true, false], SOUNDS] {
+        for first_ms in [0, 480, 2000] {
+            for second in [[true, true, false], [true, false, true], PICTURES, SOUNDS] {
+                for late_ms in [[0, 0], [20, 20], [300, 100], [0, 700]] {
+                    for (split, in_ts) in [(false, true), (true, true), (true, false)] {
+                        cases.push(Case {
+                            tracks,
+                            split,
+                            in_ts,
+                            sounds_late_ms: late_ms,
+                            outages: vec![
+                                outage(ALL, 3400, 3400 + first_ms),
+                                outage(second, 9000, 10_200),
+                            ],
+                            length_ms: 14_000,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    assert_none_broken(cases.into_iter());
+}
+
+/// An outage before the first segment has closed. (The segmenter knows a
+/// picture that lasts too long once it has seen a few.)
+#[test]
+fn an_outage_at_the_start() {
+    let mut cases = Vec::new();
+    for lost in [PICTURES, ALL] {
+        for from_ms in [400, 900] {
+            for (split, in_ts) in [(false, true), (true, true), (true, false)] {
+                cases.push(Case {
+                    tracks: [true, true, false],
+                    split,
+                    in_ts,
+                    sounds_late_ms: [100, 0],
+                    outages: vec![outage(lost, from_ms, from_ms + 3000)],
+                    length_ms: 9000,
+                });
+            }
+        }
+    }
+    assert_none_broken(cases.into_iter());
+}

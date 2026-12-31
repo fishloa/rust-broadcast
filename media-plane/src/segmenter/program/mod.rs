@@ -697,10 +697,6 @@ impl AnySegmenter {
         }
     }
 
-    /// Finalize any trailing buffered partial segment — `LlHlsSegmenter::flush`
-    /// for fMP4, `StreamingTsHlsSegmenter::finish` for classic TS (same job,
-    /// different name: see that method's own doc for why it is not named
-    /// `flush` there).
     /// The number of the segment being filled.
     fn open_segment(&self) -> u32 {
         match self {
@@ -718,6 +714,10 @@ impl AnySegmenter {
         }
     }
 
+    /// Finalize any trailing buffered partial segment — `LlHlsSegmenter::flush`
+    /// for fMP4, `StreamingTsHlsSegmenter::finish` for classic TS (same job,
+    /// different name: see that method's own doc for why it is not named
+    /// `flush` there).
     fn finish(&mut self) -> transmux::Result<()> {
         match self {
             AnySegmenter::Fmp4(seg) => seg.flush(),
@@ -906,14 +906,12 @@ impl AnySegmenter {
     }
 }
 
-/// One program's segmenting state: a [`SampleCursor`] on its driver-minted
-/// [`Trunk`], an [`LlHlsSegmenter`] fed from it, and the *same* `Trunk`'s own
 fn build_fmp4_segmenter(
     config: &SegmenterConfig,
     muxable: Vec<TrackSpec>,
     resume: transmux::ll_hls::Resume,
 ) -> transmux::Result<LlHlsSegmenter> {
-    LlHlsSegmenter::with_part_target_at(
+    LlHlsSegmenter::with_part_target_resuming(
         muxable,
         transmux::VIDEO_CLOCK_TIMESCALE,
         config.target_duration,
@@ -968,6 +966,8 @@ pub(crate) struct GapState {
     resume_segment: SegmentSeq,
 }
 
+/// One program's segmenting state: a [`SampleCursor`] on its driver-minted
+/// [`Trunk`], an [`LlHlsSegmenter`] fed from it, and the *same* `Trunk`'s own
 /// [`SegmentWriter`] the resulting parts/segments are published back
 /// through.
 ///
@@ -1065,6 +1065,9 @@ pub struct ProgramSegmenter {
     /// Samples of the track that times the segments from the one that came
     /// back after a gap, while the other tracks have not come that far.
     returning: Vec<Waiting>,
+    /// Samples that share the segments of the leading track and come from
+    /// behind a break that it has not come to: they belong behind it.
+    ahead: Vec<Waiting>,
     /// The last sample segmented of this track lasts longer than a part: the
     /// ticks, of the timescale it is segmented in, that the parts do not
     /// count for it, until the track's next sample.
@@ -1162,12 +1165,27 @@ struct Waiting {
     holds: u32,
     /// The time for which its track had nothing, when it came just after it.
     quiet: Duration,
+    /// For how many ticks its track had nothing behind the break that `broke`
+    /// states, while another one was back.
+    alone_after: i64,
     /// Its times stepped and the step is taken out of the timeline: the time
     /// for which the source had nothing before it.
     broke: Option<Duration>,
 }
 
 impl Waiting {
+    /// The hole of the break before it.
+    fn outage(&self) -> Option<Duration> {
+        self.broke.filter(|hole| !hole.is_zero())
+    }
+
+    /// Where its track goes on behind the gap before it, in its ticks on the
+    /// programme's timeline: before what it had not behind a break.
+    fn goes_on(&self) -> Option<i64> {
+        let at = self.dts()?.saturating_sub(self.place.shift);
+        Some(at.saturating_sub(self.alone_after))
+    }
+
     fn dts(&self) -> Option<i64> {
         self.sample.timing.and_then(|t| t.dts())
     }
@@ -1787,6 +1805,7 @@ impl ProgramSegmenter {
             anchor_moves: BTreeMap::new(),
             anchor_seen: None,
             returning: Vec::new(),
+            ahead: Vec::new(),
             held_over: None,
             usual_lag_us: None,
             heard: BTreeMap::new(),
@@ -2058,10 +2077,7 @@ impl ProgramSegmenter {
         if self.captions_scan_complete {
             return findings;
         }
-        let timescale = tracks
-            .iter()
-            .find(|t| t.track_id == track_id)
-            .map(|t| t.timescale);
+        let timescale = self.spec_of(track_id).map(|t| t.timescale);
         let (Some(dts), Some(timescale)) = (dts, timescale) else {
             return findings;
         };
@@ -2126,7 +2142,8 @@ impl ProgramSegmenter {
         let jump = self.leads(track_id)
             && (self.timeline).is_jump(track_id, &sample, None, self.since_origin_us());
         let held = self.held_beyond_a_part(track_id, &sample);
-        let placed = self.clock.before(track_id, &sample, held, jump);
+        let quiet = self.quiet_before(track_id);
+        let placed = self.clock.before(track_id, &sample, held, jump, quiet);
         let mut waiting = Waiting {
             track_id,
             sample,
@@ -2135,23 +2152,18 @@ impl ProgramSegmenter {
                 gap: None,
                 stepped: false,
                 follows: false,
+                missing_us: None,
             }),
             reached,
             clocked: placed.is_some(),
             holds: held,
-            quiet: self.quiet_before(track_id),
+            quiet,
+            alone_after: 0,
             broke: None,
         };
-        let hole = self.hole_before_break();
-        let own = |w: &&mut Waiting| w.track_id == track_id && w.place.stepped;
-        if let Some(stepped) = self.stepped.iter_mut().find(own) {
-            stepped.place.stepped = false;
-            if let Some(gap) = waiting.place.gap.take() {
-                stepped.place.shift = waiting.place.shift;
-                stepped.place.gap = Some(gap);
-            } else if !waiting.place.stepped {
-                stepped.broke = Some(hole.min(stepped.quiet));
-            }
+        let own = |w: &Waiting| w.track_id == track_id && w.place.stepped;
+        if let Some(index) = self.stepped.iter().position(own) {
+            self.settle_step(index, &mut waiting.place);
         }
         if !waiting.place.stepped && self.went_on_without(&waiting) {
             for stepped in &mut self.stepped {
@@ -2161,6 +2173,45 @@ impl ProgramSegmenter {
         self.stepped.push_back(waiting);
         while let Some(next) = self.stepped.pop_front_if(|first| !first.place.stepped) {
             self.segment_placed(next);
+        }
+    }
+
+    /// The next sample of its track says what the step of the one that waits
+    /// at `index` was: a gap in this track alone, before the break or behind
+    /// it, and a hole in all of them.
+    fn settle_step(&mut self, index: usize, next: &mut clock::Placed) {
+        let track_id = self.stepped[index].track_id;
+        let leads = self.leads(track_id) && self.seg.ll_hls().is_some();
+        let arrived_later = self.hole_before_break();
+        let gap = next.gap.take();
+        let place = &mut self.stepped[index].place;
+        place.stepped = false;
+        let alone = place.gap.map_or(0, |gap| gap.ticks);
+        let alone = alone.saturating_add(gap.map_or(0, |gap| gap.ticks));
+        if let Some(gap) = gap {
+            place.gap = Some(clock::Gap {
+                ticks: alone,
+                ..gap
+            });
+            place.shift = next.shift;
+        }
+        let missing = place.missing_us.zip(self.in_us(track_id, alone));
+        let hole = missing.map(|(missing_us, alone_us)| self.hole_of(missing_us - alone_us));
+        let stepped = &mut self.stepped[index];
+        let by_arrival = gap.is_none() && !next.stepped;
+        stepped.broke = hole.or(by_arrival.then(|| arrived_later.min(stepped.quiet)));
+        if !leads || hole.is_none_or(|hole| hole.is_zero()) {
+            return;
+        }
+        let since_break = stepped.goes_on();
+        let since_break = since_break.and_then(|at| self.clock.behind_break(track_id, at));
+        stepped.alone_after = since_break.unwrap_or(0).clamp(0, alone);
+        if stepped.alone_after > 0 {
+            let ticks = alone - stepped.alone_after;
+            stepped.place.gap = (ticks > 0).then_some(clock::Gap {
+                ticks,
+                past_anchor: 0,
+            });
         }
     }
 
@@ -2198,6 +2249,7 @@ impl ProgramSegmenter {
         }
         self.release_start();
         self.release_returning();
+        self.release_ahead();
     }
 
     fn segment_placed(&mut self, waiting: Waiting) {
@@ -2221,11 +2273,10 @@ impl ProgramSegmenter {
         )
     }
 
-    /// The same with the gap before it.
+    /// Where the gap before `waiting` begins, the same way.
     fn placed_at_us(&self, waiting: &Waiting) -> Option<i128> {
         let gap = waiting.place.gap.map_or(0, |gap| gap.ticks);
-        let at = waiting.dts()?.saturating_sub(waiting.place.shift);
-        self.in_us(waiting.track_id, at.saturating_sub(gap))
+        self.in_us(waiting.track_id, waiting.goes_on()?.saturating_sub(gap))
     }
 
     /// Every track that the clock places has shown its first sample, or the
@@ -2288,7 +2339,9 @@ impl ProgramSegmenter {
     fn returns_among_others(&self, waiting: &Waiting) -> bool {
         let mut others = self.clocked_tracks();
         let held_over = self.held_over.map(|(track_id, ..)| track_id);
-        (waiting.place.gap.is_some() || held_over == Some(waiting.track_id))
+        (waiting.place.gap.is_some()
+            || waiting.alone_after > 0
+            || held_over == Some(waiting.track_id))
             && self.rebase.placed.contains(&waiting.track_id)
             && matches!(self.seg, AnySegmenter::Fmp4(_))
             && others.any(|t| t.track_id != waiting.track_id && !self.is_followed(t.track_id))
@@ -2298,15 +2351,45 @@ impl ProgramSegmenter {
     /// them, or the samples that wait span a segment: what the other tracks
     /// have for the time of the gap is all here, or does not come.
     fn returning_is_due(&self) -> bool {
-        let (Some(first), Some(last)) = (self.returning.first(), self.returning.last()) else {
+        let Some(first) = self.returning.first() else {
             return false;
         };
-        let (Some(resumes), Some(newest)) = (self.at_us(first), self.at_us(last)) else {
-            return true;
-        };
-        let target = i128::try_from(self.config.target_duration.as_micros()).unwrap_or(i128::MAX);
         let reach = self.clock.beside_us(first.track_id);
-        reach.is_none_or(|reach| reach >= resumes) || newest.saturating_sub(resumes) >= target
+        let come_as_far = reach
+            .zip(self.at_us(first))
+            .is_none_or(|(reach, at)| reach >= at);
+        come_as_far || self.spans_a_segment(&self.returning)
+    }
+
+    /// Whether `waiting` lasts for a segment, or is as much as a track may
+    /// hold without one.
+    fn spans_a_segment(&self, waiting: &[Waiting]) -> bool {
+        let ends = waiting.first().zip(waiting.last());
+        let ends = ends.and_then(|(from, to)| Some((self.at_us(from)?, self.at_us(to)?)));
+        let target = self.config.target_duration.as_micros();
+        ends.is_none_or(|(from, to)| (to - from).unsigned_abs() >= target)
+            || waiting.len() >= self.config.limits.pending.max_samples.get()
+    }
+
+    /// Whether `waiting` is from behind a break that the leading track, whose
+    /// segments it shares, has not come to.
+    fn is_ahead(&self, waiting: &Waiting) -> bool {
+        let track_id = waiting.track_id;
+        let broke = waiting.outage().is_some();
+        matches!(self.seg, AnySegmenter::Fmp4(_))
+            && !self.leads(track_id)
+            && !self.is_followed(track_id)
+            && self.rebase.placed.contains(&track_id)
+            && (broke && self.clock.is_ahead_of(track_id, self.leading_track())
+                || self.ahead.iter().any(|w| w.track_id == track_id))
+    }
+
+    /// The samples from behind a break go on once the leading track has come
+    /// to it, or they span a segment: it does not come.
+    fn release_ahead(&mut self) {
+        for waiting in std::mem::take(&mut self.ahead) {
+            self.segment_now(waiting);
+        }
     }
 
     fn release_returning(&mut self) {
@@ -2319,6 +2402,14 @@ impl ProgramSegmenter {
     /// gap waits until the other tracks have come as far: the parts for the
     /// time of the gap hold what those have for it (#5267).
     fn segment_started(&mut self, waiting: Waiting) {
+        if self.is_ahead(&waiting) {
+            self.ahead.push(waiting);
+            if self.spans_a_segment(&self.ahead) {
+                self.release_ahead();
+            }
+            return;
+        }
+        let leads = self.leads(waiting.track_id);
         let timed = self.times(waiting.track_id);
         let waits = !self.returning.is_empty() || self.returns_among_others(&waiting);
         if timed && waits {
@@ -2328,6 +2419,11 @@ impl ProgramSegmenter {
         }
         if self.returning_is_due() {
             self.release_returning();
+        }
+        let lead = self.leading_track();
+        let came = |w: &Waiting| !self.clock.is_ahead_of(w.track_id, lead);
+        if leads && self.returning.is_empty() && self.ahead.first().is_some_and(came) {
+            self.release_ahead();
         }
     }
 
@@ -2339,9 +2435,8 @@ impl ProgramSegmenter {
         let Some((_, held, ended)) = self.held_over.take_if(own) else {
             return 0;
         };
+        let resumes = waiting.goes_on().unwrap_or(ended);
         let place = &mut waiting.place;
-        let resumes = waiting.sample.timing.and_then(|t| t.dts());
-        let resumes = resumes.map_or(ended, |at| at.saturating_sub(place.shift));
         place.gap = Some(clock::Gap {
             ticks: resumes.saturating_sub(ended).max(0),
             past_anchor: place.gap.map_or(0, |gap| gap.past_anchor),
@@ -2380,10 +2475,50 @@ impl ProgramSegmenter {
         if !self.start_track(&waiting) {
             return;
         }
-        if let Err(e) = self.leave_gap(&waiting, held) {
+        let left = waiting.place.gap.map_or(Ok(()), |gap| {
+            self.leave_gap(track_id, gap, waiting.goes_on(), held)
+        });
+        let left = left.and_then(|()| self.go_on_alone(&mut waiting));
+        if let Err(e) = left {
             tracing::warn!(error = %e, %track_id, "segmenter refused a gap in a track");
         }
         self.ingest_placed(waiting);
+    }
+
+    /// The leading track comes back later than another one: the break is
+    /// where that one came back, and what it has until `waiting` is led.
+    fn go_on_alone(&mut self, waiting: &mut Waiting) -> transmux::Result<()> {
+        let ticks = std::mem::take(&mut waiting.alone_after);
+        let track_id = waiting.track_id;
+        let scale = self.spec_of(track_id).map(|t| t.timescale);
+        let pts = waiting.sample.timing.and_then(|t| t.pts());
+        let Some((scale, pts)) = scale.zip(pts).filter(|_| ticks > 0) else {
+            return Ok(());
+        };
+        let hole = waiting.broke.take().unwrap_or_default();
+        self.break_at(
+            track_id,
+            rescale_to_90k(pts.saturating_sub(ticks), scale),
+            hole,
+        );
+        waiting.place.follows = true;
+        self.release_ahead();
+        let gap = clock::Gap {
+            ticks,
+            past_anchor: 0,
+        };
+        self.leave_gap(track_id, gap, waiting.goes_on(), 0)
+    }
+
+    /// The source's timeline breaks before `source_90k` of the leading track,
+    /// `hole` after the media before it.
+    fn break_at(&mut self, track_id: TrackId, source_90k: u64, hole: Duration) {
+        self.clock.anchored(track_id);
+        self.record_break(hole);
+        self.pending_anchor = Some(MediaAnchor {
+            source_90k,
+            timeline_ns: self.playlist.end_ns(),
+        });
     }
 
     fn learn_tracks(&mut self) {
@@ -2460,18 +2595,17 @@ impl ProgramSegmenter {
         true
     }
 
-    /// Leave the gap before `waiting` out of its track; the sample before it
-    /// lasts through `held` of it.
-    fn leave_gap(&mut self, waiting: &Waiting, held: u64) -> transmux::Result<()> {
-        let track_id = waiting.track_id;
-        let Some(gap) = waiting.place.gap else {
-            return Ok(());
-        };
+    /// Leave `gap` out of a track, whose next sample `resumes` on the
+    /// programme's timeline; the sample before it lasts through `held` of it.
+    fn leave_gap(
+        &mut self,
+        track_id: TrackId,
+        gap: clock::Gap,
+        resumes: Option<i64>,
+        held: u64,
+    ) -> transmux::Result<()> {
         let ticks = self.in_declared_ticks(track_id, gap.ticks);
         let ticks = u64::try_from(ticks).unwrap_or(0);
-        let resumes = waiting
-            .dts()
-            .map(|at| at.saturating_sub(waiting.place.shift));
         let resumes = resumes.map(|at| self.in_declared_ticks(track_id, at));
         let mut followers = self.followers.iter_mut();
         if let Some(follower) = followers.find(|f| f.source_track_id == track_id) {
@@ -2543,16 +2677,15 @@ impl ProgramSegmenter {
     /// Anchor the media timeline on `waiting` and push it through the
     /// segmenter, on the programme's timeline.
     fn ingest_placed(&mut self, waiting: Waiting) {
+        let outage = waiting.outage();
         let Waiting {
             track_id,
             sample,
             place,
             holds,
-            broke,
             ..
         } = waiting;
         let shift = place.shift;
-        let outage = broke.filter(|hole| !hole.is_zero());
         // Another track had samples for the time before it: no jump.
         let led = place.follows || place.gap.is_some_and(|gap| gap.ticks > 0);
         let on_programme_time = |mut sample: Sample| {
@@ -2592,25 +2725,16 @@ impl ProgramSegmenter {
                 Some(_) => leads && (reported || jumped || outage.is_some()),
             };
             self.timeline.record(track_id, &sample, None, now_us);
-            if re_anchor {
+            let source_90k = rescale_to_90k(pts, timescale);
+            if re_anchor && self.anchor.is_some() {
+                // The segment that is open keeps the old anchor.
+                self.break_at(track_id, source_90k, outage.unwrap_or_default());
+            } else if re_anchor {
                 self.clock.anchored(track_id);
-                let fresh = MediaAnchor {
-                    source_90k: rescale_to_90k(pts, timescale),
+                self.anchor = Some(MediaAnchor {
+                    source_90k,
                     timeline_ns: self.playlist.end_ns(),
-                };
-                if self.anchor.is_none() {
-                    // No anchor at all yet: this IS the first
-                    // segment's clock, so it applies immediately.
-                    self.anchor = Some(fresh);
-                } else {
-                    // A discontinuity mid-stream. The segment being
-                    // filled right now must keep the OLD anchor (its
-                    // start really was before the jump); the new one
-                    // takes effect at the next segment boundary
-                    // (item 5).
-                    self.record_break(outage.unwrap_or_default());
-                    self.pending_anchor = Some(fresh);
-                }
+                });
             }
         }
         let leading_pts_90k = self.leads(track_id).then(|| {
@@ -2711,11 +2835,10 @@ impl ProgramSegmenter {
             self.gate_tail.retain(|kept| kept.2 >= at_us);
             return;
         }
-        let spec = self
-            .published_tracks
-            .iter()
-            .find(|t| t.track_id == track_id);
-        if spec.is_some_and(|t| t.config.audio_sample_rate().is_some()) {
+        if self
+            .spec_of(track_id)
+            .is_some_and(|t| t.config.audio_sample_rate().is_some())
+        {
             self.gate_tail
                 .retain(|kept| at_us - kept.2 <= clock::WINDOW_US);
             self.gate_tail.push_back((track_id, sample.clone(), at_us));
@@ -3156,17 +3279,21 @@ impl ProgramSegmenter {
     /// at the start, which is right to within one piece for a source fetched
     /// in pieces; no more than the time for which the sample's track had
     /// nothing ([`Waiting::quiet`]), since a source may have fallen behind
-    /// without losing anything. Less than a part target is none: so short a
-    /// hole is no break.
+    /// without losing anything.
     fn hole_before_break(&self) -> Duration {
-        let more_us = self
-            .lag_us()
-            .zip(self.usual_lag_us)
-            .map(|(lag, usual)| lag - usual);
-        let short = self.config.part_target;
-        let more_us =
-            more_us.filter(|more_us| *more_us > i128::try_from(short.as_micros()).unwrap_or(0));
-        Duration::from_micros(more_us.and_then(|us| u64::try_from(us).ok()).unwrap_or(0))
+        let lag = self.lag_us().zip(self.usual_lag_us);
+        self.hole_of(lag.map_or(0, |(lag, usual)| lag - usual))
+    }
+
+    /// A hole of `us`: less than a part target is none, so short a hole is no
+    /// break.
+    fn hole_of(&self, us: i128) -> Duration {
+        let hole = Duration::from_micros(u64::try_from(us).unwrap_or(0));
+        if hole > self.config.part_target {
+            hole
+        } else {
+            Duration::ZERO
+        }
     }
 
     fn remember_leader_duration(&mut self, seq: u32, duration: Duration) {

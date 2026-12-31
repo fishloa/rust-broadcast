@@ -141,7 +141,11 @@ pub struct AudioFollower {
     now: stage::Instant,
     pending: VecDeque<PendingPublish>,
     pending_since: Option<stage::Instant>,
-    held: VecDeque<Sample>,
+    /// The samples from before the leader's first cut, each with the ticks
+    /// for which the track had none before it.
+    held: VecDeque<(u64, Sample)>,
+    /// The same for the sample that comes next.
+    gap_before_held: u64,
     origin: Option<(i64, broadcast_core::timescale::Timescale)>,
     /// See [`Self::set_origin`].
     zero_us: Option<i64>,
@@ -208,7 +212,7 @@ impl AudioFollower {
     ) -> Option<Self> {
         let writer = trunk.segment_writer()?;
         let next_seq = writer.next_sequence_number().value();
-        let seg = match LlHlsSegmenter::with_part_target_at(
+        let seg = match LlHlsSegmenter::with_part_target_resuming(
             vec![spec.clone()],
             transmux::VIDEO_CLOCK_TIMESCALE,
             target_duration,
@@ -237,6 +241,7 @@ impl AudioFollower {
             pending: VecDeque::new(),
             pending_since: None,
             held: VecDeque::new(),
+            gap_before_held: 0,
             origin: None,
             zero_us: None,
             timescale: spec.timescale,
@@ -351,10 +356,10 @@ impl AudioFollower {
     }
 
     /// The track has no media for `ticks` of its timescale before its next
-    /// sample. Before the first boundary nothing is placed yet, and the first
-    /// sample is placed by its own time.
+    /// sample.
     pub(crate) fn leave_gap(&mut self, ticks: u64) -> transmux::Result<()> {
         if self.origin.is_none() {
+            self.gap_before_held = self.gap_before_held.saturating_add(ticks);
             return Ok(());
         }
         self.seg.leave_gap(self.source_track_id, ticks)
@@ -396,7 +401,8 @@ impl AudioFollower {
                     "audio follower held samples before the first cut",
                 );
             }
-            self.held.push_back(sample);
+            let gap = std::mem::take(&mut self.gap_before_held);
+            self.held.push_back((gap, sample));
             return;
         }
         self.push_now(sample);
@@ -479,7 +485,9 @@ impl AudioFollower {
             self.seg.set_timeline_origin(zero, timescale);
         }
         let hole = self.break_at_cut(cut);
-        let resumes = hole.and_then(|_| self.resumes.take());
+        let resumes = hole
+            .and_then(|_| self.resumes.take())
+            .filter(|at| cmp_ticks(*at, self.timescale, cut.start_dts, cut.timescale).is_lt());
         let (start, timescale) =
             resumes.map_or((cut.start_dts, cut.timescale), |at| (at, self.timescale));
         if let Err(e) =
@@ -493,11 +501,17 @@ impl AudioFollower {
             self.seg.start_later(hole);
         }
         if first {
-            for sample in std::mem::take(&mut self.held) {
+            let mut placed = false;
+            for (gap, sample) in std::mem::take(&mut self.held) {
                 let at_or_after = sample.timing.and_then(|t| t.dts()).is_some_and(|d| {
                     cmp_ticks(d, self.timescale, cut.start_dts, cut.timescale).is_ge()
                 });
                 if at_or_after {
+                    // The first one is placed by its own time.
+                    if placed && gap > 0 && self.seg.leave_gap(self.source_track_id, gap).is_err() {
+                        self.report(DamageKind::TimelineRepaired, "audio follower gap");
+                    }
+                    placed = true;
                     self.push_now(sample);
                 }
             }
@@ -810,7 +824,7 @@ mod follower_tests {
             follower
                 .held
                 .front()
-                .and_then(|s| s.timing.and_then(|t| t.dts())),
+                .and_then(|(_, s)| s.timing.and_then(|t| t.dts())),
             Some(0)
         );
         follower.push(
@@ -822,7 +836,7 @@ mod follower_tests {
             follower
                 .held
                 .front()
-                .and_then(|s| s.timing.and_then(|t| t.dts())),
+                .and_then(|(_, s)| s.timing.and_then(|t| t.dts())),
             Some(3_000),
             "the oldest sample is dropped first"
         );

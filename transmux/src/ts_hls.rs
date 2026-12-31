@@ -679,7 +679,7 @@ impl StreamingTsHlsSegmenter {
     /// from `next_sequence` (0-based, matching
     /// [`SegmentSummary::sequence`](crate::mux_stage::SegmentSummary::sequence)'s own
     /// convention) rather than [`Self::new`]'s implicit `0` — the classic-TS
-    /// analogue of [`crate::ll_hls::LlHlsSegmenter::with_part_target_at`]: a
+    /// analogue of [`crate::ll_hls::LlHlsSegmenter::with_part_target_resuming`]: a
     /// segmenter rebuilt after a track-set change, or built against a
     /// `Trunk` that already holds segments from an earlier `SegmentWriter`,
     /// must resume numbering from there rather than renumbering from 0

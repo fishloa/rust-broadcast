@@ -18,7 +18,7 @@ use media_plane::trunk::SegmentCursorItem;
 use media_plane::ts_session::TsIngestSession;
 use test_harness::collect::{CollectMode, media_from_mp4};
 
-use rig::{AudioTrunk, config, trunk};
+use rig::{AudioTrunks, config, trunk};
 
 const TS_PACKET: usize = 188;
 const DATAGRAM: usize = 7 * TS_PACKET;
@@ -167,7 +167,7 @@ fn serve(ts: &[u8], live: bool) -> Served {
 
 fn serve_in_parts(ts: &[u8], live: bool, part_target: Duration) -> Served {
     let (main, writer) = trunk();
-    let siblings = AudioTrunk(trunk().0);
+    let siblings = AudioTrunks(vec![trunk().0]);
     let mut session = TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
         test_harness::collect::ts_limits(),
     ));

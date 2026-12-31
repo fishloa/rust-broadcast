@@ -19,10 +19,10 @@ use transmux::TrackSpec;
 /// For how many part targets the segmenter waits for the video.
 pub const ANCHOR_WAIT_PARTS: u32 = 3;
 
-/// The trunk that a separate audio rendition is written into.
-pub struct AudioTrunk(pub Arc<Trunk>);
+/// The trunks that separate audio renditions are written into.
+pub struct AudioTrunks(pub Vec<Arc<Trunk>>);
 
-impl SiblingTrunks for AudioTrunk {
+impl SiblingTrunks for AudioTrunks {
     fn build_audio_followers(
         &self,
         _: &Trunk,
@@ -32,8 +32,8 @@ impl SiblingTrunks for AudioTrunk {
         now: Instant,
     ) -> Vec<AudioFollower> {
         let limits = AudioFollowerLimits::for_profile(Profile::Server);
-        let build = |(_, spec): &(usize, TrackSpec)| {
-            AudioFollower::try_new(spec, &self.0, target, part, limits, now)
+        let build = |(index, spec): &(usize, TrackSpec)| {
+            AudioFollower::try_new(spec, self.0.get(*index)?, target, part, limits, now)
         };
         mapped.iter().filter_map(build).collect()
     }

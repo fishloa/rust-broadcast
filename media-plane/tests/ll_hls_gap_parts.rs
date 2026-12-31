@@ -25,7 +25,7 @@ use test_harness::collect::{
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{Sample, TrackSpec};
 
-use rig::{AudioTrunk, config, trunk};
+use rig::{AudioTrunks, config, trunk};
 
 const VIDEO: usize = 0;
 const RETURNED_TRACK: u32 = 77;
@@ -213,7 +213,7 @@ fn serve_arrivals(
     let (main, writer) = trunk();
     let (audio, _audio_writer) = trunk();
     writer.set_tracks(media.tracks.iter().map(|t| t.spec.clone()).collect());
-    let siblings = AudioTrunk(Arc::clone(&audio));
+    let siblings = AudioTrunks(vec![Arc::clone(&audio)]);
     let mut cursor = main.subscribe_segments();
     let mut audio_cursor = audio.subscribe_segments();
     let (segmenter, _) = ProgramSegmenter::try_new_with_siblings(
@@ -639,7 +639,7 @@ fn stated_when_video_returns(
     let (audio, _audio_writer) = trunk();
     let mut specs: Vec<TrackSpec> = media.tracks.iter().map(|t| t.spec.clone()).collect();
     writer.set_tracks(specs.clone());
-    let siblings = AudioTrunk(Arc::clone(&audio));
+    let siblings = AudioTrunks(vec![Arc::clone(&audio)]);
     let mut cursor = main.subscribe_segments();
     let mut audio_cursor = audio.subscribe_segments();
     let (segmenter, _) = ProgramSegmenter::try_new_with_siblings(
