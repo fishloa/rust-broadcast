@@ -142,7 +142,7 @@ impl RtmpHost {
                 } else if self.accept_connects {
                     self.conn = Some(conn);
                     self.peer = Some(PlayPeer::new(self.peer_config.clone()));
-                    self.session.on_connected(conn);
+                    self.session.on_connected(conn, ts(self.now));
                 }
             }
             Action::Send { conn, bytes } => {

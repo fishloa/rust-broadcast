@@ -7,7 +7,7 @@ use broadcast_client::{Error, ErrorKind, Event, Session, Status};
 
 use crate::support::rtmp_host::{
     PeerConfig, RtmpHost, SEC, URL, assert_complete_samples_equal_direct,
-    assert_samples_equal_direct, connect_and_play, direct, peer_config, rtmp_config,
+    assert_samples_equal_direct, connect_and_play, direct, fixture_tags, peer_config, rtmp_config,
 };
 use crate::support::rtmp_wire::{PeerServer, Serve, WireHost};
 
@@ -350,4 +350,65 @@ fn rtmp_tracks_announced_before_first_sample() {
 
 fn host() -> RtmpHost {
     RtmpHost::new(URL, rtmp_config(), peer_config())
+}
+
+#[test]
+fn rtmp_sound_that_starts_after_the_start_timeout_is_picked_up_without_a_reconnect() {
+    const TAG_AUDIO: u8 = 8;
+    const TAG_VIDEO: u8 = 9;
+    let config = rtmp_config();
+    let late = config.ts_http.start_timeout.as_micros() as u64 + SEC;
+    let mut h = RtmpHost::new(URL, config, peer_config());
+    connect_and_play(&mut h);
+    let mut videos = 0;
+    let (first, later): (Vec<_>, Vec<_>) =
+        fixture_tags().into_iter().partition(|(tag_type, ..)| {
+            videos += usize::from(*tag_type == TAG_VIDEO);
+            *tag_type != TAG_AUDIO && videos <= 2
+        });
+    let send = |h: &mut RtmpHost, tags: Vec<(u8, u32, Vec<u8>)>| {
+        for (tag_type, ts, body) in tags {
+            let bytes = h
+                .peer
+                .as_mut()
+                .expect("peer")
+                .media(tag_type.into(), ts, &body)
+                .expect("media");
+            h.send_to_session(&bytes);
+        }
+    };
+    send(&mut h, first);
+    h.advance_to(late);
+    send(&mut h, later);
+    h.advance_to(late + SEC);
+    assert_eq!(
+        h.connects.len(),
+        1,
+        "the source goes on at the start timeout"
+    );
+    assert!(
+        h.events
+            .iter()
+            .all(|e| !matches!(e, Event::ConnectionLost { .. } | Event::Damage(_))),
+        "{:?}",
+        h.events
+    );
+    let audio_tracks: Vec<_> = h
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Tracks(t) => Some(t),
+            _ => None,
+        })
+        .flatten()
+        .filter(|t| t.config.audio_sample_rate().is_some())
+        .map(|t| t.track_id.value())
+        .collect();
+    assert!(!audio_tracks.is_empty(), "the audio track is announced");
+    assert!(
+        h.samples()
+            .iter()
+            .any(|(track, _)| audio_tracks.contains(track)),
+        "the late sound plays"
+    );
 }

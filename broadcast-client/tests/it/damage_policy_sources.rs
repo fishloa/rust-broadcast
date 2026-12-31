@@ -550,7 +550,7 @@ fn a_refused_report_closes_the_connections_and_takes_no_more_input() {
                     conn = Some(c);
                 }
                 Action::UdpBind { conn: c, .. } => {
-                    session.on_connected(c);
+                    session.on_connected(c, ts(0));
                     conn = Some(c);
                 }
                 _ => {}

@@ -143,7 +143,7 @@ fn datagrams(junk: &[u8]) {
     let mut conn = None;
     while let Some(action) = session.poll(ts(0)) {
         if let Action::UdpBind { conn: c, .. } = action {
-            session.on_connected(c);
+            session.on_connected(c, ts(0));
             conn = Some(c);
         }
     }

@@ -722,9 +722,6 @@ impl RtspSource {
                 if let Some(reason) = again {
                     self.drop_connection(false, now);
                     self.version.switch = Some(reason);
-                    self.out.events.push_back(Event::ConnectionLost {
-                        cause: LossCause::NoMedia,
-                    });
                     self.out
                         .events
                         .push_back(Event::Status(Status::Reconnecting { attempt: 0 }));
@@ -1535,6 +1532,9 @@ impl RtspSource {
 
     fn run_timers(&mut self, now: Instant, auth: &AuthState) {
         let _ = auth;
+        if self.is_probing() {
+            self.engine_if_due(now);
+        }
         let (phase, read_paused, seen_first, connected_at) = match self.live.as_ref() {
             Some(live) => (
                 live.phase,
@@ -1558,13 +1558,15 @@ impl RtspSource {
                 return;
             }
         }
-        let probing = self
-            .live
-            .as_ref()
-            .is_some_and(|l| l.conn.host_describes().is_none());
-        if phase == Phase::Playing || probing || self.is_2_0() {
+        if phase == Phase::Playing || self.is_probing() || self.is_2_0() {
             self.engine_if_due(now);
         }
+    }
+
+    fn is_probing(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|l| l.conn.host_describes().is_none())
     }
 
     /// Gives the engine its clock when the engine's own timer (keep-alive, session timeout, the
@@ -1705,6 +1707,10 @@ impl Source for RtspSource {
         if live.lease.id() != conn || live.phase != Phase::Connecting {
             return;
         }
+        if live.conn.on_connected(now).is_err() {
+            self.fail_connection(now, LossCause::Transport);
+            return;
+        }
         self.connections = self.connections.saturating_add(1);
         self.out
             .events
@@ -1752,8 +1758,10 @@ impl Source for RtspSource {
         let Some(live) = self.live.as_mut().filter(|live| live.lease.id() == conn) else {
             return;
         };
-        live.conn.on_closed(now);
-        self.pump_with(conn, now, None, true);
+        if live.phase != Phase::Connecting {
+            live.conn.on_closed(now);
+            self.pump_with(conn, now, None, true);
+        }
         let discontinuity = if self.conn() != Some(conn) {
             self.discontinuity_pending
         } else if let Some(Phase::WaitingAuth(req)) = self.live.as_ref().map(|live| live.phase) {
@@ -1887,6 +1895,10 @@ mod tests {
     }
 
     fn rtsp_source(url: &Url) -> RtspSource {
+        rtsp_source_with(url, crate::rtsp_version::RtspVersionPolicy::Rtsp1Only)
+    }
+
+    fn rtsp_source_with(url: &Url, policy: crate::rtsp_version::RtspVersionPolicy) -> RtspSource {
         RtspSource::new(
             url,
             &crate::test_support::ts_http_config(),
@@ -1896,9 +1908,34 @@ mod tests {
             crate::test_support::DEFAULT_RTSP_LIMITS,
             crate::test_support::DEFAULT_MAX_SDP_TRACKS,
             broadcast_core::Profile::Headend,
-            crate::rtsp_version::RtspVersionPolicy::Rtsp1Only,
+            policy,
         )
         .unwrap_or_else(|_| panic!("the default schedule is accepted"))
+    }
+
+    #[test]
+    fn a_connection_that_never_stood_says_nothing_about_the_rtsp_version() {
+        let url = Url::parse("rtsp://cam.test/live/").unwrap();
+        let mut source = rtsp_source_with(
+            &url,
+            crate::rtsp_version::RtspVersionPolicy::Rtsp2Preferred(
+                crate::rtsp_version::Rtsp2Settings::preset(broadcast_core::Profile::Headend),
+            ),
+        );
+        core::mem::take(&mut source.out.actions);
+        let conn = source.conn().expect("a connecting socket");
+        let refused = TransportError::other("connection refused".into());
+        source.on_closed(conn, Some(&refused), &mut Probe::new().at(Instant::ZERO));
+        assert!(!source.version.is_switching());
+        assert!(
+            source
+                .out
+                .events
+                .iter()
+                .all(|e| !matches!(e, Event::RtspVersion(_))),
+            "{:?}",
+            source.out.events
+        );
     }
 
     /// A reconnect timer that would land past the end of the clock is no timer

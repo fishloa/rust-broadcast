@@ -500,7 +500,7 @@ fn run_case(label: &str, reencode_video: Option<&[&str]>, expect_reorder: bool) 
                         s.set_read_timeout(Some(READ_TIMEOUT)).expect("timeout");
                         s.set_nodelay(true).expect("nodelay");
                         stream = Some((conn, s));
-                        session.on_connected(conn);
+                        session.on_connected(conn, ts(now));
                     }
                     Err(_) => session.on_closed(conn, None, ts(now)),
                 },

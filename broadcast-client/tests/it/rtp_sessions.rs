@@ -174,7 +174,7 @@ impl Sim {
         match action {
             Action::UdpBind { conn, .. } | Action::UdpConnect { conn, .. } => {
                 self.conn = Some(conn);
-                self.session.on_connected(conn);
+                self.session.on_connected(conn, at(self.now));
                 true
             }
             Action::TcpConnect { conn, .. } => {

@@ -442,7 +442,7 @@ fn rtsps_redirect_identity(scope: ClientIdentityScope, to: &str) -> Option<u64> 
         }
     }
     let conn = conn.expect("a TcpConnect");
-    s.on_connected(conn);
+    s.on_connected(conn, ts(0));
     while s.poll(ts(0)).is_some() {}
     let reply = format!("RTSP/1.0 301 Moved Permanently\r\nCSeq: 1\r\nLocation: {to}\r\n\r\n");
     s.on_data(conn, reply.as_bytes(), ts(1));

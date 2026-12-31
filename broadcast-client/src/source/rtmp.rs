@@ -566,7 +566,8 @@ impl Source for RtmpSource {
         let demux = &mut self.demux;
         let mut finish_error = None;
         let fed = self.demux_fed;
-        self.policy.on_deadline_with(now, |events| {
+        // Release or Finish alike: the demuxer is finished, and the FLV stream goes on after it.
+        self.policy.on_deadline_with(now, |_, events| {
             if fed && let Err(error) = demux.finish() {
                 finish_error = Some(error.to_string());
             }
