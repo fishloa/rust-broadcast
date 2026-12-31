@@ -599,7 +599,9 @@ impl Places {
     pub(super) fn lead_is_due(&self, ends: Option<i64>) -> Option<i64> {
         let n = self.lead()?;
         let lead = &self.tracks[n];
-        if self.quiet_us(lead, None) < micros(self.bounds.wait) {
+        // While samples wait, a break may come before them, and the segment before it says so.
+        let waits = self.tracks.iter().any(|t| !t.waits.is_empty());
+        if waits || self.quiet_us(lead, None) < micros(self.bounds.wait) {
             return None;
         }
         let part_us = self.part_us();
@@ -892,15 +894,10 @@ impl Places {
         let nothing_us = nothing_us.map(|held| held.nothing_us).max();
         if of_all && jumps && near {
             let states = self.bounds.jump.is_some();
-            self.cut(
-                from_us,
-                to_us,
-                Some(nothing_us.unwrap_or(0)),
-                states,
-                &waiting,
-            );
+            let hole_us = nothing_us.unwrap_or(0);
+            self.cut(from_us, to_us, hole_us, states, &waiting);
         } else if of_all && !jumps && of.clone().all(same) {
-            self.cut(from_us, to_us, None, true, &waiting);
+            self.cut(from_us, to_us, hole_us, true, &waiting);
         } else {
             for (n, absence) in waiting {
                 if self.jumps_alone(n, &absence) {
@@ -914,13 +911,13 @@ impl Places {
     }
 
     /// The programme goes on at `to_us` where it was at `from_us`, both counted as before: for
-    /// `tracks` at once, for the others when they come there. A jump has as its hole the time for
-    /// which nothing arrived, `jumped_us`; else it is all of the time between the two.
+    /// `tracks` at once, for the others when they come there. The hole is all of the time between
+    /// the two, or, where the clock jumps, that for which nothing arrived.
     fn cut(
         &mut self,
         from_us: i128,
         to_us: i128,
-        jumped_us: Option<i128>,
+        hole_us: i128,
         states: bool,
         tracks: &[(usize, Absence)],
     ) {
@@ -935,13 +932,12 @@ impl Places {
         self.cuts.push_back(Cut {
             at_us: from_us,
             before_us,
-            jump: jumped_us.is_some(),
+            jump: hole_us != to_us - from_us,
             states,
         });
         if self.cuts.len() > KEPT_CUTS {
             self.cuts.pop_front();
         }
-        let hole_us = jumped_us.unwrap_or(to_us - from_us);
         let hole_us = if hole_us > self.part_us() { hole_us } else { 0 };
         for (n, absence) in tracks {
             let track = &mut self.tracks[*n];
@@ -983,7 +979,7 @@ impl Places {
         let joins = self.joins(n, &absence);
         if joins.is_none() && (states || self.others(n).next().is_none()) {
             let nothing_us = track.waits.front().map_or(0, |held| held.nothing_us);
-            self.cut(from_us, to_us, Some(nothing_us), states, &[(n, absence)]);
+            self.cut(from_us, to_us, nothing_us, states, &[(n, absence)]);
             return;
         }
         let (own_us, gap_us) = joins.unwrap_or((track.own_us + step_us, 0));
