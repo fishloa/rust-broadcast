@@ -1480,15 +1480,99 @@ mod tests {
         audio: bool,
     }
 
-    /// How the pictures are timed: evenly, with the unevenness of a variable
-    /// frame rate (each picture stated one frame too long, its decode time
-    /// moved by up to `jitter_ms`), or with the clock stepped back by `ticks`
-    /// at frame 600. A step back may leave the segments behind it out.
+    /// Where each segment's pictures start against a continuous timeline, in
+    /// ticks of the video clock: a last picture stated too long overlaps the
+    /// next segment (`Overlap`), a decode time jitters (`Jitter`), the clock
+    /// steps back from segment 6 on (`StepBack`; a step of 10 s puts the
+    /// segments behind it before the start of the chunk listed already).
     #[derive(Clone, Copy)]
     enum Shape {
         Steady,
-        Uneven { jitter_ms: i64 },
+        Overlap,
+        Jitter,
         StepBack { ticks: i64, leaves_out: bool },
+    }
+
+    impl Shape {
+        fn shift(self, segment: usize) -> i64 {
+            const FRAME: i64 = 3_000;
+            let pattern = i64::try_from(segment * 37 % 121).expect("small") - 60;
+            match self {
+                Shape::Steady => 0,
+                Shape::Overlap => -[0, FRAME, 1, 0, 2 * FRAME, 270][segment % 6],
+                Shape::Jitter if segment > 0 => pattern * 90,
+                Shape::Jitter => 0,
+                Shape::StepBack { ticks, .. } if segment >= 6 => -ticks,
+                Shape::StepBack { .. } => 0,
+            }
+        }
+    }
+
+    type Located = ([u8; 4], std::ops::Range<usize>);
+
+    fn children(data: &[u8], range: std::ops::Range<usize>) -> Vec<Located> {
+        let mut found = Vec::new();
+        let mut at = range.start;
+        while at + 8 <= range.end {
+            let size = u32::from_be_bytes(data[at..at + 4].try_into().expect("four")) as usize;
+            let kind: [u8; 4] = data[at + 4..at + 8].try_into().expect("four");
+            if size < 8 || at + size > range.end {
+                break;
+            }
+            found.push((kind, at + 8..at + size));
+            at += size;
+        }
+        found
+    }
+
+    /// `segment` with the `tfdt` of `track` moved by `by` ticks.
+    fn moved(segment: &[u8], track: u32, by: i64) -> Bytes {
+        let mut out = segment.to_vec();
+        for (_, moof) in children(segment, 0..segment.len())
+            .into_iter()
+            .filter(|(kind, _)| kind == b"moof")
+        {
+            for (_, traf) in children(segment, moof)
+                .into_iter()
+                .filter(|(kind, _)| kind == b"traf")
+            {
+                let parts = children(segment, traf);
+                let part = |name: &[u8; 4]| {
+                    parts
+                        .iter()
+                        .find(|(k, _)| k == name)
+                        .expect("box")
+                        .1
+                        .clone()
+                };
+                let tfhd = part(b"tfhd");
+                let id = u32::from_be_bytes(
+                    segment[tfhd.start + 4..tfhd.start + 8]
+                        .try_into()
+                        .expect("four"),
+                );
+                if id != track {
+                    continue;
+                }
+                let tfdt = part(b"tfdt");
+                let time = tfdt.start + 4;
+                if segment[tfdt.start] == 0 {
+                    let was = i64::from(u32::from_be_bytes(
+                        segment[time..time + 4].try_into().expect("four"),
+                    ));
+                    let now = u32::try_from((was + by).max(0)).expect("a time");
+                    out[time..time + 4].copy_from_slice(&now.to_be_bytes());
+                } else {
+                    let was = i64::try_from(u64::from_be_bytes(
+                        segment[time..time + 8].try_into().expect("eight"),
+                    ))
+                    .expect("a time");
+                    let now = u64::try_from((was + by).max(0)).expect("a time");
+                    out[time..time + 8].copy_from_slice(&now.to_be_bytes());
+                }
+            }
+        }
+        Bytes::from(out)
     }
 
     /// One source: its clocks, its outages and one picture that lasts longer
@@ -1561,7 +1645,6 @@ mod tests {
         .expect("segmenter builds");
         let (video_rate, audio_rate) = (u64::from(source.video_rate), u64::from(source.audio_rate));
         let (mut video_time, mut audio_time) = (0u64, 0u64);
-        let (mut decode_at, mut last_decode) = (0i64, -1i64);
         for frame in 0..SOURCE_FRAMES {
             for lost in source.outages.iter().filter(|o| o.at_frame == frame) {
                 if lost.video {
@@ -1583,32 +1666,11 @@ mod tests {
                 }
                 _ => source.frame_duration,
             };
-            let (interval, stated, decode) = match source.shape {
-                Shape::Steady => (duration, duration, None),
-                Shape::Uneven { jitter_ms } => {
-                    let interval = duration * [1, 1, 2, 1, 1, 3, 1, 2][frame as usize % 8];
-                    let moved = i64::from(frame * 37 % 121) - 60;
-                    let at = (decode_at
-                        + moved.clamp(-jitter_ms, jitter_ms) * i64::from(source.video_rate) / 1000)
-                        .max(last_decode + 1);
-                    (interval, interval + duration, Some(at))
-                }
-                Shape::StepBack { ticks, .. } => {
-                    if frame == 600 {
-                        decode_at -= ticks;
-                    }
-                    (duration, duration, Some(decode_at))
-                }
-            };
-            if let Some(at) = decode {
-                last_decode = at;
-            }
-            let picture = Sample::new(vec![0; 9], decode, decode, Some(stated), frame % 60 == 0);
+            let picture = Sample::new(vec![0; 9], None, None, Some(duration), frame % 60 == 0);
             segmenter
                 .push(video, picture.expect("valid timing"))
                 .expect("push");
-            decode_at += i64::from(interval);
-            video_time += u64::from(interval);
+            video_time += u64::from(duration);
             while audio_time * video_rate <= video_time * audio_rate {
                 let sound = Sample::new(vec![0x5A; 9], None, None, Some(source.audio_frame), true);
                 segmenter
@@ -1625,7 +1687,8 @@ mod tests {
                 segmenter
                     .take_ready_segments()
                     .into_iter()
-                    .map(|segment| Bytes::from(segment.bytes)),
+                    .enumerate()
+                    .map(|(at, segment)| moved(&segment.bytes, 1, source.shape.shift(at))),
             )
             .collect();
         Route {
@@ -1755,14 +1818,8 @@ mod tests {
             ),
         ];
         let shaped_sources = [
-            shaped(
-                "variable rate, stated a frame long",
-                Shape::Uneven { jitter_ms: 0 },
-            ),
-            shaped(
-                "variable rate, 60 ms jitter",
-                Shape::Uneven { jitter_ms: 60 },
-            ),
+            shaped("stated a frame too long", Shape::Overlap),
+            shaped("60 ms jitter", Shape::Jitter),
             shaped(
                 "clock back one frame",
                 Shape::StepBack {
