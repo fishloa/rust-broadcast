@@ -2231,20 +2231,14 @@ impl ProgramSegmenter {
     /// The programme breaks: the segment that is open ends, with the time that
     /// the leading track had no media for before the break.
     fn break_at(&mut self, at: &Break) {
-        let Some(lead) = self.timed_by().map(|t| t.track_id) else {
+        let lead = self.timed_by().map(|t| (t.track_id, t.timescale));
+        let Some((lead, scale)) = lead.filter(|_| self.anchor.is_some()) else {
             return;
         };
-        let (opens, pts) = at.opens;
-        let Some(scale) = self.spec_of(opens).map(|t| t.timescale) else {
-            return;
-        };
-        if self.anchor.is_none() {
-            return;
-        }
         self.leave_gap(lead, Some(at.at), at.gap, false);
         self.record_break(at.hole);
         self.pending_anchor = Some(MediaAnchor {
-            source_90k: rescale_to_90k(pts, scale),
+            source_90k: rescale_to_90k(at.opens, scale),
             timeline_ns: self.playlist.end_ns(),
         });
     }
