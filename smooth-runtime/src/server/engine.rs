@@ -805,15 +805,11 @@ fn chunk_timeline(
         let Some(track) = find_track(&tracks, key) else {
             continue;
         };
-        let (Some(first), Some(last)) = (track.samples.first(), track.samples.last()) else {
+        let Some(first) = track.samples.first() else {
             continue;
         };
         let timescale = track.spec.timescale;
         let own_start = to_smooth_ticks(decode_ticks(first), timescale);
-        let own_end = to_smooth_ticks(
-            decode_ticks(last).saturating_add(stated_duration(last)),
-            timescale,
-        );
         if chunks
             .last()
             .is_some_and(|chunk| own_start < chunk.start.saturating_add(chunk.duration))
@@ -831,10 +827,7 @@ fn chunk_timeline(
         chunks.push(ChunkTiming {
             sequence: *sequence,
             start: own_start,
-            duration: fragment
-                .summary
-                .duration
-                .min(own_end.saturating_sub(own_start)),
+            duration: fragment.summary.duration,
         });
     }
     Ok(chunks)
@@ -846,10 +839,6 @@ fn chunk_timeline(
 fn decode_ticks(sample: &Sample) -> u64 {
     let dts = sample.timing.and_then(|t| t.dts()).unwrap_or(0).max(0);
     u64::try_from(dts).unwrap_or(u64::MAX)
-}
-
-fn stated_duration(sample: &Sample) -> u64 {
-    u64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0))
 }
 
 /// The demuxer's report for a media segment damaged mid-box.
