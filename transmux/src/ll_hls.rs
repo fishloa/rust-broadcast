@@ -183,6 +183,9 @@ pub struct SegmentInfo {
     /// The segment opens a new media timeline: a caller renders
     /// `#EXT-X-DISCONTINUITY` before it (RFC 8216 §4.3.2.3).
     pub discontinuous: bool,
+    /// The media time, on the `tfdt` clock, at which the segment starts; `None`
+    /// for a segment a caller built itself.
+    pub media_start: Option<Duration>,
 }
 
 impl SegmentInfo {
@@ -195,6 +198,7 @@ impl SegmentInfo {
             segment_seq,
             part_count: 0,
             discontinuous: false,
+            media_start: None,
         }
     }
 
@@ -209,6 +213,13 @@ impl SegmentInfo {
     #[must_use]
     pub fn with_discontinuous(mut self, discontinuous: bool) -> Self {
         self.discontinuous = discontinuous;
+        self
+    }
+
+    /// State the media time at which the segment starts.
+    #[must_use]
+    pub fn with_media_start(mut self, media_start: Option<Duration>) -> Self {
+        self.media_start = media_start;
         self
     }
 }
@@ -1731,7 +1742,8 @@ impl LlHlsSegmenter {
     /// Emit the whole segment over `pending[..splits[track]]` of every track
     /// and drop those samples. A track with no samples in the segment is
     /// marked so its next segment re-anchors to the origin; nothing is
-    /// emitted when no track has any.
+    /// emitted when no track has any. The follower shares the leader's zero,
+    /// so the anchor's `seg_base_decode` is the leader's segment start too.
     fn finish_follower_segment(
         &mut self,
         segment_seq: u32,
@@ -1772,12 +1784,17 @@ impl LlHlsSegmenter {
             bytes = crate::pipeline::build_media_segment(self.next_seq, &seg_frags)?;
             self.next_seq += 1;
         }
+        let media_start = Some(ticks_duration(
+            self.tracks[self.anchor].seg_base_decode(),
+            self.tracks[self.anchor].spec.timescale,
+        ));
         self.ready.push_back(LlHlsStageOutput::Segment(SegmentInfo {
             bytes,
             duration,
             segment_seq,
             part_count,
             discontinuous: core::mem::take(&mut self.pending_discontinuity),
+            media_start,
         }));
 
         for (t, &split) in self.tracks.iter_mut().zip(splits) {
@@ -2018,12 +2035,17 @@ impl LlHlsSegmenter {
         } else {
             self.next_part_index
         };
+        let media_start = Some(ticks_duration(
+            self.tracks[self.anchor].seg_base_decode(),
+            self.tracks[self.anchor].spec.timescale,
+        ));
         self.ready.push_back(LlHlsStageOutput::Segment(SegmentInfo {
             bytes,
             duration,
             segment_seq: self.current_segment,
             part_count,
             discontinuous: core::mem::take(&mut self.pending_discontinuity),
+            media_start,
         }));
         if self.record_cuts {
             let cuts = core::mem::take(&mut self.current_cuts);
