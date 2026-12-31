@@ -1321,9 +1321,13 @@ impl Places {
 
     fn hand_out(&mut self, n: usize, sample: Sample, shift: i64, gap: i64) {
         let part_us = self.part_us();
+        // Where one stopped that is waited for no longer says nothing of the others.
         let served = self.tracks.iter().filter(|t| t.served);
-        let reached_us = served.filter_map(|t| Some(t.served_us(t.end?) + t.holes_us));
-        let reached_us = reached_us.min();
+        let reached = |t: &Track| Some(t.served_us(t.end?) + t.holes_us);
+        let comes = |t: &&Track| self.quiet_us(t, None) <= self.patience_us(t);
+        let going_on = served.clone().filter(comes);
+        let reached_us = going_on.filter_map(reached).min();
+        let reached_us = reached_us.or(served.filter_map(reached).max());
         let track = &mut self.tracks[n];
         track.served = true;
         track.gap = track.gap.min(0);
