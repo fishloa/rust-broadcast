@@ -10,7 +10,7 @@ For hosts that parse CPIX documents from outside. Unknown usage-rule filters no 
 
 ## Changed
 
-- Dependencies: `aes` 0.9, `cbc` 0.2, `cipher` 0.5, `hmac` 0.13 and `sha2` 0.11, `quick-xml` 0.43. Decrypted content keys and written documents are byte-identical (#5269).
+- Dependencies: `aes` 0.9, `cbc` 0.2, `cipher` 0.5, `hmac` 0.13 and `sha2` 0.11. Decrypted content keys and written documents are byte-identical (#5269).
 
 ## Upgrading
 

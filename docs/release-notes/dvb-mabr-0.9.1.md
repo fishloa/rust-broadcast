@@ -14,7 +14,7 @@ For hosts that parse DVB-MABR session-configuration XML from outside. A configur
 
 ## Changed
 
-- `quick-xml` 0.43; the XML reader error messages keep their wording.
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ## Upgrading
 

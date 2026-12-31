@@ -37,7 +37,8 @@ The attributes that the element syntax boxes of TTML2 list together are structs 
 
 ## Changed
 
-- `quick-xml` 0.43; parsed documents and written bytes are unchanged (#5269).
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
+- Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
 
 ## Upgrading
 

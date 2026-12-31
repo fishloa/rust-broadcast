@@ -14,7 +14,6 @@ For Smooth Streaming clients and origins. A live session now recovers after frag
 - **A live session no longer grows by about 50 bytes per fragment** (4.3 MB a day of two streams) (#5254).
 - **Limits**: `SmoothClientConfig::{max_streams, max_chunks, max_inflight_fragments}` (8/16/32/64 streams, 100 000 to 3 200 000 chunks and 4 to 32 fetches by profile): streams over the limit are left out and reported as one `TrackDropped` damage with cause `LimitExceeded` (#5193).
 - **The origin** keeps the media of a segment whose last sample lasts longer than 429 s and states the longest duration it can (#5260).
-- Dependencies: `quick-xml` 0.43; parsed manifests and written bytes are unchanged.
 
 ## What is new
 

@@ -2,11 +2,11 @@
 
 _Released 2026-12-30._
 
-For hosts that parse XML from outside (DASH, Smooth, CPIX, DVB-MABR) and for every command-line tool of the workspace. A short document with a long namespace URI cost memory in the product of its length and its element count; each namespace declaration is now resolved once and the copied namespace text is bounded. `quick-xml` moves to 0.43.
+For hosts that parse XML from outside (DASH, Smooth, CPIX, DVB-MABR) and for every command-line tool of the workspace. A short document with a long namespace URI cost memory in the product of its length and its element count; each namespace declaration is now resolved once and the copied namespace text is bounded.
 
 ## Security
 
-**A long namespace URI is no longer copied for every element and namespace prefix below it.** `xml::read_tree` spent 685 MB on a 128 KB document holding one 64 KB `xmlns:x` value and 10 000 small elements; it now holds 2 MB (#5214). Each declaration is normalized and checked once, and the namespace URIs a tree keeps are bounded by `XmlLimits::max_namespace_ratio`, refused with `LimitExceeded` naming `namespace_bytes`. XML error messages keep their full description under `quick-xml` 0.43 thanks to `xml_error::describe_reader` and `xml_error::describe_write`. Limits, DOCTYPE refusal, entity handling and error positions are unchanged.
+**A long namespace URI is no longer copied for every element and namespace prefix below it.** `xml::read_tree` spent 685 MB on a 128 KB document holding one 64 KB `xmlns:x` value and 10 000 small elements; it now holds 2 MB (#5214). Each declaration is normalized and checked once, and the namespace URIs a tree keeps are bounded by `XmlLimits::max_namespace_ratio`, refused with `LimitExceeded` naming `namespace_bytes`. Limits, DOCTYPE refusal, entity handling and error positions are unchanged.
 
 ## New
 
@@ -18,7 +18,6 @@ For hosts that parse XML from outside (DASH, Smooth, CPIX, DVB-MABR) and for eve
 ## Behaviour changes
 
 - A document whose namespace text exceeds the new limits is refused (`LimitExceeded` naming `namespace_bytes`). The limits are generous (1 MiB floor on `Embedded`, 4 MiB on the others); real DVB and CPIX manifests are well under them. Use `with_max_namespace_ratio` / `with_namespace_floor_bytes` to adjust.
-- A `quick-xml` fault now carries its full description again (0.43 reduced it to a short text).
 
 ## Upgrading
 

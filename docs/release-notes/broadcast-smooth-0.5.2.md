@@ -18,7 +18,7 @@ For code that reads or writes Smooth Streaming manifests: attributes the model u
 
 ## Changed
 
-- `quick-xml` 0.43; XML error messages keep their wording and position.
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ## Upgrading
 
