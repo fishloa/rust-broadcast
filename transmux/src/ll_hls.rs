@@ -184,7 +184,7 @@ pub struct SegmentInfo {
     /// `#EXT-X-DISCONTINUITY` before it (RFC 8216 §4.3.2.3).
     pub discontinuous: bool,
     /// The media time, on the `tfdt` clock, at which the segment starts; `None`
-    /// for a segment a caller built itself.
+    /// for a follower's segment or one a caller built itself.
     pub media_start: Option<Duration>,
 }
 
