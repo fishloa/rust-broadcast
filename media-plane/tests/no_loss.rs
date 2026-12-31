@@ -387,7 +387,11 @@ fn a_source_that_loses_nothing_is_served_as_it_is() {
         } else if !(lasts[0] - 0.1..lasts[0].max(lasts[1]) + 0.1).contains(&ends) {
             Some(format!("{ends:.3} s stated for {lasts:.3?} s"))
         } else {
-            short_segment(of_main).or_else(|| misplaced(&playlists, source, *left_out))
+            // Without media beside the pictures, or in a playlist of pictures alone, parts without
+            // media stand in segments of their own.
+            let apart = *split || of_main.iter().any(|s| s.bytes.is_empty());
+            let short = short_segment(of_main).filter(|_| !apart);
+            short.or_else(|| misplaced(&playlists, source, *left_out))
         };
         found.map(|found| format!("{found}: {name}"))
     };
