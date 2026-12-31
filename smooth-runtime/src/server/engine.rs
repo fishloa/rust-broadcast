@@ -776,12 +776,14 @@ fn build_plan(
 const FIRST_TRACK_ID: u32 = 1;
 
 /// One track's chunk timeline over the window, in the track's own timeline.
-/// A chunk starts at its segment's own first-sample time and lasts its
-/// fragment's `trun` sum, so it depends on no other segment of the window and
-/// keeps its start and duration while the window slides. A segment that
-/// starts before the end of the chunk listed before it (stated durations too
-/// long, a clock step) lists no chunk: the manifest's starts must rise and
-/// its chunks must not overlap.
+/// A chunk always starts at its segment's own first-sample time, so its start
+/// depends on no other segment and never changes while it is listed. It lasts
+/// its fragment's `trun` sum, cut back to the start of the next chunk when the
+/// stated durations run past it, so a chunk's duration only ever gets
+/// shorter, once, when its successor arrives; `c@d` may then be less than the
+/// `trun` sum, and the start names the chunk. A segment that starts at or
+/// before the start of the chunk before it (a clock step back) lists no chunk:
+/// the manifest's starts must rise.
 fn chunk_timeline(
     init: &[u8],
     segments: &[(SegmentSeq, Bytes)],
@@ -809,10 +811,7 @@ fn chunk_timeline(
         };
         let timescale = track.spec.timescale;
         let own_start = to_smooth_ticks(decode_ticks(first), timescale);
-        if chunks
-            .last()
-            .is_some_and(|chunk| own_start < chunk.start.saturating_add(chunk.duration))
-        {
+        if chunks.last().is_some_and(|chunk| own_start <= chunk.start) {
             continue;
         }
         let Ok(fragment) = packager.package_track_fragment(
@@ -823,6 +822,9 @@ fn chunk_timeline(
         ) else {
             continue;
         };
+        if let Some(before) = chunks.last_mut() {
+            before.duration = before.duration.min(own_start - before.start);
+        }
         chunks.push(ChunkTiming {
             sequence: *sequence,
             start: own_start,
@@ -1478,9 +1480,21 @@ mod tests {
         audio: bool,
     }
 
+    /// How the pictures are timed: evenly, with the unevenness of a variable
+    /// frame rate (each picture stated one frame too long, its decode time
+    /// moved by up to `jitter_ms`), or with the clock stepped back by `ticks`
+    /// at frame 600. A step back may leave the segments behind it out.
+    #[derive(Clone, Copy)]
+    enum Shape {
+        Steady,
+        Uneven { jitter_ms: i64 },
+        StepBack { ticks: i64, leaves_out: bool },
+    }
+
     /// One source: its clocks, its outages and one picture that lasts longer
     /// than the others (`(frame, seconds)`).
     struct Source {
+        shape: Shape,
         name: &'static str,
         video_rate: u32,
         frame_duration: u32,
@@ -1511,6 +1525,7 @@ mod tests {
         long_frame: Option<(u32, u64)>,
     ) -> Source {
         Source {
+            shape: Shape::Steady,
             name,
             video_rate,
             frame_duration,
@@ -1518,6 +1533,13 @@ mod tests {
             audio_frame: AAC_FRAME_DUR,
             outages,
             long_frame,
+        }
+    }
+
+    fn shaped(name: &'static str, shape: Shape) -> Source {
+        Source {
+            shape,
+            ..source(name, 90_000, 3_000, 48_000, &[], None)
         }
     }
 
@@ -1539,6 +1561,7 @@ mod tests {
         .expect("segmenter builds");
         let (video_rate, audio_rate) = (u64::from(source.video_rate), u64::from(source.audio_rate));
         let (mut video_time, mut audio_time) = (0u64, 0u64);
+        let (mut decode_at, mut last_decode) = (0i64, -1i64);
         for frame in 0..SOURCE_FRAMES {
             for lost in source.outages.iter().filter(|o| o.at_frame == frame) {
                 if lost.video {
@@ -1560,11 +1583,32 @@ mod tests {
                 }
                 _ => source.frame_duration,
             };
-            let picture = Sample::new(vec![0; 9], None, None, Some(duration), frame % 60 == 0);
+            let (interval, stated, decode) = match source.shape {
+                Shape::Steady => (duration, duration, None),
+                Shape::Uneven { jitter_ms } => {
+                    let interval = duration * [1, 1, 2, 1, 1, 3, 1, 2][frame as usize % 8];
+                    let moved = i64::from(frame * 37 % 121) - 60;
+                    let at = (decode_at
+                        + moved.clamp(-jitter_ms, jitter_ms) * i64::from(source.video_rate) / 1000)
+                        .max(last_decode + 1);
+                    (interval, interval + duration, Some(at))
+                }
+                Shape::StepBack { ticks, .. } => {
+                    if frame == 600 {
+                        decode_at -= ticks;
+                    }
+                    (duration, duration, Some(decode_at))
+                }
+            };
+            if let Some(at) = decode {
+                last_decode = at;
+            }
+            let picture = Sample::new(vec![0; 9], decode, decode, Some(stated), frame % 60 == 0);
             segmenter
                 .push(video, picture.expect("valid timing"))
                 .expect("push");
-            video_time += u64::from(duration);
+            decode_at += i64::from(interval);
+            video_time += u64::from(interval);
             while audio_time * video_rate <= video_time * audio_rate {
                 let sound = Sample::new(vec![0x5A; 9], None, None, Some(source.audio_frame), true);
                 segmenter
@@ -1593,7 +1637,8 @@ mod tests {
     }
 
     /// Slide the window over every segment of `source`: a chunk keeps its
-    /// start and duration for as long as it is listed, the manifest states
+    /// start for as long as it is listed and its duration only ever gets
+    /// shorter, once, by the overlap with its successor, the manifest states
     /// what the plan holds with rising starts, and every listed chunk serves
     /// a fragment that carries the listed start.
     fn assert_chunks_keep_their_times(source: &Source) {
@@ -1601,7 +1646,7 @@ mod tests {
         let route = lossy_route(source);
         assert!(route.published.len() > WINDOW_SEGMENTS, "{name}");
         let (origin, window) = sliding(&route, WINDOW_SEGMENTS);
-        let mut first_seen: std::collections::HashMap<(String, u32), (u64, u64)> =
+        let mut first_seen: std::collections::HashMap<(String, u32), (u64, u64, u32)> =
             std::collections::HashMap::new();
         for first in 0..=route.published.len() - WINDOW_SEGMENTS {
             *locked(&window) = route.published[first..first + WINDOW_SEGMENTS].to_vec();
@@ -1637,16 +1682,37 @@ mod tests {
                     .collect();
                 let listed_sequences: Vec<SegmentSeq> =
                     stream.chunks.iter().map(|c| c.sequence).collect();
-                assert_eq!(listed_sequences, carrying, "{name} window {first}");
+                if matches!(
+                    source.shape,
+                    Shape::StepBack {
+                        leaves_out: true,
+                        ..
+                    }
+                ) {
+                    assert!(
+                        listed_sequences.iter().all(|s| carrying.contains(s)),
+                        "{name} window {first}"
+                    );
+                } else {
+                    assert_eq!(listed_sequences, carrying, "{name} window {first}");
+                }
                 assert!(
                     held.windows(2).all(|w| w[0].0 < w[1].0),
                     "{name} window {first}: {held:?}"
                 );
                 for chunk in &stream.chunks {
                     let at = (stream.key.name(), chunk.sequence.value());
-                    let times = (chunk.start, chunk.duration);
-                    let before = *first_seen.entry(at.clone()).or_insert(times);
-                    assert_eq!(before, times, "{name} window {first}: {at:?} moved");
+                    let seen =
+                        first_seen
+                            .entry(at.clone())
+                            .or_insert((chunk.start, chunk.duration, 0));
+                    assert_eq!(seen.0, chunk.start, "{name} window {first}: {at:?} moved");
+                    assert!(chunk.duration <= seen.1, "{name} window {first}: {at:?}");
+                    if chunk.duration < seen.1 {
+                        seen.1 = chunk.duration;
+                        seen.2 += 1;
+                    }
+                    assert!(seen.2 <= 1, "{name} window {first}: {at:?} shortened twice");
                     let response =
                         fragment_request(&origin, stream.key, stream.bitrate, chunk.start);
                     let bytes = fragment_bytes(response);
@@ -1658,7 +1724,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chunk_keeps_its_start_and_duration_while_it_is_listed() {
+    fn a_chunk_keeps_its_start_and_only_ever_gets_shorter_once() {
         const BOTH: &[Outage] = &[outage(510, 6, true, true)];
         const SOUND: &[Outage] = &[outage(510, 6, false, true)];
         const PICTURES: &[Outage] = &[outage(510, 6, true, false)];
@@ -1688,7 +1754,31 @@ mod tests {
                 Some((200, 3)),
             ),
         ];
-        for source in &sources {
+        let shaped_sources = [
+            shaped(
+                "variable rate, stated a frame long",
+                Shape::Uneven { jitter_ms: 0 },
+            ),
+            shaped(
+                "variable rate, 60 ms jitter",
+                Shape::Uneven { jitter_ms: 60 },
+            ),
+            shaped(
+                "clock back one frame",
+                Shape::StepBack {
+                    ticks: 3_000,
+                    leaves_out: false,
+                },
+            ),
+            shaped(
+                "clock back 10 s",
+                Shape::StepBack {
+                    ticks: 900_000,
+                    leaves_out: true,
+                },
+            ),
+        ];
+        for source in sources.iter().chain(&shaped_sources) {
             assert_chunks_keep_their_times(source);
         }
     }
