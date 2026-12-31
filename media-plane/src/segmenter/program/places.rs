@@ -138,9 +138,7 @@ struct Held {
     usually_us: i128,
     /// For how much longer than usual the programme had nothing.
     nothing_us: i128,
-    /// How much media the others had since the last sample of its track, if they had any before,
-    /// and where that ends.
-    went_on_us: Option<i128>,
+    /// Where the others had got, in microseconds of the programme.
     others_us: Option<i128>,
     /// The programme leaves it out: its time is a gap.
     dropped: bool,
@@ -198,8 +196,6 @@ struct Track {
     usual: Lately,
     behind: Lately,
     heard: Heard,
-    /// Where the others had got at its last sample, in microseconds.
-    others_us: Option<i128>,
     /// The source said that its timeline breaks before the next sample.
     reported: bool,
     /// Its next sample is its first one behind a break.
@@ -233,7 +229,6 @@ impl Track {
             usual: Lately::default(),
             behind: Lately::default(),
             heard: Heard::default(),
-            others_us: None,
             reported: false,
             resumes: false,
             from_us: None,
@@ -678,8 +673,6 @@ impl Places {
             self.back = Some(now);
         }
         let track = &mut self.tracks[n];
-        let others_were = std::mem::replace(&mut track.others_us, furthest_us);
-        let went_on_us = furthest_us.zip(others_were).map(|(us, were)| us - were);
         let silence = track.heard.at(now, short);
         let lasts = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
         if track.waits.is_empty() && track.follows(at) && silence.is_usual() {
@@ -697,7 +690,6 @@ impl Places {
             silent_us: silence.lasted_us,
             usually_us: track.heard.usually.0,
             nothing_us: (nothing.lasted_us - nothing.before_us).max(0),
-            went_on_us,
             others_us: furthest_us,
             dropped,
         });
@@ -833,7 +825,7 @@ impl Places {
         if forward && steps && !track.reported && !track.is_unusual(lasts_us) {
             return Verdict::Gap;
         }
-        if self.joins(n, absence).is_some() {
+        if absence.by != By::Length && self.joins(n, absence).is_some() {
             return Verdict::Jump;
         }
         if forward && steps && !may_be_lost && self.clock_steps(n, absence) {
@@ -1066,24 +1058,23 @@ impl Places {
         })
     }
 
-    /// The step of the track at `n` is one of its own clock: nothing was silent for as long, the
-    /// others came by less than half of it since the track's last sample, and they go on to where
-    /// it steps to, or for as long as one is waited for, without a step.
+    /// The step of the track at `n` is one of its own clock: nothing was silent for as long, for
+    /// the most part of it the track is ahead of the others more than usual, and they go on to
+    /// where it steps to, or for as long as one is waited for, without a step.
     fn clock_steps(&self, n: usize, absence: &Absence) -> bool {
         let (track, part_us) = (&self.tracks[n], self.part_us());
-        let Some((went_on_us, others_us)) = track
-            .waits
-            .front()
-            .and_then(|held| held.went_on_us.zip(held.others_us))
-        else {
+        let Some(others_us) = track.waits.front().and_then(|held| held.others_us) else {
             return false;
         };
         let to_us = track.place_us(absence.to);
-        2 * went_on_us < track.lasts_us(absence)
+        let behind_us = self.others(n).map(|other| other.behind.0).max();
+        let ahead_us = to_us - others_us - behind_us.unwrap_or(0);
+        2 * ahead_us > track.lasts_us(absence)
             && self.others(n).any(|other| {
                 let goes_on = other.absence(part_us).is_none() && !self.is_silent(other);
                 let reach_us = other.reach_us(part_us).filter(|_| goes_on);
-                reach_us.is_some_and(|us| us >= to_us || us - others_us > self.patience_us(other))
+                let far = |us| us >= to_us || us - others_us > self.patience_us(other);
+                reach_us.is_some_and(far)
             })
     }
 
