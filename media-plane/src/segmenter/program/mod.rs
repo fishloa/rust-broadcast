@@ -1057,6 +1057,8 @@ pub struct ProgramSegmenter {
     pub(crate) pending_anchor: Option<MediaAnchor>,
     /// The segments with time that the leading track had no media for.
     without_media: BTreeMap<u32, Duration>,
+    /// Samples of the tracks that go with the leading one, until that has a place.
+    unplaced: VecDeque<(TrackId, Sample)>,
     /// The last sample segmented of this track lasts longer than a part: the
     /// ticks, of the timescale it is segmented in, that the parts do not
     /// count for it, until the track's next sample.
@@ -1768,6 +1770,7 @@ impl ProgramSegmenter {
             captions_scan_complete: false,
             part_target_published: None,
             without_media: BTreeMap::new(),
+            unplaced: VecDeque::new(),
             held_over: None,
             segment_earliest_pts: BTreeMap::new(),
             places: Places::new(bounds(&config)),
@@ -1901,16 +1904,9 @@ impl ProgramSegmenter {
                 if self.gap.is_some() {
                     continue;
                 }
-                let subtitles = |f: &&mut SubtitleFollower| f.source_track_id == track_id;
-                if self.subtitle_followers.iter_mut().any(|f| subtitles(&f)) {
-                    let mut sample = sample;
-                    let shift = self.shift_with_lead(track_id);
-                    if let Some(timing) = &mut sample.timing {
-                        timing.shift(shift.saturating_neg());
-                    }
-                    for follower in self.subtitle_followers.iter_mut().filter(subtitles) {
-                        follower.push(&sample);
-                    }
+                if self.is_subtitles(track_id) {
+                    self.unplaced.push_back((track_id, sample));
+                    self.segment_placed();
                     continue;
                 }
                 let findings = self.observe_captions(
@@ -2094,21 +2090,50 @@ impl ProgramSegmenter {
     fn keep_time(&mut self, track_id: TrackId, sample: Sample) {
         if self.clocked_tracks().any(|t| t.track_id == track_id) {
             self.places.feed(track_id, sample, self.now);
-            self.segment_placed();
-            return;
+        } else {
+            self.unplaced.push_back((track_id, sample));
         }
-        self.segment_now(Waiting {
-            placed: Placed {
-                track_id,
-                sample,
-                shift: self.shift_with_lead(track_id),
-                gap: 0,
-                resumes: false,
-                rests: false,
-                reached_us: None,
-            },
-            clocked: false,
-        });
+        self.segment_placed();
+    }
+
+    /// Segment the samples of the tracks without a place of their own, once it is known where the
+    /// leading track goes on.
+    fn segment_unplaced(&mut self) {
+        let most = self.config.limits.pending.max_samples.get();
+        while !self.places.lead_waits() || self.unplaced.len() > most {
+            let Some((track_id, mut sample)) = self.unplaced.pop_front() else {
+                return;
+            };
+            let at = sample.timing.and_then(|t| t.dts().or(t.pts()));
+            let shift = at.zip(self.scale_of(track_id));
+            let shift = shift.map_or(0, |(at, scale)| self.places.shift_with_lead(at, scale));
+            if self.is_subtitles(track_id) {
+                if let Some(timing) = &mut sample.timing {
+                    timing.shift(shift.saturating_neg());
+                }
+                let of = |f: &&mut SubtitleFollower| f.source_track_id == track_id;
+                let followers = self.subtitle_followers.iter_mut();
+                followers.filter(of).for_each(|f| f.push(&sample));
+                continue;
+            }
+            self.segment_now(Waiting {
+                placed: Placed {
+                    track_id,
+                    sample,
+                    shift,
+                    gap: 0,
+                    resumes: false,
+                    rests: false,
+                    reached_us: None,
+                },
+                clocked: false,
+            });
+        }
+    }
+
+    fn is_subtitles(&self, track_id: TrackId) -> bool {
+        let mut followers = self.subtitle_followers.iter();
+        followers.any(|f| f.source_track_id == track_id)
     }
 
     /// Segment the samples that wait: no more comes before what follows.
@@ -2137,6 +2162,7 @@ impl ProgramSegmenter {
         if let Some(part) = self.seg.part_target() {
             self.places.parts_last(part);
         }
+        self.segment_unplaced();
     }
 
     fn segment_from_start(&mut self, waiting: Waiting) {
@@ -2268,13 +2294,6 @@ impl ProgramSegmenter {
         let followed = |id: TrackId| followers.iter().any(|f| f.source_track_id == id);
         self.places
             .on_tracks(&self.published_tracks, lead, followed);
-    }
-
-    /// What to take from the times of a track that the clock does not place:
-    /// it goes with the track that the segments are timed by.
-    fn shift_with_lead(&self, track_id: TrackId) -> i64 {
-        self.spec_of(track_id)
-            .map_or(0, |own| self.places.shift_with_lead(own.timescale))
     }
 
     /// Start a track of the segmenter where the programme's timeline has its
