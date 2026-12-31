@@ -907,13 +907,25 @@ async fn assert_every_output(kind: Kind) {
             Rig::new(pull, *turn, Arc::clone(&route)).run().await;
             let served = Served::new(&route, kind);
             served.dump(&case, &["media.m3u8"]).await;
-            let marks = usize::from(*jumps);
+            // A segment of a transport stream cannot end at a loss: the time is in one of them, on
+            // the source's own clock, which a player follows without a mark. These sources do not
+            // say that there is a break, the others do.
+            let unsaid =
+                matches!(pull, Pull::HlsTs | Pull::Smooth | Pull::TsHttp) && turn.silence_s > 0;
+            let lost = unsaid && kind.container() == Container::MpegTs;
+            let marks = usize::from(*jumps && !lost);
             let media = served.playlist("media.m3u8").await;
             let at = marked(&media);
             assert_eq!(at.len(), marks, "{case}: marks at {at:?}");
             let demuxed_ts = matches!(pull, Pull::HlsTs | Pull::HlsMarked | Pull::TsHttp);
+            let mut with_the_loss = 0;
             for (index, segment) in media.segments.iter().enumerate() {
                 let lasts = segment.duration.get();
+                if lost && lasts > LONGEST_S {
+                    with_the_loss += 1;
+                    assert!(lasts <= LONGEST_S + turn.jump_s as f64, "{case}: {lasts} s");
+                    continue;
+                }
                 let before_jump = demuxed_ts && at.first() == Some(&(index + 1));
                 let spanned = if before_jump { turn.jump_s.max(0) } else { 0 };
                 assert!(
@@ -921,6 +933,7 @@ async fn assert_every_output(kind: Kind) {
                     "{case}: segment {index} lasts {lasts} s"
                 );
             }
+            assert_eq!(with_the_loss, usize::from(lost), "{case}");
             if let [at] = at[..]
                 && pull == Pull::Events
             {
