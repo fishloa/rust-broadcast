@@ -6,18 +6,21 @@
 #![cfg(feature = "test-support")]
 
 mod rig;
+#[path = "rig/wire.rs"]
+mod wire;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use broadcast_core::damage::DamageKind;
 use broadcast_core::ids::TrackId;
-use broadcast_core::stage::Instant;
+use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::Timescale;
-use media_plane::ingress::ProgramId;
+use media_plane::ingress::{ProgramId, SessionEvent};
 use media_plane::segmenter::audio::AudioFollower;
 use media_plane::segmenter::program::{ProgramSegmenter, SegmenterEvent};
 use media_plane::trunk::{RetentionClass, SegmentCursorItem, SegmentEntry, Trunk};
+use media_plane::ts_session::TsIngestSession;
 use test_harness::collect::{CollectMode, media_from_mp4, media_from_ts};
 use transmux::{Sample, TrackSpec};
 
@@ -40,6 +43,16 @@ struct Outage {
     to_ms: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SoundComes {
+    EachFrame,
+    /// In PES packets of so many frames, each when the next one starts, as a
+    /// demuxer hands them on.
+    InPackets(i64),
+    /// A frame comes with the next one and lasts until it, as FLV has it.
+    WithTheNext,
+}
+
 #[derive(Clone, Debug)]
 struct Case {
     tracks: [bool; 3],
@@ -47,9 +60,7 @@ struct Case {
     /// The source comes through MPEG-TS: a picture lasts until the next one
     /// and comes with it.
     in_ts: bool,
-    /// The sound comes in PES packets of so many frames, each when the next
-    /// one starts, as a demuxer hands them on; frame by frame when zero.
-    frames_in_pes: usize,
+    sound_comes: SoundComes,
     sounds_late_ms: [i64; 2],
     outages: Vec<Outage>,
     length_ms: i64,
@@ -116,14 +127,19 @@ impl Case {
                     !self.outages.iter().any(lost)
                 })
                 .collect();
-            if self.in_ts && track == 0 {
+            let sound_comes = if track > 0 {
+                self.sound_comes
+            } else {
+                SoundComes::EachFrame
+            };
+            if (self.in_ts && track == 0) || sound_comes == SoundComes::WithTheNext {
                 for n in 1..of_track.len() {
                     of_track[n - 1].lasts = of_track[n].dts - of_track[n - 1].dts;
-                    of_track[n - 1].at_us = (of_track[n].source_s * 1e6) as i64;
+                    of_track[n - 1].at_us = (of_track[n].source_s * 1e6) as i64 + late_ms * 1000;
                 }
             }
-            if track > 0 && self.frames_in_pes > 0 {
-                let lasts = frame * self.frames_in_pes as i64;
+            if let SoundComes::InPackets(frames) = sound_comes {
+                let lasts = frame * frames;
                 let pes = |a: &Arrival| (a.dts - scale) / lasts;
                 let mut next: Option<(i64, i64)> = None;
                 let mut released = 0;
@@ -164,8 +180,11 @@ impl Case {
     }
 
     fn check(&self) -> Vec<String> {
-        let arrivals = self.arrivals();
-        let (playlists, part_target, reported) = self.serve(&arrivals);
+        self.check_served(&self.arrivals())
+    }
+
+    fn check_served(&self, arrivals: &[Arrival]) -> Vec<String> {
+        let (playlists, part_target, reported) = self.serve(arrivals);
         let mut broken = Vec::new();
         let mut moved: [Option<f64>; 3] = [None; 3];
         let mut served = [0; 3];
@@ -405,8 +424,15 @@ fn outage(tracks: [bool; 3], from_ms: i64, to_ms: i64) -> Outage {
 fn assert_none_broken(cases: impl Iterator<Item = Case>) {
     let mut broken = Vec::new();
     let delivered = |case: Case| {
-        [0, 1, 4, 8].map(|frames_in_pes| Case {
-            frames_in_pes,
+        [
+            SoundComes::EachFrame,
+            SoundComes::InPackets(1),
+            SoundComes::InPackets(4),
+            SoundComes::InPackets(8),
+            SoundComes::WithTheNext,
+        ]
+        .map(|sound_comes| Case {
+            sound_comes,
             ..case.clone()
         })
     };
@@ -437,7 +463,7 @@ fn tracks_that_end_and_return_apart() {
                         tracks: [true, true, false],
                         split,
                         in_ts,
-                        frames_in_pes: 0,
+                        sound_comes: SoundComes::EachFrame,
                         sounds_late_ms: [late_ms, 0],
                         outages: vec![
                             outage(PICTURES, pictures_from, to),
@@ -468,7 +494,7 @@ fn tracks_that_end_within_a_few_frames_of_each_other() {
                         tracks: [true, true, false],
                         split,
                         in_ts,
-                        frames_in_pes: 0,
+                        sound_comes: SoundComes::EachFrame,
                         sounds_late_ms: [late_ms, 0],
                         outages: vec![
                             outage(PICTURES, 6000 - lead_ms.min(0), to),
@@ -499,7 +525,7 @@ fn tracks_that_return_within_a_frame_of_each_other() {
                         tracks,
                         split,
                         in_ts,
-                        frames_in_pes: 0,
+                        sound_comes: SoundComes::EachFrame,
                         sounds_late_ms: [0, 0],
                         outages: vec![
                             outage(PICTURES, 5000, to),
@@ -530,7 +556,7 @@ fn a_second_outage_of_some_tracks() {
                             tracks,
                             split,
                             in_ts,
-                            frames_in_pes: 0,
+                            sound_comes: SoundComes::EachFrame,
                             sounds_late_ms: late_ms,
                             outages: vec![
                                 outage(ALL, 3400, 3400 + first_ms),
@@ -567,7 +593,7 @@ fn a_shorter_outage_soon_after_the_first() {
                             tracks: [true, true, false],
                             split,
                             in_ts,
-                            frames_in_pes: 0,
+                            sound_comes: SoundComes::EachFrame,
                             sounds_late_ms: [200, 0],
                             outages: vec![
                                 outage(ALL, 6100, 6100 + first_ms),
@@ -599,7 +625,7 @@ fn slow_and_uneven_pictures() {
                         tracks: [true, true, sounds],
                         split,
                         in_ts,
-                        frames_in_pes: 0,
+                        sound_comes: SoundComes::EachFrame,
                         sounds_late_ms: [0, 100],
                         outages: vec![outage(ALL, 6000, 6000 + lasts_ms)],
                         length_ms: 13_000 + lasts_ms,
@@ -631,7 +657,7 @@ fn a_source_that_delivers_late_after_the_outage() {
                     tracks: [true, true, false],
                     split,
                     in_ts,
-                    frames_in_pes: 0,
+                    sound_comes: SoundComes::EachFrame,
                     sounds_late_ms: [0, 0],
                     outages: vec![outage(ALL, 6000, back)],
                     length_ms: back + 7000,
@@ -642,6 +668,96 @@ fn a_source_that_delivers_late_after_the_outage() {
         }
     }
     assert_none_broken(cases.into_iter());
+}
+
+/// What the ingest session of a transport stream hands on, and when: the
+/// sound in the packets of the file, the last one before an outage behind it.
+fn arrivals_from(ts: &[u8]) -> Vec<Arrival> {
+    let limits = test_harness::collect::ts_limits();
+    let limits = media_plane::ts_session::test_support::session_limits(limits);
+    let mut session = TsIngestSession::new(limits);
+    let mut tracks = Vec::new();
+    let mut out = Vec::new();
+    let mut zero_s = None;
+    for (at_s, datagram) in wire::sent_at(ts) {
+        let at_us = (at_s * 1e6) as i64;
+        let now = Instant::from_micros(at_us as u64);
+        session.feed(datagram, now).expect("feed");
+        while let Some(event) = session.poll() {
+            match event {
+                SessionEvent::NewProgram { tracks: found, .. } => tracks = found,
+                SessionEvent::Sample {
+                    track_id, sample, ..
+                } => {
+                    let spec = tracks.iter().find(|t| t.track_id == track_id);
+                    let spec = spec.expect("a track");
+                    let track = if spec.config.is_video() { 0 } else { 2 };
+                    let from = f64::from(spec.timescale.get());
+                    let timing = sample.timing.expect("a time");
+                    let source_s = timing.dts().expect("a decode time") as f64 / from;
+                    let lasts = f64::from(timing.duration().unwrap_or(0)) / from;
+                    let zero_s = *zero_s.get_or_insert(source_s);
+                    let scale = SCALES[track] as f64;
+                    out.push(Arrival {
+                        track,
+                        at_us,
+                        source_s: source_s - zero_s,
+                        dts: (source_s * scale).round() as i64,
+                        lasts: (lasts * scale).round() as i64,
+                        sync: sample.flags.is_sync,
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// Packets lost on the way of a real stream, the tracks at different times.
+#[test]
+fn outages_of_a_transport_stream() {
+    let ts = test_fixtures::read("ts/h264-aac-40s.ts");
+    let mut broken = Vec::new();
+    for from_ms in [12_000, 12_470, 12_930, 13_310] {
+        for (picture_ms, sound_ms) in [
+            (4000, 4000),
+            (4000, 4300),
+            (4000, 5000),
+            (4000, 7000),
+            (5000, 4000),
+            (1300, 1300),
+        ] {
+            for split in [false, true] {
+                let case = Case {
+                    tracks: [true, false, true],
+                    split,
+                    in_ts: true,
+                    sound_comes: SoundComes::EachFrame,
+                    sounds_late_ms: [0, 0],
+                    outages: vec![
+                        outage(PICTURES, from_ms, from_ms + picture_ms),
+                        outage(SOUNDS, from_ms, from_ms + sound_ms),
+                    ],
+                    length_ms: 0,
+                    pictures: AT_25_FPS,
+                    delayed: None,
+                };
+                let lost = |is_video: bool, now_s: f64| {
+                    let of = &case.outages[usize::from(!is_video)];
+                    (of.from_ms..of.to_ms).contains(&((now_s * 1000.0) as i64))
+                };
+                let arrivals = arrivals_from(&wire::without(&ts, lost));
+                assert!(arrivals.len() > 1000, "samples");
+                let found = case.check_served(&arrivals);
+                if let Some(first) = found.first() {
+                    broken.push(format!("{first} ({} in all): {case:?}", found.len()));
+                }
+            }
+        }
+    }
+    let count = broken.len();
+    assert!(broken.is_empty(), "{count} cases\n{}", broken.join("\n"));
 }
 
 /// An outage before the first segment has closed. (The segmenter knows a
@@ -656,7 +772,7 @@ fn an_outage_at_the_start() {
                     tracks: [true, true, false],
                     split,
                     in_ts,
-                    frames_in_pes: 0,
+                    sound_comes: SoundComes::EachFrame,
                     sounds_late_ms: [100, 0],
                     outages: vec![outage(lost, from_ms, from_ms + 3000)],
                     length_ms: 9000,

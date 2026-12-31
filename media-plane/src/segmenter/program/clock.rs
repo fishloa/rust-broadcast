@@ -21,10 +21,12 @@
 //! where the one that steps did: up to there that one alone had no media ([`Placed::gap`]).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::{Rounding, Timescale, rescale};
+use transmux::ir::SampleTiming;
 use transmux::pipeline::{Sample, TrackSpec};
 
 /// A larger distance between where a sample ends and the next one starts is a step; a smaller one is
@@ -392,6 +394,21 @@ impl ProgramClock {
     pub(super) fn is_ahead_of(&self, id: TrackId, lead: Option<TrackId>) -> bool {
         let epoch = |id: TrackId| self.tracks.get(&id).map(|track| track.epoch);
         lead.is_some_and(|lead| epoch(id) != epoch(lead))
+    }
+
+    /// A frame of sound lasts as long as the one before it: where a source states the time until the
+    /// next one instead, the rest is a hole.
+    pub(super) fn without_hole(&self, id: TrackId, timing: SampleTiming) -> SampleTiming {
+        let sound = self.tracks.get(&id).filter(|t| !t.is_video && t.measured);
+        let frame = sound.and_then(|t| {
+            let frame = t.end?.saturating_sub(t.began);
+            let hole = i64::from(timing.duration()?).saturating_sub(frame);
+            u32::try_from(frame).ok().filter(|_| t.us(hole) > STEP_US)
+        });
+        match frame.and_then(NonZeroU32::new) {
+            Some(frame) => timing.with_duration(frame),
+            None => timing,
+        }
     }
 
     /// How far beyond the break `sample` of `id` begins, in microseconds, when it goes on where its

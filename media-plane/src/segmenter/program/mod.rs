@@ -2162,7 +2162,10 @@ impl ProgramSegmenter {
     /// sample whose times stepped waits for the next one of its track, which
     /// says whether time is left out before it; what comes meanwhile waits
     /// behind it.
-    fn keep_time(&mut self, track_id: TrackId, sample: Sample) {
+    fn keep_time(&mut self, track_id: TrackId, mut sample: Sample) {
+        if let Some(timing) = &mut sample.timing {
+            *timing = self.clock.without_hole(track_id, *timing);
+        }
         let reached = self.clock.frontier_us();
         let jump = self.leads(track_id)
             && (self.timeline).is_jump(track_id, &sample, None, self.since_origin_us());
