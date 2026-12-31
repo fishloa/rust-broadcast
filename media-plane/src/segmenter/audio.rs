@@ -208,7 +208,7 @@ impl AudioFollower {
     ) -> Option<Self> {
         let writer = trunk.segment_writer()?;
         let next_seq = writer.next_sequence_number().value();
-        let seg = match LlHlsSegmenter::with_part_target_at(
+        let seg = match LlHlsSegmenter::with_part_target_resuming(
             vec![spec.clone()],
             transmux::VIDEO_CLOCK_TIMESCALE,
             target_duration,

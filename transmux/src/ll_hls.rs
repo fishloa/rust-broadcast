@@ -774,7 +774,7 @@ impl LlHlsSegmenter {
     }
 
     /// Where the segmenter that follows this one goes on
-    /// ([`Self::with_part_target_at`]): call after [`Self::flush`].
+    /// ([`Self::with_part_target_resuming`]): call after [`Self::flush`].
     #[doc(hidden)]
     pub fn resume(&self) -> Resume {
         let scale = self.tracks[self.anchor].spec.timescale;
@@ -795,7 +795,7 @@ impl LlHlsSegmenter {
     /// The usual constructor, [`Self::with_part_target`], starts both numbers
     /// at 1.
     #[doc(hidden)]
-    pub fn with_part_target_at(
+    pub fn with_part_target_resuming(
         tracks: Vec<TrackSpec>,
         movie_timescale: impl Into<Timescale>,
         target_duration: Duration,
@@ -824,6 +824,29 @@ impl LlHlsSegmenter {
         }
         seg.next_part_index = 0;
         Ok(seg)
+    }
+
+    /// Build a segmenter that goes on with the given `mfhd.sequence_number`
+    /// and segment number, stating no time before (issue #781). Published
+    /// signature: [`Self::with_part_target_resuming`] carries the rest.
+    #[doc(hidden)]
+    pub fn with_part_target_at(
+        tracks: Vec<TrackSpec>,
+        movie_timescale: impl Into<Timescale>,
+        target_duration: Duration,
+        part_target: Duration,
+        next_seq: u32,
+        current_segment: u32,
+        pending_limits: PendingLimits,
+    ) -> Result<Self> {
+        Self::with_part_target_resuming(
+            tracks,
+            movie_timescale,
+            target_duration,
+            part_target,
+            Resume::numbered(next_seq, current_segment),
+            pending_limits,
+        )
     }
 
     fn index_of(&self, track: TrackId) -> Result<usize> {

@@ -1344,7 +1344,7 @@ fn next_sequence_numbers_resume_strict_monotonic_numbering() {
     );
     assert_eq!((next_seq, current_segment), (7, 3));
 
-    let mut resumed = LlHlsSegmenter::with_part_target_at(
+    let mut resumed = LlHlsSegmenter::with_part_target_resuming(
         vec![video_track()],
         timescale(90_000),
         Duration::from_millis(600),
@@ -1365,6 +1365,27 @@ fn next_sequence_numbers_resume_strict_monotonic_numbering() {
         next_seq,
         "the rebuilt segmenter's first part continues the sequence"
     );
+}
+
+#[test]
+fn the_published_constructor_keeps_its_signature_and_meaning() {
+    let mut seg = LlHlsSegmenter::with_part_target_at(
+        vec![video_track()],
+        timescale(90_000),
+        Duration::from_millis(600),
+        Duration::from_millis(200),
+        7,
+        3,
+        test_harness::pending_limits(),
+    )
+    .expect("segmenter");
+    assert_eq!(seg.next_sequence_numbers(), (7, 3));
+    for i in 0..8u8 {
+        seg.push(TrackId::new(1), timed_video(i as i64 * 3600, 3600, i == 0))
+            .unwrap();
+    }
+    let parts = seg.take_ready_parts();
+    assert_eq!(mfhd_seq(&parts[0].bytes), 7);
 }
 
 #[test]

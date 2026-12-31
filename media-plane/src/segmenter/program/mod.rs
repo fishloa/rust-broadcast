@@ -913,7 +913,7 @@ fn build_fmp4_segmenter(
     muxable: Vec<TrackSpec>,
     resume: transmux::ll_hls::Resume,
 ) -> transmux::Result<LlHlsSegmenter> {
-    LlHlsSegmenter::with_part_target_at(
+    LlHlsSegmenter::with_part_target_resuming(
         muxable,
         transmux::VIDEO_CLOCK_TIMESCALE,
         config.target_duration,
