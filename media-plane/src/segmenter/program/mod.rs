@@ -2685,6 +2685,7 @@ impl ProgramSegmenter {
                             self.part_target_published = None;
                             self.rebuild_followers(trunk, siblings, &mapped, &new_tracks);
                             self.rebase = Rebase::at(0);
+                            self.held_over = None;
                             self.rearm_start_gate(true);
                             tracing::info!(
                                 "fMP4 segmenter rebuilt with updated track set for \
