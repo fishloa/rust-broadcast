@@ -25,7 +25,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `Document::to_xml` writes `xml:id` before `xml:lang` on `<tt>` (it wrote `xml:lang` first), and an `<image>`'s `tts:extent` with its other style attributes instead of before them. Attribute order is not significant in XML; what a document says, what `flatten` returns and what `Validator` finds are unchanged, and a document without both an `xml:id` and an `xml:lang` on `<tt>` or a `tts:extent` on an `<image>` is written byte for byte as before.
 - Internal: `serialize_style_attrs_skip_extent`, the five-argument timing writer and the per-element copies of the attribute lists are gone; the crate is about 550 lines shorter.
-- Dependencies: `quick-xml` 0.43; the parsed documents and written bytes are unchanged.
 
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.

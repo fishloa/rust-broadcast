@@ -10,34 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A subtitle rendition after a break that left out time (an outage) writes its cues where the pictures of the same source time lie: each cue is later by the holes before it. They were early by the length of every outage (the playlist and the media went on later by the hole, the cues did not). A cue that spans the break is written as two, one on each side of the hole; `X-TIMESTAMP-MAP` stays one value for the rendition. A break without a hole changes nothing.
-
-### Changed
-
-- **Breaking:** `AudioFollower::on_part_cuts` takes `&[LeaderPart]` (each cut with the duration of the leader's part) in place of `Vec<PartCutReady>`; `LeaderPart` is `Debug` and `Clone` (#5310).
-- The parts a program segmenter serves last 85% to 100% of the part target for a stream with reordered pictures, cut inside a reorder group where no closed boundary gives that (transmux, #5355).
-
-### Added
-
-- `SegmenterConfig::live_multiplex` (`with_live_multiplex`; off at the start) and `SegmenterLimits::anchor_wait` (`with_anchor_wait`; 750 ms on every profile): for a source that delivers its tracks together as they are made, LL-HLS parts go on without the video once it has delivered nothing for that long while the sound went on. For other sources these parts come when the video is back (#5267).
-- `SegmentEntry::break_after` (`with_break_after`): the source's timeline breaks after this segment, with the time for which the source had nothing, so a reader knows of the break before the next segment has a part (#5267).
-- `file_stream::StreamContainer::reads_by_range`: whether the container's bytes are reached by absolute range (MP4 and Matroska); the one owner of that predicate, used by the file reader in `multimux`.
-### Added
-
-- `Trunk::segment`: one closed segment by its sequence number, as the bounded segment log holds it — its bytes and its `timeline_position` — or `None` once it has rolled off the log (#5314).
-- `ProgramSegmenter` reports each segment's start on the source's 90 kHz clock as its earliest presentation time, the lowest PTS among the leading track's samples (previously the anchor's PTS plus the decode time elapsed, which for reordered pictures is not a picture's presentation time); with B-frames the served event time and the segment attribution were a composition offset off (#5314).
-- `SessionEvent::Discontinuity` and `ProgramTracker::discontinuity`: a session says that a programme's timeline breaks before its next sample; `TrunkWriter::mark_discontinuity` states it in the `Trunk`, where every cursor reports it as `SampleCursorItem::Discontinuity` (#5239).
-- `PartEntry::discontinuous` (`with_discontinuous`): the first part of a segment that opens a new timeline says so before the segment closes (#5239).
-- `TsIngestSession::damage`: a transport reports content it lost before the session saw it (#5187).
-
-### Changed
-
-- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
-
-### Fixed
 - A loss of the video: the sound goes on in LL-HLS parts within the part target and segments within the target duration, and the video comes back inside the running segment. The loss made one part and one segment as long as itself, at which AVPlayer stopped. The same holds for a picture that lasts longer than a part, as MPEG-TS, RTMP and RTP sources give before a loss and screen shares all the time (#5267, #5310).
-- A loss of video and sound together: the segment ends with its last media, and a discontinuity follows; nothing is put in for the time lost. Playback goes on when either track is back, not only when both are. A hole shorter than a part target is no discontinuity (#5267, #5310).
-- After an outage every track stands against the others as in the source, and the time stated is the source's, also when the tracks are lost or come back at different times, when one of several sounds is lost later, and before the first segment has closed. The tracks stood apart by the difference for good, up to the length of the loss (#5267).
-- After such a discontinuity the timeline (`SegmentEntry::timeline_position`, decode times, and so `EXT-X-PROGRAM-DATE-TIME` and recordings) goes on later by the time for which nothing arrived. It stayed behind by every outage. A jump of the source's clock without an outage moves nothing (#5267).
+- A loss of video and sound together: the segment ends with its last media, and a discontinuity follows; nothing is put in for the time lost. When the picture is back, playback goes on without waiting for the sound; sound that is back alone is served once the picture is, as before. A hole shorter than a part target is no discontinuity (#5267, #5310).
+- After an outage every track stands against the others as in the source, and the time stated is the source's, also when the tracks are lost or come back at different times, when one of several sounds is lost later, before the first segment has closed, with pictures of a low or uneven rate, and when the source delivers late after the outage. The tracks stood apart by the difference for good, up to the length of the loss. The last sound packet from before the outage, which a demuxer hands on only with the next one, is left out and reported when its segment is closed by then (#5267).
+- After such a discontinuity the timeline (`SegmentEntry::timeline_position`, decode times, and so `EXT-X-PROGRAM-DATE-TIME` and recordings) goes on later by the time for which the source had no media. It stayed behind by every outage. A jump of the source's clock without an outage moves nothing (#5267).
 - An audio rendition of its own has the parts of the video playlist, with the same numbers and durations; one for which it has no sound is listed without media (`PartEntry::bytes` empty). The two playlists drifted apart by every loss. Segments without sound are listed before the one in which the sound returns, and the samples around a discontinuity are on their own side of it (#5267, #5310).
 - A subtitle rendition states a discontinuity with the segment before it (`SegmentEntry::break_after`), as the other playlists do; its playlist had the tag only with the first part after it (#5267).
 - With an audio rendition of its own, the last pictures before a loss of the video that an MPEG-TS demuxer hands on only when the video is back are left out and reported as damage: hls.js 1.7.5 took them for the time at which they were listed and waited as long (#5267).
@@ -46,13 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   placed with their time left out at once; it was served early by that time until the other track got
   there. A step at a track change is judged like any other, and a track that steps to where the other
   one already is leaves a gap however far behind it usually is (#5310).
-- `ProgramSegmenter` keeps audio and video together over a clock jump with a gap in one track, over a track that takes a new id at a jump or inside a gap of the other, and in an audio rendition of its own (#5310, #5298). One clock of the programme places every sample: a step in a track's times is judged when its sample arrives, the sample that stepped waits for the next one of its track (one frame) and its gap goes before it, and the clock outlives a segmenter that is built anew. The gap rule that came two seconds late, did not apply beside an audio rendition and started again with every rebuild is gone. Where tracks come back after the set was empty and the audio flows before the video's key frame, the video starts that much later in the first segment, which is longer by it.
+- `ProgramSegmenter` keeps audio and video together when one of them had a gap, over a clock jump with a gap in one track, over a track that takes a new id at a jump or inside a gap of the other, and in an audio rendition of its own (#5260, #5310, #5298). It put the first sample after a gap where the last one before it ended, so everything after came early against the other tracks, for good: by 10 s after 10 s without video. One clock of the programme now places every sample: a step in a track's times is judged when its sample arrives, the sample that stepped waits for the next one of its track and its gap goes before it, and the clock outlives a segmenter that is built anew. The segment in which time is left out lasts that much longer, and an event, and a WebVTT cue on screen, stay with the media of their time. Where tracks come back after the set was empty and the audio flows before the video's key frame, the video starts that much later in the first segment, which is longer by it.
 - `ProgramSegmenter`: a classic TS output goes on when the source replaces its video track (#5265); it cut no further segment. Removed tracks are taken out of the running segmenter, and the audio does not wait for the new video's key frame.
 - Audio goes on in a classic TS output while a video track that joins it waits for its key frame (#5265). It stopped until that frame, and was early from then on.
 - When the same tracks are announced again, the TS segmenter that `ProgramSegmenter` rebuilds goes on after the last segment, its number and its time, and is marked (#5265). Its first segment had the number of the last old one and was lost, and time started again at zero without a mark.
 - `ProgramSegmenter` brings audio and video back together when one of them had a gap (#5260). It put the first sample after the gap where the last one before it ended, so everything after came early against the other tracks, for good: by 10 s after 10 s without video. It now reads the source's own decode times. When a track and another one have gone on beside each other for 2 s after a step, neither with a new one, and they are more than 0.4 s apart by then, the time the track lost is left out in it: in fMP4 and in TS, for the video at its next key frame. Time is left out only when that brings the tracks nearer to where the source has them. An event, and a WebVTT cue on screen, stay with the media of their time. Until then the media stays where it was put before this change, and so does what is never certain: a wrong time stamp, jitter, a step that the whole source takes, a track whose times are wrong from one sample on. The segment in which time is left out lasts that much longer; once its last sample is published the next fragment starts later. A stream without a gap comes out byte for byte as before. A track never leaves out more than its own last steps, and a change of the audio or video tracks starts the account anew. A programme with its audio in a rendition of its own is served as before (#5298).
 - The time of samples that a segmenter refuses because a track holds all it may is kept (#5260). It was lost, so a video that was gone for minutes left the audio early.
-
 - `ProgramSegmenter` marks the next segment discontinuous when a cursor reports `SampleCursorItem::Discontinuity` (#5239). It ignored the item, so a jump that took as long as it was far looked like lost media. The report and a jump found from the sample times are one mark.
 - Two timeline jumps read by one `pump` are two marks; the second was dropped (#5239).
 - A separate audio or subtitle rendition carries the discontinuity on the segment with the same number as the video's (#5239); it had none.
@@ -62,6 +37,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `StreamingFileSession`: a paced session no longer stops for ever once `max_samples_per_drain` samples are due between two feeds (#5191). A drain that stops at the cap starts the next with a fresh budget, with no feed, and `next_due` answers the current clock time while the cap, not the clock, holds samples back, so a host wakes at once and never spins. An ordinary H.264 + AAC FLV or a low-bitrate TS played 8 parts and then nothing.
 - A paced session releases a sample only once the pass's wall-clock start has been reached; a second pass whose start lay ahead of the clock released its first sample early, so a looped file of one frame replayed as fast as the host could poll. The first sample of a pass is now due at the start of its pass (`next_due` says so before it is released), and a pass takes the wall-clock time of its media.
 - A looped file whose pass has no length (every sample at one time and no sample duration: a single FLV or TS frame, or all `stts` deltas zero) ends its loop after the first pass with a `Damage` (`TimelineRepaired`, degraded) instead of replaying without end.
+
+### Added
+
+- `SegmenterConfig::live_multiplex` (`with_live_multiplex`; off at the start) and `SegmenterLimits::anchor_wait` (`with_anchor_wait`; 750 ms on every profile): for a source that delivers its tracks together as they are made, LL-HLS parts go on without the video once it has delivered nothing for that long while the sound went on. For other sources these parts come when the video is back (#5267).
+- `SegmentEntry::break_after` (`with_break_after`): the source's timeline breaks after this segment, with the time for which the source had nothing, so a reader knows of the break before the next segment has a part (#5267).
+- `file_stream::StreamContainer::reads_by_range`: whether the container's bytes are reached by absolute range (MP4 and Matroska); the one owner of that predicate, used by the file reader in `multimux`.
+- `Trunk::segment`: one closed segment by its sequence number, as the bounded segment log holds it — its bytes and its `timeline_position` — or `None` once it has rolled off the log (#5314).
+- `SessionEvent::Discontinuity` and `ProgramTracker::discontinuity`: a session says that a programme's timeline breaks before its next sample; `TrunkWriter::mark_discontinuity` states it in the `Trunk`, where every cursor reports it as `SampleCursorItem::Discontinuity` (#5239).
+- `PartEntry::discontinuous` (`with_discontinuous`): the first part of a segment that opens a new timeline says so before the segment closes (#5239).
+- `TsIngestSession::damage`: a transport reports content it lost before the session saw it (#5187).
+- `SegmentEntry::without_media` (`with_time_without_media`): the part of a segment's duration for which the track that times it had no media (#5260).
+
+### Changed
+
+- **Breaking:** `AudioFollower::on_part_cuts` takes `&[LeaderPart]` (each cut with the duration of the leader's part) in place of `Vec<PartCutReady>`; `LeaderPart` is `Debug` and `Clone` (#5310).
+- The parts a program segmenter serves last 85% to 100% of the part target for a stream with reordered pictures, cut inside a reorder group where no closed boundary gives that (transmux, #5355).
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
+- `ProgramSegmenter` reports each segment's start on the source's 90 kHz clock as its earliest presentation time, the lowest PTS among the leading track's samples (previously the anchor's PTS plus the decode time elapsed, which for reordered pictures is not a picture's presentation time); with B-frames the served event time and the segment attribution were a composition offset off (#5314).
 
 ## [0.16.2] - 2026-12-19
 ### Changed

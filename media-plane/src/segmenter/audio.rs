@@ -376,11 +376,13 @@ impl AudioFollower {
     }
 
     /// The programme's clock takes `shift` from the times of the sample that
-    /// is pushed next. Where that changes, the track goes on after a hole:
+    /// is pushed next. Where that changes by more than a frame, the track goes on after a hole:
     /// what comes from there on is behind a break that the leader states for
     /// the hole, whichever of the two returns first.
     pub(crate) fn placed_by(&mut self, shift: i64, sample: &Sample) {
-        if self.shift.replace(shift).is_some_and(|was| was != shift) {
+        let was = self.shift.replace(shift).unwrap_or(shift);
+        let frame = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
+        if was.abs_diff(shift) > u64::from(frame) {
             self.resumes = sample.timing.and_then(|t| t.dts());
         }
     }

@@ -1074,10 +1074,7 @@ pub struct ProgramSegmenter {
     held_over: Option<(TrackId, u64, i64)>,
     /// [`Self::lag_us`] when the first segment was queued.
     usual_lag_us: Option<i128>,
-    /// When each track's last sample arrived, and the last time for which it
-    /// had none for longer than a part target: when that ended and how long
-    /// it was.
-    heard: BTreeMap<TrackId, (stage::Instant, Option<(stage::Instant, Duration)>)>,
+    heard: BTreeMap<TrackId, Heard>,
     /// Each segment's earliest presentation time among the leading track's
     /// samples, on the source's 90 kHz clock: the segment's start on the source
     /// clock that [`SegmentWriter::note_segment_start`] reports for it.
@@ -1148,6 +1145,31 @@ pub struct ProgramSegmenter {
     pub(crate) captions_scan_complete: bool,
     /// The leader's `PART-TARGET` last handed to the route's origin.
     pub(crate) part_target_published: Option<Duration>,
+}
+
+fn left_out(what: &'static str) -> Damage {
+    Damage::new(DamageKind::MediaUnitDropped, Severity::Degraded, what)
+}
+
+/// When a track had samples lately.
+struct Heard {
+    last: stage::Instant,
+    /// Its last silence of more than a part target, and when that ended.
+    silence: clock::Silence,
+    ended: stage::Instant,
+    /// Its times stepped over that one.
+    stepped: bool,
+}
+
+impl Heard {
+    fn at(now: stage::Instant) -> Self {
+        Self {
+            last: now,
+            silence: clock::Silence::default(),
+            ended: now,
+            stepped: false,
+        }
+    }
 }
 
 /// A sample on its way to the segmenter.
@@ -2137,13 +2159,27 @@ impl ProgramSegmenter {
     /// sample whose times stepped waits for the next one of its track, which
     /// says whether time is left out before it; what comes meanwhile waits
     /// behind it.
-    fn keep_time(&mut self, track_id: TrackId, sample: Sample) {
+    fn keep_time(&mut self, track_id: TrackId, mut sample: Sample) {
+        let silence = self.silence_before(track_id);
+        let after_silence = !silence.lasted.is_zero();
+        if let Some(timing) = sample.timing.as_mut().filter(|_| after_silence) {
+            *timing = self.clock.without_hole(track_id, *timing);
+        }
         let reached = self.clock.frontier_us();
         let jump = self.leads(track_id)
             && (self.timeline).is_jump(track_id, &sample, None, self.since_origin_us());
         let held = self.held_beyond_a_part(track_id, &sample);
-        let quiet = self.quiet_before(track_id);
-        let placed = self.clock.before(track_id, &sample, held, jump, quiet);
+        if after_silence && self.is_left_over(track_id, &sample) {
+            self.extra_damage.lock().push(left_out(
+                "samples from before an outage that came after its break was served",
+            ));
+            self.clock.dropped(track_id, &sample);
+            return;
+        }
+        let placed = self.clock.before(track_id, &sample, held, jump, silence);
+        if let Some(heard) = self.heard.get_mut(&track_id) {
+            heard.stepped |= placed.is_some_and(|placed| placed.stepped);
+        }
         let mut waiting = Waiting {
             track_id,
             sample,
@@ -2157,7 +2193,7 @@ impl ProgramSegmenter {
             reached,
             clocked: placed.is_some(),
             holds: held,
-            quiet,
+            quiet: silence.lasted,
             alone_after: 0,
             broke: None,
         };
@@ -2166,8 +2202,14 @@ impl ProgramSegmenter {
             self.settle_step(index, &mut waiting.place);
         }
         if !waiting.place.stepped && self.went_on_without(&waiting) {
-            for stepped in &mut self.stepped {
-                stepped.place.stepped = false;
+            for index in 0..self.stepped.len() {
+                if self.stepped[index].place.stepped {
+                    let mut none = clock::Placed {
+                        gap: None,
+                        ..self.stepped[index].place
+                    };
+                    self.settle_step(index, &mut none);
+                }
             }
         }
         self.stepped.push_back(waiting);
@@ -2215,19 +2257,36 @@ impl ProgramSegmenter {
         }
     }
 
-    /// The time for which the track of a sample that arrives now had nothing,
-    /// when that ended no longer than a part target ago.
-    fn quiet_before(&mut self, track_id: TrackId) -> Duration {
+    /// Whether `sample` is from before an outage and the segment it belongs
+    /// to is closed: a demuxer hands on the last packet of a track when the
+    /// next one starts, and another track was back before that.
+    fn is_left_over(&self, track_id: TrackId, sample: &Sample) -> bool {
+        let lead = self.leading_track().filter(|lead| *lead != track_id);
+        let past_us = lead.and_then(|lead| self.clock.past_break_of(lead, track_id, sample));
+        past_us.is_some_and(|past_us| past_us >= 0 || !self.is_followed(track_id))
+    }
+
+    /// For how long the track of a sample that arrives now had nothing, when
+    /// that ended no longer than a part target ago.
+    fn silence_before(&mut self, track_id: TrackId) -> clock::Silence {
         let (now, short) = (self.now, self.config.part_target);
-        let (heard, paused) = self.heard.entry(track_id).or_insert((now, None));
-        let pause = now.saturating_duration_since(*heard);
-        *heard = now;
-        if pause > short {
-            *paused = Some((now, pause));
+        let heard = self.heard.entry(track_id).or_insert_with(|| Heard::at(now));
+        let lasted = now.saturating_duration_since(heard.last);
+        if lasted > short {
+            let since = heard.last.saturating_duration_since(heard.ended);
+            let before = heard.silence.lasted;
+            let paused = !heard.stepped && since <= before.saturating_mul(2);
+            let usual = if paused { before } else { Duration::ZERO };
+            heard.silence = clock::Silence { lasted, usual };
+            heard.ended = now;
+            heard.stepped = false;
         }
-        paused
-            .filter(|(ended, _)| now.saturating_duration_since(*ended) <= short)
-            .map_or(Duration::ZERO, |(_, quiet)| quiet)
+        heard.last = now;
+        if now.saturating_duration_since(heard.ended) <= short {
+            heard.silence
+        } else {
+            clock::Silence::default()
+        }
     }
 
     /// The track of `sample` has gone on for longer than a sample lasts while
@@ -2238,7 +2297,7 @@ impl ProgramSegmenter {
         let went = first
             .zip(sample.dts())
             .and_then(|(first, now)| self.in_us(sample.track_id, now.saturating_sub(first)));
-        went.is_some_and(|went_us| went_us > clock::STEP_US)
+        went.is_some_and(|went_us| went_us > clock::APART_US)
     }
 
     /// Segment the samples that wait, where their tracks ended: no next one
@@ -2380,8 +2439,18 @@ impl ProgramSegmenter {
             && !self.leads(track_id)
             && !self.is_followed(track_id)
             && self.rebase.placed.contains(&track_id)
-            && (broke && self.clock.is_ahead_of(track_id, self.leading_track())
+            && (broke && !self.lead_came_to(track_id)
                 || self.ahead.iter().any(|w| w.track_id == track_id))
+    }
+
+    /// The leading track is over the outage that `track_id` went over, and
+    /// its first sample behind it does not wait any more.
+    fn lead_came_to(&self, track_id: TrackId) -> bool {
+        let lead = self.leading_track();
+        let over = |w: &Waiting| w.place.stepped || w.outage().is_some();
+        let waiting = self.stepped.iter().chain(&self.returning);
+        let mut waiting = waiting.filter(|w| Some(w.track_id) == lead);
+        !self.clock.is_ahead_of(track_id, lead) && !waiting.any(over)
     }
 
     /// The samples from behind a break go on once the leading track has come
@@ -2402,17 +2471,14 @@ impl ProgramSegmenter {
     /// gap waits until the other tracks have come as far: the parts for the
     /// time of the gap hold what those have for it (#5267).
     fn segment_started(&mut self, waiting: Waiting) {
+        let timed = self.times(waiting.track_id);
+        let waits = !self.returning.is_empty() || self.returns_among_others(&waiting);
         if self.is_ahead(&waiting) {
             self.ahead.push(waiting);
             if self.spans_a_segment(&self.ahead) {
                 self.release_ahead();
             }
-            return;
-        }
-        let leads = self.leads(waiting.track_id);
-        let timed = self.times(waiting.track_id);
-        let waits = !self.returning.is_empty() || self.returns_among_others(&waiting);
-        if timed && waits {
+        } else if timed && waits {
             self.returning.push(waiting);
         } else {
             self.segment_now(waiting);
@@ -2420,9 +2486,8 @@ impl ProgramSegmenter {
         if self.returning_is_due() {
             self.release_returning();
         }
-        let lead = self.leading_track();
-        let came = |w: &Waiting| !self.clock.is_ahead_of(w.track_id, lead);
-        if leads && self.returning.is_empty() && self.ahead.first().is_some_and(came) {
+        let came = |w: &Waiting| self.lead_came_to(w.track_id);
+        if self.returning.is_empty() && self.ahead.first().is_some_and(came) {
             self.release_ahead();
         }
     }
@@ -2634,9 +2699,7 @@ impl ProgramSegmenter {
             self.segment_earliest_pts
                 .remove(&seg.next_sequence_numbers().1);
             tracing::warn!(%track_id, late, "samples came after their time was served");
-            self.extra_damage.lock().push(Damage::new(
-                DamageKind::MediaUnitDropped,
-                Severity::Degraded,
+            self.extra_damage.lock().push(left_out(
                 "samples that came after their time was served without them",
             ));
         }

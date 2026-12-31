@@ -520,7 +520,7 @@ fn write_history(w: &mut W, h: &UpdateHistoryItem) -> Result<(), Error> {
 }
 
 pub(crate) fn write_document(doc: &CpixDocument) -> Result<Vec<u8>, Error> {
-    let mut w = Writer::new_with_indent(Vec::new(), ' ', XML_INDENT);
+    let mut w = Writer::new_with_indent(Vec::new(), b' ', XML_INDENT);
     w.write_event(Event::Decl(BytesDecl::new(
         VERSION_1,
         Some(DECL_ENCODING),

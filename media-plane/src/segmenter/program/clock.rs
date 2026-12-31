@@ -17,14 +17,16 @@
 //! goes before it. After a sample that is held, the next one is expected later and is no wrong
 //! time stamp: what it leaves out on the timeline its track stays on is known at once.
 //!
-//! A step by as much as nothing had arrived is an outage. It begins where the last track ended, not
+//! A step no longer than nothing had arrived is an outage. It begins where the last track ended, not
 //! where the one that steps did: up to there that one alone had no media ([`Placed::gap`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::{Rounding, Timescale, rescale};
+use transmux::ir::SampleTiming;
 use transmux::pipeline::{Sample, TrackSpec};
 
 /// A larger distance between where a sample ends and the next one starts is a step; a smaller one is
@@ -50,6 +52,25 @@ pub(super) struct Gap {
     pub(super) past_anchor: i64,
 }
 
+/// The time for which nothing of a track arrived before a sample.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Silence {
+    pub(super) lasted: Duration,
+    /// The one before it, when it was not long ago and hid nothing: a source that is fetched in
+    /// pieces is silent between them.
+    pub(super) usual: Duration,
+}
+
+impl Silence {
+    /// Whether media of `step_us` may have been lost in it. What is late after an outage makes
+    /// the silence longer than the loss; a longer step than the silence is one of the clock.
+    fn may_hide(&self, step_us: i128) -> bool {
+        let longest = self.lasted.saturating_add(self.usual).as_micros();
+        let longest_us = i128::try_from(longest).unwrap_or(i128::MAX);
+        self.lasted > self.usual && step_us <= longest_us.saturating_add(APART_US)
+    }
+}
+
 /// Where a sample goes on the programme's timeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Placed {
@@ -63,8 +84,8 @@ pub(super) struct Placed {
     /// without a step, on the same timeline, for all the time that the sample before it lasts:
     /// no time is missing before it.
     pub(super) follows: bool,
-    /// The sample stepped by as much as nothing had come of its track before it: that much of
-    /// the source's time, in microseconds, has no media of the track.
+    /// The sample stepped over an outage: for that much of the source's time, in microseconds,
+    /// its track has no media.
     pub(super) missing_us: Option<i128>,
 }
 
@@ -277,6 +298,8 @@ pub(super) struct ProgramClock {
     epochs: BTreeMap<u32, i128>,
     /// Where on the programme's timeline each epoch began, in microseconds.
     began: BTreeMap<u32, i128>,
+    /// The epochs that began behind an outage.
+    outages: BTreeSet<u32>,
     opened: u32,
     samples: u64,
 }
@@ -373,6 +396,38 @@ impl ProgramClock {
         lead.is_some_and(|lead| epoch(id) != epoch(lead))
     }
 
+    /// A frame of sound that comes with the next one, after a silence, and is stated to last until
+    /// that lasts as long as the one before it: the rest is a hole.
+    pub(super) fn without_hole(&self, id: TrackId, timing: SampleTiming) -> SampleTiming {
+        let sound = self.tracks.get(&id).filter(|t| !t.is_video && t.measured);
+        let frame = sound.and_then(|t| {
+            let frame = t.end?.saturating_sub(t.began);
+            let hole = i64::from(timing.duration()?).saturating_sub(frame);
+            u32::try_from(frame).ok().filter(|_| t.us(hole) > STEP_US)
+        });
+        match frame.and_then(NonZeroU32::new) {
+            Some(frame) => timing.with_duration(frame),
+            None => timing,
+        }
+    }
+
+    /// How far beyond the break `sample` of `id` begins, in microseconds, when it goes on where its
+    /// track ended before an outage and `lead` is behind that already.
+    pub(super) fn past_break_of(
+        &self,
+        lead: TrackId,
+        id: TrackId,
+        sample: &Sample,
+    ) -> Option<i128> {
+        let (own, lead) = (self.tracks.get(&id)?, self.tracks.get(&lead)?);
+        let at = sample.timing.and_then(|t| t.dts())?;
+        let end = own.dropped.map_or(own.end, |(_, to)| Some(to))?;
+        let goes_on = own.us(at.saturating_sub(end)).abs() <= STEP_US;
+        let left = goes_on && lead.epoch > own.epoch && self.outages.contains(&lead.epoch);
+        let began_us = self.began.get(&lead.epoch).filter(|_| left)?;
+        Some(own.us(at.saturating_sub(own.off)) - began_us)
+    }
+
     /// The earliest time of the programme at which one of its tracks goes on, in microseconds.
     pub(super) fn frontier_us(&self) -> Option<i128> {
         self.tracks.values().filter_map(Track::end_us).min()
@@ -392,10 +447,14 @@ impl ProgramClock {
     /// Where the track furthest ahead on the epoch of `id`, other than `id`, is on the
     /// programme's timeline, in microseconds.
     pub(super) fn beside_us(&self, id: TrackId) -> Option<i128> {
+        self.furthest_beside(id)?.end_us()
+    }
+
+    fn furthest_beside(&self, id: TrackId) -> Option<&Track> {
         let own = self.tracks.get(&id)?;
         let others = self.tracks.iter().filter(|(other, _)| **other != id);
-        let beside = others.filter(|(_, t)| t.epoch == own.epoch);
-        beside.filter_map(|(_, t)| t.end_us()).max()
+        let beside = others.filter(|(_, t)| t.epoch == own.epoch && t.end.is_some());
+        beside.max_by_key(|(_, t)| t.end_us()).map(|(_, t)| t)
     }
 
     /// The track that `id` is compared with: one of the other kind, else of its own; among them
@@ -442,6 +501,7 @@ impl ProgramClock {
         let stays = |epoch: &u32| held.contains(epoch) || oldest_kept.is_some_and(|k| *epoch >= k);
         self.epochs.retain(|epoch, _| stays(epoch));
         self.began.retain(|epoch, _| stays(epoch));
+        self.outages.retain(stays);
     }
 
     /// Where `sample` of `id` goes. `None` for a track that has no place of its own. `jump` is
@@ -453,7 +513,7 @@ impl ProgramClock {
         sample: &Sample,
         held: u32,
         jump: bool,
-        quiet: Duration,
+        silence: Silence,
     ) -> Option<Placed> {
         let mut track = self.tracks.get(&id)?.clone();
         let mut gap = None;
@@ -502,14 +562,17 @@ impl ProgramClock {
                         track.off = track.off.saturating_add(step);
                     } else {
                         let step_us = track.us(step);
-                        let quiet_us = i128::try_from(quiet.as_micros()).unwrap_or(i128::MAX);
-                        let outage = step > 0 && (step_us - quiet_us).abs() <= APART_US;
+                        let outage = step > 0 && silence.may_hide(step_us);
                         missing_us = outage.then_some(step_us);
-                        let programme_us = missing_us.and_then(|_| self.beside_us(id));
+                        let beside = missing_us.and_then(|_| self.furthest_beside(id)).cloned();
                         let opened = self.opened;
                         self.step(id, &mut track, end, step, other);
-                        if let Some(programme_us) = programme_us.filter(|_| self.opened != opened) {
-                            gap = self.go_on_behind(&mut track, at, programme_us);
+                        if missing_us.is_some() && self.opened != opened {
+                            self.outages.insert(track.epoch);
+                            gap = beside.and_then(|b| self.go_on_behind(&mut track, at, &b));
+                        }
+                        if track.epoch == on {
+                            missing_us = None;
                         }
                     }
                     if step > 0 {
@@ -551,14 +614,15 @@ impl ProgramClock {
         })
     }
 
-    /// A step of `track` opened an epoch after an outage, and another track had media up to
-    /// `programme_us` before it: until there it was this track alone that had none.
-    fn go_on_behind(&mut self, track: &mut Track, at: i64, programme_us: i128) -> Option<Gap> {
+    /// A step of `track` opened an epoch after an outage, before which `beside` had samples that
+    /// begin past its end: up to there it was this track alone that had none.
+    fn go_on_behind(&mut self, track: &mut Track, at: i64, beside: &Track) -> Option<Gap> {
         let goes_on = |track: &Track| track.us(at.saturating_sub(track.off));
-        let ticks = track.ticks(programme_us - goes_on(track), Rounding::Floor);
-        if track.us(ticks) <= STEP_US {
+        let began_us = beside.us(beside.began.saturating_sub(beside.off));
+        if began_us < goes_on(track) {
             return None;
         }
+        let ticks = track.ticks(beside.end_us()? - goes_on(track), Rounding::Floor);
         let gap = track.leave(ticks);
         self.epochs.insert(track.epoch, track.served_us());
         self.began.insert(track.epoch, goes_on(track));
@@ -673,10 +737,11 @@ impl ProgramClock {
             |o: &Other| !stays(o) && (served_us - self.shift_us(o.epoch)).abs() <= STEP_US;
         if let Some(other) = other.filter(|o| follows(o) || (near(o) && !(stays(o) && no_gap(o)))) {
             track.epoch = other.epoch;
-            // Tracks rarely step by the same to a sample: what is within a step is where the
-            // track is on this epoch, and is not carried from one epoch to the next.
+            // Tracks rarely jump by the same to a sample: what is within a step is where the
+            // track is on this epoch, and is not carried from one epoch to the next. Behind an
+            // outage the source has them as far apart as before.
             let dev_us = track.served_us() - self.shift_us(track.epoch);
-            if dev_us.abs() <= STEP_US {
+            if dev_us.abs() <= STEP_US && !self.outages.contains(&track.epoch) {
                 track.stay(dev_us);
             }
             return;
@@ -796,7 +861,7 @@ mod tests {
             let sample = Sample::new(vec![0], Some(dts), Some(dts), lasts, true).expect("timing");
             let placed = self
                 .clock
-                .before(TrackId::new(id), &sample, 0, self.jump, Duration::ZERO)
+                .before(TrackId::new(id), &sample, 0, self.jump, Silence::default())
                 .expect("a place");
             assert!(!(placed.stepped && placed.gap.is_some()));
             self.placed.insert(id, (dts - placed.shift) * 1_000 / scale);
