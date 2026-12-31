@@ -183,8 +183,6 @@ struct Track {
     usual: Lately,
     behind: Lately,
     heard: Heard,
-    /// When it came back after an unusual silence.
-    back: Option<Instant>,
     /// The source said that its timeline breaks before the next sample.
     reported: bool,
     /// Its next sample is its first one behind a break.
@@ -214,7 +212,6 @@ impl Track {
             usual: Lately::default(),
             behind: Lately::default(),
             heard: Heard::default(),
-            back: None,
             reported: false,
             resumes: false,
             waits: VecDeque::new(),
@@ -446,6 +443,8 @@ pub(super) struct Places {
     /// When something arrived before now: what comes at once says nothing by its order, and a
     /// source fetched in pieces is not silent between two of them.
     before: Option<Instant>,
+    /// When the programme came back after an unusual silence.
+    back: Option<Instant>,
     /// The source has ended: nothing is waited for.
     ending: bool,
     out: VecDeque<Out>,
@@ -462,6 +461,7 @@ impl Places {
             cuts: VecDeque::new(),
             heard: Heard::default(),
             before: None,
+            back: None,
             ending: false,
             out: VecDeque::new(),
         }
@@ -613,13 +613,13 @@ impl Places {
             self.before = self.heard.last;
         }
         let nothing = self.heard.at(now, short);
+        if self.heard.ended == Some(now) && nothing.lasted_us > 2 * nothing.before_us {
+            self.back = Some(now);
+        }
         let Some(track) = self.tracks.get_mut(&id) else {
             return false;
         };
         let silence = track.heard.at(now, short);
-        if track.heard.ended == Some(now) && silence.lasted_us > 2 * silence.before_us {
-            track.back = Some(now);
-        }
         let lasts = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
         let as_usual = silence.lasted_us <= 2 * silence.before_us;
         if track.waits.is_empty() && track.follows(at) && as_usual {
@@ -738,7 +738,7 @@ impl Places {
     /// Whether `other` is waited for no longer by `track`, whose samples wait since `at`: it has
     /// been silent for more than `most_us`, or they are too many.
     fn is_given_up(&self, other: &Track, track: &Track, at: i64, most_us: i128) -> bool {
-        let quiet_us = self.quiet_us(other, track.back);
+        let quiet_us = self.quiet_us(other, self.back);
         let waits = track
             .run_end
             .map_or(0, |end| track.us(end.saturating_sub(at)));
@@ -868,7 +868,12 @@ impl Places {
         let nothing_us = nothing_us.map(|held| held.arrival.nothing_us).max();
         let tracks: Vec<(TrackId, Absence)> = waiting.iter().map(|(id, _, a)| (*id, *a)).collect();
         // The segments break where the leading track does: without it the others go on.
-        let of_all = lead.is_some();
+        // One that was stated to last through it was served so, and only the leading track's
+        // segments end it there.
+        let served_whole = waiting
+            .iter()
+            .any(|(id, _, a)| a.by == By::LengthOfLast && self.lead != Some(*id));
+        let of_all = lead.is_some() && !served_whole;
         if of_all && jumps && furthest_us - to_us <= WINDOW_US {
             let states = self.bounds.jump.is_some();
             self.cut(
