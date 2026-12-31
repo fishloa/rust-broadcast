@@ -2159,8 +2159,9 @@ impl ProgramSegmenter {
                 )),
             }
         }
-        if let Some(part) = self.seg.part_target() {
-            self.places.parts_last(part);
+        if let Some(seg) = self.seg.ll_hls() {
+            self.places
+                .parts_last(seg.part_target(), seg.holds_long_samples());
         }
         self.segment_unplaced();
     }

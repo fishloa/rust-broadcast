@@ -195,6 +195,8 @@ struct Track {
     /// Where that one would end if it lasted as long as those before it: it was handed out as it
     /// is stated, far longer, and the next one says whether that was so.
     in_doubt: Option<i64>,
+    /// The segmenter does not hold what that one is stated longer: a break cannot end it.
+    whole: bool,
     /// Its samples are further apart than a part lasts, or were before the last time without one.
     rests: bool,
     /// A sample of it was handed out.
@@ -237,6 +239,7 @@ impl Track {
             lasted: 0,
             frame: 0,
             in_doubt: None,
+            whole: false,
             rests: false,
             served: false,
             gap: 0,
@@ -534,6 +537,8 @@ pub(super) struct Places {
     sides: VecDeque<Side>,
     /// What the segmenter's parts last at most: whole pictures, so it may be more than asked for.
     longest_part: Duration,
+    /// It holds what a picture is stated longer than the ones before it.
+    holds: bool,
     heard: Heard,
     /// When something arrived before now: what comes at once says nothing by its order, and a
     /// source fetched in pieces is not silent between two of them.
@@ -553,6 +558,7 @@ impl Places {
             lead: None,
             sides: VecDeque::new(),
             longest_part: bounds.part_target,
+            holds: bounds.in_parts,
             heard: Heard::default(),
             before: None,
             back: None,
@@ -598,9 +604,10 @@ impl Places {
         }
     }
 
-    /// The segmenter cuts parts of up to `part`.
-    pub(super) fn parts_last(&mut self, part: Duration) {
+    /// The segmenter cuts parts of up to `part`, and `holds` or not what a picture lasts longer.
+    pub(super) fn parts_last(&mut self, part: Duration, holds: bool) {
         self.longest_part = part;
+        self.holds = holds;
     }
 
     /// The source said that its timeline breaks: a step of a track's next sample is no lost media.
@@ -995,10 +1002,7 @@ impl Places {
             By::LengthOfLast => t.lasts_us(a) <= hole_us + part_us,
             By::Step | By::Length => t.lasts_us(a) <= 2 * hole_us,
         };
-        // The segments break where the leading track does, and only its sample is ended there when
-        // it was handed out to last through the hole.
-        let whole =
-            |(t, a): (&Track, &Absence)| a.by == By::LengthOfLast && Some(t.id) != self.lead;
+        let whole = |(t, a): (&Track, &Absence)| a.by == By::LengthOfLast && t.whole;
         let of_all = lead.is_some() && !of.clone().any(whole);
         let nothing_us = of.clone().filter_map(|(t, _)| t.waits.front());
         let nothing_us = nothing_us.map(|held| held.nothing_us).max();
@@ -1174,7 +1178,8 @@ impl Places {
         let others_us = track.waits.front().and_then(|held| held.others_us);
         let to_us = track.place_us(absence.to);
         self.others(n).any(|other| {
-            let goes_on = other.absence(part_us).is_none() && !self.is_silent(other);
+            let steps = other.in_doubt.is_some() || other.absence(part_us).is_some();
+            let goes_on = !steps && !self.is_silent(other);
             let reach_us = other.reach_us(part_us).filter(|_| goes_on);
             let long = |us| others_us.is_some_and(|were| us - were > self.patience_us(other));
             reach_us.is_some_and(|us| us >= to_us || long(us))
@@ -1188,6 +1193,7 @@ impl Places {
             let beside = self.others(n).next().is_some();
             self.hand_out_first(n);
             self.tracks[n].in_doubt = Some(absence.from).filter(|_| beside);
+            self.tracks[n].whole = !self.holds || Some(self.tracks[n].id) != self.lead;
             return;
         }
         let track = &mut self.tracks[n];

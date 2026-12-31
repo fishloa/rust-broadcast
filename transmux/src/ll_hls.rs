@@ -1011,12 +1011,18 @@ impl LlHlsSegmenter {
         Ok(held)
     }
 
+    /// Whether [`Self::push_held`] holds the rest of a long sample of the
+    /// anchor: not while the first ones tell how long a frame lasts.
+    #[must_use]
+    pub fn holds_long_samples(&self) -> bool {
+        !self.external_cuts && !self.frame_probe.is_measuring()
+    }
+
     /// What [`Self::push_held`] returns for a sample that `lasts` so many
     /// ticks.
     fn held_ticks(&self, track_id: TrackId, lasts: u64) -> u64 {
-        let settled = !self.frame_probe.is_measuring();
         let anchors = self.tracks[self.anchor].spec.track_id == track_id;
-        if self.external_cuts || !settled || !anchors || lasts <= self.part_target_ticks {
+        if !self.holds_long_samples() || !anchors || lasts <= self.part_target_ticks {
             return 0;
         }
         lasts - self.anchor_last_frame.clamp(1, self.part_target_ticks)
