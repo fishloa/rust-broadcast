@@ -2887,8 +2887,7 @@ impl LlHlsSegmenter {
         self.publish_part_until(&take_ends, media_end, independent, finding, cut_start)
     }
 
-    /// Publish the part that ends at `end` of the anchor's timeline, in a
-    /// segment of its kind ([`Self::in_a_segment_of_its_kind`]).
+    /// Publish the part that ends at `end` of the anchor's timeline.
     fn publish_part_until(
         &mut self,
         take_ends: &[usize],
@@ -2897,28 +2896,8 @@ impl LlHlsSegmenter {
         finding: Option<Damage>,
         cut_start: (i64, Timescale),
     ) -> Result<()> {
-        let take_ends = self.in_a_segment_of_its_kind(take_ends)?;
         let duration = self.state_until(end);
-        self.publish_part(&take_ends, duration, independent, finding, cut_start)
-    }
-
-    /// A segment is the bytes of the parts it lists: a part without media and
-    /// one with media do not share a segment, so the open segment ends before
-    /// a part of the other kind. Returns `take_ends` in the segment the part
-    /// goes in.
-    fn in_a_segment_of_its_kind(&mut self, take_ends: &[usize]) -> Result<Vec<usize>> {
-        let starts: Vec<usize> = self.tracks.iter().map(|t| t.part_start).collect();
-        let without_media = take_ends == starts;
-        let listed = !self.segment_part_bytes.is_empty();
-        if self.next_part_index == 0 || without_media != listed {
-            return Ok(take_ends.to_vec());
-        }
-        self.close_led_segment()?;
-        Ok(take_ends
-            .iter()
-            .zip(starts)
-            .map(|(end, start)| end - start)
-            .collect())
+        self.publish_part(take_ends, duration, independent, finding, cut_start)
     }
 
     /// Build the part over each track's `pending[part_start..take_ends]`,
