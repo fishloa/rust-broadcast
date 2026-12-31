@@ -120,8 +120,7 @@ impl Source {
         let (scale, frame) = random.one_of(shape.pictures);
         let mut picture = crate::seam_tests::support::track_spec();
         picture.timescale = timescale(scale);
-        // The first segment has closed by then: key frames are at most 12 s apart.
-        let lost = random.between(13.0, shape.seconds / 2.0);
+        let lost = random.between(0.5, shape.seconds / 2.0);
         let lost = lost..lost + random.between(1.0, 30.0);
         let mut tracks = vec![Track {
             spec: picture,
