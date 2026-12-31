@@ -20,7 +20,7 @@
 //! A step no longer than nothing had arrived is an outage. It begins where the last track ended, not
 //! where the one that steps did: up to there that one alone had no media ([`Placed::gap`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use broadcast_core::ids::TrackId;
@@ -54,8 +54,8 @@ pub(super) struct Gap {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Silence {
     pub(super) lasted: Duration,
-    /// The one before it, when it was not long ago: a source that is fetched in pieces is silent
-    /// between them.
+    /// The one before it, when it was not long ago and hid nothing: a source that is fetched in
+    /// pieces is silent between them.
     pub(super) usual: Duration,
 }
 
@@ -296,6 +296,8 @@ pub(super) struct ProgramClock {
     epochs: BTreeMap<u32, i128>,
     /// Where on the programme's timeline each epoch began, in microseconds.
     began: BTreeMap<u32, i128>,
+    /// The epochs that began behind an outage.
+    outages: BTreeSet<u32>,
     opened: u32,
     samples: u64,
 }
@@ -392,6 +394,23 @@ impl ProgramClock {
         lead.is_some_and(|lead| epoch(id) != epoch(lead))
     }
 
+    /// How far beyond the break `sample` of `id` begins, in microseconds, when it goes on where its
+    /// track ended before an outage and `lead` is behind that already.
+    pub(super) fn past_break_of(
+        &self,
+        lead: TrackId,
+        id: TrackId,
+        sample: &Sample,
+    ) -> Option<i128> {
+        let (own, lead) = (self.tracks.get(&id)?, self.tracks.get(&lead)?);
+        let at = sample.timing.and_then(|t| t.dts())?;
+        let end = own.dropped.map_or(own.end, |(_, to)| Some(to))?;
+        let goes_on = own.us(at.saturating_sub(end)).abs() <= STEP_US;
+        let left = goes_on && lead.epoch > own.epoch && self.outages.contains(&lead.epoch);
+        let began_us = self.began.get(&lead.epoch).filter(|_| left)?;
+        Some(own.us(at.saturating_sub(own.off)) - began_us)
+    }
+
     /// The earliest time of the programme at which one of its tracks goes on, in microseconds.
     pub(super) fn frontier_us(&self) -> Option<i128> {
         self.tracks.values().filter_map(Track::end_us).min()
@@ -465,6 +484,7 @@ impl ProgramClock {
         let stays = |epoch: &u32| held.contains(epoch) || oldest_kept.is_some_and(|k| *epoch >= k);
         self.epochs.retain(|epoch, _| stays(epoch));
         self.began.retain(|epoch, _| stays(epoch));
+        self.outages.retain(stays);
     }
 
     /// Where `sample` of `id` goes. `None` for a track that has no place of its own. `jump` is
@@ -530,8 +550,9 @@ impl ProgramClock {
                         let beside = missing_us.and_then(|_| self.furthest_beside(id)).cloned();
                         let opened = self.opened;
                         self.step(id, &mut track, end, step, other);
-                        if let Some(beside) = beside.filter(|_| self.opened != opened) {
-                            gap = self.go_on_behind(&mut track, at, &beside);
+                        if missing_us.is_some() && self.opened != opened {
+                            self.outages.insert(track.epoch);
+                            gap = beside.and_then(|b| self.go_on_behind(&mut track, at, &b));
                         }
                         if track.epoch == on {
                             missing_us = None;
@@ -699,10 +720,11 @@ impl ProgramClock {
             |o: &Other| !stays(o) && (served_us - self.shift_us(o.epoch)).abs() <= STEP_US;
         if let Some(other) = other.filter(|o| follows(o) || (near(o) && !(stays(o) && no_gap(o)))) {
             track.epoch = other.epoch;
-            // Tracks rarely step by the same to a sample: what is within a step is where the
-            // track is on this epoch, and is not carried from one epoch to the next.
+            // Tracks rarely jump by the same to a sample: what is within a step is where the
+            // track is on this epoch, and is not carried from one epoch to the next. Behind an
+            // outage the source has them as far apart as before.
             let dev_us = track.served_us() - self.shift_us(track.epoch);
-            if dev_us.abs() <= STEP_US {
+            if dev_us.abs() <= STEP_US && !self.outages.contains(&track.epoch) {
                 track.stay(dev_us);
             }
             return;
