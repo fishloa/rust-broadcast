@@ -1475,6 +1475,205 @@ mod tests {
         }
     }
 
+    /// A stretch of both or one of the tracks the source did not deliver.
+    struct Outage {
+        at_frame: u32,
+        seconds: u64,
+        video: bool,
+        audio: bool,
+    }
+
+    /// One source: its clocks, its outages and one picture that lasts longer
+    /// than the others (`(frame, seconds)`).
+    struct Source {
+        name: &'static str,
+        video_rate: u32,
+        frame_duration: u32,
+        audio_rate: u32,
+        audio_frame: u32,
+        outages: &'static [Outage],
+        long_frame: Option<(u32, u64)>,
+    }
+
+    const SOURCE_FRAMES: u32 = 1500;
+    const WINDOW_SEGMENTS: usize = 6;
+
+    const fn outage(at_frame: u32, seconds: u64, video: bool, audio: bool) -> Outage {
+        Outage {
+            at_frame,
+            seconds,
+            video,
+            audio,
+        }
+    }
+
+    const fn source(
+        name: &'static str,
+        video_rate: u32,
+        frame_duration: u32,
+        audio_rate: u32,
+        outages: &'static [Outage],
+        long_frame: Option<(u32, u64)>,
+    ) -> Source {
+        Source {
+            name,
+            video_rate,
+            frame_duration,
+            audio_rate,
+            audio_frame: AAC_FRAME_DUR,
+            outages,
+            long_frame,
+        }
+    }
+
+    fn lossy_route(source: &Source) -> Route {
+        let video = TrackId::new(1);
+        let audio = TrackId::new(2);
+        let mut video_spec = video_spec();
+        video_spec.timescale = test_harness::values::timescale(source.video_rate);
+        let mut audio_spec = audio_spec(2);
+        audio_spec.timescale = test_harness::values::timescale(source.audio_rate);
+        let specs = vec![video_spec, audio_spec];
+        let mut segmenter = LlHlsSegmenter::with_part_target(
+            specs.clone(),
+            transmux::VIDEO_CLOCK_TIMESCALE,
+            std::time::Duration::from_secs(2),
+            std::time::Duration::from_millis(500),
+            test_harness::pending_limits(),
+        )
+        .expect("segmenter builds");
+        let (video_rate, audio_rate) = (u64::from(source.video_rate), u64::from(source.audio_rate));
+        let (mut video_time, mut audio_time) = (0u64, 0u64);
+        for frame in 0..SOURCE_FRAMES {
+            for lost in source.outages.iter().filter(|o| o.at_frame == frame) {
+                if lost.video {
+                    segmenter
+                        .leave_gap(video, lost.seconds * video_rate)
+                        .expect("gap");
+                    video_time += lost.seconds * video_rate;
+                }
+                if lost.audio {
+                    segmenter
+                        .leave_gap(audio, lost.seconds * audio_rate)
+                        .expect("gap");
+                    audio_time += lost.seconds * audio_rate;
+                }
+            }
+            let duration = match source.long_frame {
+                Some((at, seconds)) if at == frame => {
+                    u32::try_from(seconds * video_rate).expect("a duration")
+                }
+                _ => source.frame_duration,
+            };
+            let picture = Sample::new(vec![0; 9], None, None, Some(duration), frame % 60 == 0);
+            segmenter
+                .push(video, picture.expect("valid timing"))
+                .expect("push");
+            video_time += u64::from(duration);
+            while audio_time * video_rate <= video_time * audio_rate {
+                let sound = Sample::new(vec![0x5A; 9], None, None, Some(source.audio_frame), true);
+                segmenter
+                    .push(audio, sound.expect("valid timing"))
+                    .expect("push");
+                audio_time += u64::from(source.audio_frame);
+            }
+        }
+        segmenter.flush().expect("flush");
+        let init = segmenter.init_segment().expect("init");
+        let published = (1..)
+            .map(SegmentSeq::new)
+            .zip(
+                segmenter
+                    .take_ready_segments()
+                    .into_iter()
+                    .map(|segment| Bytes::from(segment.bytes)),
+            )
+            .collect();
+        Route {
+            trunk: big_trunk(),
+            init,
+            published,
+            specs,
+        }
+    }
+
+    /// Slide the window over every segment of `source`: a chunk keeps its
+    /// start and duration for as long as it is listed, the manifest states
+    /// what the plan holds with rising starts, and every listed chunk serves
+    /// a fragment that carries the listed start.
+    fn assert_chunks_keep_their_times(source: &Source) {
+        let name = source.name;
+        let route = lossy_route(source);
+        assert!(route.published.len() > WINDOW_SEGMENTS, "{name}");
+        let (origin, window) = sliding(&route, WINDOW_SEGMENTS);
+        let mut first_seen: std::collections::HashMap<(String, u32), (u64, u64)> =
+            std::collections::HashMap::new();
+        for first in 0..=route.published.len() - WINDOW_SEGMENTS {
+            *locked(&window) = route.published[first..first + WINDOW_SEGMENTS].to_vec();
+            let plan = origin.snapshot().ok().expect("a snapshot").plan;
+            let manifest = SmoothManifest::parse(
+                &match render(&origin) {
+                    EgressResponse::Ready { body, .. } => body,
+                    other => panic!("{name}: {other:?}"),
+                },
+                test_harness::limits::smooth_limits(),
+            )
+            .expect("manifest parses");
+            for (stream, index) in plan.streams.iter().zip(&manifest.streams) {
+                let listed = index
+                    .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+                    .unwrap_or_else(|e| panic!("{name} window {first}: {e}"));
+                let held: Vec<(u64, u64)> =
+                    stream.chunks.iter().map(|c| (c.start, c.duration)).collect();
+                assert_eq!(listed, held, "{name} window {first}");
+                assert!(
+                    held.windows(2).all(|w| w[0].0 < w[1].0),
+                    "{name} window {first}: {held:?}"
+                );
+                for chunk in &stream.chunks {
+                    let at = (stream.key.name(), chunk.sequence.value());
+                    let times = (chunk.start, chunk.duration);
+                    let before = *first_seen.entry(at.clone()).or_insert(times);
+                    assert_eq!(before, times, "{name} window {first}: {at:?} moved");
+                    let response =
+                        fragment_request(&origin, stream.key, stream.bitrate, chunk.start);
+                    let bytes = fragment_bytes(response);
+                    let tfxd = isobmff::smooth::fragment_tfxd(&bytes).expect("a tfxd");
+                    assert_eq!(tfxd.fragment_absolute_time(), chunk.start, "{name} {at:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_chunk_keeps_its_start_and_duration_while_it_is_listed() {
+        const BOTH: &[Outage] = &[outage(510, 6, true, true)];
+        const SOUND: &[Outage] = &[outage(510, 6, false, true)];
+        const PICTURES: &[Outage] = &[outage(510, 6, true, false)];
+        const SHORT: &[Outage] = &[outage(510, 1, true, true)];
+        const HALF: &[Outage] = &[outage(510, 1, true, false)];
+        const TWICE: &[Outage] = &[outage(300, 6, true, true), outage(900, 3, false, true)];
+        const LONG: &[Outage] = &[outage(300, 500, true, true)];
+        let sources = [
+            source("both lost", 90_000, 3_000, 48_000, BOTH, None),
+            source("sound lost", 90_000, 3_000, 48_000, SOUND, None),
+            source("pictures lost", 90_000, 3_000, 48_000, PICTURES, None),
+            source("1.5 s", 90_000, 3_000, 48_000, SHORT, None),
+            source("1 s of pictures", 90_000, 3_000, 48_000, HALF, None),
+            source("two outages", 90_000, 3_000, 48_000, TWICE, None),
+            source("500 s lost", 90_000, 3_000, 48_000, LONG, None),
+            source("no loss 90000/48000", 90_000, 3_000, 48_000, &[], None),
+            source("no loss 90000/44100", 90_000, 3_000, 44_100, &[], None),
+            source("no loss 30000/1001", 30_000, 1_001, 48_000, &[], None),
+            source("lost 30000/1001/44100", 30_000, 1_001, 44_100, BOTH, None),
+            source("long picture", 90_000, 3_000, 48_000, &[], Some((400, 3))),
+            source("long picture, loss", 30_000, 1_001, 44_100, SOUND, Some((200, 3))),
+        ];
+        for source in &sources {
+            assert_chunks_keep_their_times(source);
+        }
+    }
+
     /// Publish one closed segment to the trunk, numbered in publication order.
     fn publish_segment(
         writer: &media_plane::trunk::SegmentWriter,
