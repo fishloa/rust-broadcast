@@ -11,7 +11,8 @@ use media_plane::Trunk;
 use media_plane::egress::{AwaitPolicy, CachePolicy, EgressResponse, ServedEgress};
 use media_plane::ids::SegmentSeq;
 use transmux::{
-    SmoothCodec, SmoothPackager, SmoothStreamType, TrackSpec, resolve_codec, to_smooth_ticks,
+    Sample, SmoothCodec, SmoothPackager, SmoothStreamType, TrackSpec, resolve_codec,
+    to_smooth_ticks,
 };
 
 use crate::demux::{SegmentDemux, Track};
@@ -774,12 +775,14 @@ fn build_plan(
 /// Track ids are 1-based, so the first interleaved track is ordinal 1.
 const FIRST_TRACK_ID: u32 = 1;
 
-/// One track's chunk timeline over the window, in the track's own timeline:
-/// each chunk starts where the previous one ended, and the first starts at its
-/// segment's own absolute first-sample time, so the timeline is stable as the
-/// window slides. After a sample that lasts longer than a fragment can state
-/// (32 bits at 10 MHz, 429 s), or after a segment without bytes (time the
-/// source did not deliver), the next chunk starts at its own time as well.
+/// One track's chunk timeline over the window, in the track's own timeline.
+/// A chunk starts at its segment's own first-sample time, so it depends on no
+/// other segment of the window and keeps its start and duration while the
+/// window slides. Its duration is the fragment's own `trun` sum, cut back to
+/// the segment's own end where rounding to 10 MHz would run it into a
+/// continuous successor. A segment that starts before the end of the chunk
+/// listed before it (stated durations too long, a clock step) lists no chunk:
+/// the manifest's starts must rise and its chunks must not overlap.
 fn chunk_timeline(
     init: &[u8],
     segments: &[(SegmentSeq, Bytes)],
@@ -793,12 +796,7 @@ fn chunk_timeline(
         reason: error.to_string(),
     })?;
     let mut chunks: Vec<ChunkTiming> = Vec::with_capacity(segments.len());
-    let mut after_missing_time = false;
-    for (sequence, bytes) in segments {
-        if bytes.is_empty() {
-            after_missing_time = true;
-            continue;
-        }
+    for (sequence, bytes) in segments.iter().filter(|(_, bytes)| !bytes.is_empty()) {
         let tracks =
             segment_tracks(&mut demux, bytes).map_err(|reason| SmoothOriginError::Codec {
                 track: spec.track_id.value(),
@@ -807,41 +805,51 @@ fn chunk_timeline(
         let Some(track) = find_track(&tracks, key) else {
             continue;
         };
-        let Some(first) = track.samples.first() else {
+        let (Some(first), Some(last)) = (track.samples.first(), track.samples.last()) else {
             continue;
         };
-        // A sample without a `dts` starts at 0; a negative one (only a
-        // rebased B-frame lead-in) has no earlier position to report.
         let timescale = track.spec.timescale;
-        let decode_time = first.timing.and_then(|t| t.dts()).unwrap_or(0).max(0);
-        let absolute = u64::try_from(decode_time).unwrap_or(u64::MAX);
-        let own_start = to_smooth_ticks(absolute, timescale);
-        let start = chunks.last().map_or(own_start, |chunk: &ChunkTiming| {
-            let end = chunk.start.saturating_add(chunk.duration);
-            if chunk.duration < u64::from(u32::MAX) && !after_missing_time {
-                end
-            } else {
-                end.max(own_start)
-            }
-        });
-        after_missing_time = false;
-        let sequence_number = sequence.value();
-        // The chunk's duration is exactly the fragment's own `trun` sum, so
-        // `Σtrun == c@d` holds by construction; a track the packager refuses
-        // contributes no chunk rather than an empty entry with `d="0"`.
-        let Ok(fragment) =
-            packager.package_track_fragment(&track.spec, &track.samples, sequence_number, start)
-        else {
+        let own_start = to_smooth_ticks(decode_ticks(first), timescale);
+        let own_end = to_smooth_ticks(
+            decode_ticks(last).saturating_add(stated_duration(last)),
+            timescale,
+        );
+        if chunks
+            .last()
+            .is_some_and(|chunk| own_start < chunk.start.saturating_add(chunk.duration))
+        {
+            continue;
+        }
+        let Ok(fragment) = packager.package_track_fragment(
+            &track.spec,
+            &track.samples,
+            sequence.value(),
+            own_start,
+        ) else {
             continue;
         };
-        let duration = fragment.summary.duration;
         chunks.push(ChunkTiming {
             sequence: *sequence,
-            start,
-            duration,
+            start: own_start,
+            duration: fragment
+                .summary
+                .duration
+                .min(own_end.saturating_sub(own_start)),
         });
     }
     Ok(chunks)
+}
+
+/// A sample's decode time in its track's ticks: a sample without a `dts`
+/// starts at 0, and a negative one (only a rebased B-frame lead-in) has no
+/// earlier position to report.
+fn decode_ticks(sample: &Sample) -> u64 {
+    let dts = sample.timing.and_then(|t| t.dts()).unwrap_or(0).max(0);
+    u64::try_from(dts).unwrap_or(u64::MAX)
+}
+
+fn stated_duration(sample: &Sample) -> u64 {
+    u64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0))
 }
 
 /// The demuxer's report for a media segment damaged mid-box.
@@ -1107,7 +1115,6 @@ mod tests {
     use media_plane::trunk::SegmentEntry;
     use transmux::avc_config_from_sprop;
     use transmux::ll_hls::LlHlsSegmenter;
-    use transmux::pipeline::Sample;
     use transmux::{CodecConfig, TrackSpec};
 
     use super::*;
@@ -1623,9 +1630,26 @@ mod tests {
                 let listed = index
                     .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
                     .unwrap_or_else(|e| panic!("{name} window {first}: {e}"));
-                let held: Vec<(u64, u64)> =
-                    stream.chunks.iter().map(|c| (c.start, c.duration)).collect();
+                let held: Vec<(u64, u64)> = stream
+                    .chunks
+                    .iter()
+                    .map(|c| (c.start, c.duration))
+                    .collect();
                 assert_eq!(listed, held, "{name} window {first}");
+                let mut demux = SegmentDemux::new(&route.init, test_harness::isobmff_limits())
+                    .expect("init demuxes");
+                let carrying: Vec<SegmentSeq> = locked(&window)
+                    .iter()
+                    .filter(|(_, bytes)| {
+                        segment_tracks(&mut demux, bytes).is_ok_and(|tracks| {
+                            find_track(&tracks, stream.key).is_some_and(|t| !t.samples.is_empty())
+                        })
+                    })
+                    .map(|(sequence, _)| *sequence)
+                    .collect();
+                let listed_sequences: Vec<SegmentSeq> =
+                    stream.chunks.iter().map(|c| c.sequence).collect();
+                assert_eq!(listed_sequences, carrying, "{name} window {first}");
                 assert!(
                     held.windows(2).all(|w| w[0].0 < w[1].0),
                     "{name} window {first}: {held:?}"
@@ -1667,7 +1691,14 @@ mod tests {
             source("no loss 30000/1001", 30_000, 1_001, 48_000, &[], None),
             source("lost 30000/1001/44100", 30_000, 1_001, 44_100, BOTH, None),
             source("long picture", 90_000, 3_000, 48_000, &[], Some((400, 3))),
-            source("long picture, loss", 30_000, 1_001, 44_100, SOUND, Some((200, 3))),
+            source(
+                "long picture, loss",
+                30_000,
+                1_001,
+                44_100,
+                SOUND,
+                Some((200, 3)),
+            ),
         ];
         for source in &sources {
             assert_chunks_keep_their_times(source);
@@ -2408,8 +2439,10 @@ mod tests {
             .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
             .expect("chunks");
         let first = chunks.first().expect("a first chunk").0;
-        let (last_start, last_duration) = chunks.last().copied().expect("a last chunk");
-        let end = last_start.checked_add(last_duration).expect("the end fits");
+        let (last_start, stated_duration) = chunks.last().copied().expect("a last chunk");
+        let end = last_start
+            .checked_add(stated_duration)
+            .expect("the end fits");
         for start in [first.checked_sub(1), Some(end), Some(u64::MAX)]
             .into_iter()
             .flatten()
