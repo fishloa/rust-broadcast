@@ -50,7 +50,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use broadcast_core::ids::TrackId;
 use broadcast_hls::PartIndex;
-use futures_util::stream;
+use futures_util::{StreamExt, stream};
 use hls_runtime::server::{HlsBody, HlsOrigin, HlsRequest, InProgressSegment, ResourceFile};
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::Trunk;
@@ -493,7 +493,6 @@ async fn stream_in_progress_segment(
     // Abuse/malformed-request bound (see `SEGMENT_ABUSE_FUTURE_BOUND`) --
     // checked before ever registering a blocking wait.
     let ext = container.segment_extension();
-    let part = |idx: u32| segment.part_name(PartIndex::new(idx), ext);
     let (in_progress_seg_seq, _) = serving.latest_progress();
     let internal = serving.ll_hls().internal_sequence(segment.number)?;
     if in_progress_seg_seq
@@ -503,42 +502,21 @@ async fn stream_in_progress_segment(
         return None;
     }
 
-    let first = fetch_part(&serving, &trunk, part(0), asked, wait).await;
-    let first_bytes = first?;
-
-    let cursor = PartCursor {
+    let mut cursor = PartCursor {
         serving,
         trunk,
         segment,
+        internal,
         asked,
         ext: ext.to_owned(),
         wait,
-        next_index: 1,
-        pending_first: Some(first_bytes),
+        next_index: PartIndex::ZERO,
     };
-    let body_stream = stream::unfold(cursor, |mut cursor| async move {
-        if let Some(bytes) = cursor.pending_first.take() {
-            return Some((Ok::<_, std::io::Error>(bytes), cursor));
-        }
-        loop {
-            let name = cursor
-                .segment
-                .part_name(PartIndex::new(cursor.next_index), &cursor.ext);
-            let bytes = fetch_part(
-                &cursor.serving,
-                &cursor.trunk,
-                name,
-                cursor.asked,
-                cursor.wait,
-            )
-            .await?;
-            cursor.next_index += 1;
-            let track_has_no_sample = bytes.is_empty();
-            if !track_has_no_sample {
-                return Some((Ok(bytes), cursor));
-            }
-        }
-    });
+    let first = cursor.next_media().await?;
+    let body_stream = stream::once(async { Ok::<_, std::io::Error>(first) })
+        .chain(stream::unfold(cursor, |mut cursor| async move {
+            Some((Ok(cursor.next_media().await?), cursor))
+        }));
 
     let mut response = Response::new(Body::from_stream(body_stream));
     response.headers_mut().insert(
@@ -584,16 +562,31 @@ struct PartCursor {
     serving: Arc<ProgramServing>,
     trunk: Arc<Trunk>,
     segment: InProgressSegment,
+    /// The segment's number in the trunk.
+    internal: SegmentSeq,
     asked: Option<TrackId>,
     ext: String,
     wait: std::time::Duration,
-    /// The 0-based index of the next part to fetch once `pending_first` is
-    /// drained.
-    next_index: u32,
-    /// Part 0's bytes, already fetched by the caller to decide whether to
-    /// commit to a streamed response at all -- yielded first so it isn't
-    /// fetched twice.
-    pending_first: Option<bytes::Bytes>,
+    next_index: PartIndex,
+}
+
+impl PartCursor {
+    /// The bytes of the next part that has any; `None` once the segment has
+    /// closed and lists no more.
+    async fn next_media(&mut self) -> Option<bytes::Bytes> {
+        loop {
+            let index = self.next_index;
+            let name = self.segment.part_name(index, &self.ext);
+            let part = fetch_part(&self.serving, &self.trunk, name, self.asked, self.wait).await;
+            if part.is_none() && self.trunk.part_bytes(self.internal, index).is_none() {
+                return None;
+            }
+            self.next_index = PartIndex::new(index.value() + 1);
+            if let Some(bytes) = part.filter(|bytes| !bytes.is_empty()) {
+                return Some(bytes);
+            }
+        }
+    }
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
