@@ -68,7 +68,7 @@ MPEG-DASH (ISO/IEC 23009-1), fMP4, one `Period` per programme run.
 |---|---|
 | `GET /{name}/manifest.mpd` | The live MPD: one `AdaptationSet` per video, audio and subtitle track, `SegmentTemplate` with `$Number$` and a `SegmentTimeline` that states each segment's own start (`S@t`, its earliest presentation time) and length (`S@d`). A request made before the first segment has closed is held, then answered `503` with `Retry-After`. |
 | `GET /{name}/track-{track}-init-{instance}-{generation}.mp4` | Init segment of the track, named by `SegmentTemplate@initialization`. |
-| `GET /{name}/track-{track}-seg-1-{n}.m4s` | The segment of one track taken out of the shared segment, named by `SegmentTemplate@media`. |
+| `GET /{name}/track-{track}-seg-1-{n}.m4s` | The segment of one track taken out of the shared segment, named by `SegmentTemplate@media`. When the track has no sample in it (its source was silent), a fragment that states the track empty for that time. |
 
 Each track is an `AdaptationSet` of its own and its init and segments are the track taken out of
 the shared segment; they are not stored twice (at most 8 are kept for each programme; older ones
