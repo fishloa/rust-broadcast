@@ -1196,7 +1196,9 @@ impl Places {
             track.gap = track.gap.saturating_add(ticks);
         }
         let lasts_us = track.lasts_us(absence);
-        track.usual.observe(lasts_us, lasts_us);
+        if !track.is_unusual(lasts_us) {
+            track.usual.observe(lasts_us, lasts_us);
+        }
         track.in_doubt = None;
         track.end = Some(absence.to);
     }
@@ -1710,6 +1712,19 @@ mod tests {
                 assert!(rig.got.iter().any(is_last), "{id} waits for ever, {most}");
             }
         }
+    }
+
+    /// One sound was lost for a minute: that does not make a jump of all clocks a loss.
+    #[test]
+    fn a_jump_after_a_long_loss_of_one_track_is_a_jump() {
+        const JUMP: i64 = 100_000;
+        let mut rig = Rig::playing(&[VIDEO, AUDIO]);
+        rig.play(10_000..80_000, 0, &[(AUDIO, 10_000, 70_000)]);
+        rig.got.clear();
+        rig.off = [(VIDEO, JUMP), (AUDIO, JUMP)].into();
+        rig.play(80_000..90_000, 0, &[]);
+        assert_eq!(rig.breaks(), [(80_000, 0)]);
+        assert_eq!((rig.moved(VIDEO), rig.moved(AUDIO)), (JUMP, JUMP));
     }
 
     /// Of two sounds beside a picture one is lost, the picture too: the other has media.
