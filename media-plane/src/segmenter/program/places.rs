@@ -83,8 +83,6 @@ struct Arrival {
     silent_us: i128,
     /// For how much longer than usual the programme had nothing.
     nothing_us: i128,
-    /// The time for which the programme had been delivered, [`Places::delivered_us`].
-    at_us: i128,
 }
 
 /// When something had samples.
@@ -182,7 +180,8 @@ struct Track {
     usual: Lately,
     behind: Lately,
     heard: Heard,
-    heard_at_us: i128,
+    /// When it came back after an unusual silence.
+    back: Option<Instant>,
     /// The source said that its timeline breaks before the next sample.
     reported: bool,
     /// Its next sample is its first one behind a break.
@@ -211,7 +210,7 @@ impl Track {
             usual: Lately::default(),
             behind: Lately::default(),
             heard: Heard::default(),
-            heard_at_us: 0,
+            back: None,
             reported: false,
             resumes: false,
             waits: VecDeque::new(),
@@ -439,9 +438,9 @@ pub(super) struct Places {
     count: u64,
     cuts: VecDeque<Cut>,
     heard: Heard,
-    /// For how long the programme has been delivered: a time for which nothing arrives counts as a
-    /// part target at most, so that a source fetched in pieces does not seem to be silent.
-    delivered_us: i128,
+    /// When something arrived before now: what comes at once says nothing by its order, and a
+    /// source fetched in pieces is not silent between two of them.
+    before: Option<Instant>,
     /// The source has ended: nothing is waited for.
     ending: bool,
     out: VecDeque<Out>,
@@ -457,7 +456,7 @@ impl Places {
             count: 0,
             cuts: VecDeque::new(),
             heard: Heard::default(),
-            delivered_us: 0,
+            before: None,
             ending: false,
             out: VecDeque::new(),
         }
@@ -566,7 +565,7 @@ impl Places {
     pub(super) fn lead_is_due(&self, ends: Option<i64>) -> Option<i64> {
         let id = self.lead?;
         let lead = self.tracks.get(&id)?;
-        if self.delivered_us - lead.heard_at_us < micros(self.bounds.wait) {
+        if self.quiet_us(lead, None) < micros(self.bounds.wait) {
             return None;
         }
         let part_us = self.part_us();
@@ -605,17 +604,17 @@ impl Places {
         };
         let furthest_us = self.furthest_us(id);
         let short = self.bounds.part_target;
-        let paused = self
-            .heard
-            .last
-            .map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
-        self.delivered_us += micros(paused.min(short));
+        if self.heard.last != Some(now) {
+            self.before = self.heard.last;
+        }
         let nothing = self.heard.at(now, short);
         let Some(track) = self.tracks.get_mut(&id) else {
             return false;
         };
         let silence = track.heard.at(now, short);
-        track.heard_at_us = self.delivered_us;
+        if track.heard.ended == Some(now) && silence.lasted_us > 2 * silence.before_us {
+            track.back = Some(now);
+        }
         let lasts = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
         let as_usual = silence.lasted_us <= 2 * silence.before_us;
         if track.waits.is_empty() && track.follows(at) && as_usual {
@@ -633,7 +632,6 @@ impl Places {
             arrival: Arrival {
                 silent_us: silence.lasted_us + track.heard.usually.0,
                 nothing_us: (nothing.lasted_us - nothing.before_us).max(0),
-                at_us: self.delivered_us,
             },
             dropped,
         });
@@ -714,16 +712,24 @@ impl Places {
             over || other.end_us().is_none_or(|us| us >= at_us)
         };
         let shares = self.others(id).filter(|other| !other.followed);
-        let mut awaited = shares.filter(|other| !self.is_given_up(other, track, at));
+        let mut awaited =
+            shares.filter(|other| !self.is_given_up(other, track, at, micros(self.bounds.wait)));
         awaited.all(come)
     }
 
-    /// Whether `other`, which `track` waits for since its media up to `at`, is waited for no
-    /// longer.
-    fn is_given_up(&self, other: &Track, track: &Track, at: i64) -> bool {
-        let since_us = track.waits.front().map_or(0, |held| held.arrival.at_us);
-        let quiet_us = self.delivered_us - other.heard_at_us.max(since_us);
-        let most_us = micros(self.bounds.wait) + other.behind.0;
+    /// For how long nothing of `track` has arrived, since `back` at most, while the programme did.
+    fn quiet_us(&self, track: &Track, back: Option<Instant>) -> i128 {
+        let since = track.heard.last.max(back);
+        let quiet = self.before.zip(since);
+        micros(quiet.map_or(Duration::ZERO, |(before, since)| {
+            before.saturating_duration_since(since)
+        }))
+    }
+
+    /// Whether `other` is waited for no longer by `track`, whose samples wait since `at`: it has
+    /// been silent for more than `most_us`, or they are too many.
+    fn is_given_up(&self, other: &Track, track: &Track, at: i64, most_us: i128) -> bool {
+        let quiet_us = self.quiet_us(other, track.back);
         let waits = track
             .run_end
             .map_or(0, |end| track.us(end.saturating_sub(at)));
@@ -732,10 +738,9 @@ impl Places {
             || waits > most_us.max(micros(self.bounds.span))
     }
 
-    /// The next sample of `track` does not come.
-    fn is_over(&self, track: &Track) -> bool {
-        let most_us = micros(self.bounds.wait) + track.behind.0;
-        self.delivered_us - track.heard_at_us > most_us
+    /// For how long a silent track is waited for: what it usually comes behind, and then some.
+    fn patience_us(&self, track: &Track) -> i128 {
+        micros(self.bounds.wait) + track.behind.0
     }
 
     /// Nothing of `other` arrived for longer than it usually does not, until now or just before.
@@ -768,7 +773,9 @@ impl Places {
         if !track.reported && !may_be_lost {
             match track.is_confirmed() {
                 Some(true) => {}
-                None if !self.ending && !self.is_over(track) => return Verdict::Wait,
+                None if !self.ending && self.quiet_us(track, None) <= self.patience_us(track) => {
+                    return Verdict::Wait;
+                }
                 _ => return Verdict::WrongTime,
             }
         }
@@ -785,7 +792,7 @@ impl Places {
                 if other.lasts_us(&also) > 0 {
                     to_us = to_us.min(other.place_us(also.to));
                 }
-            } else if !self.is_given_up(other, track, absence.to) {
+            } else if !self.is_given_up(other, track, absence.to, self.patience_us(other)) {
                 alone = false;
                 awaited = true;
                 all_silent &= self.is_silent(other);
