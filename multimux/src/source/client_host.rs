@@ -2263,6 +2263,29 @@ mod tests {
             .expect("the port is free as soon as the close is performed");
     }
 
+    #[tokio::test]
+    async fn a_datagram_connection_whose_reader_ended_has_let_its_port_go_when_the_next_bind_comes()
+    {
+        let mut step = open_step(false);
+        let bind = |conn, addr| Action::UdpBind {
+            conn,
+            addr,
+            options: broadcast_net::net::UdpOptions::new(),
+        };
+        let any = "127.0.0.1:0".parse().expect("address");
+        step.perform(bind(ConnId::new(1), any))
+            .await
+            .expect("first bind");
+        let addr = step.sockets[&ConnId::new(1)].local_addr().expect("addr");
+        step.apply(Message::Closed {
+            conn: ConnId::new(1),
+            error: Some("socket error".to_string()),
+        });
+        step.perform(bind(ConnId::new(2), addr))
+            .await
+            .expect("the port is free as soon as the reader's end is taken");
+    }
+
     #[cfg(all(test, feature = "whip", feature = "whep"))]
     /// A connected datagram socket whose peer port is closed, and the connection it is
     /// registered as on `step`.
