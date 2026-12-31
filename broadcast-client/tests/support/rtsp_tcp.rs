@@ -69,7 +69,7 @@ impl TcpHost {
                                 .expect("timeout");
                             stream.set_nodelay(true).expect("nodelay");
                             self.stream = Some((conn, stream));
-                            self.session.on_connected(conn);
+                            self.session.on_connected(conn, now);
                         }
                         Err(_) => self.session.on_closed(conn, None, now),
                     }

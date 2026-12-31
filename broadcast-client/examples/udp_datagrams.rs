@@ -31,7 +31,7 @@ fn drain(session: &mut Session, at: Instant, socket: &mut Option<ConnId>) {
         } = action
         {
             println!("bind {addr} with {options:?}");
-            session.on_connected(conn);
+            session.on_connected(conn, at);
             *socket = Some(conn);
         }
     }

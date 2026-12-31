@@ -873,7 +873,7 @@ fn a_rejection_is_reported_from_the_callback_without_a_poll() {
         }
     }
     let conn = conn.unwrap();
-    session.on_connected(conn);
+    session.on_connected(conn, stamp(0));
     let mut now = 0;
     let mut inflight: Vec<Vec<u8>> = Vec::new();
     for _ in 0..10 {

@@ -302,7 +302,6 @@
 @0 WakeAt(Instant(2000000000))
 @0 event Status(Establishing)
 @0 TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
-@0 event ConnectionLost { cause: NoMedia }
 @0 event Status(Reconnecting { attempt: 0 })
 @0 send ConnId(2) DESCRIBE rtsp://cam.test/live/probe-hangup RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
 @0 WakeAt(Instant(86400000000000))

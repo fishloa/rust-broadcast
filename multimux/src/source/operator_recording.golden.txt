@@ -119,7 +119,7 @@
   failures_total: cause=other count=1
   health: Connecting
 [ts_udp] stalled after media
-  error: connect failed: udp bind 127.0.0.1:<port>: Address already in use (os error <n>)
+  error: connect failed: ts/udp stream read: no data within <stall>
   source_error: none
   failures_total: none
   health: Live
@@ -129,7 +129,7 @@
   failures_total: none
   health: Live
 [rtp_udp] stalled after media
-  error: connect failed: udp bind 127.0.0.1:<port>: Address already in use (os error <n>)
+  error: connect failed: rtp/udp stream read: no data within <stall>
   source_error: none
   failures_total: none
   health: Live

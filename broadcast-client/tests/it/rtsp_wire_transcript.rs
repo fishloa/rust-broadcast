@@ -172,7 +172,7 @@ fn digest_auth(out: &mut String) {
     host.drain();
     host.advance(10 * SEC);
     let conn = host.conn.expect("reconnected");
-    host.session.on_connected(conn);
+    host.session.on_connected(conn, ts(host.now));
     host.drain();
     host.session.close(ts(host.now));
     host.drain();
@@ -191,7 +191,7 @@ fn a_401_that_closes(out: &mut String) {
         .expect("credentials");
     host.drain();
     let conn = host.conn.expect("connects with the credentials");
-    host.session.on_connected(conn);
+    host.session.on_connected(conn, ts(host.now));
     host.drain();
     render(out, "a 401 that closes the connection", &mut host);
 }
@@ -213,11 +213,11 @@ fn redirect(out: &mut String) {
     let mut host = Host::new(BASE_URL, quiet_config(), s);
     host.drain();
     let conn = host.conn.expect("a connection");
-    host.session.on_connected(conn);
+    host.session.on_connected(conn, ts(host.now));
     host.drain();
     host.server.describe_status = None;
     let conn = host.conn.expect("the redirect's connection");
-    host.session.on_connected(conn);
+    host.session.on_connected(conn, ts(host.now));
     host.drain();
     render(out, "301 redirect", &mut host);
 }
@@ -240,7 +240,7 @@ fn server_closes_then_reconnects(out: &mut String) {
     host.drain();
     host.advance(10 * SEC);
     let conn = host.conn.expect("reconnected");
-    host.session.on_connected(conn);
+    host.session.on_connected(conn, ts(host.now));
     host.drain();
     host.deliver_all(&frames());
     render(out, "server closes, reconnect, play again", &mut host);
@@ -254,7 +254,7 @@ fn describe_not_found(out: &mut String) {
     for step in 1..=4 {
         host.advance(10 * SEC * step);
         if let Some(conn) = host.conn {
-            host.session.on_connected(conn);
+            host.session.on_connected(conn, ts(host.now));
             host.drain();
         }
     }

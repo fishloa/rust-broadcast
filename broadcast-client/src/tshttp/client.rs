@@ -6,7 +6,7 @@ use transmux::{DemuxEvent, StreamingTsDemux, TsDemuxLimits};
 
 use crate::tshttp::config::Config;
 use crate::tshttp::events::{Action, Event};
-use crate::tshttp::policy::TsHttpPolicy;
+use crate::tshttp::policy::{Flush, TsHttpPolicy};
 use broadcast_core::stage::Instant;
 use http::{HeaderMap, StatusCode};
 
@@ -163,8 +163,12 @@ impl TsHttpClient {
     pub fn on_deadline(&mut self, now: Instant) {
         let demux = &mut self.demux;
         let mut error = None;
-        self.policy.on_deadline_with(now, |events| {
-            if let Err(e) = demux.finish() {
+        self.policy.on_deadline_with(now, |flush, events| {
+            let flushed = match flush {
+                Flush::Release => demux.restart_timeline(),
+                Flush::Finish => demux.finish(),
+            };
+            if let Err(e) = flushed {
                 error = Some(e);
             }
             drain_demux(demux, events)

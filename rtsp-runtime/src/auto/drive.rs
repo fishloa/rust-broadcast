@@ -57,7 +57,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncAutoClient<S> {
     /// Opens one connection with `connect` and starts `config`'s client on it.
     pub async fn connect(config: AutoConfig, connect: Dial<S>) -> Result<Self, DriveError> {
         let stream = dial(&connect).await?;
-        let engine = AutoClient::new(config.clone(), Instant::ZERO)?;
+        let mut engine = AutoClient::new(config.clone(), Instant::ZERO)?;
+        engine.on_connected(Instant::ZERO)?;
         let mut client = Self {
             driver: Driver::new(
                 stream,
@@ -123,7 +124,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncAutoClient<S> {
             known: self.known.get(&self.config.server),
             ..self.config.clone()
         };
-        let engine = AutoClient::new(config, Instant::ZERO)?;
+        let mut engine = AutoClient::new(config, Instant::ZERO)?;
+        engine.on_connected(Instant::ZERO)?;
         self.driver = Driver::new(
             stream,
             engine,

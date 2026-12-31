@@ -63,7 +63,7 @@ impl WireHost {
                     self.socket = Some(socket);
                     self.conn = conn;
                     self.binds += 1;
-                    self.session.on_connected(conn);
+                    self.session.on_connected(conn, ts(now));
                 }
                 Action::Send { bytes, .. } => {
                     self.sends += 1;

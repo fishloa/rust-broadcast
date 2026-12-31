@@ -55,7 +55,7 @@ fn serve_normally(host: &mut Host) {
 
 fn finish_connect(host: &mut Host) {
     let conn = host.conn.expect("a TcpConnect was requested");
-    host.session.on_connected(conn);
+    host.session.on_connected(conn, ts(host.now));
     host.drain();
 }
 

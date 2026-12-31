@@ -151,7 +151,8 @@ struct Host {
 
 impl Host {
     fn new(config: AutoConfig) -> Self {
-        let client = AutoClient::new(config, at(0)).unwrap();
+        let mut client = AutoClient::new(config, at(0)).unwrap();
+        client.on_connected(at(0)).unwrap();
         Self {
             client,
             now: 0,
@@ -529,4 +530,17 @@ fn the_debug_text_of_a_config_has_no_password() {
     let text = format!("{config:?}");
     assert!(!text.contains("s3cret"), "{text}");
     assert!(text.contains("example.test"), "{text}");
+}
+
+#[test]
+fn the_probes_time_runs_from_the_connection_not_from_the_client() {
+    let mut client =
+        AutoClient::new(config(RtspVersionPolicy::Rtsp2Preferred(settings())), at(0)).unwrap();
+    assert_eq!(
+        client.next_deadline(),
+        None,
+        "nothing is timed before the connection stands"
+    );
+    client.on_connected(at(2500)).unwrap();
+    assert_eq!(client.next_deadline(), Some(at(2500).saturating_add(PROBE)));
 }
