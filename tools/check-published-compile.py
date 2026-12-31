@@ -13,8 +13,8 @@ of our crates every check used ("tree" = path from this tree).
                                      [--patch a,b] [--tree DIR]
 
 --pairs   `name=version` lines, the versions about to ship (default: the manifests)
---crate   check only these (any crates.io name, e.g. multimux-cli); default all
---patch   patch only these crates: a partly updated world
+--crate   check only these, comma-separated or repeated (any crates.io name, e.g. multimux-cli)
+--patch   patch only these crates and what they depend on in this tree: a partly updated world
 Run by hand before a release; nothing is published or committed.
 """
 
@@ -49,13 +49,24 @@ def download(name, version, dest):
 
 
 def used_versions(probe, env, ours, subject):
-    out = subprocess.run(["cargo", "metadata", "--format-version", "1", "--manifest-path", str(probe / "Cargo.toml")],
-                         capture_output=True, text=True, env=env)
-    if out.returncode:
-        return "metadata failed"
-    pkgs = json.loads(out.stdout)["packages"]
-    return " ".join(f"{p['name']} {p['version']}{' tree' if p['source'] is None and p['name'] != subject else ''}"
-                    for p in sorted(pkgs, key=lambda p: p["name"]) if p["name"] in ours and p["name"] != subject)
+    out = subprocess.run(["cargo", "tree", "-p", subject, "--all-features", "-e", "normal,build", "--prefix", "none",
+                          "--format", "{p}"], cwd=probe, capture_output=True, text=True, env=env).stdout
+    seen = {tuple(line.split()[:2]) + ((" tree",) if "(/" in line else ("",)) for line in out.splitlines()}
+    return " ".join(f"{n} {v[1:]}{t}" for n, v, t in sorted(seen) if n in ours and n != subject)
+
+
+def closure(roots, ours):
+    todo, seen = list(roots), set()
+    while todo:
+        name = todo.pop()
+        if name in seen or name not in ours:
+            continue
+        seen.add(name)
+        manifest = tomllib.loads((ours[name][0] / "Cargo.toml").read_text())
+        tables = [manifest.get("dependencies", {}), manifest.get("build-dependencies", {})]
+        tables += [t.get(k, {}) for t in manifest.get("target", {}).values() for k in ("dependencies", "build-dependencies")]
+        todo += [dep for table in tables for dep in table]
+    return seen
 
 
 def main():
@@ -66,13 +77,14 @@ def main():
     arg.add_argument("--crate", action="append", default=[])
     arg.add_argument("--patch")
     args = arg.parse_args()
+    args.crate = [c for item in args.crate for c in item.split(",")]
     tree, scratch = args.tree.resolve(), args.scratch.resolve()
     ours = workspace_crates(tree)
     shipping = {n: v for n, (_, v) in ours.items()}
     if args.pairs:
         shipping.update(line.strip().split("=") for line in args.pairs.read_text().split() if "=" in line)
     live = {n: crates_io.live_version(n) for n in sorted(set(ours) | set(args.crate))}
-    only = set(args.patch.split(",")) if args.patch else None
+    only = closure(args.patch.split(","), ours) if args.patch else None
     env = {**os.environ, "CARGO_TARGET_DIR": str(scratch / "target"),
            "CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS": "fallback"}
     failed = []
