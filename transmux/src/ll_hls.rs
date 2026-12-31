@@ -1011,10 +1011,9 @@ impl LlHlsSegmenter {
         Ok(held)
     }
 
-    /// What [`Self::push_held`] would return now for a sample that `lasts` so
-    /// many ticks.
-    #[must_use]
-    pub fn held_ticks(&self, track_id: TrackId, lasts: u64) -> u64 {
+    /// What [`Self::push_held`] returns for a sample that `lasts` so many
+    /// ticks.
+    fn held_ticks(&self, track_id: TrackId, lasts: u64) -> u64 {
         let settled = !self.frame_probe.is_measuring();
         let anchors = self.tracks[self.anchor].spec.track_id == track_id;
         if self.external_cuts || !settled || !anchors || lasts <= self.part_target_ticks {

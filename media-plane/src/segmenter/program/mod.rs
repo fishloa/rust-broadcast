@@ -156,6 +156,10 @@ pub struct SegmenterLimits {
     /// LL-HLS parts are cut without it. Chosen at or above a client's
     /// PART-HOLD-BACK, at least three part targets (RFC 8216bis section
     /// 4.4.3.8; `private/specs-verified/hls/ietf/rfc8216bis-low-latency.md`).
+    ///
+    /// For any source: for how long, beyond what a track usually comes behind,
+    /// the samples of one that is back after an outage wait for another that is
+    /// not, to learn what all of them have lost.
     pub anchor_wait: Duration,
 }
 
@@ -1952,7 +1956,7 @@ impl ProgramSegmenter {
             // own reference test, which only ever matches
             // `SampleCursorItem::Timed`.
         }
-        self.lead_while_the_anchor_is_silent();
+        self.lead_while_the_anchor_is_silent(None);
         self.drain_damage(events);
         self.publish_part_target(events);
         let counts = self.publish_ready(now);
@@ -1965,8 +1969,9 @@ impl ProgramSegmenter {
     /// delivered nothing for [`SegmenterLimits::anchor_wait`] and another
     /// track is ahead of it by a part target more than this delivery has had
     /// it: a track that only comes later than the others, as its delivery
-    /// has it, is not taken for a silent one.
-    fn lead_while_the_anchor_is_silent(&mut self) {
+    /// has it, is not taken for a silent one. No further than `at_most`, a time
+    /// of the programme.
+    fn lead_while_the_anchor_is_silent(&mut self, at_most: Option<(i64, Timescale)>) {
         let Some(track_id) = self.timed_by().map(|t| t.track_id) else {
             return;
         };
@@ -1976,6 +1981,9 @@ impl ProgramSegmenter {
         let Some(until) = due.filter(|_| leads) else {
             return;
         };
+        let at_most = at_most.zip(self.scale_of(track_id));
+        let at_most = at_most.map(|((at, from), to)| rescale_i64(at, from, to, Rounding::Floor));
+        let until = at_most.map_or(until, |at_most| until.min(at_most));
         let until = self.in_declared_ticks(track_id, until);
         if let Some(seg) = self.seg.ll_hls()
             && let Err(e) = seg.lead_without_anchor(until)
@@ -2044,7 +2052,11 @@ impl ProgramSegmenter {
             .find(|t| t.track_id == track_id)
     }
 
-    /// The tracks that the programme's clock places.
+    fn scale_of(&self, track_id: TrackId) -> Option<Timescale> {
+        self.spec_of(track_id).map(|t| t.timescale)
+    }
+
+    /// The tracks that the programme's timeline places.
     fn clocked_tracks(&self) -> impl Iterator<Item = &TrackSpec> + Clone {
         let clocked =
             |t: &&TrackSpec| t.config.is_video() || t.config.audio_sample_rate().is_some();
@@ -2224,6 +2236,10 @@ impl ProgramSegmenter {
             return;
         }
         let Placed { gap, rests, .. } = waiting.placed;
+        if gap > 0 && !self.times(track_id) {
+            // What the track had before the gap goes in the parts for that time.
+            self.lead_while_the_anchor_is_silent(waiting.at().zip(self.scale_of(track_id)));
+        }
         self.leave_gap(track_id, waiting.at(), gap, rests);
         self.ingest_placed(waiting);
     }

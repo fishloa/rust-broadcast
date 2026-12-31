@@ -182,10 +182,18 @@ fn arrivals(
     all
 }
 
+/// A sample as it is served.
+struct Served {
+    track: usize,
+    /// Which of the arrivals it is.
+    id: usize,
+    at_s: f64,
+    segment: u32,
+}
+
 struct Playlist {
     segments: Vec<SegmentEntry>,
-    /// The track, the arrival and the place in seconds of every sample.
-    samples: Vec<(usize, usize, f64)>,
+    samples: Vec<Served>,
     /// Of each segment, where the first sample of the leading track is.
     leads_from: Vec<Option<f64>>,
 }
@@ -245,7 +253,13 @@ fn serve(split: bool, part_target: Duration, arrivals: &[Arrival]) -> Vec<Playli
                             leads_from.get_or_insert(at_s);
                         }
                         let id = u32::from_be_bytes(id) as usize;
-                        playlist.samples.push((track, id, at_s));
+                        let segment = entry.sequence_number.value();
+                        playlist.samples.push(Served {
+                            track,
+                            id,
+                            at_s,
+                            segment,
+                        });
                     }
                 }
             }
@@ -275,12 +289,12 @@ fn specs() -> Vec<TrackSpec> {
 fn misplaced(playlists: &[Playlist], arrivals: &[Arrival], left_out: usize) -> Option<String> {
     let mut times: BTreeMap<usize, usize> = BTreeMap::new();
     let mut zero_s = None;
-    for (track, id, at_s) in playlists.iter().flat_map(|p| &p.samples) {
-        *times.entry(*id).or_default() += 1;
-        let by = at_s - arrivals[*id].source_s();
+    for served in playlists.iter().flat_map(|p| &p.samples) {
+        *times.entry(served.id).or_default() += 1;
+        let (track, at) = (served.track, arrivals[served.id].source_s());
+        let by = served.at_s - at;
         let off = by - *zero_s.get_or_insert(by);
         if off.abs() > APART_S {
-            let at = arrivals[*id].source_s();
             return Some(format!("track {track} is {off:.3} s off at {at:.3} s"));
         }
     }
@@ -457,4 +471,58 @@ fn an_ordinary_loss_is_a_break_with_its_hole() {
     let count = broken.len();
     let first: Vec<&String> = broken.iter().step_by(count / 20 + 1).collect();
     assert!(broken.is_empty(), "{count} findings\n{first:#?}");
+}
+
+/// Both are lost and only the sound comes back: it goes on, in segments that
+/// hold the sound of their time (but for a packet that came after they
+/// closed), and none is a break.
+#[test]
+fn sound_that_returns_alone_goes_on() {
+    let (pictures, sounds) = (stated(0, &[40]), vec![(1024, 1024)]);
+    let mut broken = Vec::new();
+    for lasts_ms in [2000, 5000] {
+        for frames in [1, 8] {
+            for split in [false, true] {
+                let delivery = Delivery {
+                    frames,
+                    sound_late_ms: 100,
+                    batch_ms: 0,
+                    with_the_next: true,
+                };
+                let lost = |track: usize, at: i64| {
+                    (9360..9360 + lasts_ms).contains(&at) || (track == 0 && at >= 9360)
+                };
+                let source = arrivals([&pictures, &sounds], 30_000, delivery, lost);
+                let playlists = serve(split, Duration::from_millis(500), &source);
+                let case = format!("{lasts_ms} ms, {frames} frames at once, split {split}");
+                if let Some(found) = misplaced(&playlists, &source, 0) {
+                    broken.push(format!("{found}: {case}"));
+                }
+                let of_sound = &playlists[usize::from(split)];
+                for segment in &of_sound.segments {
+                    let starts = segment.timeline_position.as_nanos() as f64 / 1e9;
+                    let ends = starts + segment.duration.as_secs_f64();
+                    let number = segment.sequence_number.value();
+                    let samples = of_sound.samples.iter().filter(|s| s.segment == number);
+                    let outside = |at_s: &f64| !(starts - 0.2..ends + 0.05).contains(at_s);
+                    if let Some(at_s) = samples.map(|s| s.at_s).find(outside) {
+                        broken.push(format!(
+                            "segment {number} from {starts:.3} to {ends:.3} s holds media of \
+                             {at_s:.3} s: {case}"
+                        ));
+                    }
+                    if segment.discontinuous {
+                        broken.push(format!("segment {number} follows a break: {case}"));
+                    }
+                }
+                let last = of_sound.segments.last().map_or(0.0, |s| {
+                    s.timeline_position.as_nanos() as f64 / 1e9 + s.duration.as_secs_f64()
+                });
+                if (last - 30.0).abs() > 0.1 {
+                    broken.push(format!("{last:.3} s stated: {case}"));
+                }
+            }
+        }
+    }
+    assert!(broken.is_empty(), "{broken:#?}");
 }
