@@ -471,6 +471,8 @@ struct Side {
 pub(super) struct Placed {
     pub(super) track_id: TrackId,
     pub(super) sample: Sample,
+    /// Its track has a place of its own, not that of the leading one.
+    pub(super) clocked: bool,
     /// What to take from its times, in ticks of its track.
     pub(super) shift: i64,
     /// For how many ticks its track had no media before it.
@@ -482,6 +484,14 @@ pub(super) struct Placed {
     pub(super) rests: bool,
     /// Where the programme had got before it, in microseconds.
     pub(super) reached_us: Option<i128>,
+}
+
+impl Placed {
+    /// Where it is on the programme's timeline, in ticks of its track.
+    pub(super) fn at(&self) -> Option<i64> {
+        let dts = self.sample.timing.and_then(|t| t.dts())?;
+        Some(dts.saturating_sub(self.shift))
+    }
 }
 
 /// The programme breaks after all samples handed out before.
@@ -537,6 +547,8 @@ pub(super) struct Places {
     /// The source has ended: nothing is waited for.
     ending: bool,
     out: VecDeque<Out>,
+    /// The samples that go with the leading track.
+    beside: VecDeque<(TrackId, Timescale, Sample)>,
 }
 
 impl Places {
@@ -553,6 +565,7 @@ impl Places {
             back: None,
             ending: false,
             out: VecDeque::new(),
+            beside: VecDeque::new(),
         }
     }
 
@@ -642,27 +655,43 @@ impl Places {
         n.is_some_and(|n| self.others(n).next().is_some())
     }
 
-    /// What to take from the times of a track that has no place of its own (data, subtitles) for
-    /// its sample at `at`, counted in `timescale`: it goes with the leading one.
-    pub(super) fn shift_with_lead(&self, at: i64, timescale: Timescale) -> i64 {
-        let lead = self.lead().map(|n| &self.tracks[n]);
-        let Some(lead) = lead.filter(|t| t.end.is_some()) else {
-            return 0;
-        };
-        let at_us = in_us(at, timescale) - lead.own_us;
-        match self
-            .side_of(at_us, 0)
-            .filter(|side| side.number < lead.side)
-        {
-            Some(side) => ticks_of(side.shift_us - side.holes_us, timescale),
-            None => in_ticks(lead.jumped(), lead.timescale, timescale),
-        }
+    /// Hand out `sample` of a track that has no place of its own (data, subtitles) once it is known
+    /// where the leading one goes on: it goes with that.
+    pub(super) fn feed_beside(&mut self, id: TrackId, timescale: Timescale, sample: Sample) {
+        self.beside.push_back((id, timescale, sample));
+        self.hand_out_beside();
     }
 
-    /// Whether samples of the leading track wait: a cut may come before them.
-    pub(super) fn lead_waits(&self) -> bool {
-        self.lead()
-            .is_some_and(|n| !self.tracks[n].waits.is_empty())
+    fn hand_out_beside(&mut self) {
+        let lead = self.lead().map(|n| &self.tracks[n]);
+        let waits = lead.is_some_and(|t| !t.waits.is_empty());
+        let most = self.bounds.samples.get();
+        while (!waits || self.beside.len() > most)
+            && let Some((track_id, timescale, sample)) = self.beside.pop_front()
+        {
+            let at = sample.timing.and_then(|t| t.dts().or(t.pts()));
+            let lead = self.lead().map(|n| &self.tracks[n]);
+            let shift = lead.zip(at).map_or(0, |(lead, at)| {
+                let at_us = in_us(at, timescale) - lead.own_us;
+                match self
+                    .side_of(at_us, 0)
+                    .filter(|side| side.number < lead.side)
+                {
+                    Some(side) => ticks_of(side.shift_us - side.holes_us, timescale),
+                    None => in_ticks(lead.jumped(), lead.timescale, timescale),
+                }
+            });
+            self.out.push_back(Out::Sample(Placed {
+                track_id,
+                sample,
+                shift,
+                clocked: false,
+                gap: 0,
+                resumes: false,
+                rests: false,
+                reached_us: None,
+            }));
+        }
     }
 
     /// The leading track has been silent for as long as one is waited for: where it would be on the
@@ -772,7 +801,7 @@ impl Places {
             waiting.sort_unstable();
             let moved = waiting.into_iter().any(|(_, n)| self.advance(n));
             if !moved && !self.cut_together() {
-                return;
+                return self.hand_out_beside();
             }
         }
     }
@@ -1300,6 +1329,7 @@ impl Places {
         self.out.push_back(Out::Sample(Placed {
             track_id: track.id,
             sample,
+            clocked: true,
             shift: shift.saturating_sub(track.ticks(track.holes_us)),
             gap,
             resumes: std::mem::take(&mut track.resumes),

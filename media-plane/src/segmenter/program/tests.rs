@@ -143,7 +143,6 @@ pub(crate) mod segmenter_tests {
             captions_scan_complete: false,
             part_target_published: None,
             without_media: Default::default(),
-            unplaced: VecDeque::new(),
             held_over: None,
             segment_earliest_pts: Default::default(),
             places: Places::new(bounds(&SegmenterConfig::new(test_limits(), test_targets()))),

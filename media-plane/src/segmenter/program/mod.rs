@@ -1057,8 +1057,6 @@ pub struct ProgramSegmenter {
     pub(crate) pending_anchor: Option<MediaAnchor>,
     /// The segments with time that the leading track had no media for.
     without_media: BTreeMap<u32, Duration>,
-    /// Samples of the tracks that go with the leading one, until that has a place.
-    unplaced: VecDeque<(TrackId, Sample)>,
     /// The last sample segmented of this track lasts longer than a part: the
     /// ticks, of the timescale it is segmented in, that the parts do not
     /// count for it, until the track's next sample.
@@ -1145,21 +1143,6 @@ fn left_out(what: &'static str) -> Damage {
     Damage::new(DamageKind::MediaUnitDropped, Severity::Degraded, what)
 }
 
-/// A sample on its way to the segmenter.
-struct Waiting {
-    placed: Placed,
-    /// The programme's timeline places its track.
-    clocked: bool,
-}
-
-impl Waiting {
-    /// Where it is on the programme's timeline, in ticks of its track.
-    fn at(&self) -> Option<i64> {
-        let dts = self.placed.sample.timing.and_then(|t| t.dts())?;
-        Some(dts.saturating_sub(self.placed.shift))
-    }
-}
-
 /// Where the segmenter starts on the programme's timeline, and which of its
 /// tracks have started.
 struct Rebase {
@@ -1171,7 +1154,7 @@ struct Rebase {
     /// The first samples of a transport-stream programme, kept until every
     /// track has shown where it starts: sound from before the first picture
     /// is served there, before it, as a multiplex carries it.
-    starting: Vec<Waiting>,
+    starting: Vec<Placed>,
     /// The tracks the segmenter had at its first sample. One that comes later
     /// is placed by the segmenter's own rule for a track that joins.
     built: Option<BTreeSet<TrackId>>,
@@ -1770,7 +1753,6 @@ impl ProgramSegmenter {
             captions_scan_complete: false,
             part_target_published: None,
             without_media: BTreeMap::new(),
-            unplaced: VecDeque::new(),
             held_over: None,
             segment_earliest_pts: BTreeMap::new(),
             places: Places::new(bounds(&config)),
@@ -1905,8 +1887,7 @@ impl ProgramSegmenter {
                     continue;
                 }
                 if self.is_subtitles(track_id) {
-                    self.unplaced.push_back((track_id, sample));
-                    self.segment_placed();
+                    self.keep_time(track_id, sample);
                     continue;
                 }
                 let findings = self.observe_captions(
@@ -2090,45 +2071,10 @@ impl ProgramSegmenter {
     fn keep_time(&mut self, track_id: TrackId, sample: Sample) {
         if self.clocked_tracks().any(|t| t.track_id == track_id) {
             self.places.feed(track_id, sample, self.now);
-        } else {
-            self.unplaced.push_back((track_id, sample));
+        } else if let Some(scale) = self.scale_of(track_id) {
+            self.places.feed_beside(track_id, scale, sample);
         }
         self.segment_placed();
-    }
-
-    /// Segment the samples of the tracks without a place of their own, once it is known where the
-    /// leading track goes on.
-    fn segment_unplaced(&mut self) {
-        let most = self.config.limits.pending.max_samples.get();
-        while !self.places.lead_waits() || self.unplaced.len() > most {
-            let Some((track_id, mut sample)) = self.unplaced.pop_front() else {
-                return;
-            };
-            let at = sample.timing.and_then(|t| t.dts().or(t.pts()));
-            let shift = at.zip(self.scale_of(track_id));
-            let shift = shift.map_or(0, |(at, scale)| self.places.shift_with_lead(at, scale));
-            if self.is_subtitles(track_id) {
-                if let Some(timing) = &mut sample.timing {
-                    timing.shift(shift.saturating_neg());
-                }
-                let of = |f: &&mut SubtitleFollower| f.source_track_id == track_id;
-                let followers = self.subtitle_followers.iter_mut();
-                followers.filter(of).for_each(|f| f.push(&sample));
-                continue;
-            }
-            self.segment_now(Waiting {
-                placed: Placed {
-                    track_id,
-                    sample,
-                    shift,
-                    gap: 0,
-                    resumes: false,
-                    rests: false,
-                    reached_us: None,
-                },
-                clocked: false,
-            });
-        }
     }
 
     fn is_subtitles(&self, track_id: TrackId) -> bool {
@@ -2146,10 +2092,7 @@ impl ProgramSegmenter {
     fn segment_placed(&mut self) {
         while let Some(out) = self.places.poll() {
             match out {
-                Out::Sample(placed) => self.segment_from_start(Waiting {
-                    placed,
-                    clocked: true,
-                }),
+                Out::Sample(placed) => self.segment_from_start(placed),
                 Out::Break(at) => {
                     self.release_start();
                     self.break_at(&at);
@@ -2163,27 +2106,26 @@ impl ProgramSegmenter {
             self.places
                 .parts_last(seg.part_target(), seg.holds_long_samples());
         }
-        self.segment_unplaced();
     }
 
-    fn segment_from_start(&mut self, waiting: Waiting) {
-        let starts = waiting.placed.reached_us.is_none();
+    fn segment_from_start(&mut self, placed: Placed) {
+        let starts = placed.clocked && placed.reached_us.is_none();
         let waits = matches!(self.seg, AnySegmenter::Ts(_)) && self.rebase.zero_us.is_none();
         if waits && (starts || !self.rebase.starting.is_empty()) {
-            self.rebase.starting.push(waiting);
+            self.rebase.starting.push(placed);
             if self.start_is_known() {
                 self.release_start();
             }
             return;
         }
-        self.segment_now(waiting);
+        self.segment_now(placed);
     }
 
-    /// Where the gap before `waiting` begins on the programme's timeline, in
+    /// Where the gap before `placed` begins on the programme's timeline, in
     /// microseconds.
-    fn placed_at_us(&self, waiting: &Waiting) -> Option<i128> {
-        let from = waiting.at()?.saturating_sub(waiting.placed.gap);
-        self.in_us(waiting.placed.track_id, from)
+    fn placed_at_us(&self, placed: &Placed) -> Option<i128> {
+        let from = placed.at()?.saturating_sub(placed.gap);
+        self.in_us(placed.track_id, from)
     }
 
     /// Every track that the clock places has shown its first sample, or the
@@ -2193,7 +2135,7 @@ impl ProgramSegmenter {
     fn start_is_known(&mut self) -> bool {
         let timed = self.timed_by().map(|t| t.track_id);
         let held = &self.rebase.starting;
-        let of = |id: TrackId| held.iter().filter(move |w| w.placed.track_id == id);
+        let of = |id: TrackId| held.iter().filter(move |w| w.track_id == id);
         let span = |id: TrackId| {
             let first = of(id).next().and_then(|w| self.placed_at_us(w));
             let last = of(id).last().and_then(|w| self.placed_at_us(w));
@@ -2212,7 +2154,7 @@ impl ProgramSegmenter {
         let long: Vec<TrackId> = long.filter(|id| span(*id) > places::WINDOW_US).collect();
         for id in long {
             let starting = &mut self.rebase.starting;
-            if let Some(oldest) = starting.iter().position(|w| w.placed.track_id == id) {
+            if let Some(oldest) = starting.iter().position(|w| w.track_id == id) {
                 starting.remove(oldest);
             }
         }
@@ -2224,12 +2166,12 @@ impl ProgramSegmenter {
     fn release_start(&mut self) {
         let held = std::mem::take(&mut self.rebase.starting);
         let first_of = |id: TrackId| {
-            let first = held.iter().find(|w| w.placed.track_id == id && w.clocked);
+            let first = held.iter().find(|w| w.track_id == id && w.clocked);
             first.and_then(|w| self.placed_at_us(w))
         };
         let timed = self.timed_by().map(|t| t.track_id);
         if let Some(timed_us) = timed.and_then(first_of) {
-            let picture_first = held.first().map(|w| w.placed.track_id) == timed;
+            let picture_first = held.first().map(|w| w.track_id) == timed;
             let firsts = self
                 .published_tracks
                 .iter()
@@ -2238,8 +2180,8 @@ impl ProgramSegmenter {
             let earliest = beside.min().filter(|_| picture_first);
             self.rebase.zero_us = Some(earliest.unwrap_or(timed_us));
         }
-        for waiting in held {
-            self.segment_now(waiting);
+        for placed in held {
+            self.segment_now(placed);
         }
     }
 
@@ -2254,24 +2196,32 @@ impl ProgramSegmenter {
         }
     }
 
-    fn segment_now(&mut self, waiting: Waiting) {
-        let track_id = waiting.placed.track_id;
+    fn segment_now(&mut self, mut placed: Placed) {
+        let track_id = placed.track_id;
+        if self.is_subtitles(track_id) {
+            if let Some(timing) = &mut placed.sample.timing {
+                timing.shift(placed.shift.saturating_neg());
+            }
+            let of = |f: &&mut SubtitleFollower| f.source_track_id == track_id;
+            let followers = self.subtitle_followers.iter_mut();
+            return followers.filter(of).for_each(|f| f.push(&placed.sample));
+        }
         let built = &mut self.rebase.built;
         let tracks = self.published_tracks.iter().map(|t| t.track_id);
         let built = built.get_or_insert_with(|| tracks.collect());
         if !built.contains(&track_id) {
             self.rebase.placed.insert(track_id);
         }
-        if !self.start_track(&waiting) {
+        if !self.start_track(&placed) {
             return;
         }
-        let Placed { gap, rests, .. } = waiting.placed;
+        let Placed { gap, rests, .. } = placed;
         if gap > 0 && !self.times(track_id) {
             // What the track had before the gap goes in the parts for that time.
-            self.lead_while_the_anchor_is_silent(waiting.at().zip(self.scale_of(track_id)));
+            self.lead_while_the_anchor_is_silent(placed.at().zip(self.scale_of(track_id)));
         }
-        self.leave_gap(track_id, waiting.at(), gap, rests);
-        self.ingest_placed(waiting);
+        self.leave_gap(track_id, placed.at(), gap, rests);
+        self.ingest_placed(placed);
     }
 
     /// The programme breaks: the segment that is open ends, with the time that
@@ -2302,19 +2252,19 @@ impl ProgramSegmenter {
     /// it. `false` for a sample from before the segmenter's start, which is not
     /// served: sound from before the first picture has no place before it, and
     /// after it would be late.
-    fn start_track(&mut self, waiting: &Waiting) -> bool {
-        let (track_id, clocked) = (waiting.placed.track_id, waiting.clocked);
+    fn start_track(&mut self, placed: &Placed) -> bool {
+        let (track_id, clocked) = (placed.track_id, placed.clocked);
         let spec = self.spec_of(track_id).cloned();
         let follows = self.is_followed(track_id);
         let (Some(spec), Some(at_us), false) = (
             spec,
-            self.placed_at_us(waiting),
+            self.placed_at_us(placed),
             self.rebase.placed.contains(&track_id),
         ) else {
             return true;
         };
         let times = self.times(track_id);
-        let zero_us = match (self.rebase.zero_us, waiting.placed.reached_us) {
+        let zero_us = match (self.rebase.zero_us, placed.reached_us) {
             (Some(zero_us), _) => zero_us,
             (None, Some(reached)) if clocked => {
                 for follower in &mut self.followers {
@@ -2432,16 +2382,16 @@ impl ProgramSegmenter {
         video.or_else(|| tracks.find(|t| t.config.audio_sample_rate().is_some()))
     }
 
-    /// Anchor the media timeline on `waiting` and push it through the
+    /// Anchor the media timeline on `placed` and push it through the
     /// segmenter, on the programme's timeline.
-    fn ingest_placed(&mut self, waiting: Waiting) {
+    fn ingest_placed(&mut self, placed: Placed) {
         let Placed {
             track_id,
             sample,
             shift,
             resumes,
             ..
-        } = waiting.placed;
+        } = placed;
         let on_programme_time = |mut sample: Sample| {
             if let Some(timing) = &mut sample.timing {
                 timing.shift(shift.saturating_neg());
