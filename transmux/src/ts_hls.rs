@@ -890,8 +890,17 @@ impl StreamingTsHlsSegmenter {
                 self.pending_discontinuity = self.total_segments > 0;
                 self.discontinuity_at_resync = false;
             }
-            // What the others deliver from before this picture comes late.
-            let anchor = &self.tracks[self.anchor];
+            // What the others deliver from before this picture comes late, and it goes on behind
+            // what they played meanwhile.
+            let ends = self.tracks.iter().filter(|t| t.started);
+            let ends = ends.map(StreamTrackState::end_secs).fold(0.0, f64::max);
+            let anchor = &mut self.tracks[self.anchor];
+            let behind = ends - anchor.end_secs();
+            if behind > self.timings.catch_up_hold.as_secs_f64() {
+                let gap = anchor.ticks(behind);
+                anchor.pending.skip(gap);
+                self.segment_mark = self.segment_mark.saturating_add(gap);
+            }
             let at = source_secs(&sample, anchor.spec.timescale);
             let resync = at.map(|at| (at, anchor.end_secs()));
             idx = self.anchor;
@@ -1221,6 +1230,10 @@ impl StreamingTsHlsSegmenter {
         let unannounced = Error::UnannouncedTrack { track: track_id };
         let idx = self.tracks.iter().position(live);
         let mut idx = idx.ok_or(unannounced.clone())?;
+        if self.awaiting_idr || self.tracks[idx].joins {
+            // Its next sample is placed by its time.
+            return Ok(());
+        }
         if !self.tracks[idx].pending.lengthen_last(ticks) {
             if !self.tracks[idx].pending.is_empty() {
                 self.flush_inner()?;
