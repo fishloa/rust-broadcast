@@ -64,7 +64,7 @@ A loss of the video no longer gives one part and one segment as long as the loss
 - **A sample that lasts longer than the part it starts in**, the last one before a gap in its track, is in that part, not in the one it ends in behind parts listed without media.
 - **After a discontinuity with `SegmentCutPolicy::IdrOnly`** the other tracks go on beside the key frame that ends the wait, by their times. They went on where they had stopped, so sound delivered later or earlier than its picture was off by that much for good (#5267).
 
-`LlHlsSegmenter::with_part_target_resuming` (hidden) builds a segmenter from a `Resume`, which also states how far the segmenter before it had stated; `with_part_target_at` keeps its published arguments (`next_seq`, `current_segment`) and meaning. `MediaClock::position` reads the ticks elapsed since it began, and `MediaClock::advance` moves it over a gap or a lengthened last sample; `tick`, `new`, `resumed_at` and `last_dts` keep their meaning. `LlHlsSegmenter` also gains `led_ticks`, `push_held`, `held_ticks`, `leave_out_late` and `end_of_media`.
+`LlHlsSegmenter::with_part_target_resuming` (hidden) builds a segmenter from a `Resume`, which also states how far the segmenter before it had stated; `with_part_target_at` keeps its published arguments (`next_seq`, `current_segment`) and meaning. `MediaClock::position` reads the ticks elapsed since it began, and `MediaClock::advance` moves it over a gap or a lengthened last sample; `tick`, `new`, `resumed_at` and `last_dts` keep their meaning. `LlHlsSegmenter` also gains `led_ticks`, `push_held`, `holds_long_samples`, `leave_out_late` and `end_of_media`.
 
 ## Smooth output
 

@@ -108,7 +108,7 @@ The two long README files are now nine short pages under `docs/`, one subject ea
 
 Two things change for routes with an outage in the source: an LL-HLS route publishes it as time without media, and a `dash` or `ll_dash` route states the real lengths of its segments.
 
-**LL-HLS over a loss of the video, of the sound or of both** (#5267, #5310): playback goes on with what the source still delivers, and with both when they are back. Every part stays within `PART-TARGET` and every segment within `TARGETDURATION`. Before, a loss of the video made one part and one segment as long as the loss, at which AVPlayer stopped. For RTSP, RTP, MPEG-TS over UDP or HTTP, RTMP, SRT and WHIP inputs the parts go on without the video after three part targets of silence; for pulled inputs and files they come when the video is back. A custom input that feeds a route itself says how it delivers with `RouteHandle::with_live_multiplex(true)`; left off (the default), parts wait for the video, which is right for an input that fetches each track in pieces of its own.
+**LL-HLS over a loss of the video, of the sound or of both** (#5267, #5310): playback goes on with what the source still delivers, and with both when they are back. Every part stays within `PART-TARGET` and every segment within `TARGETDURATION`. Before, a loss of the video made one part and one segment as long as the loss, at which AVPlayer stopped. For RTSP, RTP, MPEG-TS over UDP or HTTP, RTMP, SRT and WHIP inputs the parts go on without the video after 0.75 s without video (`SegmenterLimits::anchor_wait`); for pulled inputs and files they come when the video is back. A custom input that feeds a route itself says how it delivers with `RouteHandle::with_live_multiplex(true)`; left off (the default), parts wait for the video, which is right for an input that fetches each track in pieces of its own.
 
 **DASH segment times** (#5385): the MPD of a `dash` or `ll_dash` route states every segment as it is, in a `SegmentTimeline` addressed by `$Number$`: `S@t` where the track's samples start (the earliest presentation time), `S@d` how long they last, `startNumber` the oldest segment of the Period, a hole in the next `S@t`. It used to give every segment the target duration, so a stream with a key frame every 5 s and a 2 s target had HLS segments of 5 s and MPD segments of 2 s, and dash.js and Shaka Player stalled or asked for segments that did not exist.
 
@@ -124,7 +124,7 @@ What to do: every `dash` and `ll_dash` MPD changes in form, so a player has to f
 
 ## Known issues
 
-- A pulled HLS input that loses a video segment can give one output segment many seconds of sound (#5400), and the segments after it none.
+- A pulled HLS input that loses a video segment can give one output segment many seconds of sound (#5400).
 - A broadcast stream without IDR pictures may not start in Apple's player over `llhls`. `ts_hls` plays the one we tested; see [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md#llhls).
 
 ## Upgrading

@@ -2,7 +2,7 @@
 
 _Released 2026-12-30._
 
-For live origins built on this crate, and for the cursor and segmenter that feed HLS, DASH and TS outputs: a video track can be replaced mid-stream, audio and video come back together after a gap, a discontinuity is marked on every output once, a long-lived program tracker no longer grows without bound, and paced file playout no longer stalls after a fixed number of samples. Sound and picture of a programme now start as far apart as the source has them. The crate has no API break of its own; it takes a new minor version because it now builds on `caption-convert` 0.12 (see Upgrading).
+For live origins built on this crate, and for the cursor and segmenter that feed HLS, DASH and TS outputs: a video track can be replaced mid-stream, audio and video come back together after a gap, a discontinuity is marked on every output once, a long-lived program tracker no longer grows without bound, and paced file playout no longer stalls after a fixed number of samples. Sound and picture of a programme now start as far apart as the source has them. The crate has one small API break of its own (`AudioFollower::on_part_cuts`); it takes a new minor version because it now builds on `caption-convert` 0.12 (see Upgrading).
 
 ## Headline fixes
 
@@ -58,7 +58,7 @@ What to do: a host that builds a `SegmenterLimits` from scratch sets `anchor_wai
 
 ## Upgrading
 
-No API break of its own. Raise `caption-convert` to 0.12 (and `ttml-subtitle` to 0.12 if you use it) in the same step, as this version requires `caption-convert` 0.12. `hls-runtime` 0.19, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 require this version; move them together. Outputs that marked discontinuities differently may now mark them once per output instead of twice.
+One API break of its own: `AudioFollower::on_part_cuts` (above). Raise `caption-convert` to 0.12 (and `ttml-subtitle` to 0.12 if you use it) in the same step, as this version requires `caption-convert` 0.12. `hls-runtime` 0.19, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 require this version; move them together. Outputs that marked discontinuities differently may now mark them once per output instead of twice.
 
 ---
 

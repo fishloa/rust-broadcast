@@ -66,7 +66,7 @@ Now the MPD lists each segment with its own `S@t` (the earliest presentation tim
 
 What to do: hosts that build an MPD from `DashState` move to `MpdRequest` and `SegmentPlace`; a player now has to ask for `manifest.mpd` again to learn of new segments (`minimumUpdatePeriod="PT0S"`).
 
-Known limits: after a reconnect the next Period can start up to one target duration late (#5392). A source fetched in pieces can have one track's clock jump by up to about two pieces; that track stays off by the jump, and a jump just after the start can lose up to 0.6 s of sound (#5406). A pulled source that loses a video segment can publish one segment with many seconds of sound (#5400). The segmenter is not told what loss the transport saw (#5404). A page that calls `video.play()` right after `initialize()` plays one segment and stops (#5399).
+Known limits: after a reconnect the next Period can start up to one target duration late (#5392). A page that calls `video.play()` right after `initialize()` plays one segment and stops (#5399).
 
 ## Upgrading
 
