@@ -2383,8 +2383,17 @@ impl ProgramSegmenter {
             && !self.leads(track_id)
             && !self.is_followed(track_id)
             && self.rebase.placed.contains(&track_id)
-            && (broke && self.clock.is_ahead_of(track_id, self.leading_track())
+            && (broke && !self.lead_came_to(track_id)
                 || self.ahead.iter().any(|w| w.track_id == track_id))
+    }
+
+    /// The leading track is over the outage that `track_id` went over, and
+    /// its first sample behind it does not wait any more.
+    fn lead_came_to(&self, track_id: TrackId) -> bool {
+        let lead = self.leading_track();
+        let over = |w: &Waiting| w.place.stepped || w.outage().is_some();
+        let mut waiting = self.stepped.iter().filter(|w| Some(w.track_id) == lead);
+        !self.clock.is_ahead_of(track_id, lead) && !waiting.any(over)
     }
 
     /// The samples from behind a break go on once the leading track has come
@@ -2423,8 +2432,7 @@ impl ProgramSegmenter {
         if self.returning_is_due() {
             self.release_returning();
         }
-        let lead = self.leading_track();
-        let came = |w: &Waiting| !self.clock.is_ahead_of(w.track_id, lead);
+        let came = |w: &Waiting| self.lead_came_to(w.track_id);
         if leads && self.returning.is_empty() && self.ahead.first().is_some_and(came) {
             self.release_ahead();
         }

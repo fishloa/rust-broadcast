@@ -92,6 +92,14 @@ impl Case {
         all
     }
 
+    /// An outage of everything that is shorter than a part is no break, and
+    /// its time is not stated.
+    fn not_stated_s(&self) -> f64 {
+        let of_all = self.outages.iter().filter(|o| o.tracks == ALL);
+        let lasts = of_all.map(|o| (o.to_ms - o.from_ms) as f64 / 1000.0);
+        lasts.filter(|s| *s <= PART_TARGET.as_secs_f64()).sum()
+    }
+
     fn check(&self) -> Vec<String> {
         let arrivals = self.arrivals();
         let playlists = self.serve(&arrivals);
@@ -100,22 +108,33 @@ impl Case {
         for (index, playlist) in playlists.iter().enumerate() {
             let mut in_playlist = [false; 3];
             for segment in &playlist.segments {
+                let mut in_segment: [Option<f64>; 3] = [None; 3];
                 let mut place = segment.entry.timeline_position.as_nanos() as f64 / 1e9;
                 for (n, part) in segment.parts.iter().enumerate() {
                     let lasts = part.lasts.as_secs_f64();
                     let last = n + 1 == segment.parts.len();
                     let short = lasts < 0.85 * PART_TARGET.as_secs_f64() - 1e-6;
-                    if index == 0 && !last && !part.independent && !part.first.is_empty() && short {
+                    if index == 0 && !last && !part.independent && !part.tracks.is_empty() && short
+                    {
                         broken.push(format!("a part of {lasts:.3} s"));
                     }
                     if part.lasts > PART_TARGET + Duration::from_millis(13) {
                         broken.push(format!("a part of {lasts:.3} s"));
                     }
-                    for (track, id, starts) in &part.first {
+                    for (track, samples) in &part.tracks {
                         in_playlist[*track] = true;
-                        moved[*track] = Some(starts - arrivals[*id as usize].source_s);
+                        let by = samples
+                            .iter()
+                            .map(|(id, starts)| starts - arrivals[*id as usize].source_s);
+                        for by in by {
+                            let before = in_segment[*track].replace(by).unwrap_or(by);
+                            if (by - before).abs() > APART_S + self.not_stated_s() {
+                                broken.push(format!("track {track} of both sides of a hole"));
+                            }
+                            moved[*track] = Some(by);
+                        }
                     }
-                    if let Some((_, _, starts)) = part.first.first() {
+                    if let Some((_, starts)) = part.tracks.first().and_then(|(_, s)| s.first()) {
                         playlist_ends_apart(&mut broken, index, segment, starts - place, playlist);
                     }
                     place += lasts;
@@ -129,14 +148,7 @@ impl Case {
                 starts + s.entry.duration.as_secs_f64()
             });
             let source = last - first;
-            // An outage of everything that is shorter than a part is no
-            // break: its time is not stated.
-            let short = self.outages.iter().filter(|o| {
-                let lasts = Duration::from_millis((o.to_ms - o.from_ms) as u64);
-                o.tracks == ALL && lasts <= PART_TARGET
-            });
-            let not_stated: f64 = short.map(|o| (o.to_ms - o.from_ms) as f64 / 1000.0).sum();
-            if ends - source > 0.2 || source - ends > 0.2 + not_stated {
+            if ends - source > 0.2 || source - ends > 0.2 + self.not_stated_s() {
                 broken.push(format!(
                     "playlist {index} states {ends:.3} s for {source:.3} s"
                 ));
@@ -220,8 +232,8 @@ fn playlist_ends_apart(
 struct Part {
     lasts: Duration,
     independent: bool,
-    /// Of each track the first sample and where it starts, in seconds.
-    first: Vec<(usize, u32, f64)>,
+    /// Of each track the samples, and where each starts, in seconds.
+    tracks: Vec<(usize, Vec<(u32, f64)>)>,
 }
 
 struct Segment {
@@ -247,27 +259,30 @@ impl Playlist {
         let parts = parts.iter().map(|part| Part {
             lasts: part.duration,
             independent: part.independent,
-            first: self.first_samples(&part.bytes),
+            tracks: self.samples(&part.bytes),
         });
         let parts = parts.collect();
         self.segments.push(Segment { entry, parts });
     }
 
-    fn first_samples(&self, bytes: &[u8]) -> Vec<(usize, u32, f64)> {
+    fn samples(&self, bytes: &[u8]) -> Vec<(usize, Vec<(u32, f64)>)> {
         if bytes.is_empty() {
             return Vec::new();
         }
         let whole = [&self.init[..], bytes].concat();
         let media = media_from_mp4(&whole, CollectMode::Seekable).expect("served fMP4");
-        let first = |t: &test_harness::collect::CollectedTrack| {
-            let sample = t.samples.first()?;
-            let dts = sample.timing.and_then(|t| t.dts())?;
-            let id = sample.data[5..9].try_into().expect("an id");
+        let of_track = |t: &test_harness::collect::CollectedTrack| {
+            let scale = f64::from(t.spec.timescale.get());
+            let sample = |sample: &Sample| {
+                let dts = sample.timing.and_then(|t| t.dts()).expect("a time");
+                let id = sample.data[5..9].try_into().expect("an id");
+                (u32::from_be_bytes(id), dts as f64 / scale)
+            };
             let track = t.spec.track_id.value() as usize - 1;
-            let starts = dts as f64 / f64::from(t.spec.timescale.get());
-            Some((track, u32::from_be_bytes(id), starts))
+            (track, t.samples.iter().map(sample).collect())
         };
-        media.tracks.iter().filter_map(first).collect()
+        let with_samples = media.tracks.iter().filter(|t| !t.samples.is_empty());
+        with_samples.map(of_track).collect()
     }
 }
 
@@ -331,6 +346,34 @@ fn tracks_that_end_and_return_apart() {
                             outage(SOUNDS, sound_from, to + back_ms),
                         ],
                         length_ms: 17_000,
+                    });
+                }
+            }
+        }
+    }
+    assert_none_broken(cases.into_iter());
+}
+
+/// Everything is lost and comes back, one track a few milliseconds before the
+/// other: no sample stands on the wrong side of the break.
+#[test]
+fn tracks_that_return_within_a_frame_of_each_other() {
+    let mut cases = Vec::new();
+    for tracks in [ALL, [true, true, false]] {
+        for back_ms in [-45, -25, -12, 0, 12, 25, 45] {
+            for lasts_ms in [1300, 11_900] {
+                for (split, in_ts) in [(false, false), (false, true), (true, false), (true, true)] {
+                    let to = 5000 + lasts_ms;
+                    cases.push(Case {
+                        tracks,
+                        split,
+                        in_ts,
+                        sounds_late_ms: [0, 0],
+                        outages: vec![
+                            outage(PICTURES, 5000, to),
+                            outage(SOUNDS, 5000, to + back_ms),
+                        ],
+                        length_ms: to + 5000,
                     });
                 }
             }
