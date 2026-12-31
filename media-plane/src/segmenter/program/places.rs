@@ -632,6 +632,13 @@ impl Places {
     pub(super) fn release(&mut self) {
         self.ending = true;
         self.settle();
+        while let Some(n) = self.tracks.iter().position(|t| !t.waits.is_empty()) {
+            match self.tracks[n].absence(self.part_us()) {
+                Some(absence) => self.take_alone(n, absence),
+                None => _ = self.hand_out_first(n),
+            }
+            self.settle();
+        }
         self.ending = false;
     }
 
@@ -814,6 +821,8 @@ impl Places {
             return goes_on && self.hand_out_first(n);
         };
         match self.judge(n, &absence) {
+            // The others had media for it: they are behind the next cut.
+            Verdict::Common if behind => self.take_alone(n, absence),
             Verdict::Wait | Verdict::Common => return false,
             Verdict::Gap => self.leave_gap(n, &absence),
             Verdict::Jump => self.jump(n, absence),
@@ -966,6 +975,15 @@ impl Places {
         absence.by == By::Step && !self.tracks[n].may_be_lost(absence, slack_us)
     }
 
+    /// What the track at `n` waits at is about no other track.
+    fn take_alone(&mut self, n: usize, absence: Absence) {
+        if self.jumps_alone(n, &absence) {
+            self.jump(n, absence);
+        } else {
+            self.leave_gap(n, &absence);
+        }
+    }
+
     /// All tracks wait at a step or at the end of the source's media: it is an outage of the whole
     /// programme, or its clock jumps. `false` when it is neither yet.
     fn cut_together(&mut self) -> bool {
@@ -1019,11 +1037,7 @@ impl Places {
             self.cut([from_us, to_us], Some(hole_us), true, &waiting);
         } else {
             for (n, absence) in waiting {
-                if self.jumps_alone(n, &absence) {
-                    self.jump(n, absence);
-                } else {
-                    self.leave_gap(n, &absence);
-                }
+                self.take_alone(n, absence);
             }
         }
         true
@@ -1661,6 +1675,40 @@ mod tests {
                 assert_eq!(waiting.sum::<usize>(), 0, "{picture} at {at}");
             }
             assert_eq!(rig.breaks(), []);
+        }
+    }
+
+    /// Two sounds come back behind a cut that the others took without them, and both step before
+    /// it: neither waits for the other.
+    #[test]
+    fn tracks_behind_a_cut_that_step_together_go_on() {
+        const FOURTH: u32 = 4;
+        let tracks = [VIDEO, AUDIO, OTHER, FOURTH];
+        for most in [1000, 40] {
+            let mut rig = Rig::of(&tracks);
+            let lead = Some(TrackId::new(VIDEO));
+            rig.places
+                .on_tracks(&rig.specs, lead, |id| Some(id) != lead);
+            rig.places.bounds.samples = NonZeroUsize::new(most).expect("not zero");
+            let mut arrivals = Vec::new();
+            for at in (0..30_000).step_by(100) {
+                for id in tracks {
+                    let late = matches!(id, OTHER | FOURTH) && at >= 8000;
+                    let gone = if late { 8500..9500 } else { 10_000..13_000 };
+                    if !gone.contains(&at) {
+                        arrivals.push((if late { at.max(15_000) } else { at }, at, id));
+                    }
+                }
+            }
+            arrivals.sort_unstable();
+            for (now, at, id) in arrivals {
+                rig.feed(id, at, 100, now);
+            }
+            assert_eq!(rig.breaks().len(), 1, "{:?}", rig.breaks());
+            for id in tracks {
+                let is_last = |got: &Got| matches!(got, Got::Sample(of, 29_900, ..) if *of == id);
+                assert!(rig.got.iter().any(is_last), "{id} waits for ever, {most}");
+            }
         }
     }
 
