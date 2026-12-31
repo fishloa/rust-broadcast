@@ -396,8 +396,8 @@ impl ProgramClock {
         lead.is_some_and(|lead| epoch(id) != epoch(lead))
     }
 
-    /// A frame of sound lasts as long as the one before it: where a source states the time until the
-    /// next one instead, the rest is a hole.
+    /// A frame of sound that comes with the next one, after a silence, and is stated to last until
+    /// that lasts as long as the one before it: the rest is a hole.
     pub(super) fn without_hole(&self, id: TrackId, timing: SampleTiming) -> SampleTiming {
         let sound = self.tracks.get(&id).filter(|t| !t.is_video && t.measured);
         let frame = sound.and_then(|t| {

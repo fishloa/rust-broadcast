@@ -2163,15 +2163,16 @@ impl ProgramSegmenter {
     /// says whether time is left out before it; what comes meanwhile waits
     /// behind it.
     fn keep_time(&mut self, track_id: TrackId, mut sample: Sample) {
-        if let Some(timing) = &mut sample.timing {
+        let silence = self.silence_before(track_id);
+        let after_silence = !silence.lasted.is_zero();
+        if let Some(timing) = sample.timing.as_mut().filter(|_| after_silence) {
             *timing = self.clock.without_hole(track_id, *timing);
         }
         let reached = self.clock.frontier_us();
         let jump = self.leads(track_id)
             && (self.timeline).is_jump(track_id, &sample, None, self.since_origin_us());
         let held = self.held_beyond_a_part(track_id, &sample);
-        let silence = self.silence_before(track_id);
-        if !silence.lasted.is_zero() && self.is_left_over(track_id, &sample) {
+        if after_silence && self.is_left_over(track_id, &sample) {
             self.extra_damage.lock().push(left_out(
                 "samples from before an outage that came after its break was served",
             ));
