@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `LlHlsSegmenter`, for a caller that knows the other tracks go on while the video does not: `lead_without_anchor`, `lead_until_anchor`, `led_ticks`, `push_held` (a picture that lasts longer than a part: the parts count it as long as the one before it, the bytes keep its duration, and `flush` states the rest of the last one), `leave_out_late` (pictures that come after their time was stated without them, in segments of video alone), `holds_long_samples` (whether `push_held` does so yet) and `start_later` (the timeline goes on later after a discontinuity) (#5267, #5310).
 - `LlHlsSegmenter::take_ready_stated_cuts`, `follow_part_stating` and `end_of_media`: a follower states part for part what its leader states (#5310).
 - `MediaClock` holds the track's position: `position()` reads the ticks elapsed since it began (the sum of the increments `tick` returns), and `advance(ticks)` moves it over a gap or a lengthened last sample. `tick`, `new`, `resumed_at` and `last_dts` keep their meaning.
+- `SegmentInfo::media_start` (`with_media_start`): the media time, on the `tfdt` clock, at which the segment starts, the segmenter's own; a follower's segment carries its leader's start, and `SegmentInfo::new` leaves it `None`.
 
 ### Changed
 
