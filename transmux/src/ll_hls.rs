@@ -1784,10 +1784,10 @@ impl LlHlsSegmenter {
             bytes = crate::pipeline::build_media_segment(self.next_seq, &seg_frags)?;
             self.next_seq += 1;
         }
-        let media_start = Some(ticks_duration(
-            self.tracks[self.anchor].seg_base_decode(),
-            self.tracks[self.anchor].spec.timescale,
-        ));
+        let anchor = &self.tracks[self.anchor];
+        let media_start = (anchor.part_start < splits[self.anchor]).then(|| {
+            ticks_duration(anchor.seg_base_decode(), anchor.spec.timescale)
+        });
         self.ready.push_back(LlHlsStageOutput::Segment(SegmentInfo {
             bytes,
             duration,
