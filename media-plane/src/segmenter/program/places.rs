@@ -50,7 +50,8 @@ pub(super) struct Bounds {
     pub(super) span: Duration,
     /// How many samples of a track wait at most.
     pub(super) samples: NonZeroUsize,
-    /// The segments are cut in parts, also without the leading track.
+    /// The segments are cut in parts, also without the leading track, and end at a hole. Else they
+    /// go on up to a picture that one can start with: a hole is a gap in each of their tracks.
     pub(super) in_parts: bool,
     /// Which steps are a jump where one track takes them alone; `None` states no jump.
     pub(super) jump: Option<TimelineJumpConfig>,
@@ -996,7 +997,7 @@ impl Places {
             let states = self.bounds.jump.is_some();
             let hole_us = nothing_us.unwrap_or(0);
             self.cut(from_us, to_us, hole_us, states, &waiting);
-        } else if of_all && !jumps && of.clone().all(same) {
+        } else if self.bounds.in_parts && of_all && !jumps && of.clone().all(same) {
             self.cut(from_us, to_us, hole_us, true, &waiting);
         } else {
             for (n, absence) in waiting {
@@ -1039,7 +1040,7 @@ impl Places {
         if self.cuts.len() > KEPT_CUTS {
             self.cuts.pop_front();
         }
-        let is_hole = states && hole_us > self.part_us();
+        let is_hole = self.bounds.in_parts && states && hole_us > self.part_us();
         let hole_us = if is_hole { hole_us } else { 0 };
         let before_hole_us = self.holes_us;
         self.holes_us += hole_us;
