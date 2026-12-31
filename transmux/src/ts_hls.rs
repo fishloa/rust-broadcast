@@ -904,11 +904,11 @@ impl StreamingTsHlsSegmenter {
             let at = source_secs(&sample, anchor.spec.timescale);
             let resync = at.map(|at| (at, anchor.end_secs()));
             idx = self.anchor;
-            let others = self.tracks.iter_mut().enumerate();
-            for (_, track) in others.filter(|(n, t)| *n != idx && t.started) {
-                track.joins |= resync.is_some();
+            for track in &mut self.tracks {
+                track.joins |= track.started && resync.is_some();
                 track.resync = resync;
             }
+            self.tracks[idx].joins = false;
         }
 
         let target_ticks = if self.break_at_rap {

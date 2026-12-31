@@ -81,10 +81,6 @@ fn ticks_of(us: i128, scale: Timescale) -> i64 {
     i64::try_from(ticks).unwrap_or(0)
 }
 
-fn duration(us: i128) -> Duration {
-    Duration::from_micros(u64::try_from(us).unwrap_or(0))
-}
-
 /// The longest of something lately.
 #[derive(Clone, Copy, Default)]
 struct Lately(i128);
@@ -291,10 +287,14 @@ impl Track {
         self.us(a.saturating_sub(b)).abs() <= STEP_US
     }
 
-    /// Whether the last sample says how long it lasts; where it does not, the next one follows it.
+    /// Whether a sample at `at` goes on from the last one: where that does not say how long it lasts,
+    /// for as long as is usual.
     fn follows(&self, at: i64) -> bool {
-        self.end
-            .is_none_or(|end| self.lasted == 0 || self.meet(at, end))
+        self.end.is_none_or(|end| {
+            let open =
+                self.lasted == 0 && at >= end && !self.is_unusual(self.us(at.saturating_sub(end)));
+            open || self.meet(at, end)
+        })
     }
 
     /// The time without media that the first sample that waits is about.
@@ -653,8 +653,9 @@ impl Places {
     }
 
     fn hand_out_beside(&mut self) {
-        let lead = self.lead().map(|n| &self.tracks[n]);
-        let waits = lead.is_some_and(|t| !t.waits.is_empty());
+        let waits = self
+            .lead()
+            .is_some_and(|n| !self.tracks[n].waits.is_empty());
         let most = self.bounds.samples.get();
         while (!waits || self.beside.len() > most)
             && let Some((track_id, timescale, sample)) = self.beside.pop_front()
@@ -977,13 +978,17 @@ impl Places {
         if waiting.is_empty() || !waiting.iter().all(common) {
             return false;
         }
+        // A sample that was handed out whole did last until the next one.
+        let lasted = |(n, a): &(usize, Absence)| match a.by == By::LengthOfLast {
+            true if self.tracks[*n].whole => (*n, Absence { from: a.to, ..*a }),
+            _ => (*n, *a),
+        };
+        let waiting: Vec<(usize, Absence)> = waiting.iter().map(lasted).collect();
         let of = waiting.iter().map(|(n, a)| (&self.tracks[*n], a));
         let ends_us = of.clone().map(|(t, a)| t.served_us(a.from)).max();
         let begins_us = of.clone().map(|(t, a)| t.place_us(a.to)).min();
         let lead = of.clone().find(|(t, _)| Some(t.id) == self.lead);
-        let (Some(mut from_us), Some(to_us)) = (ends_us, begins_us) else {
-            return false;
-        };
+        let (mut from_us, to_us) = (ends_us.unwrap_or(0), begins_us.unwrap_or(0));
         // The break is where the leading track ends, unless another has a sample from behind that:
         // its segments end there.
         if let Some((lead, absence)) = lead {
@@ -1001,13 +1006,12 @@ impl Places {
             By::LengthOfLast => t.lasts_us(a) <= hole_us + part_us,
             By::Step | By::Length => t.lasts_us(a) <= 2 * hole_us,
         };
-        let whole = |(t, a): (&Track, &Absence)| a.by == By::LengthOfLast && t.whole;
-        let of_all = lead.is_some() && !of.clone().any(whole);
-        if of_all && jumps {
+        let has_lead = lead.is_some();
+        if has_lead && jumps {
             let reported = of.clone().any(|(t, _)| t.reported);
             let stated = self.is_stated(to_us - from_us, reported);
             self.cut([from_us, to_us], None, stated, &waiting);
-        } else if self.bounds.in_parts && of_all && !jumps && of.clone().all(same) {
+        } else if self.bounds.in_parts && has_lead && !jumps && of.clone().all(same) {
             self.cut([from_us, to_us], Some(hole_us), true, &waiting);
         } else {
             for (n, absence) in waiting {
@@ -1066,8 +1070,9 @@ impl Places {
                 let timing = track.waits.front().and_then(|held| held.sample.timing);
                 let later = timing.and_then(|t| Some(t.pts()?.saturating_sub(t.dts()?)));
                 let goes_on = absence.to.saturating_sub(behind.max(0));
+                let hole_us = u64::try_from(side.holes_us - before.holes_us).unwrap_or(0);
                 self.out.push_back(Out::Break(Break {
-                    hole: duration(side.holes_us - before.holes_us),
+                    hole: Duration::from_micros(hole_us),
                     at: at.saturating_add(track.ticks(before.holes_us)),
                     gap: lacks.max(0),
                     opens: goes_on.saturating_add(later.unwrap_or(0)),

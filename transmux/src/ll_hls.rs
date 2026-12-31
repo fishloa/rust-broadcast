@@ -996,12 +996,15 @@ impl LlHlsSegmenter {
     /// As [`Self::push`].
     pub fn push_held(&mut self, track_id: TrackId, mut sample: Sample) -> Result<u64> {
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
-        let held = self.held_ticks(track_id, u64::from(lasts));
-        if held == 0 {
+        let long = u64::from(lasts) > self.part_target_ticks;
+        let anchors = self.tracks[self.anchor].spec.track_id == track_id;
+        if !long || !anchors || !self.holds_long_samples() {
             self.push(track_id, sample)?;
             return Ok(0);
         }
-        let counted = u32::try_from(u64::from(lasts) - held).ok();
+        let frame = self.anchor_last_frame.clamp(1, self.part_target_ticks);
+        let held = u64::from(lasts) - frame;
+        let counted = u32::try_from(frame).ok();
         if let (Some(timing), Some(counted)) =
             (&mut sample.timing, counted.and_then(NonZeroU32::new))
         {
@@ -1016,16 +1019,6 @@ impl LlHlsSegmenter {
     #[must_use]
     pub fn holds_long_samples(&self) -> bool {
         !self.external_cuts && !self.frame_probe.is_measuring()
-    }
-
-    /// What [`Self::push_held`] returns for a sample that `lasts` so many
-    /// ticks.
-    fn held_ticks(&self, track_id: TrackId, lasts: u64) -> u64 {
-        let anchors = self.tracks[self.anchor].spec.track_id == track_id;
-        if !self.holds_long_samples() || !anchors || lasts <= self.part_target_ticks {
-            return 0;
-        }
-        lasts - self.anchor_last_frame.clamp(1, self.part_target_ticks)
     }
 
     /// The track has no media for `ticks` of its timescale after the last
