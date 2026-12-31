@@ -149,6 +149,9 @@ pub struct SegmentEntry {
     /// follows is [`Self::discontinuous`] and starts this much later than
     /// this one ends, the time for which the source had nothing.
     pub break_after: Option<Duration>,
+    /// The media time, on the `tfdt` clock, at which the segment starts: the
+    /// segmenter's own, `None` for a segment that does not state it.
+    pub media_start: Option<Duration>,
 }
 
 impl SegmentEntry {
@@ -167,6 +170,7 @@ impl SegmentEntry {
             timeline_position,
             discontinuous,
             break_after: None,
+            media_start: None,
         }
     }
 
@@ -174,6 +178,13 @@ impl SegmentEntry {
     #[must_use]
     pub fn with_break_after(mut self, break_after: Option<Duration>) -> Self {
         self.break_after = break_after;
+        self
+    }
+
+    /// Set [`Self::media_start`].
+    #[must_use]
+    pub fn with_media_start(mut self, media_start: Option<Duration>) -> Self {
+        self.media_start = media_start;
         self
     }
 }

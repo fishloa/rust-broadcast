@@ -720,6 +720,7 @@ pub(crate) mod segmenter_tests {
             segment_seq: SegmentSeq::new(1),
             duration: Duration::from_secs(1),
             discontinuous: false,
+            media_start: None,
         });
         let promoted = segmenter.anchor.expect("anchor promoted");
         assert_eq!(
@@ -1284,6 +1285,7 @@ pub(crate) mod segmenter_tests {
             segment_seq: SegmentSeq::new(1),
             duration: Duration::from_secs(1),
             discontinuous: false,
+            media_start: None,
         }];
 
         segmenter.publish_in_stream_order(parts, segments);
@@ -3583,6 +3585,7 @@ pub(crate) mod segmenter_tests {
                 segment_seq: SegmentSeq::new(seq),
                 duration: Duration::from_millis(u64::from(seq)),
                 discontinuous: false,
+                media_start: None,
             })
             .collect();
         segmenter.note_leader_segments(&segments);
@@ -3612,6 +3615,7 @@ pub(crate) mod segmenter_tests {
             segment_seq: SegmentSeq::new(seq),
             duration: Duration::from_secs(1),
             discontinuous,
+            media_start: None,
         };
 
         segmenter.mark_next_discontinuous = false;

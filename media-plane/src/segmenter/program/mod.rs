@@ -578,6 +578,7 @@ pub(crate) struct ReadySegment {
     segment_seq: SegmentSeq,
     duration: Duration,
     discontinuous: bool,
+    media_start: Option<Duration>,
 }
 
 impl From<transmux::ll_hls::SegmentInfo> for ReadySegment {
@@ -590,6 +591,7 @@ impl From<transmux::ll_hls::SegmentInfo> for ReadySegment {
             // (its `MuxInput::Discontinuity` arm closes the open one first);
             // `ProgramSegmenter` ORs this with its own reconnect mark.
             discontinuous: info.discontinuous,
+            media_start: info.media_start,
         }
     }
 }
@@ -606,6 +608,7 @@ impl From<transmux::mux_stage::SegmentOut> for ReadySegment {
             ),
             duration: duration_from_ticks(summary.duration, summary.timescale),
             discontinuous: summary.discontinuous,
+            media_start: None,
         }
     }
 }
@@ -2965,7 +2968,8 @@ impl ProgramSegmenter {
             at.starts,
             discontinuous,
         )
-        .with_break_after(at.break_after);
+        .with_break_after(at.break_after)
+        .with_media_start(segment.media_start);
         self.publish_without_blocking(PendingPublish::Segment(entry), self.now);
     }
 
