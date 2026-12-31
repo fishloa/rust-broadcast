@@ -19,7 +19,7 @@ use media_plane::ids::SegmentSeq;
 use media_plane::ingress::ProgramId;
 use media_plane::segmenter::audio::AudioFollower;
 use media_plane::segmenter::program::{ProgramSegmenter, SegmenterConfig, SegmenterEvent};
-use media_plane::trunk::{RetentionClass, SegmentCursor, SegmentCursorItem, Trunk};
+use media_plane::trunk::{RetentionClass, SegmentCursor, SegmentCursorItem, SegmentEntry, Trunk};
 use test_harness::collect::{CollectMode, media_from_mp4, media_from_ts};
 use transmux::{Sample, TrackSpec};
 
@@ -737,17 +737,9 @@ fn a_playlist_states_what_it_serves_whatever_the_source_does() {
     assert!(broken.is_empty(), "in {runs} runs\n{}", report.join("\n"));
 }
 
-/// A change of the track set rebuilds the segmenter and starts another
-/// timeline. Pictures that are late at that moment come after it: they are
-/// not served twice, and the time the old timeline stated for them is not
-/// stated again on the new one.
-#[test]
-fn late_pictures_after_a_track_change_state_no_time_twice() {
-    const LENGTH_MS: i64 = 16_000;
-    const LATE_FROM_MS: i64 = 8000;
-    const LATE_UNTIL_MS: i64 = 10_000;
-    const CHANGE_AT_MS: i64 = 9000;
-    let arrivals = delay_video(&source(LENGTH_MS, 25, 0), LATE_FROM_MS, LATE_UNTIL_MS);
+/// The segments of a source whose track set grows by a second sound once
+/// `change_at_ms` has come.
+fn serve_a_track_change(arrivals: &[Arrival], change_at_ms: i64) -> Vec<SegmentEntry> {
     let (main, writer) = trunk();
     writer.set_tracks(specs());
     let mut cursor = main.subscribe_segments();
@@ -757,7 +749,7 @@ fn late_pictures_after_a_track_change_state_no_time_twice() {
     let mut changed = false;
     let mut now = Instant::ZERO;
     for (id, arrival) in arrivals.iter().enumerate() {
-        if arrival.at_ms >= CHANGE_AT_MS && !changed {
+        if arrival.at_ms >= change_at_ms && !changed {
             let mut more = specs();
             let mut second = more[1].clone();
             second.track_id = TrackId::new(3);
@@ -771,15 +763,48 @@ fn late_pictures_after_a_track_change_state_no_time_twice() {
         segmenter.pump(ProgramId::new(0), &main, &mut Vec::new(), &(), now);
     }
     segmenter.flush(now);
-    let mut stated = Duration::ZERO;
-    let mut served = Vec::new();
+    let mut segments = Vec::new();
     while let Some(item) = cursor.poll() {
         let SegmentCursorItem::Segment(entry) = item else {
             panic!("the test's cursor fell behind");
         };
-        stated += entry.duration;
-        served.extend_from_slice(&entry.bytes);
+        segments.push(entry);
     }
+    segments
+}
+
+/// The old segmenter states a long picture whole when the track set changes:
+/// the new one does not state it again.
+#[test]
+fn a_long_picture_before_a_track_change_is_stated_once() {
+    const LONG_MS: i64 = 5000;
+    let short = [PICTURE_MS; 200];
+    let apart = [&short[..], &[LONG_MS], &short[..]].concat();
+    let length_ms: i64 = apart.iter().sum();
+    let arrivals = slow_pictures(&apart, length_ms, false);
+    let segments = serve_a_track_change(&arrivals, 10_000);
+    let stated: Duration = segments.iter().map(|s| s.duration).sum();
+    let length = Duration::from_millis(length_ms as u64);
+    assert!(
+        stated <= length + PART_TARGET,
+        "{stated:?} stated for {length:?} of media"
+    );
+}
+
+/// A change of the track set rebuilds the segmenter and starts another
+/// timeline. Pictures that are late at that moment come after it: they are
+/// not served twice, and the time the old timeline stated for them is not
+/// stated again on the new one.
+#[test]
+fn late_pictures_after_a_track_change_state_no_time_twice() {
+    const LENGTH_MS: i64 = 16_000;
+    const LATE_FROM_MS: i64 = 8000;
+    const LATE_UNTIL_MS: i64 = 10_000;
+    const CHANGE_AT_MS: i64 = 9000;
+    let arrivals = delay_video(&source(LENGTH_MS, 25, 0), LATE_FROM_MS, LATE_UNTIL_MS);
+    let segments = serve_a_track_change(&arrivals, CHANGE_AT_MS);
+    let stated: Duration = segments.iter().map(|s| s.duration).sum();
+    let served: Vec<u8> = segments.iter().flat_map(|s| s.bytes.to_vec()).collect();
     let times_served = |id: usize, arrival: &Arrival| {
         let sample = arrival.data(id);
         served

@@ -31,6 +31,10 @@ const THREE_TARGET_DURATIONS: Duration = Duration::from_secs(12);
 struct Feeder {
     store: Arc<RouteHandle>,
     seg: LlHlsSegmenter,
+    /// The index of the part that has no media in every segment.
+    empty: Option<u32>,
+    /// Segment and bytes of the parts published.
+    parts: Vec<(u32, Vec<u8>)>,
 }
 
 impl Feeder {
@@ -65,7 +69,12 @@ impl Feeder {
         let program = media_plane::ProgramId::new(0);
         store.publish_new_program(program);
         store.set_init(program, seg.init_segment().expect("init segment builds"));
-        Self { store, seg }
+        Self {
+            store,
+            seg,
+            empty: None,
+            parts: Vec::new(),
+        }
     }
 
     fn frames(&mut self, range: std::ops::Range<u32>) {
@@ -81,7 +90,11 @@ impl Feeder {
             )
             .expect("valid timing");
             self.seg.push(TrackId::new(1), sample).expect("push");
-            for part in self.seg.take_ready_parts() {
+            for mut part in self.seg.take_ready_parts() {
+                if self.empty == Some(part.part_index.value()) {
+                    part.bytes.clear();
+                }
+                self.parts.push((part.segment_seq, part.bytes.clone()));
                 self.store.add_part(program, part);
             }
             for segment in self.seg.take_ready_segments() {
@@ -190,4 +203,36 @@ async fn an_in_progress_segment_at_the_live_edge_streams_its_parts() {
         !body.is_empty(),
         "the streamed segment must carry its parts"
     );
+}
+
+/// A part without media (`GAP=YES`) in the open segment is stepped over: the
+/// parts behind it belong to the segment too.
+#[tokio::test(start_paused = true)]
+async fn an_in_progress_segment_streams_the_parts_behind_one_without_media() {
+    for empty in [0, 1] {
+        let mut feeder = Feeder::new();
+        feeder.empty = Some(empty);
+        feeder.frames(0..FRAMES_PER_SEGMENT * 2 + FRAMES_PER_SEGMENT / 2);
+        let app = app(&feeder.store);
+        let open = open_segment_msn(&app).await;
+        let last = feeder.parts.last().expect("parts").0;
+        let of_open = feeder.parts.iter().filter(|(segment, _)| *segment == last);
+        let media: Vec<u8> = of_open.flat_map(|(_, bytes)| bytes.clone()).collect();
+
+        let resp = app
+            .clone()
+            .oneshot(get(&format!("/cam/seg-1-{open}.m4s")))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "part {empty} is empty");
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(
+            body == media,
+            "part {empty} is empty: {} of {} bytes",
+            body.len(),
+            media.len()
+        );
+    }
 }
