@@ -606,7 +606,8 @@ fn a_jump_of_the_clock_moves_no_track() {
         let source = jumping(source, &jumps, at_ms, by_ms);
         for split in [false, true] {
             let playlists = serve(split, Duration::from_millis(500), &source);
-            if let Some(found) = misplaced(&playlists, &source, 0) {
+            let found = misplaced(&playlists, &source, 0);
+            if let Some(found) = found.or(starts_apart(&playlists[0], [0, 0])) {
                 broken.push(format!(
                     "{found}: {jumps:?} by {by_ms} at {at_ms} ms, {delivery:?}, split {split}"
                 ));
