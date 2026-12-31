@@ -503,17 +503,6 @@ pub(super) enum Out {
     Late,
 }
 
-/// The programme goes on at `to_us` where it was at `from_us`, both counted as before.
-struct Cut {
-    from_us: i128,
-    to_us: i128,
-    /// The time for which there was nothing: all between the two, or where the source's clock
-    /// jumped the silence.
-    hole_us: i128,
-    jumped: bool,
-    stated: bool,
-}
-
 /// What an absence is.
 enum Verdict {
     /// The others are not that far yet.
@@ -863,15 +852,10 @@ impl Places {
 
     /// Nothing of `other` arrived for longer than it usually does not, until now or just before.
     fn is_silent(&self, other: &Track) -> bool {
-        let part_us = self.part_us();
-        let since = |then: Option<Instant>| {
-            let both = then.zip(self.heard.last);
-            both.map_or(0, |(then, now)| micros(after(then, now)))
-        };
-        let Heard { silence, .. } = other.heard;
-        let was = since(other.heard.ended) <= part_us;
-        (was && silence.lasted_us > part_us + silence.before_us)
-            || since(other.heard.last) > part_us + other.heard.usually.0
+        let (part_us, heard) = (self.part_us(), &other.heard);
+        let since = heard.last.zip(self.heard.last);
+        since.is_some_and(|(then, now)| micros(after(then, now)) > part_us + heard.usually.0)
+            || heard.silence.lasted_us > part_us + heard.silence.before_us
     }
 
     fn judge(&self, n: usize, absence: &Absence) -> Verdict {
@@ -907,9 +891,11 @@ impl Places {
         if self.joins(n, absence).is_some() {
             return Verdict::Jump;
         }
-        let clock_steps = !may_be_lost && absence.by != By::LengthOfLast;
-        let clock_steps = clock_steps && self.clock_steps(n, absence);
-        if clock_steps && self.others_go_on(n, absence) {
+        let (clock_steps, alone) = match absence.by {
+            By::Step | By::Length if !may_be_lost => self.clock_steps(n, absence),
+            _ => (false, false),
+        };
+        if alone {
             return Verdict::Jump;
         }
         let mut from_us = track.place_us(absence.from);
@@ -928,14 +914,9 @@ impl Places {
             }
         }
         // A track that is announced and has had no sample yet may jump too.
-        let unheard = self.tracks.iter().filter(|t| t.end.is_none());
         let wait_us = micros(self.bounds.wait);
-        if !may_be_lost
-            && unheard.clone().next().is_some()
-            && unheard
-                .clone()
-                .any(|t| !self.is_given_up(t, track, absence.to, wait_us))
-        {
+        let comes = |t: &Track| t.end.is_none() && !self.is_given_up(t, track, absence.to, wait_us);
+        if !may_be_lost && self.tracks.iter().any(comes) {
             (alone, awaited, all_silent) = (false, true, false);
         }
         let has_it = forward && !clock_steps && to_us - from_us <= part_us;
@@ -977,21 +958,16 @@ impl Places {
         let ends_us = of.clone().map(|(t, a)| t.served_us(a.from)).max();
         let begins_us = of.clone().map(|(t, a)| t.place_us(a.to)).min();
         let lead = of.clone().find(|(t, _)| Some(t.id) == self.lead);
-        let (Some(mut from_us), Some(mut to_us)) = (ends_us, begins_us) else {
+        let (Some(mut from_us), Some(to_us)) = (ends_us, begins_us) else {
             return false;
         };
-        // The break is where the leading track ends, unless another has a sample from behind that,
-        // and where it is back, when another is only a frame before it: its segments end and begin
-        // there.
+        // The break is where the leading track ends, unless another has a sample from behind that:
+        // its segments end there.
         if let Some((lead, absence)) = lead {
             let ends = lead.served_us(absence.from);
             let begins = |(t, a): (&Track, &Absence)| t.served_us(a.from.saturating_sub(t.frame));
             if of.clone().all(|last| begins(last) < ends) {
                 from_us = ends;
-            }
-            let back = lead.place_us(absence.to);
-            if back - to_us <= STEP_US / 2 {
-                to_us = back;
             }
         }
         let hole_us = to_us - from_us;
@@ -1004,27 +980,11 @@ impl Places {
         };
         let whole = |(t, a): (&Track, &Absence)| a.by == By::LengthOfLast && t.whole;
         let of_all = lead.is_some() && !of.clone().any(whole);
-        let nothing_us = of.clone().filter_map(|(t, _)| t.waits.front());
-        let nothing_us = nothing_us.map(|held| held.nothing_us).max();
         if of_all && jumps {
             let stated = self.bounds.jump.is_some();
-            let cut = Cut {
-                from_us,
-                to_us,
-                hole_us: nothing_us.unwrap_or(0),
-                jumped: true,
-                stated,
-            };
-            self.cut(&cut, &waiting);
+            self.cut([from_us, to_us], None, stated, &waiting);
         } else if self.bounds.in_parts && of_all && !jumps && of.clone().all(same) {
-            let cut = Cut {
-                from_us,
-                to_us,
-                hole_us,
-                jumped: false,
-                stated: true,
-            };
-            self.cut(&cut, &waiting);
+            self.cut([from_us, to_us], Some(hole_us), true, &waiting);
         } else {
             for (n, absence) in waiting {
                 if self.jumps_alone(n, &absence) {
@@ -1037,27 +997,31 @@ impl Places {
         true
     }
 
-    /// The programme goes on behind `cut`: for `tracks` at once, for the others when they come there.
-    fn cut(&mut self, cut: &Cut, tracks: &[(usize, Absence)]) {
+    /// The programme goes on at `to_us` where it was at `from_us`, both counted as before: for
+    /// `tracks` at once, for the others when they come there. It had nothing for `hole_us`, or its
+    /// clock jumped: then the hole is the silence.
+    fn cut(
+        &mut self,
+        [from_us, to_us]: [i128; 2],
+        hole_us: Option<i128>,
+        stated: bool,
+        tracks: &[(usize, Absence)],
+    ) {
+        let first = |(n, _): &(usize, Absence)| self.tracks[*n].waits.front();
+        let silence_us = tracks.iter().filter_map(first).map(|held| held.nothing_us);
+        let nothing_us = hole_us.or(silence_us.max()).unwrap_or(0);
         for (n, _) in tracks.iter().filter(|(_, a)| a.by == By::Length) {
             self.tracks[*n].end_at_a_frame();
             self.hand_out_first(*n);
         }
-        let Cut {
-            from_us,
-            jumped,
-            stated,
-            ..
-        } = *cut;
-        let is_hole = self.bounds.in_parts && stated && cut.hole_us > self.part_us();
-        let hole_us = if is_hole { cut.hole_us } else { 0 };
+        let is_hole = self.bounds.in_parts && stated && nothing_us > self.part_us();
         let before = self.side();
         let side = Side {
             number: before.number + 1,
             begins_us: Some(from_us),
-            shift_us: before.shift_us + cut.to_us - from_us,
-            holes_us: before.holes_us + hole_us,
-            jumped,
+            shift_us: before.shift_us + to_us - from_us,
+            holes_us: before.holes_us + if is_hole { nothing_us } else { 0 },
+            jumped: hole_us.is_none(),
             stated,
         };
         self.sides.push_back(side);
@@ -1079,7 +1043,7 @@ impl Places {
                 let later = timing.and_then(|t| Some(t.pts()?.saturating_sub(t.dts()?)));
                 let goes_on = absence.to.saturating_sub(behind.max(0));
                 self.out.push_back(Out::Break(Break {
-                    hole: duration(hole_us),
+                    hole: duration(side.holes_us - before.holes_us),
                     at: at.saturating_add(track.ticks(before.holes_us)),
                     gap: lacks.max(0),
                     opens: goes_on.saturating_add(later.unwrap_or(0)),
@@ -1106,15 +1070,7 @@ impl Places {
         });
         let stated = Some(track.id) == self.lead && (counts || track.reported);
         if self.others(n).next().is_none() {
-            let nothing_us = track.waits.front().map_or(0, |held| held.nothing_us);
-            let cut = Cut {
-                from_us,
-                to_us,
-                hole_us: nothing_us,
-                jumped: true,
-                stated,
-            };
-            self.cut(&cut, &[(n, absence)]);
+            self.cut([from_us, to_us], None, stated, &[(n, absence)]);
             return;
         }
         let joins = self.joins(n, &absence);
@@ -1154,37 +1110,29 @@ impl Places {
         })
     }
 
-    /// The step of the track at `n` is one of its clock: nothing was silent for as long, and it is
-    /// further from where it usually is beside the others than without it.
-    fn clock_steps(&self, n: usize, absence: &Absence) -> bool {
-        let track = &self.tracks[n];
+    /// The step of the track at `n`, for which nothing was silent as long, is one of its clock
+    /// alone: it is further from where it usually is beside the others than without it, and one of
+    /// them goes on, without a step, to there or for as long as one is waited for.
+    fn clock_steps(&self, n: usize, absence: &Absence) -> (bool, bool) {
+        let (track, part_us) = (&self.tracks[n], self.part_us());
         let Some(others_us) = track.waits.front().and_then(|held| held.others_us) else {
-            return false;
+            return (false, false);
         };
-        let lead_us = |other: &Track| other.behind.0 + other.usual.0;
-        let ahead_us = self.others(n).map(lead_us).max();
-        let ahead_us = ahead_us.unwrap_or(0);
-        let off_us = |at: i64| {
-            let lead_us = track.place_us(at) - others_us;
+        let (from_us, to_us) = (track.place_us(absence.from), track.place_us(absence.to));
+        let ahead_us = self.others(n).map(|other| other.behind.0 + other.usual.0);
+        let ahead_us = ahead_us.max().unwrap_or(0);
+        let off_us = |at_us: i128| {
+            let lead_us = at_us - others_us;
             (lead_us - ahead_us).max(-track.behind.0 - lead_us).max(0)
         };
-        off_us(absence.to) > off_us(absence.from) + STEP_US
-    }
-
-    /// Another track goes on, without a step, to where the one at `n` steps to, or for as long as
-    /// one is waited for.
-    fn others_go_on(&self, n: usize, absence: &Absence) -> bool {
-        let (track, part_us) = (&self.tracks[n], self.part_us());
-        let others_us = track.waits.front().and_then(|held| held.others_us);
-        let to_us = track.place_us(absence.to);
-        let to_us = to_us.max(track.place_us(absence.from) + part_us);
-        self.others(n).any(|other| {
+        let steps = off_us(to_us) > off_us(from_us) + STEP_US;
+        let there_us = to_us.max(from_us + part_us);
+        let goes_on = |other: &Track| {
             let steps = other.in_doubt.is_some() || other.absence(part_us).is_some();
-            let goes_on = !steps && !self.is_silent(other);
-            let reach_us = other.reach_us(part_us).filter(|_| goes_on);
-            let long = |us| others_us.is_some_and(|were| us - were > self.patience_us(other));
-            reach_us.is_some_and(|us| us >= to_us || long(us))
-        })
+            let far = |us| us >= there_us || us - others_us > self.patience_us(other);
+            !steps && !self.is_silent(other) && other.reach_us(part_us).is_some_and(far)
+        };
+        (steps, steps && self.others(n).any(goes_on))
     }
 
     /// The programme has media for `absence`: the track at `n` lasts through it as it is stated,
