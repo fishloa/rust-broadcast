@@ -163,6 +163,10 @@ pub struct SegmentPlace {
     /// nanoseconds: `0` for the program's first segment, never reset as the
     /// window slides.
     pub position_ns: u64,
+    /// The media time, on the `tfdt` clock, at which the segment starts, in
+    /// nanoseconds: the media clock may start anew, unlike `position_ns`;
+    /// `None` when the segmenter did not state it.
+    pub media_start_ns: Option<u64>,
     /// Where each track's samples in the segment start and how long they last,
     /// in the track's own timescale: what the MPD's `SegmentTimeline` states.
     pub tracks: Arc<[(TrackId, TrackSpan)]>,
@@ -740,6 +744,9 @@ impl DashState {
                     .seq_offset
                     .saturating_add(u64::from(entry.sequence_number.value())),
                 position_ns: entry.timeline_position.as_nanos(),
+                media_start_ns: entry
+                    .media_start
+                    .map(|start| u64::try_from(start.as_nanos()).unwrap_or(u64::MAX)),
                 tracks: spans.into(),
             };
             kept.push_back(DashWindowSegment {

@@ -173,7 +173,7 @@ seg-1-INSTANCE-8.m4s
       <InbandEventStream schemeIdUri="urn:scte:scte35:2013:bin"/>
       <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
       <Representation id="1" bandwidth="8592" sar="1:1" mimeType="video/mp4" codecs="avc1.420029" width="640" height="480">
-        <SegmentTemplate timescale="90000" presentationTimeOffset="363000" startNumber="6" initialization="track-$RepresentationID$-init-1-INSTANCE-1.mp4" media="track-$RepresentationID$-seg-1-$Number$.m4s">
+        <SegmentTemplate timescale="90000" presentationTimeOffset="87000" startNumber="6" initialization="track-$RepresentationID$-init-1-INSTANCE-1.mp4" media="track-$RepresentationID$-seg-1-$Number$.m4s">
           <SegmentTimeline>
             <S t="87000" d="90000" r="2"/>
           </SegmentTimeline>
@@ -184,7 +184,7 @@ seg-1-INSTANCE-8.m4s
       <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
       <Representation id="2" bandwidth="8114" audioSamplingRate="44100" mimeType="audio/mp4" codecs="mp4a.40.2">
         <AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="1"/>
-        <SegmentTemplate timescale="44100" presentationTimeOffset="177870" startNumber="6" initialization="track-$RepresentationID$-init-1-INSTANCE-1.mp4" media="track-$RepresentationID$-seg-1-$Number$.m4s">
+        <SegmentTemplate timescale="44100" presentationTimeOffset="42630" startNumber="6" initialization="track-$RepresentationID$-init-1-INSTANCE-1.mp4" media="track-$RepresentationID$-seg-1-$Number$.m4s">
           <SegmentTimeline>
             <S t="23530" d="94400"/>
             <S d="48000" r="1"/>

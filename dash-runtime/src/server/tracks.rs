@@ -88,19 +88,68 @@ pub(super) fn render_period(
 }
 
 /// `@presentationTimeOffset` of each of `specs`, in its own timescale: the
-/// time the Period's first segment is stated to start at, which each track
-/// states in its own ticks so that a track that starts earlier or later than
-/// another still presents where its own media says (§5.3.9.4.4).
+/// media time at which the Period's first segment starts, which the segmenter
+/// states and each track states in its own ticks, so a track that starts
+/// earlier or later than another still presents where its own media says
+/// (§5.3.9.4.4).
 fn presentation_time_offsets(anchor: &PeriodAnchor, specs: &[&TrackSpec]) -> Vec<Option<u64>> {
+    eprintln!(
+        "DEBUG pto: number={} position_ns={} media_start_ns={:?} tracks={:?}",
+        anchor.first.number,
+        anchor.first.position_ns,
+        anchor.first.media_start_ns,
+        anchor
+            .first
+            .tracks
+            .iter()
+            .map(|(t, s)| (t.value(), s.start))
+            .collect::<Vec<_>>()
+    );
+    match anchor.first.media_start_ns {
+        Some(media_start_ns) => specs
+            .iter()
+            .map(|spec| {
+                Some(rescale_u64(
+                    media_start_ns,
+                    Timescale::NANOS,
+                    spec.timescale,
+                    Rounding::Nearest,
+                ))
+            })
+            .collect(),
+        None => earliest_track_offsets(anchor, specs),
+    }
+}
+
+/// `@presentationTimeOffset` of each of `specs`, in its own timescale, when
+/// the segmenter did not state the media time: the earliest media time any of
+/// them started at in the Period's first segment, so that a track that started
+/// later presents later than the Period start (§5.3.9.4.4). `None` when no
+/// track has a sample there.
+fn earliest_track_offsets(anchor: &PeriodAnchor, specs: &[&TrackSpec]) -> Vec<Option<u64>> {
+    let starts: Vec<Option<(u64, u32)>> = specs
+        .iter()
+        .map(|spec| {
+            anchor
+                .first
+                .tracks
+                .iter()
+                .find(|(track, _)| *track == spec.track_id)
+                .map(|(_, span)| (span.start, spec.timescale.get()))
+        })
+        .collect();
+    let earliest = starts
+        .iter()
+        .flatten()
+        .min_by(|(a, a_scale), (b, b_scale)| {
+            (u128::from(*a) * u128::from(*b_scale)).cmp(&(u128::from(*b) * u128::from(*a_scale)))
+        });
     specs
         .iter()
         .map(|spec| {
-            Some(rescale_u64(
-                anchor.first.position_ns,
-                Timescale::NANOS,
-                spec.timescale,
-                Rounding::Nearest,
-            ))
+            let (start, scale) = earliest?;
+            let ticks = u128::from(*start) * u128::from(spec.timescale.get()) / u128::from(*scale);
+            u64::try_from(ticks).ok()
         })
         .collect()
 }
@@ -147,6 +196,7 @@ mod tests {
     const VIDEO_SCALE: u32 = 90_000;
     const AUDIO_SCALE: u32 = 48_000;
     const POSITION_NS: u64 = 4_033_333_333;
+    const MEDIA_START_NS: u64 = 966_666_667;
     const EARLY_NS: u64 = 20_000_000;
 
     fn spec(track_id: u32, scale: u32) -> TrackSpec {
@@ -178,9 +228,10 @@ mod tests {
         .expect("sample")
     }
 
-    fn anchor_of(video: &TrackSpec, audio: &TrackSpec) -> PeriodAnchor {
-        let video_at = i64::try_from(ticks(POSITION_NS, video.timescale)).expect("fits");
-        let audio_at = i64::try_from(ticks(POSITION_NS - EARLY_NS, audio.timescale)).expect("fits");
+    fn anchor_of(video: &TrackSpec, audio: &TrackSpec, media_start_ns: u64) -> PeriodAnchor {
+        let video_at = i64::try_from(ticks(media_start_ns, video.timescale)).expect("fits");
+        let audio_at =
+            i64::try_from(ticks(media_start_ns - EARLY_NS, audio.timescale)).expect("fits");
         let video_sample = sample(video_at, i64::from(VIDEO_SCALE));
         let audio_sample = sample(audio_at, i64::from(AUDIO_SCALE));
         let bytes = build_media_segment(
@@ -201,6 +252,7 @@ mod tests {
             first: SegmentPlace {
                 number: 1,
                 position_ns: POSITION_NS,
+                media_start_ns: Some(media_start_ns),
                 tracks: Arc::from(spans),
             },
             connected_to: None,
@@ -209,10 +261,10 @@ mod tests {
     }
 
     #[test]
-    fn the_offset_is_the_stated_position_when_sound_starts_before_the_picture() {
+    fn the_offset_is_the_stated_media_start_when_sound_starts_before_the_picture() {
         let video = spec(1, VIDEO_SCALE);
         let audio = spec(2, AUDIO_SCALE);
-        let anchor = anchor_of(&video, &audio);
+        let anchor = anchor_of(&video, &audio, POSITION_NS);
         let earliest = anchor
             .first
             .tracks
@@ -227,18 +279,33 @@ mod tests {
         assert_eq!(
             offsets,
             vec![
-                Some(rescale_u64(
-                    POSITION_NS,
-                    Timescale::NANOS,
-                    video.timescale,
-                    Rounding::Nearest
-                )),
-                Some(rescale_u64(
-                    POSITION_NS,
-                    Timescale::NANOS,
-                    audio.timescale,
-                    Rounding::Nearest
-                )),
+                Some(ticks(POSITION_NS, video.timescale)),
+                Some(ticks(POSITION_NS, audio.timescale)),
+            ]
+        );
+        assert_ne!(
+            offsets,
+            earliest_track_offsets(&anchor, &[&video, &audio]),
+            "the earliest-track rule would state the sound's earlier start"
+        );
+    }
+
+    #[test]
+    fn the_offset_is_the_media_start_when_it_is_not_the_position() {
+        let video = spec(1, VIDEO_SCALE);
+        let audio = spec(2, AUDIO_SCALE);
+        let anchor = anchor_of(&video, &audio, MEDIA_START_NS);
+        assert_ne!(
+            anchor.first.media_start_ns,
+            Some(anchor.first.position_ns),
+            "the media clock starts apart from the programme's timeline"
+        );
+        let offsets = presentation_time_offsets(&anchor, &[&video, &audio]);
+        assert_eq!(
+            offsets,
+            vec![
+                Some(ticks(MEDIA_START_NS, video.timescale)),
+                Some(ticks(MEDIA_START_NS, audio.timescale)),
             ]
         );
     }
