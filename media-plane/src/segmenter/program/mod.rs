@@ -2202,11 +2202,12 @@ impl ProgramSegmenter {
             return;
         }
         let Placed { gap, rests, .. } = placed;
+        let leads = !placed.rested;
         if gap > 0 && !self.times(track_id) {
             // What the track had before the gap goes in the parts for that time.
             self.lead_while_the_anchor_is_silent(placed.at().zip(self.scale_of(track_id)));
         }
-        self.leave_gap(track_id, placed.at(), gap, rests);
+        self.leave_gap(track_id, placed.at(), gap, rests, leads);
         self.ingest_placed(placed);
     }
 
@@ -2217,7 +2218,7 @@ impl ProgramSegmenter {
         let Some((lead, scale)) = lead.filter(|_| self.anchor.is_some()) else {
             return;
         };
-        self.leave_gap(lead, Some(at.at), at.gap, false);
+        self.leave_gap(lead, Some(at.at), at.gap, false, true);
         self.record_break(at.hole);
         self.pending_anchor = Some(MediaAnchor {
             source_90k: rescale_to_90k(at.opens, scale),
@@ -2287,8 +2288,16 @@ impl ProgramSegmenter {
     }
 
     /// The track has no media for `gap` ticks up to `at`, a time of its own on the
-    /// programme's timeline; `rests` as [`Placed::rests`].
-    fn leave_gap(&mut self, track_id: TrackId, at: Option<i64>, gap: i64, rests: bool) {
+    /// programme's timeline; `rests` as [`Placed::rests`]. Parts are cut for it where it `leads`:
+    /// else its last sample lasts through it.
+    fn leave_gap(
+        &mut self,
+        track_id: TrackId,
+        at: Option<i64>,
+        gap: i64,
+        rests: bool,
+        leads: bool,
+    ) {
         let (held, gap) = self.after_held(track_id, at, gap);
         if gap == 0 && held == 0 {
             return;
@@ -2299,7 +2308,7 @@ impl ProgramSegmenter {
             follower.leave_gap(ticks)
         } else {
             let resumes = at.map(|at| self.in_declared_ticks(track_id, at));
-            let led = if self.times(track_id) {
+            let led = if self.times(track_id) && (leads || held > 0) {
                 self.lead_to(track_id, resumes, rests)
             } else {
                 Ok(())
@@ -2350,7 +2359,7 @@ impl ProgramSegmenter {
     /// Anchor the media timeline on `placed` and push it through the
     /// segmenter, on the programme's timeline.
     fn ingest_placed(&mut self, placed: Placed) {
-        let (track_id, resumes) = (placed.track_id, placed.resumes);
+        let (track_id, resumes, still) = (placed.track_id, placed.resumes, placed.still);
         let pts = placed.sample.timing.and_then(|t| t.pts());
         let place = placed.at().unwrap_or(0);
         let sample = placed.on_programme_time();
@@ -2381,8 +2390,8 @@ impl ProgramSegmenter {
             });
         }
         let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
-        let others = self.places.has_others(track_id);
-        let pushed = match self.seg.ll_hls().filter(|_| others) {
+        let holds = !still && self.places.has_others(track_id);
+        let pushed = match self.seg.ll_hls().filter(|_| holds) {
             Some(seg) => seg.push_held(track_id, sample),
             None => self.seg.push(track_id, sample).map(|()| 0),
         };
