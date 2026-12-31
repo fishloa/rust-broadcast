@@ -899,8 +899,12 @@ impl Places {
         }
         if steps && !track.reported && !may_be_lost {
             let over = self.ending || self.quiet_us(track, None) > self.patience_us(track);
+            // Where another track has got there already, its time can be right.
+            let to_us = track.place_us(absence.to);
+            let there = |other: &Track| other.reach_us(part_us).is_some_and(|us| us >= to_us);
             match track.is_confirmed() {
                 Some(true) => {}
+                None if forward && self.others(n).any(there) => {}
                 None if !over => return Verdict::Wait,
                 _ => return Verdict::WrongTime,
             }
