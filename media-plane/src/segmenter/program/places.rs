@@ -1,7 +1,7 @@
 //! Where every sample of a programme goes on one timeline that never jumps.
 //!
 //! A sample's place is its source's time less one number for the whole programme. That number
-//! changes at a [`Cut`] only, which the tracks take together: where the source's clock jumps, or
+//! changes at a cut only ([`Side`]), which the tracks take together: where the source's clock jumps, or
 //! where no track has media. A track that has none while another goes on leaves a gap, and
 //! everything keeps its place.
 //!
@@ -36,8 +36,8 @@ pub(super) const WINDOW_US: i128 = 10_000_000;
 const FADES: i128 = 32;
 /// So many times as long as the longest lately is unusual.
 const UNUSUAL: i128 = 4;
-/// How many cuts are kept for a track that returns, or whose first sample is from before them.
-const KEPT_CUTS: usize = 16;
+/// How many sides are kept for a track that returns, or whose first sample is from before a cut.
+const KEPT_SIDES: usize = 16;
 
 /// What the caller's configuration says about waiting.
 #[derive(Clone, Copy)]
@@ -184,10 +184,9 @@ struct Track {
     /// What is taken from its times, and the part of it that is this track's alone.
     shift: i64,
     own_us: i128,
-    /// The holes of the cuts that the track has come through.
+    /// The holes before it, and how many cuts it has come through.
     holes_us: i128,
-    /// How many cuts it has come through.
-    cuts: u64,
+    side: u64,
     /// Where its last sample ends on the source's clock.
     end: Option<i64>,
     /// How long that one lasts, and the last one that lasted as long as they usually do.
@@ -233,7 +232,7 @@ impl Track {
             shift: 0,
             own_us: 0,
             holes_us: 0,
-            cuts: 0,
+            side: 0,
             end: None,
             lasted: 0,
             frame: 0,
@@ -413,6 +412,14 @@ impl Track {
         self.find_run_end();
     }
 
+    /// The track goes on behind the cut that `side` begins at, `own_us` off it.
+    fn stand_on(&mut self, side: &Side, own_us: i128) {
+        self.side = side.number;
+        self.holes_us = side.holes_us;
+        self.own_us = own_us;
+        self.shift = self.ticks(side.shift_us + own_us);
+    }
+
     /// The next sample is known to be at `at`, whatever is before it.
     fn goes_on_at(&mut self, at: i64) {
         self.end = Some(at);
@@ -440,27 +447,21 @@ impl Track {
     }
 }
 
-/// Where the programme's shift changed.
-#[derive(Clone, Copy)]
-struct Cut {
-    /// The programme's time that it is at, in microseconds, and the shift before it.
-    at_us: i128,
-    before_us: i128,
-    /// All holes before it.
-    holes_us: i128,
-    /// It is a jump of the source's clock, no hole.
-    jump: bool,
-    /// The playlist has a break there.
-    states: bool,
-}
-
-/// What holds behind a cut.
-#[derive(Clone, Copy)]
+/// The programme's timeline between two cuts.
+#[derive(Clone, Copy, Default)]
 struct Side {
-    /// How many cuts are behind it.
-    back: u64,
+    /// How many cuts are before it.
+    number: u64,
+    /// Where on the timeline it begins, in microseconds, if at a cut.
+    begins_us: Option<i128>,
+    /// What is taken from the source's times on it, in microseconds.
     shift_us: i128,
+    /// The time for which no track had media, before all breaks up to it.
     holes_us: i128,
+    /// It begins where the source's clock jumped, not behind a hole.
+    jumped: bool,
+    /// The playlist has a break before it.
+    stated: bool,
 }
 
 /// A sample in its place.
@@ -499,6 +500,17 @@ pub(super) enum Out {
     Late,
 }
 
+/// The programme goes on at `to_us` where it was at `from_us`, both counted as before.
+struct Cut {
+    from_us: i128,
+    to_us: i128,
+    /// The time for which there was nothing: all between the two, or where the source's clock
+    /// jumped the silence.
+    hole_us: i128,
+    jumped: bool,
+    stated: bool,
+}
+
 /// What an absence is.
 enum Verdict {
     /// The others are not that far yet.
@@ -518,13 +530,8 @@ pub(super) struct Places {
     tracks: Vec<Track>,
     /// The track that the segments are cut by.
     lead: Option<TrackId>,
-    /// What is taken from the source's times, in microseconds; `None` before the first sample.
-    shift_us: Option<i128>,
-    /// The time for which no track had media, before all of its breaks.
-    holes_us: i128,
-    /// How many cuts there were, and the last of them.
-    count: u64,
-    cuts: VecDeque<Cut>,
+    /// The last sides of the programme's cuts; none before the first sample.
+    sides: VecDeque<Side>,
     /// What the segmenter's parts last at most: whole pictures, so it may be more than asked for.
     longest_part: Duration,
     heard: Heard,
@@ -544,10 +551,7 @@ impl Places {
             bounds,
             tracks: Vec::new(),
             lead: None,
-            shift_us: None,
-            holes_us: 0,
-            count: 0,
-            cuts: VecDeque::new(),
+            sides: VecDeque::new(),
             longest_part: bounds.part_target,
             heard: Heard::default(),
             before: None,
@@ -638,9 +642,8 @@ impl Places {
 
     /// Whether another track than `id` has started.
     pub(super) fn has_others(&self, id: TrackId) -> bool {
-        let cuts = self.tracks.iter().find(|t| t.id == id).map(|t| t.cuts);
-        let beside = |t: &Track| t.id != id && t.end.is_some() && Some(t.cuts) == cuts;
-        self.tracks.iter().any(beside)
+        let n = self.tracks.iter().position(|t| t.id == id);
+        n.is_some_and(|n| self.others(n).next().is_some())
     }
 
     /// What to take from the times of a track that has no place of its own (data, subtitles) for
@@ -651,7 +654,10 @@ impl Places {
             return 0;
         };
         let at_us = in_us(at, timescale) - lead.own_us;
-        match self.side_of(at_us).filter(|side| side.back > 0) {
+        match self
+            .side_of(at_us, 0)
+            .filter(|side| side.number < lead.side)
+        {
             Some(side) => ticks_of(side.shift_us - side.holes_us, timescale),
             None => in_ticks(lead.jumped(), lead.timescale, timescale),
         }
@@ -687,6 +693,11 @@ impl Places {
         self.tracks.iter().position(|t| Some(t.id) == self.lead)
     }
 
+    /// The side of the last cut.
+    fn side(&self) -> Side {
+        self.sides.back().copied().unwrap_or_default()
+    }
+
     fn part_us(&self) -> i128 {
         micros(self.bounds.part_target)
     }
@@ -694,15 +705,16 @@ impl Places {
     /// The tracks other than the one at `n` that have started and have come through the same cuts.
     fn others(&self, n: usize) -> impl Iterator<Item = &Track> {
         let own = &self.tracks[n];
-        let beside = |t: &&Track| t.id != own.id && t.end.is_some() && t.cuts == own.cuts;
+        let beside = |t: &&Track| t.id != own.id && t.end.is_some() && t.side == own.side;
         self.tracks.iter().filter(beside)
     }
 
     /// Where the track furthest ahead of those that have come through all cuts has got.
     fn furthest_us(&self) -> Option<i128> {
         let part_us = self.part_us();
+        let number = self.side().number;
         let started = self.tracks.iter().filter(|t| t.end.is_some());
-        let ahead = started.filter(|t| t.cuts == self.count);
+        let ahead = started.filter(|t| t.side == number);
         ahead.filter_map(|t| t.reach_us(part_us)).max()
     }
 
@@ -724,6 +736,7 @@ impl Places {
         if first || (self.heard.ended == Some(now) && !nothing.is_usual()) {
             self.back = Some(now);
         }
+        let shift_us = self.side().shift_us;
         let track = &mut self.tracks[n];
         let first = *track.first.get_or_insert(now);
         let silence = track.heard.at(now, short);
@@ -731,7 +744,7 @@ impl Places {
         if track.waits.is_empty() && track.follows(at) && silence.is_usual() {
             let place_us = match track.end {
                 Some(_) => track.place_us(at),
-                None => track.us(at) - self.shift_us.unwrap_or(0),
+                None => track.us(at) - shift_us,
             };
             let behind_us = furthest_us.map_or(0, |us| us - place_us).max(0);
             track.behind.observe(behind_us, track.us(lasts));
@@ -775,11 +788,8 @@ impl Places {
         let Some(at) = track.waits.front().map(|held| held.at) else {
             return false;
         };
-        if track.end.is_none() {
-            self.start(n, at);
-            return true;
-        }
-        if track.cuts < self.count && self.cross(n) {
+        let behind = track.end.is_none() || track.side < self.side().number;
+        if behind && self.join(n) {
             return true;
         }
         let Some(absence) = self.tracks[n].absence(self.part_us()) else {
@@ -947,8 +957,9 @@ impl Places {
     /// programme, or its clock jumps. `false` when it is neither yet.
     fn cut_together(&mut self) -> bool {
         let part_us = self.part_us();
+        let number = self.side().number;
         let all = self.tracks.iter().enumerate();
-        let waiting = all.filter(|(_, t)| t.cuts == self.count);
+        let waiting = all.filter(|(_, t)| t.side == number);
         let waiting = waiting.filter_map(|(n, t)| Some((n, t.absence(part_us)?)));
         let waiting: Vec<(usize, Absence)> = waiting.collect();
         let common = |(n, a): &(usize, Absence)| matches!(self.judge(*n, a), Verdict::Common);
@@ -992,11 +1003,24 @@ impl Places {
         let nothing_us = of.clone().filter_map(|(t, _)| t.waits.front());
         let nothing_us = nothing_us.map(|held| held.nothing_us).max();
         if of_all && jumps {
-            let states = self.bounds.jump.is_some();
-            let hole_us = nothing_us.unwrap_or(0);
-            self.cut(from_us, to_us, hole_us, states, &waiting);
+            let stated = self.bounds.jump.is_some();
+            let cut = Cut {
+                from_us,
+                to_us,
+                hole_us: nothing_us.unwrap_or(0),
+                jumped: true,
+                stated,
+            };
+            self.cut(&cut, &waiting);
         } else if self.bounds.in_parts && of_all && !jumps && of.clone().all(same) {
-            self.cut(from_us, to_us, hole_us, true, &waiting);
+            let cut = Cut {
+                from_us,
+                to_us,
+                hole_us,
+                jumped: false,
+                stated: true,
+            };
+            self.cut(&cut, &waiting);
         } else {
             for (n, absence) in waiting {
                 if self.jumps_alone(n, &absence) {
@@ -1009,64 +1033,56 @@ impl Places {
         true
     }
 
-    /// The programme goes on at `to_us` where it was at `from_us`, both counted as before: for
-    /// `tracks` at once, for the others when they come there. The hole is all of the time between
-    /// the two, or, where the clock jumps, that for which nothing arrived.
-    fn cut(
-        &mut self,
-        from_us: i128,
-        to_us: i128,
-        hole_us: i128,
-        states: bool,
-        tracks: &[(usize, Absence)],
-    ) {
+    /// The programme goes on behind `cut`: for `tracks` at once, for the others when they come there.
+    fn cut(&mut self, cut: &Cut, tracks: &[(usize, Absence)]) {
         for (n, _) in tracks.iter().filter(|(_, a)| a.by == By::Length) {
             self.tracks[*n].end_at_a_frame();
             self.hand_out_first(*n);
         }
-        let before_us = self.shift_us.unwrap_or(0);
-        let after_us = before_us + to_us - from_us;
-        self.shift_us = Some(after_us);
-        self.count += 1;
-        self.cuts.push_back(Cut {
-            at_us: from_us,
-            before_us,
-            holes_us: self.holes_us,
-            jump: hole_us != to_us - from_us,
-            states,
-        });
-        if self.cuts.len() > KEPT_CUTS {
-            self.cuts.pop_front();
+        let Cut {
+            from_us,
+            jumped,
+            stated,
+            ..
+        } = *cut;
+        let is_hole = self.bounds.in_parts && stated && cut.hole_us > self.part_us();
+        let hole_us = if is_hole { cut.hole_us } else { 0 };
+        let before = self.side();
+        let side = Side {
+            number: before.number + 1,
+            begins_us: Some(from_us),
+            shift_us: before.shift_us + cut.to_us - from_us,
+            holes_us: before.holes_us + hole_us,
+            jumped,
+            stated,
+        };
+        self.sides.push_back(side);
+        if self.sides.len() > KEPT_SIDES {
+            self.sides.pop_front();
         }
-        let is_hole = self.bounds.in_parts && states && hole_us > self.part_us();
-        let hole_us = if is_hole { hole_us } else { 0 };
-        let before_hole_us = self.holes_us;
-        self.holes_us += hole_us;
         for (n, absence) in tracks {
             let track = &mut self.tracks[*n];
             let at = track.ticks(from_us);
             let lacks = track.gap.saturating_add(std::mem::take(&mut track.drift));
-            let before = at.saturating_sub(absence.from.saturating_sub(track.shift));
-            let mut before = before.saturating_add(lacks);
-            track.shift = track.ticks(after_us + track.own_us);
-            track.holes_us = self.holes_us;
+            let ends = at.saturating_sub(absence.from.saturating_sub(track.shift));
+            let mut lacks = ends.saturating_add(lacks);
+            track.stand_on(&side, track.own_us);
             let behind = absence.to.saturating_sub(track.shift).saturating_sub(at);
             track.goes_on_at(absence.to);
-            track.cuts = self.count;
-            track.resumes = states;
-            if states && Some(track.id) == self.lead {
+            track.resumes = stated;
+            if stated && Some(track.id) == self.lead {
                 let timing = track.waits.front().and_then(|held| held.sample.timing);
                 let later = timing.and_then(|t| Some(t.pts()?.saturating_sub(t.dts()?)));
                 let goes_on = absence.to.saturating_sub(behind.max(0));
                 self.out.push_back(Out::Break(Break {
                     hole: duration(hole_us),
-                    at: at.saturating_add(track.ticks(before_hole_us)),
-                    gap: before.max(0),
+                    at: at.saturating_add(track.ticks(before.holes_us)),
+                    gap: lacks.max(0),
                     opens: goes_on.saturating_add(later.unwrap_or(0)),
                 }));
-                before = before.min(0);
+                lacks = lacks.min(0);
             }
-            track.gap = before.saturating_add(behind);
+            track.gap = lacks.saturating_add(behind);
         }
     }
 
@@ -1078,34 +1094,39 @@ impl Places {
             self.hand_out_first(n);
         }
         let track = &self.tracks[n];
-        let shift_us = self.shift_us.unwrap_or(0);
+        let side = self.side();
         let step_us = track.lasts_us(&absence);
         let (from_us, to_us) = (track.place_us(absence.from), track.place_us(absence.to));
         let counts = self.bounds.jump.is_some_and(|jump| {
             step_us > micros(jump.forward_slack) || -step_us > micros(jump.backward)
         });
-        let states = Some(track.id) == self.lead && (counts || track.reported);
+        let stated = Some(track.id) == self.lead && (counts || track.reported);
         if self.others(n).next().is_none() {
             let nothing_us = track.waits.front().map_or(0, |held| held.nothing_us);
-            self.cut(from_us, to_us, nothing_us, states, &[(n, absence)]);
+            let cut = Cut {
+                from_us,
+                to_us,
+                hole_us: nothing_us,
+                jumped: true,
+                stated,
+            };
+            self.cut(&cut, &[(n, absence)]);
             return;
         }
         let joins = self.joins(n, &absence);
         let (own_us, gap_us) = joins.unwrap_or((track.own_us + step_us, 0));
         let track = &mut self.tracks[n];
-        track.own_us = own_us;
-        track.shift = track.ticks(shift_us + own_us);
+        track.stand_on(&side, own_us);
         track.gap = track.gap.saturating_add(track.ticks(gap_us));
         track.from_us = Some(from_us);
         track.goes_on_at(absence.to);
-        track.reported = states;
+        track.reported = stated;
         // Once all have jumped as far, it is the programme's clock that did.
-        let all = self.tracks.iter().filter(|t| t.end.is_some());
-        if all
-            .clone()
-            .all(|t| t.own_us == own_us && t.cuts == self.count)
+        let mut all = self.tracks.iter().filter(|t| t.end.is_some());
+        if all.all(|t| t.own_us == own_us && t.side == side.number)
+            && let Some(side) = self.sides.back_mut()
         {
-            self.shift_us = Some(shift_us + own_us);
+            side.shift_us += own_us;
             self.tracks.iter_mut().for_each(|t| t.own_us = 0);
         }
     }
@@ -1115,7 +1136,7 @@ impl Places {
     /// no media, which agrees better with the time for which nothing of it arrived than on its own.
     fn joins(&self, n: usize, absence: &Absence) -> Option<(i128, i128)> {
         let track = &self.tracks[n];
-        let place_us = track.us(absence.to) - self.shift_us.unwrap_or(0);
+        let place_us = track.us(absence.to) - self.side().shift_us;
         let from_us = track.place_us(absence.from);
         let silent_us = track.waits.front().map_or(0, |held| held.silent_us);
         let off_us = |gap_us: i128| (gap_us - silent_us).abs();
@@ -1180,123 +1201,87 @@ impl Places {
         track.end = Some(absence.to);
     }
 
-    /// The first sample of the track at `n` starts at `at`: as far from the others as in the
-    /// source, on the side of the last cuts that its time is on.
-    fn start(&mut self, n: usize, at: i64) {
+    /// The first sample that waits of the track at `n` is its first one, or comes while the
+    /// programme is behind a cut that its track has not come to. Where it goes on from the last one
+    /// before that cut it stays there, for which this is `false`, or is left out. Else the track
+    /// comes to the side on which its time is, or goes on beside the others on a clock of its own.
+    fn join(&mut self, n: usize) -> bool {
         let furthest_us = self.furthest_us();
-        let at_us = self.tracks[n].us(at);
-        let shift_us = *self.shift_us.get_or_insert(at_us);
-        let furthest_us = furthest_us.unwrap_or(0);
-        let apart_us = at_us - shift_us - furthest_us;
-        // On a clock of its own the track starts where the others are.
-        let own_us = if apart_us.abs() > WINDOW_US {
-            apart_us
-        } else {
-            0
+        let track = &self.tracks[n];
+        let Some((at, lasts)) = track.waits.front().map(|held| (held.at, held.lasts)) else {
+            return false;
         };
-        let side = self.side_of(at_us).unwrap_or(Side {
-            back: 0,
-            shift_us: shift_us + own_us,
-            holes_us: self.holes_us,
-        });
-        let track = &mut self.tracks[n];
-        track.cuts = self.count - side.back;
-        track.own_us = if side.back == 0 {
-            side.shift_us - shift_us
-        } else {
-            0
-        };
-        track.shift = track.ticks(side.shift_us);
-        track.holes_us = side.holes_us;
-        track.end = Some(at);
-    }
-
-    /// The side of the last cuts on which `at_us`, a time of the source's clock, is nearest to
-    /// where the programme has got, if it is near on any.
-    fn side_of(&self, at_us: i128) -> Option<Side> {
-        let furthest_us = self.furthest_us().unwrap_or(0);
-        let mut nearest: Option<(i128, Side)> = None;
-        let mut side = Side {
-            back: 0,
-            shift_us: self.shift_us?,
-            holes_us: self.holes_us,
-        };
-        let mut until_us = furthest_us + WINDOW_US;
-        // From the last cut back: the shift behind each, and until when that holds.
-        for cut in self.cuts.iter().rev().map(Some).chain([None]) {
-            let first_us = until_us.min(furthest_us) - WINDOW_US;
-            let begins_us = cut.map_or(first_us, |cut| cut.at_us - JITTER_US);
-            let place_us = at_us - side.shift_us;
-            let off_us = (place_us - furthest_us).abs();
-            let limit_us = nearest.map_or(WINDOW_US, |(off_us, _)| off_us);
-            if (begins_us..=until_us).contains(&place_us) && off_us < limit_us {
-                nearest = Some((off_us, side));
-            }
-            if let Some(cut) = cut {
-                side = Side {
-                    back: side.back + 1,
-                    shift_us: cut.before_us,
-                    holes_us: cut.holes_us,
-                };
-                until_us = cut.at_us;
-            }
+        let at_us = track.us(at);
+        if self.sides.is_empty() {
+            self.sides.push_back(Side {
+                shift_us: at_us,
+                ..Side::default()
+            });
         }
-        nearest.map(|(_, side)| side)
-    }
-
-    /// The first sample that waits of the track at `n` comes while the programme is behind a cut
-    /// that its track has not come to. It is before that when it goes on from the track's last one
-    /// and its time is; then it is placed there, for which this is `false`, or left out. With a
-    /// step the track comes to the cut.
-    fn cross(&mut self, n: usize) -> bool {
-        let furthest_us = self.furthest_us();
-        let track = &mut self.tracks[n];
-        let missed = usize::try_from(self.count - track.cuts).unwrap_or(usize::MAX);
-        let index = self.cuts.len().saturating_sub(missed);
-        let Some(cut) = self.cuts.get(index) else {
-            return false;
-        };
-        let next = self.cuts.get(index + 1);
-        let next = next.map(|cut| (cut.before_us, cut.holes_us));
-        let (after_us, holes_us) = next.unwrap_or((self.shift_us.unwrap_or(0), self.holes_us));
-        let Some((held, end)) = track.waits.front().zip(track.end) else {
-            return false;
-        };
-        let (at, lasts) = (held.at, held.lasts);
-        let (follows, forward) = (track.follows(at), at >= end);
-        let (old_us, ends_us) = (track.place_us(at), track.place_us(end));
-        if old_us < cut.at_us && (follows || (forward && !cut.jump)) {
+        let next = self.sides.iter().find(|side| side.number > track.side);
+        let next = next.copied().filter(|_| track.end.is_some());
+        let ends_us = track.end.map(|end| track.place_us(end));
+        let (follows, forward) = (track.follows(at), track.end.is_some_and(|end| at >= end));
+        let cut_us = next.and_then(|side| side.begins_us).unwrap_or(0);
+        if let Some(side) = next
+            && track.place_us(at) < cut_us
+            && (follows || (forward && !side.jumped))
+        {
             if track.followed {
                 return false;
             }
+            let track = &mut self.tracks[n];
             track.waits.pop_front();
             track.leave_out(at, lasts);
             self.out.push_back(Out::Late);
             return true;
         }
-        let begins_us = cut.at_us.max(ends_us);
-        let place_us = track.us(at) - after_us - track.own_us;
-        let until_us = furthest_us.unwrap_or(cut.at_us) + WINDOW_US;
-        let since_us = begins_us - micros(self.bounds.wait);
-        // On the clock behind the cut, or on its own: it goes on there with the others.
-        let fits = match cut.jump {
-            true => !follows && (since_us..=until_us).contains(&place_us),
-            false => forward,
+        let begins_us = ends_us.map(|us| us.max(cut_us));
+        let first = next.map_or(0, |side| side.number);
+        let goes_on = next.is_some_and(|side| side.jumped) && follows;
+        let near = self
+            .side_of(at_us - track.own_us, first)
+            .filter(|_| !goes_on);
+        let lasting = next.is_some_and(|side| !side.jumped) && forward;
+        let side = near.unwrap_or(self.side());
+        let own_us = if near.is_some() || lasting {
+            track.own_us
+        } else {
+            let place_us = begins_us.or(furthest_us).unwrap_or(0);
+            at_us - side.shift_us - place_us
         };
-        let place_us = if fits { place_us } else { begins_us };
-        track.own_us = track.us(at) - after_us - place_us;
-        track.from_us = Some(begins_us);
-        let led = Some(track.id) == self.lead && cut.states;
-        let from_us = if led { cut.at_us } else { ends_us };
-        let gap = track.ticks(place_us - from_us);
-        track.gap = track.gap.saturating_add(gap);
-        track.shift = track.ticks(after_us + track.own_us);
-        track.holes_us = holes_us;
-        let behind = self.cuts.len() - index - 1;
-        track.cuts = self.count - u64::try_from(behind).unwrap_or(0);
-        track.resumes = cut.states;
+        let led = Some(track.id) == self.lead && side.stated;
+        let track = &mut self.tracks[n];
+        track.stand_on(&side, own_us);
         track.goes_on_at(at);
+        if let Some(ends_us) = ends_us {
+            let from_us = if led { cut_us } else { ends_us };
+            let gap = track.ticks(at_us - side.shift_us - own_us - from_us);
+            track.gap = track.gap.saturating_add(gap);
+            track.from_us = begins_us;
+            track.resumes = side.stated;
+        }
         true
+    }
+
+    /// The side from the one with the number `first` on on which `at_us`, a time of the source's
+    /// clock, is nearest to where the programme has got, if it is near on any.
+    fn side_of(&self, at_us: i128, first: u64) -> Option<Side> {
+        let furthest_us = self.furthest_us().unwrap_or(0);
+        let last_first = self.sides.iter().rev();
+        let ends = last_first.clone().map(|side| side.begins_us);
+        let ends = std::iter::once(None).chain(ends);
+        let ends = ends.map(|us| us.unwrap_or(furthest_us + WINDOW_US));
+        let sides = last_first.zip(ends);
+        let near = sides.filter_map(|(side, ends_us)| {
+            let early_us = ends_us.min(furthest_us) - WINDOW_US;
+            let begins_us = side.begins_us.map_or(early_us, |us| us - JITTER_US);
+            let place_us = at_us - side.shift_us;
+            let off_us = (place_us - furthest_us).abs();
+            let on_it = side.number >= first && (begins_us..=ends_us).contains(&place_us);
+            (on_it && off_us < WINDOW_US).then_some((off_us, *side))
+        });
+        near.min_by_key(|(off_us, _)| *off_us).map(|(_, side)| side)
     }
 
     /// Hand out the first sample that waits of the track at `n`, where its track is.
