@@ -157,7 +157,7 @@ seg-1-INSTANCE-8.m4s
     </AdaptationSet>
     <AdaptationSet id="1" contentType="audio" segmentAlignment="true" startWithSAP="1" mimeType="audio/mp4">
       <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
-      <Representation id="2" bandwidth="8115" audioSamplingRate="44100" mimeType="audio/mp4" codecs="mp4a.40.2">
+      <Representation id="2" bandwidth="8447" audioSamplingRate="44100" mimeType="audio/mp4" codecs="mp4a.40.2">
         <AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="1"/>
         <SegmentTemplate timescale="44100" startNumber="1" initialization="track-$RepresentationID$-init-1-INSTANCE-1.mp4" media="track-$RepresentationID$-seg-1-$Number$.m4s">
           <SegmentTimeline>
@@ -182,7 +182,7 @@ seg-1-INSTANCE-8.m4s
     </AdaptationSet>
     <AdaptationSet id="1" contentType="audio" segmentAlignment="true" startWithSAP="1" mimeType="audio/mp4">
       <Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
-      <Representation id="2" bandwidth="8114" audioSamplingRate="44100" mimeType="audio/mp4" codecs="mp4a.40.2">
+      <Representation id="2" bandwidth="8444" audioSamplingRate="44100" mimeType="audio/mp4" codecs="mp4a.40.2">
         <AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="1"/>
         <SegmentTemplate timescale="44100" presentationTimeOffset="11830" startNumber="6" initialization="track-$RepresentationID$-init-1-INSTANCE-1.mp4" media="track-$RepresentationID$-seg-1-$Number$.m4s">
           <SegmentTimeline>
