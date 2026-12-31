@@ -98,7 +98,8 @@ impl Pull {
                 Action::TcpConnect { conn, .. } => {
                     self.conn = Some(conn);
                     self.connects += 1;
-                    self.session.on_connected(conn);
+                    self.session
+                        .on_connected(conn, Instant::from_micros(self.now));
                 }
                 Action::Send { bytes, .. } if !bytes.starts_with(b"RTSP/") => {
                     self.answer(&String::from_utf8_lossy(&bytes));

@@ -250,7 +250,7 @@ impl WireHost {
                     match self.connect(tls, identity.as_deref()) {
                         Ok(w) => {
                             self.conn = Some((conn, w));
-                            self.session.on_connected(conn);
+                            self.session.on_connected(conn, ts(now));
                         }
                         Err(e) => {
                             self.failed_connects += 1;

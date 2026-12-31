@@ -54,7 +54,7 @@ impl UdpHost {
                     self.conn = Some(conn);
                     self.binds.push(a);
                     if self.auto_connect {
-                        self.session.on_connected(conn);
+                        self.session.on_connected(conn, ts(self.now));
                     }
                 }
                 Action::Close { conn } => self.closes.push(conn),

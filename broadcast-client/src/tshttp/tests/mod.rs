@@ -95,7 +95,7 @@ impl TsHttpPolicy {
     }
 
     pub(crate) fn on_deadline(&mut self, now: Instant) {
-        self.0.on_deadline_with(now, |_| false);
+        self.0.on_deadline_with(now, |_, _| false);
     }
 }
 

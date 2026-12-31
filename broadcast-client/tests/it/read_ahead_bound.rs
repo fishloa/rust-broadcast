@@ -121,7 +121,7 @@ impl Rig {
                         at: 0,
                         answered: true,
                     });
-                    self.session.on_connected(conn);
+                    self.session.on_connected(conn, ts(self.now));
                 }
                 Action::Send { bytes, .. } => self.rtsp_answer(&bytes),
                 Action::PauseRead { .. } => self.paused = true,

@@ -607,7 +607,7 @@ impl Host {
     pub fn connect(&mut self) {
         self.drain();
         let conn = self.conn.expect("a TcpConnect was requested");
-        self.session.on_connected(conn);
+        self.session.on_connected(conn, ts(self.now));
         self.drain();
     }
 

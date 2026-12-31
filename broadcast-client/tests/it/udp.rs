@@ -334,7 +334,7 @@ fn on_connected_for_an_unknown_conn_on_a_datagram_session_does_nothing() {
     }
     let conn = conn.expect("a UdpBind");
     while s.next_event().is_some() {}
-    s.on_connected(ConnId::new(conn.get() + 99));
+    s.on_connected(ConnId::new(conn.get() + 99), ts(0));
     let mut events = Vec::new();
     while let Some(e) = s.next_event() {
         events.push(e);

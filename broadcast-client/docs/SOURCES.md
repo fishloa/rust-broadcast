@@ -19,7 +19,7 @@ merged set. Samples keep their order; `Status::Live` is delivered with the relea
 or multicast; the host must be an IP literal (IPv6 in brackets) and the port is required. A `udp://@group:port` form (an empty user name)
 is accepted. The host executes `Action::UdpBind { conn, addr, options }`: it binds `addr` (with `socket2`: `set_reuse_address`,
 `set_recv_buffer_size`, `bind`, then `join_multicast_v4`/`join_ssm_v4` or the v6 forms as
-`options.join` describes), and reports the bind with `Session::on_connected(conn)` (or a failure with
+`options.join` describes), and reports the bind with `Session::on_connected(conn, now)` (or a failure with
 `on_closed(conn, Some(error), now)`). Every datagram it then receives goes to `Session::on_data(conn, datagram, now)`, one call
 per datagram. `UdpConfig::new(options, reorder)` takes the caller's `broadcast_net::net::UdpOptions` (interface, source-specific multicast source (RFC 4607), `SO_RCVBUF`) and the
 RTP reorder window (`reorder_packets`, `reorder_bytes`, `reorder_wait`) and the rule for a second SSRC on the port (`source`); `Config::udp` carries that value, plus an optional SDP document.
@@ -36,7 +36,7 @@ space with `Event::Discontinuity`, and a new SSRC does the same once it has prov
 
 `srt://host:port` connects to an SRT listener as the caller and plays its MPEG-TS (live mode). The host executes
 `Action::UdpConnect { conn, host, port, options }` (with `socket2`: resolve the name, bind an ephemeral port, `connect`
-to the peer), reports it with `Session::on_connected(conn)`, writes every `Action::Send { conn, bytes }` as one datagram and feeds
+to the peer), reports it with `Session::on_connected(conn, now)`, writes every `Action::Send { conn, bytes }` as one datagram and feeds
 every received datagram to `Session::on_data(conn, datagram, now)`. The session drives `srt-runtime`'s handshake, ARQ receiver
 (NAK, ACK) and TSBPD scheduler.
 
@@ -59,7 +59,7 @@ Sources for SAT>IP tuners and IP cameras. RTP/RTCP travel interleaved over the R
 (`RTP/AVP/TCP;interleaved`); UDP RTP is not supported. The host executes `Action::TcpConnect { conn,
 host, port, tls }` (ports default to 554 for `rtsp`, 322 for `rtsps`; for `rtsps` the host performs
 TLS and certificate validation, the session only sees plaintext) and reports the outcome with
-`Session::on_connected(conn)` or `Session::on_closed(conn, Some(error), now)`. It then writes the
+`Session::on_connected(conn, now)` or `Session::on_closed(conn, Some(error), now)`. It then writes the
 bytes of every `Action::Send { conn, bytes }` and feeds what it reads to `Session::on_data`.
 
 The handshake is DESCRIBE, one SETUP per SDP media (H.264 and H.265 video, AAC audio; interleaved

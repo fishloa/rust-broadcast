@@ -54,7 +54,7 @@ impl WakeHost {
                 Action::UdpBind { conn, .. } => {
                     self.conn = Some(conn);
                     self.binds.push(self.now);
-                    self.session.on_connected(conn);
+                    self.session.on_connected(conn, ts(self.now));
                 }
                 Action::Send { conn, bytes } => {
                     let line = String::from_utf8_lossy(&bytes);
@@ -145,7 +145,7 @@ fn hold_play<'a>(
 fn connect(host: &mut WakeHost, server: &mut Server, drop_play: bool) {
     host.poll_now(answer_rtsp(server, drop_play));
     let conn = host.conn.expect("tcp connect requested");
-    host.session.on_connected(conn);
+    host.session.on_connected(conn, ts(host.now));
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn a_play_answered_after_the_keepalive_deadline_is_kept_alive_two_seconds_after_
     let mut host = WakeHost::new(rtsp_session());
     host.poll_now(hold_play(&mut server, false, Some(&mut late)));
     let conn = host.conn.expect("tcp connect requested");
-    host.session.on_connected(conn);
+    host.session.on_connected(conn, ts(host.now));
     host.run_to(3 * SEC, hold_play(&mut server, false, Some(&mut late)));
     assert!(host.sent_at("GET_PARAMETER").is_empty());
     host.now = 3 * SEC;
