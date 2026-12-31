@@ -1056,8 +1056,6 @@ pub struct ProgramSegmenter {
     /// Per-track timeline-jump detector (broadcast-client semantics), moved
     /// to transmux.
     pub(crate) timeline: transmux::JumpDetector,
-    /// The segments with time that the leading track had no media for.
-    without_media: BTreeMap<u32, Duration>,
     /// The segments after which the source's clock is this much earlier than
     /// [`Self::anchor`] says, 90 kHz: the anchor was taken after a gap that has
     /// been left out since.
@@ -1786,7 +1784,6 @@ impl ProgramSegmenter {
             captions_scan_complete: false,
             part_target_published: None,
             timeline: transmux::JumpDetector::new(config.timeline_jump),
-            without_media: BTreeMap::new(),
             anchor_moves: BTreeMap::new(),
             anchor_seen: None,
             returning: Vec::new(),
@@ -2529,7 +2526,6 @@ impl ProgramSegmenter {
             let nanos = rescale_u64(unstated, scale, Timescale::NANOS, Rounding::Nearest);
             let open = self.seg.open_segment();
             let time = Duration::from_nanos(nanos);
-            *self.without_media.entry(open).or_default() += time;
             for follower in &mut self.subtitle_followers {
                 follower.time_without_media(open, time);
             }
@@ -3259,10 +3255,6 @@ impl ProgramSegmenter {
         self.usual_lag_us = self.usual_lag_us.or_else(|| self.lag_us());
         let discontinuous =
             segment.discontinuous | std::mem::take(&mut self.mark_next_discontinuous);
-        let without_media = self
-            .without_media
-            .remove(&segment.segment_seq.value())
-            .unwrap_or_default();
         let entry = SegmentEntry::new(
             segment.bytes,
             segment.segment_seq,
@@ -3270,7 +3262,6 @@ impl ProgramSegmenter {
             at.starts,
             discontinuous,
         )
-        .with_time_without_media(without_media)
         .with_break_after(at.break_after);
         self.publish_without_blocking(PendingPublish::Segment(entry), self.now);
     }

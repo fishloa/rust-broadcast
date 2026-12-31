@@ -1112,21 +1112,6 @@ impl ProgramServing {
         &self.audio_rendition_servings
     }
 
-    /// Before the first segment closes, `Representation@bandwidth` is estimated
-    /// from its finished parts.
-    pub(crate) fn estimate_rates(&self) {
-        let rates = self.dash.rates();
-        if rates.is_measured() {
-            return;
-        }
-        let (open, _) = self.latest_progress();
-        let parts = self.trunk.parts_in_segment(open);
-        let duration = parts.iter().map(|part| part.duration).sum();
-        let bytes: Vec<Bytes> = parts.into_iter().map(|part| part.bytes).collect();
-        let limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server);
-        rates.estimate(&bytes.concat(), duration, &limits);
-    }
-
     pub(crate) fn subtitle_servings(&self) -> Vec<SubtitleServing> {
         self.subtitle_servings.lock().clone()
     }

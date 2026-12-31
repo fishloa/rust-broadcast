@@ -145,9 +145,6 @@ pub struct SegmentEntry {
     /// The discontinuity bit from the segmenter itself — a media-timeline
     /// break before this segment (RFC 8216 §4.3.2.3).
     pub discontinuous: bool,
-    /// The time for which the source had no media in this segment, which is
-    /// then longer than its media by that much.
-    pub without_media: Duration,
     /// The source's timeline breaks after this segment: the segment that
     /// follows is [`Self::discontinuous`] and starts this much later than
     /// this one ends, the time for which the source had nothing.
@@ -169,16 +166,8 @@ impl SegmentEntry {
             duration,
             timeline_position,
             discontinuous,
-            without_media: Duration::ZERO,
             break_after: None,
         }
-    }
-
-    /// Set [`Self::without_media`].
-    #[must_use]
-    pub fn with_time_without_media(mut self, without_media: Duration) -> Self {
-        self.without_media = without_media;
-        self
     }
 
     /// Set [`Self::break_after`].

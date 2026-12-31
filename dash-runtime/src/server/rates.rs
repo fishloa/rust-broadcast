@@ -7,8 +7,7 @@ use std::time::Duration;
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use broadcast_core::units::NANOS_PER_SEC;
-use isobmff::Limits;
-use isobmff::track_select::{TrackSpan, segment_track_spans};
+use isobmff::track_select::TrackSpan;
 
 use super::lock;
 
@@ -25,13 +24,7 @@ const SHORTEST_MEASURED_DIVISOR: u32 = 2;
 /// every MPD update (ISO/IEC 23009-1 §5.3.5.2: a client that buffered
 /// `@minBufferTime` can play on at this rate).
 #[derive(Debug, Default)]
-pub struct TrackRates(Mutex<Rates>);
-
-#[derive(Debug, Default, Clone)]
-struct Rates {
-    closed: Measured,
-    estimate: Measured,
-}
+pub struct TrackRates(Mutex<Measured>);
 
 #[derive(Debug, Default, Clone)]
 struct Measured {
@@ -48,21 +41,7 @@ impl TrackRates {
         duration: Duration,
         spans: &[(TrackId, TrackSpan)],
     ) {
-        lock(&self.0).closed.add(segment, duration, spans);
-    }
-
-    /// Takes the finished parts of the first segment into account: an estimate
-    /// that stands until a segment closes.
-    pub fn estimate(&self, parts: &[u8], duration: Duration, limits: &Limits) {
-        let mut estimate = Measured::default();
-        let spans = segment_track_spans(parts, limits).unwrap_or_default();
-        estimate.add(parts, duration, &spans);
-        lock(&self.0).estimate = estimate;
-    }
-
-    /// Whether a closed segment was measured.
-    pub fn is_measured(&self) -> bool {
-        lock(&self.0).closed.whole.is_some()
+        lock(&self.0).add(segment, duration, spans);
     }
 
     /// Goes on from the rates of the program this one replaces.
@@ -73,15 +52,12 @@ impl TrackRates {
 
     /// The highest rate of a whole segment, bits per second.
     pub fn whole(&self) -> Option<u64> {
-        let rates = lock(&self.0);
-        rates.closed.whole.or(rates.estimate.whole)
+        lock(&self.0).whole
     }
 
     /// The highest rate of `track`, bits per second.
     pub fn track(&self, track: TrackId) -> Option<u64> {
-        let rates = lock(&self.0);
-        let of = |measured: &Measured| measured.tracks.get(&track).copied();
-        of(&rates.closed).or_else(|| of(&rates.estimate))
+        lock(&self.0).tracks.get(&track).copied()
     }
 }
 
@@ -143,17 +119,5 @@ mod tests {
         rates.measure(&[0; 1000], 4 * SECOND, &[]);
         rates.measure(&[0; 400], Duration::from_millis(40), &[]);
         assert_eq!(rates.whole(), Some(2000));
-    }
-
-    #[test]
-    fn a_closed_segment_replaces_the_estimate() {
-        let limits = Limits::for_profile(broadcast_core::Profile::Server);
-        let rates = TrackRates::default();
-        rates.estimate(&[0; 900], SECOND, &limits);
-        assert_eq!((rates.whole(), rates.is_measured()), (Some(7200), false));
-        rates.measure(&[0; 100], SECOND, &[]);
-        assert_eq!((rates.whole(), rates.is_measured()), (Some(800), true));
-        rates.estimate(&[0; 900], SECOND, &limits);
-        assert_eq!(rates.whole(), Some(800));
     }
 }

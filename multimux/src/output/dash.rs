@@ -204,7 +204,6 @@ fn render_mpd_at_with_flavour(
         retained: serving.retained_servings(),
     };
     let window = serving.dash_window_segments();
-    serving.estimate_rates();
     let limits = broadcast_client::Config::for_profile(
         broadcast_core::Profile::Server,
         broadcast_client::SourceKind::Auto,

@@ -144,7 +144,6 @@ pub(crate) mod segmenter_tests {
             captions_scan_complete: false,
             part_target_published: None,
             timeline: transmux::JumpDetector::new(Some(test_timeline_jump())),
-            without_media: Default::default(),
             anchor_moves: Default::default(),
             anchor_seen: None,
             returning: Vec::new(),
