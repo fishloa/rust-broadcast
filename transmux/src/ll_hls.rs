@@ -2718,11 +2718,16 @@ impl LlHlsSegmenter {
     }
 
     /// The time a final part states whose samples add none: one frame of the
-    /// anchor, at most the part target, in the anchor's ticks.
+    /// anchor, at most the part target, or what the other tracks have in it if
+    /// that is less, in the anchor's ticks.
     fn timeless_part_ticks(&self) -> u64 {
-        match self.anchor_last_frame {
+        let frame = match self.anchor_last_frame {
             0 => self.part_target_ticks,
             frame => frame.min(self.part_target_ticks),
+        };
+        match self.unparted_beside_anchor() {
+            (_, 0) => frame,
+            (_, beside) => frame.min(beside),
         }
     }
 

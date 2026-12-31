@@ -169,6 +169,8 @@ struct Track {
     /// Where that one would end if it lasted as long as those before it: it was handed out as it
     /// is stated, far longer, and the next one says whether that was so.
     in_doubt: Option<i64>,
+    /// Its samples are further apart than a part lasts, or were before the last time without one.
+    rests: bool,
     /// A sample of it was handed out.
     served: bool,
     /// Time without a sample before the next one; below zero what it is served behind its place,
@@ -201,6 +203,7 @@ impl Track {
             lasted: 0,
             frame: 0,
             in_doubt: None,
+            rests: false,
             served: false,
             gap: 0,
             usual: Lately::default(),
@@ -327,14 +330,14 @@ impl Track {
         Some(self.place_us(end))
     }
 
-    /// The same, where its last sample lasts no longer than its samples usually do.
+    /// The same, counting a sample that lasts longer than a part as a part: the others are not
+    /// that much behind when it comes.
     fn sure_us(&self, part_us: i128) -> Option<i128> {
-        let rests = if self.waits.is_empty() {
-            self.lasted.saturating_sub(self.frame).max(0)
-        } else {
-            0
+        let rest_us = match self.waits.is_empty() {
+            true => self.us(self.lasted) - part_us,
+            false => 0,
         };
-        Some(self.reach_us(part_us)? - self.us(rests))
+        Some(self.reach_us(part_us)? - rest_us.max(0))
     }
 
     /// The same track counted in another timescale.
@@ -380,6 +383,9 @@ pub(super) struct Placed {
     pub(super) gap: i64,
     /// Its track comes to the programme's last break with it.
     pub(super) resumes: bool,
+    /// The samples of its track are usually further apart than a part lasts, as still pictures
+    /// are: one that comes when its time was served without it is shown for the rest of that.
+    pub(super) rests: bool,
     /// Where the programme had got before it, in microseconds.
     pub(super) reached_us: Option<i128>,
 }
@@ -563,13 +569,6 @@ impl Places {
         let due_us = sure? - lead.behind.0;
         let ends_us = ends.map_or_else(|| lead.end_us(), |ends| Some(lead.us(ends)));
         (ends_us? < due_us - part_us).then(|| lead.ticks(due_us))
-    }
-
-    /// The samples of the leading track are further apart than a part lasts, as still pictures are:
-    /// one that comes when its time was served without it is shown for the rest of it.
-    pub(super) fn lead_rests(&self) -> bool {
-        let lead = self.lead.and_then(|id| self.tracks.get(&id));
-        lead.is_some_and(|lead| lead.usual.0 > self.part_us())
     }
 
     fn part_us(&self) -> i128 {
@@ -837,7 +836,13 @@ impl Places {
         let to_us = to_us.unwrap_or(begins_us);
         let hole_us = to_us - from_us;
         let jumps = waiting.iter().any(|(_, t, a)| !t.may_be_lost(a, JITTER_US));
-        let most_of_each = waiting.iter().all(|(_, t, a)| t.lasts_us(a) <= 2 * hole_us);
+        // The source knew how long a sample lasts before that time had passed: only what the
+        // others lack just as long says that it did not.
+        let same = |(_, t, a): &(TrackId, &Track, Absence)| match a.by {
+            By::LengthOfLast => t.lasts_us(a) <= hole_us + part_us,
+            By::Step | By::Length => t.lasts_us(a) <= 2 * hole_us,
+        };
+        let most_of_each = waiting.iter().all(same);
         let nothing_us = waiting.iter().filter_map(|(_, t, _)| t.waits.front());
         let nothing_us = nothing_us.map(|held| held.arrival.nothing_us).max();
         let tracks: Vec<(TrackId, Absence)> = waiting.iter().map(|(id, _, a)| (*id, *a)).collect();
@@ -993,8 +998,10 @@ impl Places {
         if absence.by == By::Length {
             self.hand_out_first(id);
         }
+        let part_us = self.part_us();
         if let Some(track) = self.tracks.get_mut(&id) {
             let lasts_us = track.lasts_us(absence);
+            track.rests = track.usual.0 > part_us;
             match absence.by {
                 By::Length => {
                     track.in_doubt = Some(absence.from);
@@ -1178,15 +1185,18 @@ impl Places {
     fn hand_out(&mut self, track_id: TrackId, sample: Sample, shift: i64, gap: i64, resumes: bool) {
         let served = self.tracks.values().filter(|t| t.served);
         let reached_us = served.filter_map(|t| Some(t.served_us(t.end?))).min();
-        if let Some(track) = self.tracks.get_mut(&track_id) {
+        let part_us = self.part_us();
+        let rests = self.tracks.get_mut(&track_id).is_some_and(|track| {
             track.served = true;
-        }
+            std::mem::replace(&mut track.rests, track.usual.0 > part_us)
+        });
         self.out.push_back(Out::Sample(Placed {
             track_id,
             sample,
             shift,
             gap,
             resumes,
+            rests,
             reached_us,
         }));
     }

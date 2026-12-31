@@ -2092,6 +2092,7 @@ impl ProgramSegmenter {
                 shift: self.shift_with_lead(track_id),
                 gap: 0,
                 resumes: false,
+                rests: false,
                 reached_us: None,
             },
             clocked: false,
@@ -2222,7 +2223,8 @@ impl ProgramSegmenter {
         if !self.start_track(&waiting) {
             return;
         }
-        self.leave_gap(track_id, waiting.at(), waiting.placed.gap);
+        let Placed { gap, rests, .. } = waiting.placed;
+        self.leave_gap(track_id, waiting.at(), gap, rests);
         self.ingest_placed(waiting);
     }
 
@@ -2239,7 +2241,7 @@ impl ProgramSegmenter {
         if self.anchor.is_none() {
             return;
         }
-        self.leave_gap(lead, Some(at.at), at.gap);
+        self.leave_gap(lead, Some(at.at), at.gap, false);
         self.record_break(at.hole);
         self.pending_anchor = Some(MediaAnchor {
             source_90k: rescale_to_90k(pts, scale),
@@ -2321,8 +2323,8 @@ impl ProgramSegmenter {
     }
 
     /// The track has no media for `gap` ticks up to `at`, a time of its own on the
-    /// programme's timeline.
-    fn leave_gap(&mut self, track_id: TrackId, at: Option<i64>, gap: i64) {
+    /// programme's timeline; `rests` as [`Placed::rests`].
+    fn leave_gap(&mut self, track_id: TrackId, at: Option<i64>, gap: i64, rests: bool) {
         let (held, gap) = self.after_held(track_id, at, gap);
         if gap == 0 && held == 0 {
             return;
@@ -2334,7 +2336,7 @@ impl ProgramSegmenter {
         } else {
             let resumes = at.map(|at| self.in_declared_ticks(track_id, at));
             let led = if self.times(track_id) {
-                self.lead_to(track_id, resumes)
+                self.lead_to(track_id, resumes, rests)
             } else {
                 Ok(())
             };
@@ -2347,15 +2349,16 @@ impl ProgramSegmenter {
 
     /// The track that times the segments has media again at `resumes`: the
     /// parts cut without it go on up to there.
-    fn lead_to(&mut self, track_id: TrackId, resumes: Option<i64>) -> transmux::Result<()> {
+    fn lead_to(
+        &mut self,
+        track_id: TrackId,
+        resumes: Option<i64>,
+        rests: bool,
+    ) -> transmux::Result<()> {
         let Some((seg, resumes)) = self.seg.ll_hls().zip(resumes) else {
             return Ok(());
         };
-        let late = if self.places.lead_rests() {
-            0
-        } else {
-            seg.leave_out_late()
-        };
+        let late = if rests { 0 } else { seg.leave_out_late() };
         if late > 0 {
             self.segment_earliest_pts
                 .remove(&seg.next_sequence_numbers().1);
