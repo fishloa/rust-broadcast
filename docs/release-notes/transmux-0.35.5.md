@@ -52,11 +52,29 @@ For everyone who remuxes between containers or packages TS and fragmented MP4 fo
 - The `transmux` command with `--decrypt` writes a progressive `.mp4` (#5277).
 - An H.265 track with VUI timing now has a known frame period, used by the Matroska demuxer when a track has no `DefaultDuration`.
 
+## LL-HLS through a lost track
+
+A loss of the video no longer gives one part and one segment as long as the loss (#5267, #5310). The sound goes on in parts of the part target and in segments of the target duration, and the video comes back inside the segment that is running. The same holds for a picture that lasts longer than a part, as MPEG-TS, RTMP and RTP sources give before a loss and screen shares all the time: the parts count it as long as the one before it, the bytes keep its own duration, and `flush` states the rest of the last part.
+
+- **Video lost, sound goes on**: `LlHlsSegmenter::lead_without_anchor` and `lead_until_anchor` cut parts for the time without video, with what the other tracks have for it. Time for which no track has media becomes segments without bytes and without parts. Video that comes late goes in the next part and adds no duration. A loss shorter than a segment makes no extra segment.
+- **Video and sound lost together**: the segment ends with its last media and a discontinuity follows. Nothing is put in for the time lost, and a hole shorter than a part target is no discontinuity. `start_later` moves the timeline on by the time the source had nothing.
+- **A segment that a discontinuity opens** ends at its first key frame. It ran on to the first one past the target (1.96 s at a target of 1 s).
+- **A segmenter built after a change of the tracks** starts where the one before it ended; its first part stated the time since the old track's last picture again. `flush` closes a segment that holds only parts without video (#5368).
+- **A follower** states part for part what its leader states (`follow_part_stating`, `take_ready_stated_cuts`). A part of the leader for which it has no sample is a part without bytes, and the part in which its media ends states that media alone. The time of a loss was in the segment and in no part (#5310).
+- **A sample that lasts longer than the part it starts in**, the last one before a gap in its track, is in that part, not in the one it ends in behind parts listed without media.
+- **After a discontinuity with `SegmentCutPolicy::IdrOnly`** the other tracks go on beside the key frame that ends the wait, by their times. They went on where they had stopped, so sound delivered later or earlier than its picture was off by that much for good (#5267).
+
+`LlHlsSegmenter::with_part_target_resuming` (hidden) builds a segmenter from a `Resume`, which also states how far the segmenter before it had stated; `with_part_target_at` keeps its published arguments (`next_seq`, `current_segment`) and meaning. `MediaClock::position` reads the ticks elapsed since it began, and `MediaClock::advance` moves it over a gap or a lengthened last sample; `tick`, `new`, `resumed_at` and `last_dts` keep their meaning. `LlHlsSegmenter` also gains `led_ticks`, `push_held`, `held_ticks`, `leave_out_late` and `end_of_media`.
+
+## Smooth output
+
+- A fragment whose last sample lasts longer than 429 s is accepted: it states the longest duration there is, and the next fragment starts at its own time. It was refused with `InvalidValue` (#5260).
+- `SmoothPackager::package_track_fragment` rounds each sample's time from its absolute decode time to 10 MHz, so a fragment's duration ends where the next one of a continuous track starts. It used to end up to one tick later, which overlapped the next chunk in a manifest that states every chunk's own start.
+- `SmoothSegmenter` keeps the fraction of a second of its target (2.5 s was cut at 2 s, 0.5 s at 1 s) and follows a track's new timescale on `MuxInput::Track` (#5347).
+
 ## Upgrading
 
 No API break. `SegmentCutPolicy::AnyRap` users see the discontinuity on the new segment as documented. Operators of `transmux --decrypt` get a progressive MP4 and a new `--encrypt`.
-
-<!-- TODO(ll-hls): LL-HLS outages (transmux): headline and behaviour change, once the branch is merged -->
 
 ---
 

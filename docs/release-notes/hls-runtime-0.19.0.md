@@ -37,11 +37,21 @@ For live HLS with and without low latency, and for origins that serve live HLS. 
 - A segment that leaves the window while on its way keeps its key (#5222).
 - A Low-Latency playlist that is not further than the last one is followed by a wait (#5222).
 
+## An origin through an outage
+
+An origin that serves LL-HLS now publishes a loss of picture, sound or both as time without media, not as one part and one segment as long as the loss (#5267, #5310). Every part stays within the part target and every segment within the target duration.
+
+- **`EXT-X-DISCONTINUITY` before the open segment** stands in the playlist as soon as the segment before it is closed, and its `EXT-X-PROGRAM-DATE-TIME` includes the time lost from its first part on. Both changed after the segment had been listed, at which hls.js 1.6 stopped.
+- **A segment without bytes** (time the source did not deliver) lists no parts, and a request for it is not found instead of an empty 200 (RFC 8216bis section 4.4.4.7).
+- **A part without bytes** is listed with `GAP=YES`, and a request for it is not found (RFC 8216bis section 4.4.4.9); it was listed as media and served as an empty 200.
+- **The I-frame playlist** stays when a segment holds no picture (a gap in the video): that segment is an entry with `EXT-X-GAP`. One gap took the whole playlist away.
+- **An origin that serves several renditions** gives the same instant the same `EXT-X-PROGRAM-DATE-TIME` when they share one `ArrivalAnchor` (`HlsOriginConfig::with_arrival_anchor`); an origin without one keeps an anchor of its own.
+
+New: `ArrivalAnchor` and `HlsOriginConfig::with_arrival_anchor`. Clients that play such an origin need nothing new: the tags above are the usual ones.
+
 ## Upgrading
 
 No API break of its own. With the `server` feature this version requires `media-plane` 0.17 (which requires `caption-convert` 0.12); move `media-plane`, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 together. The new `ClientBounds` fields take their values from the profile. `RECENTLY-REMOVED-DATERANGES` now names the ranges that left the playlist, as clients expect.
-
-<!-- TODO(ll-hls): LL-HLS outages (hls-runtime): headline and behaviour change, once the branch is merged -->
 
 ---
 

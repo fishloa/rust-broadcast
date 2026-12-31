@@ -31,7 +31,17 @@ For readers and rewriters of MP4, fragmented MP4 and HEIF: `timecode_from_sample
 
 - Code tables are declared once with `broadcast_core::spec_enum!`, one row per code; `name()` and the code conversions of these enums are now `const fn`.
 
-<!-- TODO(dash): DASH segment times (isobmff): headline and behaviour change, once the branch is merged -->
+## Empty tracks in a segment
+
+A track that has no sample for a stated time can now be written into a fragment as a track fragment that says so: `tfhd` with `duration-is-empty` and `default_sample_duration`, and `tfdt`, with no `trun` (ISO/IEC 14496-12:2026 8.8.7, 8.8.8). The DASH origin uses it to answer a request for a track that is empty for a while (#5385).
+
+- **`writer::fragmented_segment_parts`** takes `TrackFragment`s in track order, each the samples of a track (`TrackFragment::Samples`) or `EmptyTrack` (`TrackFragment::Empty`). A fragment of empty tracks only is a `moof` and an `mdat` of 8 bytes. `fragmented_segment` calls it and writes the same bytes as before; a recorded layout refuses an empty track.
+- **`Reader`** advances a track's decode time over a `duration-is-empty` track fragment by its `default_sample_duration` (the `trex` default when the `tfhd` states none). The next fragment with no `tfdt` took the time from before the empty one.
+- **`track_select::segment_for_track`** writes such an empty track when the tracks are taken out of a segment that has no sample of the track asked for.
+
+`track_select::segment_track_spans` and `TrackSpan` state where each track of a media segment starts (`tfdt`), is first shown, how long it lasts and how many bytes it takes on its own, read without the init segment; `segment_track_sizes` is its view of the sizes.
+
+What to do: nothing. `fragmented_segment` writes the same bytes as before; a recorded layout keeps refusing an empty track.
 
 ## Upgrading
 

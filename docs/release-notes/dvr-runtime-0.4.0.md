@@ -2,7 +2,7 @@
 
 _Released 2026-12-30._
 
-For archives used by live DVR and catch-up: a catch-up request for an old segment no longer reads the whole archive (#5225), a catch-up playlist can be planned one period at a time so its memory does not follow the window (#5192), and a scan no longer clears the playlist cache of other readers. The crate has no API break of its own; it takes a new minor version because it now builds on `media-plane` 0.17.
+For archives used by live DVR and catch-up: a catch-up request for an old segment no longer reads the whole archive (#5225), a catch-up playlist can be planned one period at a time so its memory does not follow the window (#5192), and a scan no longer clears the playlist cache of other readers. The crate has no API break of its own apart from `ArchiveError::EmptySegment`, which is removed; it takes a new minor version because it now builds on `media-plane` 0.17 and a segment without bytes no longer fails the recording.
 
 ## What is new
 
@@ -20,11 +20,15 @@ For archives used by live DVR and catch-up: a catch-up request for an old segmen
 
 - A period that the archive already knows is not looked at again for a number above the one it starts at; damage to it later in place is found when one of its own numbers, or a playlist that lists it, is asked for (#5225).
 
-<!-- TODO(ll-hls): LL-HLS outages (dvr-runtime): headline and behaviour change, once the branch is merged -->
+## After an outage
+
+A recording of a programme that lost its picture, its sound or both now keeps the time of the loss: segments and the playlist state it as time without media instead of one segment as long as the loss (#5267, #5310). The timeline (`timeline_position`, decode times, `EXT-X-PROGRAM-DATE-TIME`) goes on later by the time for which the source had no media; it stayed behind by every outage. A jump of the source's clock without an outage moves nothing.
+
+What to do: none. `media-plane` 0.17 hands the segmenter the new rules; this version reads and writes the archive as before.
 
 ## Upgrading
 
-No API break of its own. This version requires `media-plane` 0.17 (which requires `caption-convert` 0.12): move `media-plane` 0.17, `hls-runtime` 0.19, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 together.
+This version requires `media-plane` 0.17 (which requires `caption-convert` 0.12): move `media-plane` 0.17, `hls-runtime` 0.19, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 together. One breaking change of this crate: a segment without bytes, which stands for time without media (a pause of the video), no longer fails the recording with `ArchiveError::EmptySegment`, and the variant is removed; the segment is not recorded, `WriterEvent::WithoutMedia` reports it, and the next segment opens a new period at its own time. The archive format is unchanged (#5310).
 
 ---
 

@@ -2,7 +2,7 @@
 
 _Released 2026-12-30._
 
-For anyone playing live DASH, and for origins and ingest servers built on this crate. The headline fix: a live `SegmentTimeline` without `@startNumber` (common with `$Time$`) no longer stops after about three segments (#5252), and live playback now recovers from clock steps, restarts inside a Period, duplicate Period `@id`s, a stream that fails at the live edge, and every other stall listed below. The origin (`server`) now serves a track per `AdaptationSet` so browsers play DASH with sound, and Interface 2 recovery after 401/403 and Interface 1 takeover are new. The crate has no API break of its own; it takes a new minor version because the `server` feature now builds on `media-plane` 0.17.
+For anyone playing live DASH, and for origins and ingest servers built on this crate. The headline fix: a live `SegmentTimeline` without `@startNumber` (common with `$Time$`) no longer stops after about three segments (#5252), and live playback now recovers from clock steps, restarts inside a Period, duplicate Period `@id`s, a stream that fails at the live edge, and every other stall listed below. The origin (`server`) now serves a track per `AdaptationSet` so browsers play DASH with sound, and Interface 2 recovery after 401/403 and Interface 1 takeover are new. The client has no API break of its own; the `server` module changes its MPD types (below), and this version takes a new minor version because the `server` feature now builds on `media-plane` 0.17.
 
 ## Headline fixes
 
@@ -42,11 +42,35 @@ For anyone playing live DASH, and for origins and ingest servers built on this c
 - A clock reading that jumped and was corrected is followed; a late server, a smaller drift and the end of the presentation are not jumps (#5193).
 - CMCD `nor` and the missing-last-segment test use the current MPD (#5252).
 
-<!-- TODO(dash): DASH segment times (dash-runtime): headline and behaviour change, once the branch is merged -->
+## The MPD states every segment as it is
+
+The origin's MPD used to say that every segment lasts the target duration. A segment can only end at a key frame, so that is true only when the key frames fall exactly on the target (#5385). At a target of 2 s with key frames every 5 s, the MPD's timeline ran 2.5 times too fast, and a player that joined after five minutes asked for segments that were not there yet; dash.js and Shaka Player played nothing in all six cases tried. HLS from the same route stated the real lengths.
+
+Now the MPD lists each segment with its own `S@t` (the earliest presentation time) and `S@d` (its duration), in a `SegmentTimeline` still addressed by `$Number$`, for each track by that track's own samples. `startNumber` is the oldest listed segment of the Period. A hole in the media shows in the next `S@t`.
+
+- **Nothing before there is something to state**: a Period without a closed segment, and a track without a sample in it, state nothing. The MPD request of a route without a closed segment is held until the first segment has closed, then answered 503 with `Retry-After`.
+- **An outage of the whole source** opens a new Period that starts where the media goes on, later by the time for which nothing came.
+- **A loss of the picture or of the sound only** leaves the list of every track going on. A segment without a sample of a track between two that have some keeps its number in that track's list and shares the time between them; the host answers it with a fragment that states the track empty (`isobmff::track_select::segment_for_track`). A segment that held nothing of the track asked for had no media boxes at all.
+- **After a reload or a reconnect** the timeline goes on from the real end of the last segment, not from the number of segments times the target.
+- **`DashFlavour::LowLatency`** lists the segment being cut, last, when the host states it (`DashServing::open_segment`, `OpenSegment`), under the init generation it is cut under.
+- **`timeShiftBufferDepth`** is the span of the listed segments until the window has filled once at least its capacity in target durations (it grew with each segment, and a player that joined early took the list's end for the live edge), and never less than the delay asked for. A standard MPD states `minimumUpdatePeriod="PT0S"`; a low-latency one states a `suggestedPresentationDelay` of the length stated for the segment being cut plus the `availabilityTimeOffset`, so it grows with a longer one.
+- **`publishTime`** is the time of the render, as the caller gives it.
+
+**Breaking** (`server` only; the client is untouched):
+
+- `render_mpd_at` takes the `DashState` and an `MpdRequest` (`new`, `with_*`) in place of ten arguments; the request also carries the time of the render.
+- `DashWindowSegment` holds a `SegmentPlace` (`place`: number, position, tracks) in place of `public_seq` and `timeline_position_ns`; `PeriodAnchor` holds one (`first`) in place of `first_public_seq` and `media_start_ns`. These two and `PeriodCursor` are `Clone`, no longer `Copy`.
+- `DashState::drain` takes the `isobmff::Limits` the segments are read with, and measures the bit rates itself.
+- Gone because the MPD no longer needs them: `start_number`, `publish_time`, `publish_timestamp`, `DashServing::{first_period, current_init_generation}`, `DashState::{first_period, program_start}`, `DurationError::Unrepresentable`.
+- No longer public: `period_plans`, `PeriodPlan`, `period_runs`, `PeriodRun`, `PeriodDocument`, `render_period_document`, `assemble_mpd`, `first_period`, `PeriodAnchor::{first, with_ordinal}`, `PeriodCursor::{anchor, anchor_for, advance}`, `DashWindowSegment::{new, in_period, as_gap, of_instance}`.
+
+What to do: hosts that build an MPD from `DashState` move to `MpdRequest` and `SegmentPlace`; a player now has to ask for `manifest.mpd` again to learn of new segments (`minimumUpdatePeriod="PT0S"`).
+
+Known limits: after a reconnect the next Period can start up to one target duration late (#5392). A source fetched in pieces can have one track's clock jump by up to about two pieces; that track stays off by the jump, and a jump just after the start can lose up to 0.6 s of sound (#5406). A pulled source that loses a video segment can publish one segment with many seconds of sound (#5400). The segmenter is not told what loss the transport saw (#5404). A page that calls `video.play()` right after `initialize()` plays one segment and stops (#5399).
 
 ## Upgrading
 
-No API break of its own. With the `server` feature this version requires `media-plane` 0.17 (which requires `caption-convert` 0.12): move `media-plane` 0.17, `hls-runtime` 0.19, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 together. Existing `DashConfig` defaults add `max_doubt` (2 minutes) from the profile. Hosts that implement `DashServing` get the old single-AdaptationSet MPD unless they return `true` from `serves_tracks`.
+The client has no API break of its own; the `server` module changes its MPD types (below). With the `server` feature this version requires `media-plane` 0.17 (which requires `caption-convert` 0.12): move `media-plane` 0.17, `hls-runtime` 0.19, `dash-runtime` 0.10, `dvr-runtime` 0.4 and `smooth-runtime` 0.7 together. Existing `DashConfig` defaults add `max_doubt` (2 minutes) from the profile. Hosts that implement `DashServing` get the old single-AdaptationSet MPD unless they return `true` from `serves_tracks`.
 
 ---
 

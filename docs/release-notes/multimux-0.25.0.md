@@ -104,12 +104,27 @@ The two long README files are now nine short pages under `docs/`, one subject ea
 - Builds against `broadcast-client` 0.11, which removes `TsHttpConfig::damage_policy` and `Config::max_unauthenticated_replays` and gives `Session::on_connected` the time; a route's `damage_policy` reaches the client through `Config::damage_policy` as before.
 - `RtmpPushError::Server`, `PushTransport::service`, `RouteStatus::push_outputs`, `PushOutputReport`, `RouteHandle::recording_error` are new.
 
+## Through an outage
+
+Two things change for routes with an outage in the source: an LL-HLS route publishes it as time without media, and a `dash` or `ll_dash` route states the real lengths of its segments.
+
+**LL-HLS over a loss of the video, of the sound or of both** (#5267, #5310): playback goes on with what the source still delivers, and with both when they are back. Every part stays within `PART-TARGET` and every segment within `TARGETDURATION`. Before, a loss of the video made one part and one segment as long as the loss, at which AVPlayer stopped. For RTSP, RTP, MPEG-TS over UDP or HTTP, RTMP, SRT and WHIP inputs the parts go on without the video after three part targets of silence; for pulled inputs and files they come when the video is back. A custom input that feeds a route itself says how it delivers with `RouteHandle::with_live_multiplex(true)`; left off (the default), parts wait for the video, which is right for an input that fetches each track in pieces of its own.
+
+**DASH segment times** (#5385): the MPD of a `dash` or `ll_dash` route states every segment as it is, in a `SegmentTimeline` addressed by `$Number$`: `S@t` where the track's samples start (the earliest presentation time), `S@d` how long they last, `startNumber` the oldest segment of the Period, a hole in the next `S@t`. It used to give every segment the target duration, so a stream with a key frame every 5 s and a 2 s target had HLS segments of 5 s and MPD segments of 2 s, and dash.js and Shaka Player stalled or asked for segments that did not exist.
+
+- Until a Period has a closed segment the MPD states none of it (it used to name segments by `@duration` that might not exist); the MPD request is held, then answered 503 with `Retry-After`. A track without a sample in the Period has no `AdaptationSet` there.
+- After an outage of the source a Period starts where its media does, later by the time for which nothing came. While only the picture or only the sound is lost, the list of every track goes on without a break, and a segment that holds nothing of the track asked for is answered with a fragment that says so; it had neither `moof` nor `mdat`.
+- The `ll_dash` MPD lists the segment being cut, last, as long as it already holds (at least the target). It states a `suggestedPresentationDelay` of the length stated for that segment plus the `availabilityTimeOffset`; a player that takes the end of the list as its live edge (Shaka) plays 2 to 4.7 s behind, where it was 1.5 s.
+- `timeShiftBufferDepth` covers the listed segments, until the window has filled once at least its capacity in target durations. `dash` states `minimumUpdatePeriod="PT0S"`, so a player asks for a new MPD about once a second and has to fetch it again to learn of new segments.
+- A route replaced by a reload or reconnect continues from the real end of the last segment, not from the number of segments times the target, so the Periods of the old and the new run no longer overlap.
+- `dashif_push` uploads nothing for a segment without bytes (time the source did not deliver); it was an empty `segment-N.m4s`. The next segment carries the timeline break.
+- `publishTime` is when the MPD is rendered.
+
+What to do: every `dash` and `ll_dash` MPD changes in form, so a player has to fetch `manifest.mpd` again to learn of new segments. A page served by the host must let the player start playback itself (`initialize(video, url, true)` or `<video autoplay muted>`), or call `play()` only after the player's `STREAM_INITIALIZED` event; a page that calls `video.play()` right after `initialize()` plays one segment and then nothing (#5399).
+
 ## Known issues
 
-<!-- TODO(ll-hls): LL-HLS outages (multimux): headline and behaviour change, once the branch is merged -->
-<!-- TODO(dash): DASH segment times (multimux): headline and behaviour change, once the branch is merged -->
-
-- With sound in its own rendition, a video track that disappears and comes back as a new track can leave picture and sound apart (#5368). This exists in earlier versions.
+- A pulled HLS input that loses a video segment can give one output segment many seconds of sound (#5400), and the segments after it none.
 - A broadcast stream without IDR pictures may not start in Apple's player over `llhls`. `ts_hls` plays the one we tested; see [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md#llhls).
 
 ## Upgrading

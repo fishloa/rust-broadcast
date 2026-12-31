@@ -14,6 +14,9 @@ For Smooth Streaming clients and origins. A live session now recovers after frag
 - **A live session no longer grows by about 50 bytes per fragment** (4.3 MB a day of two streams) (#5254).
 - **Limits**: `SmoothClientConfig::{max_streams, max_chunks, max_inflight_fragments}` (8/16/32/64 streams, 100 000 to 3 200 000 chunks and 4 to 32 fetches by profile): streams over the limit are left out and reported as one `TrackDropped` damage with cause `LimitExceeded` (#5193).
 - **The origin** keeps the media of a segment whose last sample lasts longer than 429 s and states the longest duration it can (#5260).
+- **The origin's manifest no longer moves a chunk's start time while the chunk is listed** (#5260). After time the source did not deliver, every chunk listed after it changed its start each time an older segment left the window (6 s lost, 5 of 5 later chunks per track), and the start is the chunk's name in the fragment URL, so a player could miss it or fetch it twice. A chunk now always starts at its own segment's first sample. Where the stated durations of a chunk run past the start of the next one, its listed duration ends there instead (`c@d` may be less than the fragment's `trun` sum). A segment that starts at or before the start of the chunk before it (a clock step back) lists no chunk.
+- **The origin keeps the time of a segment without bytes** (time the source did not deliver): the chunk after it starts at its own time instead of where the previous chunk ended, which moved the media after the dropout earlier by its length.
+- **`SmoothSegmenter` rounds a sample's time from its absolute decode time**: a chunk's start time never moves, and where a chunk's stated duration runs past the next chunk, its listed duration ends there.
 
 ## What is new
 
