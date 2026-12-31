@@ -58,7 +58,6 @@ All notable changes to dash-runtime will be documented in this file.
 - Interface 2 receiver: the piece of a growing upload holding an offset is found by search, not by walking from the first piece, so a reader following an upload of tiny pieces costs a step each (160 000 one-byte pieces: 5.7 s, now 0.07 s) (#5185).
 
 ### Changed
-- Dependencies: `quick-xml` 0.43 (tests only); the MPD output and errors are unchanged.
 
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (sizes 16 times apart), so a busy machine does not fail them.
 - Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).

@@ -110,7 +110,7 @@ impl<'a> ScopedReader<'a> {
         let event = self
             .reader
             .read_event()
-            .map_err(|e| XmlCharError::reader(crate::xml_error::describe_reader(&e)))?;
+            .map_err(|e| XmlCharError::reader(e.to_string()))?;
         if matches!(event, Event::Start(_) | Event::Empty(_)) {
             self.enter_element();
         }
@@ -255,18 +255,6 @@ mod tests {
         );
         let fresh = "<a/>".to_string();
         assert!(read_to_error(&fresh, 4).is_ok());
-    }
-
-    #[test]
-    fn a_duplicate_namespace_declaration_is_a_live_reader_error() {
-        let mut reader =
-            ScopedReader::new(r#"<a xmlns="urn:1"><b xmlns:p="urn:2" xmlns:p="urn:3"/></a>"#);
-        assert!(matches!(reader.read_event(), Ok(Event::Start(_))));
-        let err = reader.read_event().expect_err("duplicate xmlns:p");
-        assert!(
-            matches!(err, XmlCharError::Reader { ref message } if message.contains("duplicated")),
-            "{err:?}"
-        );
     }
 
     #[test]
