@@ -23,7 +23,7 @@ use media_plane::trunk::{RetentionClass, SegmentCursor, SegmentCursorItem, Trunk
 use test_harness::collect::{CollectMode, media_from_mp4, media_from_ts};
 use transmux::{Sample, TrackSpec};
 
-use rig::{AudioTrunk, config, trunk};
+use rig::{AudioTrunks, config, trunk};
 
 const TARGET: Duration = Duration::from_secs(1);
 const PART_TARGET: Duration = Duration::from_millis(250);
@@ -257,7 +257,7 @@ fn serve_as(config: SegmenterConfig, arrivals: &[Arrival]) -> Served {
     let (main, writer) = trunk();
     let (sound, _sound_writer) = trunk();
     writer.set_tracks(specs());
-    let siblings = AudioTrunk(Arc::clone(&sound));
+    let siblings = AudioTrunks(vec![Arc::clone(&sound)]);
     let mut cursor = main.subscribe_segments();
     let mut sound_cursor = sound.subscribe_segments();
     let (segmenter, _) =
@@ -1330,6 +1330,82 @@ fn the_part_in_which_the_sound_ends_states_no_more() {
                     broken.push(format!(
                         "{length_ms} ms lost at {at_ms} ms: {stated:.3} s stated, {holds:.3} s held"
                     ));
+                }
+            }
+        }
+    }
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
+}
+
+/// After a loss of both tracks sound and picture stand as far apart as in
+/// the source, within one sound frame and, where the two are lost for times
+/// that differ by less than a step of the clock, that difference; through
+/// MPEG-TS a picture more, which comes one behind. Whichever track ends or
+/// returns first and however late the sound comes.
+#[test]
+fn sound_and_picture_stand_as_far_apart_after_a_break_as_in_the_source() {
+    const LENGTH_MS: i64 = 24_000;
+    const LOST_MS: i64 = 5000;
+    const STEP_OF_THE_CLOCK_MS: i64 = 100;
+    let frame = AUDIO_FRAME as f64 / AUDIO_SCALE as f64;
+    let mut cases = Vec::new();
+    for sound_ends in [-500, -100, 0, 400] {
+        for sound_returns in [-200, -20, 0, 100] {
+            for sound_late in [0, 700] {
+                cases.push((sound_ends, sound_returns, sound_late));
+            }
+        }
+    }
+    let mut broken = Vec::new();
+    for (sound_ends, sound_returns, sound_late) in cases {
+        for from_ms in [8000, 8440] {
+            for in_ts in [false, true] {
+                let to_ms = from_ms + LOST_MS;
+                let whole = source(LENGTH_MS, 25, 0);
+                let pictures = lose(&whole, true, from_ms, to_ms);
+                let both = lose(
+                    &pictures,
+                    false,
+                    from_ms + sound_ends,
+                    to_ms + sound_returns,
+                );
+                let mut arrivals = late_sound(&both, sound_late);
+                if in_ts {
+                    arrivals = one_behind(&arrivals);
+                }
+                let served = serve(true, &arrivals);
+                let moved = |playlist: &Playlist| {
+                    let last = tracks(playlist).last().expect("media");
+                    let first = &arrivals[last.samples[0] as usize];
+                    let scale = if last.video { VIDEO_SCALE } else { AUDIO_SCALE };
+                    last.starts - first.dts as f64 / scale as f64
+                };
+                let sound = served.rendition.as_ref().expect("the sound's playlist");
+                let apart = moved(sound) - moved(&served.main);
+                let holes_differ = (sound_returns - sound_ends).abs();
+                let stays = if holes_differ <= STEP_OF_THE_CLOCK_MS {
+                    holes_differ as f64 / 1000.0
+                } else {
+                    0.0
+                };
+                let comes_behind = if in_ts {
+                    PICTURE_MS as f64 / 1000.0
+                } else {
+                    0.0
+                };
+                if apart.abs() > frame + stays + comes_behind + 0.001 {
+                    broken.push(format!(
+                        "lost from {from_ms} ms, in TS {in_ts}, sound ends {sound_ends} ms, returns \
+                         {sound_returns} ms and comes {sound_late} ms later: {apart:.3} s apart"
+                    ));
+                }
+                let breaks = |playlist: &Playlist| {
+                    let segments = playlist.segments.iter();
+                    let broken = segments.filter(|s| s.discontinuous);
+                    broken.map(|s| s.number).collect::<Vec<_>>()
+                };
+                if breaks(sound) != breaks(&served.main) {
+                    broken.push(format!("lost from {from_ms} ms: breaks differ"));
                 }
             }
         }

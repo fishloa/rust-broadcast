@@ -971,7 +971,8 @@ impl LlHlsSegmenter {
     /// fits the part target in force, any sample before that target is
     /// settled, any sample of a segmenter that follows another's cuts.
     ///
-    /// The sample is written with its whole duration. The time returned is
+    /// The parts count it as long as the sample before it; it is written with
+    /// its whole duration. The time returned is
     /// time without the anchor's media to the parts: say so before the
     /// track's next sample with [`Self::lead_until_anchor`] and
     /// [`Self::leave_gap`], as for media that is lost, so that no part states
@@ -987,24 +988,18 @@ impl LlHlsSegmenter {
             self.push(track_id, sample)?;
             return Ok(0);
         }
-        if let Some(timing) = &mut sample.timing {
-            *timing = timing.with_duration(NonZeroU32::MIN);
+        let counted = u32::try_from(u64::from(lasts) - held).ok();
+        if let (Some(timing), Some(counted)) =
+            (&mut sample.timing, counted.and_then(NonZeroU32::new))
+        {
+            *timing = timing.with_duration(counted);
         }
-        let usual = self.anchor_last_frame;
         self.push(track_id, sample)?;
-        self.anchor_last_frame = usual;
         let t = &self.tracks[self.anchor];
         if t.part_start < t.pending.len() {
             self.held = held;
         }
         Ok(held)
-    }
-
-    /// What a held picture lasts beyond the tick it is counted as when no
-    /// other track leads through its time: the rest of a frame.
-    fn frame_beyond_a_tick(&self) -> u64 {
-        let tick = u64::from(NonZeroU32::MIN.get());
-        self.anchor_last_frame.saturating_sub(tick)
     }
 
     /// What [`Self::push_held`] would return now for a sample that `lasts` so
@@ -1016,7 +1011,7 @@ impl LlHlsSegmenter {
         if self.external_cuts || !settled || !anchors || lasts <= self.part_target_ticks {
             return 0;
         }
-        lasts - u64::from(NonZeroU32::MIN.get())
+        lasts - self.anchor_last_frame.clamp(1, self.part_target_ticks)
     }
 
     /// The track has no media for `ticks` of its timescale after the last
@@ -1039,11 +1034,9 @@ impl LlHlsSegmenter {
             return Ok(());
         }
         let last = self.tracks[idx].pending.len().checked_sub(1);
-        let ticks = if idx == self.anchor {
-            ticks.max(core::mem::take(&mut self.held).min(self.frame_beyond_a_tick()))
-        } else {
-            ticks
-        };
+        if idx == self.anchor {
+            self.held = 0;
+        }
         if !last.is_some_and(|last| self.tracks[idx].pending.lengthen(last, ticks)) {
             if last.is_some() {
                 self.flush()?;
@@ -1384,7 +1377,7 @@ impl LlHlsSegmenter {
         let independent = frags
             .first()
             .is_some_and(|f| f.samples.iter().any(|s| s.flags.is_sync));
-        self.record_part_bytes(&bytes);
+        self.segment_part_bytes.extend_from_slice(&bytes);
         let media = self.tracks[first_ti].part_start..take_ends[first_ti];
         let lasts = states
             .filter(|_| independent)
@@ -1496,7 +1489,7 @@ impl LlHlsSegmenter {
             .find(|t| t.part_start < t.pending.len())?;
         let scale = lead.spec.timescale;
         let target = self.part_target_in(scale);
-        let rest = { lead.span(lead.part_start..lead.pending.len()) };
+        let rest = lead.span(lead.part_start..lead.pending.len());
         if rest <= target {
             return None;
         }
@@ -1691,7 +1684,7 @@ impl LlHlsSegmenter {
             let independent = first.samples.iter().any(|s| s.flags.is_sync);
             let media = bounds[first_ti][k]..bounds[first_ti][k + 1];
             let duration = self.state_follower_part(first_ti, media, None);
-            self.record_part_bytes(&bytes);
+            self.segment_part_bytes.extend_from_slice(&bytes);
             self.ready.push_back(LlHlsStageOutput::Part(PartInfo {
                 bytes,
                 duration,
@@ -1760,7 +1753,7 @@ impl LlHlsSegmenter {
         }
         self.ready
             .extend(self.gap_parts.drain(..).map(LlHlsStageOutput::Part));
-        let mut bytes = self.take_segment_bytes();
+        let mut bytes = core::mem::take(&mut self.segment_part_bytes);
         if bytes.is_empty() {
             let seg_frags: Vec<FragmentTrackData<'_>> = self
                 .tracks
@@ -1789,17 +1782,6 @@ impl LlHlsSegmenter {
             t.drop_parted();
         }
         Ok(())
-    }
-
-    /// Record an emitted part's bytes for the segment that will close over it.
-    fn record_part_bytes(&mut self, bytes: &[u8]) {
-        self.segment_part_bytes.extend_from_slice(bytes);
-    }
-
-    /// The bytes of the segment being closed: the parts' concatenation, or an
-    /// empty vector when the segment listed no part at all.
-    fn take_segment_bytes(&mut self) -> Vec<u8> {
-        core::mem::take(&mut self.segment_part_bytes)
     }
 
     /// Start recording the boundaries of every segment this segmenter cuts, so
@@ -1868,7 +1850,7 @@ impl LlHlsSegmenter {
         for t in &mut self.tracks {
             let nanos = u64::try_from(by.as_nanos()).unwrap_or(u64::MAX);
             let scale = t.spec.timescale;
-            t.pending.skip(rescale_u64(
+            t.pending.start_later(rescale_u64(
                 nanos,
                 Timescale::NANOS,
                 scale,
@@ -1982,7 +1964,7 @@ impl LlHlsSegmenter {
                 || self.tracks.iter().all(|t| t.part_start == t.pending.len()),
             "every buffered sample must be in a part before the segment is built"
         );
-        let mut seg_bytes = self.take_segment_bytes();
+        let mut seg_bytes = core::mem::take(&mut self.segment_part_bytes);
         if seg_bytes.is_empty() {
             seg_bytes = {
                 let frags: Vec<FragmentTrackData<'_>> = self
@@ -2388,7 +2370,7 @@ impl LlHlsSegmenter {
     /// in the next one.
     fn close_led_segment(&mut self) -> Result<()> {
         let duration = self.parts_duration();
-        let bytes = self.take_segment_bytes();
+        let bytes = core::mem::take(&mut self.segment_part_bytes);
         let start = self.current_cuts.first().map_or(0, |cut| cut.start);
         self.close_segment(bytes, duration, start, Opened::Led)
     }
@@ -2758,7 +2740,7 @@ impl LlHlsSegmenter {
         let lead_track = &self.tracks[leader];
         let leader_scale = u128::from(lead_track.spec.timescale.get());
         let leader_base = lead_track.part_base_decode();
-        let part_span = { lead_track.span(lead_track.part_start..leader_end) };
+        let part_span = lead_track.span(lead_track.part_start..leader_end);
         self.tracks
             .iter()
             .enumerate()
@@ -3019,7 +3001,7 @@ impl LlHlsSegmenter {
         let without_media = part_bytes.is_empty();
         if !without_media {
             self.next_seq += 1;
-            self.record_part_bytes(&part_bytes);
+            self.segment_part_bytes.extend_from_slice(&part_bytes);
         }
 
         for (t, &end) in self.tracks.iter_mut().zip(take_ends) {
@@ -3322,8 +3304,6 @@ fn ticks_duration(ticks: u64, timescale: Timescale) -> Duration {
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
 }
 
-/// Duration of `track.pending[from..to]` in the track's media timescale,
-/// converted to whole nanoseconds of wall-clock time.
 /// `sample` lasting `ticks` longer, where there are any and its duration can
 /// state them.
 fn lasting_longer(sample: &Sample, ticks: u64) -> Option<Sample> {
@@ -3760,7 +3740,7 @@ mod discontinuity_tests {
         let held = seg
             .push_held(video, lasting(4000, 3000, true))
             .expect("push");
-        assert_eq!(held, 2999, "all but the tick the parts count for it");
+        assert_eq!(held, 2900, "all but the frame the parts count for it");
         for dts in (4000..7000).step_by(100) {
             seg.push(sound, lasting(dts, 100, true)).expect("push");
         }
@@ -3815,7 +3795,7 @@ mod discontinuity_tests {
         let held = seg
             .push_held(video, lasting(4000, 3000, true))
             .expect("push");
-        assert_eq!(held, 2999);
+        assert_eq!(held, 2900);
         seg.flush().expect("flush");
         let mut parts = Vec::new();
         let mut stated = Duration::ZERO;
