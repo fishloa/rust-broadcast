@@ -2721,7 +2721,12 @@ async fn what_a_playlist_says_about_a_segment_never_changes() {
                     if let Some(lasts) = segment.lasts {
                         lasting.insert((name, number), lasts);
                     }
+                    // The picture lost alone once more is taken for a still one, which one part
+                    // states (#5408).
+                    let again = picture_lost && !sound_lost && arrives >= lost_from[1];
+                    let still = again && segment.parts.iter().any(|p| p.lasts >= LOST_S);
                     let followed = segment.parts.len().saturating_sub(1);
+                    let followed = if still { 0 } else { followed };
                     for (index, part) in segment.parts.iter().take(followed).enumerate() {
                         let whole = (0.85 * part_target..=part_target).contains(&part.lasts);
                         if !whole && !part.independent && !part.gap {
