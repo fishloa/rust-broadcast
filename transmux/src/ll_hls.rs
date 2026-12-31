@@ -1742,8 +1742,8 @@ impl LlHlsSegmenter {
     /// Emit the whole segment over `pending[..splits[track]]` of every track
     /// and drop those samples. A track with no samples in the segment is
     /// marked so its next segment re-anchors to the origin; nothing is
-    /// emitted when no track has any. The follower shares the leader's zero,
-    /// so the anchor's `seg_base_decode` is the leader's segment start too.
+    /// emitted when no track has any. A follower's segment states no media
+    /// start: DASH is served from the programme's own segments.
     fn finish_follower_segment(
         &mut self,
         segment_seq: u32,
@@ -1784,17 +1784,13 @@ impl LlHlsSegmenter {
             bytes = crate::pipeline::build_media_segment(self.next_seq, &seg_frags)?;
             self.next_seq += 1;
         }
-        let anchor = &self.tracks[self.anchor];
-        let media_start = (anchor.part_start < splits[self.anchor]).then(|| {
-            ticks_duration(anchor.seg_base_decode(), anchor.spec.timescale)
-        });
         self.ready.push_back(LlHlsStageOutput::Segment(SegmentInfo {
             bytes,
             duration,
             segment_seq,
             part_count,
             discontinuous: core::mem::take(&mut self.pending_discontinuity),
-            media_start,
+            media_start: None,
         }));
 
         for (t, &split) in self.tracks.iter_mut().zip(splits) {
@@ -2035,8 +2031,14 @@ impl LlHlsSegmenter {
         } else {
             self.next_part_index
         };
+        // A segmenter that has stated no time yet starts its first segment at the anchor's first sample.
+        let from = if self.segment_from == 0 {
+            self.tracks[self.anchor].seg_base_decode()
+        } else {
+            self.segment_from
+        };
         let media_start = Some(ticks_duration(
-            self.tracks[self.anchor].seg_base_decode(),
+            from,
             self.tracks[self.anchor].spec.timescale,
         ));
         self.ready.push_back(LlHlsStageOutput::Segment(SegmentInfo {
@@ -3884,6 +3886,75 @@ mod discontinuity_tests {
             cut[0].duration.as_secs_f64() <= 2.0 + 0.04,
             "EXTINF {} s exceeds its samples' 2.0 s by over one frame",
             cut[0].duration.as_secs_f64()
+        );
+    }
+
+    #[test]
+    fn a_fresh_segmenters_first_segment_starts_at_the_first_picture() {
+        let mut seg = two_track_segmenter();
+        let (video, sound) = (TrackId::new(1), TrackId::new(2));
+        seg.leave_gap(video, 967).expect("gap");
+        for dts in (0..2000).step_by(100) {
+            seg.push(video, lasting(dts, 100, dts % 1000 == 0))
+                .expect("push");
+            seg.push(sound, lasting(dts, 100, true)).expect("push");
+        }
+        seg.flush().expect("flush");
+        let closed = segments(&mut seg);
+        assert_eq!(closed.len(), 2, "{closed:?}");
+        assert_eq!(closed[0].media_start, Some(Duration::from_millis(967)));
+    }
+
+    #[test]
+    fn a_segment_after_the_first_starts_at_its_first_picture() {
+        let mut seg = two_track_segmenter();
+        let (video, sound) = (TrackId::new(1), TrackId::new(2));
+        seg.leave_gap(video, 967).expect("gap");
+        for dts in (0..2000).step_by(100) {
+            seg.push(video, lasting(dts, 100, dts % 1000 == 0))
+                .expect("push");
+            seg.push(sound, lasting(dts, 100, true)).expect("push");
+        }
+        seg.flush().expect("flush");
+        let closed = segments(&mut seg);
+        assert_eq!(closed[0].media_start, Some(Duration::from_millis(967)));
+        assert_eq!(
+            closed[1].media_start,
+            Some(Duration::from_millis(1967)),
+            "the second segment's first picture"
+        );
+    }
+
+    #[test]
+    fn a_segment_opened_while_the_picture_is_away_starts_where_the_one_before_stopped_stating() {
+        let mut seg = settled_two_tracks(4500);
+        let (video, sound) = (TrackId::new(1), TrackId::new(2));
+        for dts in (4500..8000).step_by(100) {
+            seg.push(sound, lasting(dts, 100, true)).expect("push");
+        }
+        seg.lead_without_anchor(8000).expect("lead");
+        for dts in (4500..8000).step_by(100) {
+            seg.push(video, lasting(dts, 100, dts % 1000 == 0))
+                .expect("push");
+        }
+        for dts in (8000..9000).step_by(100) {
+            seg.push(video, lasting(dts, 100, dts % 1000 == 0))
+                .expect("push");
+            seg.push(sound, lasting(dts, 100, true)).expect("push");
+        }
+        seg.flush().expect("flush");
+        let closed = segments(&mut seg);
+        let away = 4;
+        let before = &closed[away - 1];
+        assert_eq!(before.media_start, Some(Duration::from_secs(3)));
+        assert_eq!(
+            closed[away].media_start,
+            Some(Duration::from_secs(4)),
+            "the segment opened while the picture is away"
+        );
+        assert_eq!(
+            closed[away].media_start,
+            Some(before.media_start.expect("a start") + before.duration)
         );
     }
 }
