@@ -355,11 +355,11 @@ fn host() -> RtmpHost {
 #[test]
 fn rtmp_sound_that_starts_after_the_start_timeout_is_picked_up_without_a_reconnect() {
     const TAG_AUDIO: u8 = 8;
+    const TAG_VIDEO: u8 = 9;
     let config = rtmp_config();
     let late = config.ts_http.start_timeout.as_micros() as u64 + SEC;
     let mut h = RtmpHost::new(URL, config, peer_config());
     connect_and_play(&mut h);
-    const TAG_VIDEO: u8 = 9;
     let mut videos = 0;
     let (first, later): (Vec<_>, Vec<_>) =
         fixture_tags().into_iter().partition(|(tag_type, ..)| {

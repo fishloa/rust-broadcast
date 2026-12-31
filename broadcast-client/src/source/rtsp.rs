@@ -1895,6 +1895,10 @@ mod tests {
     }
 
     fn rtsp_source(url: &Url) -> RtspSource {
+        rtsp_source_with(url, crate::rtsp_version::RtspVersionPolicy::Rtsp1Only)
+    }
+
+    fn rtsp_source_with(url: &Url, policy: crate::rtsp_version::RtspVersionPolicy) -> RtspSource {
         RtspSource::new(
             url,
             &crate::test_support::ts_http_config(),
@@ -1904,7 +1908,7 @@ mod tests {
             crate::test_support::DEFAULT_RTSP_LIMITS,
             crate::test_support::DEFAULT_MAX_SDP_TRACKS,
             broadcast_core::Profile::Headend,
-            crate::rtsp_version::RtspVersionPolicy::Rtsp1Only,
+            policy,
         )
         .unwrap_or_else(|_| panic!("the default schedule is accepted"))
     }
@@ -1912,20 +1916,12 @@ mod tests {
     #[test]
     fn a_connection_that_never_stood_says_nothing_about_the_rtsp_version() {
         let url = Url::parse("rtsp://cam.test/live/").unwrap();
-        let mut source = RtspSource::new(
+        let mut source = rtsp_source_with(
             &url,
-            &crate::test_support::ts_http_config(),
-            0,
-            Instant::ZERO,
-            core::num::NonZeroUsize::MAX,
-            crate::test_support::DEFAULT_RTSP_LIMITS,
-            crate::test_support::DEFAULT_MAX_SDP_TRACKS,
-            broadcast_core::Profile::Headend,
             crate::rtsp_version::RtspVersionPolicy::Rtsp2Preferred(
                 crate::rtsp_version::Rtsp2Settings::preset(broadcast_core::Profile::Headend),
             ),
-        )
-        .unwrap_or_else(|_| panic!("the default schedule is accepted"));
+        );
         core::mem::take(&mut source.out.actions);
         let conn = source.conn().expect("a connecting socket");
         let refused = TransportError::other("connection refused".into());

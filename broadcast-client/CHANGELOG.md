@@ -11,9 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Event::ConnectionLost { cause: LossCause }`, before the `Status::Reconnecting` of every lost connection of the RTSP, RTMP, TS-over-HTTP, UDP, RTP and SRT sources (#5338). `LossCause` (`#[non_exhaustive]`, with `name()` and `Display`) says what the source knew where it ended the connection: `Transport` (the host reported an error), `NoMedia` (ended or timed out before any media), `Stalled`, `Truncated` (a finite transfer ended short), `Refused` (a status) or `Ended`. `Status::Reconnecting` is unchanged. The retries of a single HLS, DASH or Smooth request are not a lost connection and report nothing. The recorded sessions change only by the new event lines.
 ### Breaking
 
+- `Session::on_connected` takes the time: before `session.on_connected(conn)`, after `session.on_connected(conn, now)`, with `now` the host clock when the connection stood. It used the instant of the last callback, which is when the connect was asked for.
 - `Config::max_unauthenticated_replays` and `Config::with_max_unauthenticated_replays` are removed (#5334). A challenge the credentials cannot answer is never replayed, so nothing needs a limit: the request waits for `Session::set_credentials`.
 - `Event` no longer implements `PartialEq`: the hand-written implementation compared most fields by printing them and had to be kept in step with every new variant and field. Compare with `matches!` on the variants you expect, or compare the `Debug` text where two events are only checked to be alike. `Status`, `ErrorKind`, `BufferEvent` and the other payload types of an event keep their equality.
 - `TsHttpConfig::damage_policy` and `TsHttpConfig::with_damage_policy` are removed (#5170). In 0.10.3 that field was the policy of the reports of the TS demuxer in the TS-over-HTTP, UDP, RTP and SRT sources, of RTSP junk and of RTMP, while `Config::damage_policy` governed the other sources; `Config::damage_policy` now governs every report of every source. Replace `config.ts_http = config.ts_http.with_damage_policy(p)` with `config = config.with_damage_policy(p)`, and `config.ts_http.damage_policy = p` with `config.damage_policy = p`. A policy left on `TsHttpConfig` no longer exists to be read, so a caller that set only that one and not `Config::damage_policy` gets the default policy on those sources.
+
+### Fixed
+
+- An RTSP source that connects slowly is no longer taken down to RTSP 1.0 because the connect took longer than the probe's time (2 s in the presets): the probe's time to be answered runs from `Session::on_connected`, not from the connect request. A connect that never ends still ends by the start timeout. At the same instant the probe's end goes before the start timeout's.
 
 ### Changed
 
