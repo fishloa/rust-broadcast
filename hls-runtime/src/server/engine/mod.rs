@@ -135,10 +135,12 @@ pub const DEFAULT_TRACK_ID: TrackId = TrackId::new(1);
 
 /// RFC 8216bis §6.2.2: the server MUST NOT remove a Media Segment from a live
 /// Playlist if that would leave a Playlist shorter than three times the
-/// Target Duration. A segment is cut at (about) the target duration, so a
-/// window of fewer than three segments cannot satisfy that; the advertised
-/// window is never shorter than this.
-const MIN_WINDOW_SEGMENTS: usize = 3;
+/// Target Duration.
+const LEAST_TARGET_DURATIONS: u32 = 3;
+
+/// A segment is cut at (about) the target duration, so a window of fewer
+/// segments cannot last [`LEAST_TARGET_DURATIONS`].
+const MIN_WINDOW_SEGMENTS: usize = LEAST_TARGET_DURATIONS as usize;
 
 /// RFC 8216bis §6.2.2: `EXT-X-PART` tags SHOULD be removed once they are
 /// greater than three Target Durations from the end of the Playlist (and the
@@ -551,9 +553,10 @@ impl Window {
         self.segments.clear();
     }
 
-    /// Absorb one drained [`SegmentEntry`], evicting the oldest window entry
-    /// first if already at `capacity` — same evict-then-push shape as every
-    /// ring in `trunk.rs` itself.
+    /// Absorb one drained [`SegmentEntry`]. At `capacity` the oldest entries go
+    /// first, as long as what stays lasts three times the `target_duration` that
+    /// the playlist states (RFC 8216bis §6.2.2): a window of short segments holds
+    /// more of them. An entry without duration keeps none: one goes for it.
     ///
     /// A playlist numbers its segments implicitly (`EXT-X-MEDIA-SEQUENCE` +
     /// index, RFC 8216 §4.3.3.2), so the window must hold consecutive
@@ -570,6 +573,7 @@ impl Window {
         iframe_len: Option<u64>,
         video_millihertz: Option<u32>,
         media_start: Option<timed_metadata::MediaTime>,
+        target_duration: Duration,
     ) {
         let follows = self
             .segments
@@ -626,11 +630,24 @@ impl Window {
                     .saturating_add(entry.duration.as_nanos());
             }
         }
-        if self.segments.len() >= self.capacity
-            && let Some(evicted) = self.segments.pop_front()
-            && evicted.discontinuous
+        let least = target_duration.saturating_mul(LEAST_TARGET_DURATIONS);
+        let mut stays: Duration = self.segments.iter().map(|s| s.duration).sum();
+        stays = stays.saturating_add(entry.duration);
+        while self.segments.len() >= self.capacity
+            && let Some(front) = self.segments.front()
         {
-            self.discontinuity_sequence = self.discontinuity_sequence.saturating_add(1);
+            stays = stays.saturating_sub(front.duration);
+            let lasts = !front.duration.is_zero() && !entry.duration.is_zero();
+            if lasts && stays < least {
+                break;
+            }
+            self.discontinuity_sequence = self
+                .discontinuity_sequence
+                .saturating_add(u64::from(front.discontinuous));
+            self.segments.pop_front();
+            if entry.duration.is_zero() {
+                break;
+            }
         }
         self.segments.push_back(WindowSegment {
             sequence_number: entry.sequence_number,
@@ -1567,8 +1584,8 @@ pub struct RenditionSibling {
 /// The required values are constructor arguments (as `SmoothOriginConfig::new`
 /// takes them), so "a required field was never set" is not representable and
 /// there is no missing-field build error. The advertised window is never
-/// shorter than three segments, whatever `window_segments` says (RFC 8216bis
-/// §6.2.2: a live Playlist MUST NOT be shortened below three Target Durations).
+/// shorter than three Target Durations, whatever `window_segments` says (RFC
+/// 8216bis §6.2.2): where segments are shorter than the target it holds more.
 ///
 /// ```
 /// # use std::num::NonZeroUsize;
@@ -3299,6 +3316,7 @@ impl HlsOrigin {
         }
         let polled = self.drain_polled();
         let prepared = self.prepare_drained(polled);
+        let target_duration = self.published_target_duration();
 
         let mut window = locked(&self.window);
         for item in prepared {
@@ -3312,6 +3330,7 @@ impl HlsOrigin {
                         segment.iframe_len,
                         segment.video_rate,
                         segment.media_start,
+                        target_duration,
                     );
                     if segment.pictureless {
                         window.note_pictureless();

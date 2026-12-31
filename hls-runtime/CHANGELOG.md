@@ -8,6 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 ### Fixed
 
+- A live playlist lasts at least three times its `EXT-X-TARGETDURATION` (RFC 8216bis section 6.2.2) also where segments are shorter than the target: it then lists more of them than `window_segments` says. It counted three segments, so a few short ones left a player that starts behind the live edge nothing to play.
 - LL-HLS: `EXT-X-DISCONTINUITY` before the open segment stands in the playlist as soon as the segment before it is closed, and its `EXT-X-PROGRAM-DATE-TIME` includes the time lost from its first part on. Both changed after the segment had been listed, at which hls.js 1.6 stopped (#5267).
 - A segment without bytes (time the source did not deliver) lists no parts, and a request for it is not found instead of an empty 200 (RFC 8216bis section 4.4.4.7).
 - A part without bytes is listed with `GAP=YES`, and a request for it is not found (RFC 8216bis section 4.4.4.9); it was listed as media and served as an empty 200 (#5310).
