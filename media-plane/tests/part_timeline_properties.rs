@@ -773,6 +773,31 @@ fn serve_a_track_change(arrivals: &[Arrival], change_at_ms: i64) -> Vec<SegmentE
     segments
 }
 
+/// A screen share that rests for 5 s time and again loses nothing: once the
+/// first still has shown that, each is one part, and no segment is without
+/// media.
+#[test]
+fn still_pictures_as_a_source_has_them_are_served_whole() {
+    let motion = [PICTURE_MS; 25];
+    let apart = [&motion[..], &[5000]].concat();
+    for split in [false, true] {
+        for at_its_end in [false, true] {
+            let arrivals = slow_pictures(&apart, 40_000, at_its_end);
+            let segments = serve(split, &arrivals).main.segments;
+            let learned = Duration::from_millis(12_000);
+            let later = segments.iter().filter(|s| s.starts >= learned);
+            let without_media = later.clone().filter(|s| s.bytes.is_empty()).count();
+            let parts = later.flat_map(|s| &s.parts);
+            let longest = parts.map(|p| p.duration).max().expect("parts");
+            assert_eq!(without_media, 0, "split {split}, at its end {at_its_end}");
+            assert!(
+                longest >= Duration::from_secs(5),
+                "split {split}, at its end {at_its_end}: no part is a whole still, {longest:?}"
+            );
+        }
+    }
+}
+
 /// The old segmenter states a long picture whole when the track set changes:
 /// the new one does not state it again.
 #[test]

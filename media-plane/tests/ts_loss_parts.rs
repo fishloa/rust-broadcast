@@ -24,6 +24,7 @@ use rig::{AudioTrunks, config, trunk};
 
 const TARGET: Duration = Duration::from_secs(2);
 const PART_TARGET: Duration = Duration::from_millis(500);
+const PICTURE: Duration = Duration::from_millis(40);
 const LOST_FROM_S: f64 = 11.4;
 const LOST_TO_S: f64 = 14.57;
 
@@ -296,7 +297,8 @@ fn a_loss_of_video_makes_no_short_segment() {
 
 /// A recording off air whose every track loses packets: a part that lasts
 /// longer than a segment holds no sound (the sound of a loss is in parts of
-/// its own; shorter losses beside late sound stay in one part).
+/// its own; shorter losses beside late sound stay in one part), but one where a
+/// loss after others is taken for a still picture (#5408): that is as long.
 #[test]
 fn a_damaged_recording_has_no_part_longer_than_a_segment_that_holds_sound() {
     let who = "a_damaged_recording_has_no_part_longer_than_a_segment_that_holds_sound";
@@ -309,7 +311,7 @@ fn a_damaged_recording_has_no_part_longer_than_a_segment_that_holds_sound() {
         let long = served.parts().filter(|p| p.duration > TARGET);
         let with_sound: Vec<_> = long.filter(|p| p.beside > 0).map(|p| p.duration).collect();
         assert!(
-            with_sound.is_empty(),
+            with_sound.len() <= 1 && with_sound.iter().all(|d| *d <= TARGET + PICTURE),
             "live {live}: parts over the segment target {TARGET:?} that hold sound: {with_sound:?}"
         );
         let shortest = served.segments.iter().map(|s| s.duration).min();

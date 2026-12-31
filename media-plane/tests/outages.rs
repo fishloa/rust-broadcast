@@ -32,6 +32,7 @@ const PART_TARGET: Duration = Duration::from_millis(500);
 const SCALES: [i64; 3] = [90_000, 48_000, 44_100];
 const FRAMES: [i64; 3] = [3600, 1024, 1024];
 const AT_25_FPS: &[i64] = &[3600];
+const PICTURE: Duration = Duration::from_millis(40);
 /// What the clock takes for jitter, and a frame of either kind.
 const APART_S: f64 = 0.13;
 
@@ -179,6 +180,18 @@ impl Case {
         lasts.filter(|s| *s <= PART_TARGET.as_secs_f64()).sum()
     }
 
+    /// The longest loss of the leading track of up to four times an earlier
+    /// one: it is taken for a still picture, which one part states (#5408).
+    fn rests_s(&self) -> f64 {
+        let lead = self.tracks.iter().position(|has| *has).expect("a track");
+        let of_lead = self.outages.iter().filter(|o| o.tracks[lead]);
+        let lasts_ms: Vec<i64> = of_lead.map(|o| o.to_ms - o.from_ms).collect();
+        let earlier = |n: usize| lasts_ms[..n].iter().max().copied().unwrap_or(0);
+        let usual = lasts_ms.iter().enumerate();
+        let usual = usual.filter(|(n, ms)| **ms <= 4 * earlier(*n));
+        usual.map(|(_, ms)| *ms as f64 / 1000.0).fold(0.0, f64::max)
+    }
+
     fn check(&self) -> Vec<String> {
         self.check_served(&self.arrivals())
     }
@@ -202,7 +215,9 @@ impl Case {
                     {
                         broken.push(format!("a part of {lasts:.3} s"));
                     }
-                    if part.lasts > part_target + Duration::from_millis(13) {
+                    // A picture beside the loss is in the part too.
+                    let still = Duration::from_secs_f64(self.rests_s()) + PICTURE;
+                    if part.lasts > part_target.max(still) + Duration::from_millis(13) {
                         broken.push(format!("a part of {lasts:.3} s"));
                     }
                     for (track, samples) in &part.tracks {

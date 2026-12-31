@@ -200,6 +200,8 @@ struct Track {
     /// Time without a sample before the next one; below zero what it is served behind its place,
     /// which its next gap makes up for.
     gap: i64,
+    /// That time is as long as its samples are apart at times.
+    rested: bool,
     /// What its samples start later than they follow each other, where that is no step: a gap once
     /// it is as long as a sample.
     drift: i64,
@@ -239,6 +241,7 @@ impl Track {
             rests: false,
             served: false,
             gap: 0,
+            rested: false,
             drift: 0,
             usual: Lately::default(),
             behind: Lately::default(),
@@ -324,6 +327,12 @@ impl Track {
     /// usual for it says nothing about a loss.
     fn is_unusual(&self, lasts_us: i128) -> bool {
         self.usual.0 > 0 && lasts_us > UNUSUAL * self.usual.0
+    }
+
+    /// Whether a time of `lasts_us` without a sample of it is a still picture as it has them, longer
+    /// than a part: the parts wait for the next one.
+    fn rests_for(&self, lasts_us: i128, part_us: i128) -> bool {
+        lasts_us > part_us && !self.is_unusual(lasts_us)
     }
 
     fn lasts_us(&self, absence: &Absence) -> i128 {
@@ -466,6 +475,10 @@ pub(super) struct Placed {
     /// The samples of its track are usually further apart than a part lasts, as still pictures
     /// are: one that comes when its time was served without it is shown for the rest of that.
     pub(super) rests: bool,
+    /// The time without media before it, and its own length, are those of still pictures as its
+    /// track has them.
+    pub(super) rested: bool,
+    pub(super) still: bool,
     /// Where the programme had got before it, in microseconds.
     pub(super) reached_us: Option<i128>,
 }
@@ -689,6 +702,8 @@ impl Places {
                 gap: 0,
                 resumes: false,
                 rests: false,
+                rested: false,
+                still: false,
                 reached_us: None,
             }));
         }
@@ -714,7 +729,8 @@ impl Places {
         let due_us = sure_us - lead.behind.0;
         let ends_us = ends.map(|ends| lead.us(ends) - lead.holes_us);
         let ends_us = ends_us.or(lead.end_us())?;
-        (ends_us < due_us - part_us).then(|| lead.ticks(due_us + lead.holes_us))
+        let leads = ends_us < due_us - part_us && lead.is_unusual(due_us - ends_us);
+        leads.then(|| lead.ticks(due_us + lead.holes_us))
     }
 
     fn lead(&self) -> Option<usize> {
@@ -1184,6 +1200,7 @@ impl Places {
     /// The programme has media for `absence`: the track at `n` lasts through it as it is stated,
     /// or that is a gap.
     fn leave_gap(&mut self, n: usize, absence: &Absence) {
+        let (lasts_us, part_us) = (self.tracks[n].lasts_us(absence), self.part_us());
         if absence.by == By::Length {
             let beside = self.others(n).next().is_some();
             self.hand_out_first(n);
@@ -1195,8 +1212,8 @@ impl Places {
         if absence.by == By::Step {
             let ticks = absence.to.saturating_sub(absence.from);
             track.gap = track.gap.saturating_add(ticks);
+            track.rested = track.rests_for(lasts_us, part_us);
         }
-        let lasts_us = track.lasts_us(absence);
         track.usual.observe(lasts_us, lasts_us);
         track.in_doubt = None;
         track.end = Some(absence.to);
@@ -1345,6 +1362,7 @@ impl Places {
         let reached_us = going_on.filter_map(reached).min();
         let reached_us = reached_us.or(served.filter_map(reached).max());
         let track = &mut self.tracks[n];
+        let lasts = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
         track.served = true;
         track.gap = track.gap.min(0);
         self.out.push_back(Out::Sample(Placed {
@@ -1355,6 +1373,8 @@ impl Places {
             gap,
             resumes: std::mem::take(&mut track.resumes),
             rests: std::mem::replace(&mut track.rests, track.usual.0 > part_us),
+            rested: std::mem::take(&mut track.rested),
+            still: track.rests_for(track.us(i64::from(lasts)), part_us),
             reached_us,
         }));
     }
