@@ -1204,7 +1204,7 @@ impl Places {
         if absence.by == By::Length {
             let beside = self.others(n).next().is_some();
             self.hand_out_first(n);
-            self.tracks[n].in_doubt = Some(absence.from).filter(|_| beside);
+            self.tracks[n].in_doubt = beside.then_some(absence.from);
             self.tracks[n].whole = !self.holds || Some(self.tracks[n].id) != self.lead;
             return;
         }
