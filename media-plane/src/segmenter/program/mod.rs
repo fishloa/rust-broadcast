@@ -2134,6 +2134,9 @@ impl ProgramSegmenter {
                 )),
             }
         }
+        if let Some(part) = self.seg.part_target() {
+            self.places.parts_last(part);
+        }
     }
 
     fn segment_from_start(&mut self, waiting: Waiting) {
