@@ -776,13 +776,12 @@ fn build_plan(
 const FIRST_TRACK_ID: u32 = 1;
 
 /// One track's chunk timeline over the window, in the track's own timeline.
-/// A chunk starts at its segment's own first-sample time, so it depends on no
-/// other segment of the window and keeps its start and duration while the
-/// window slides. Its duration is the fragment's own `trun` sum, cut back to
-/// the segment's own end where rounding to 10 MHz would run it into a
-/// continuous successor. A segment that starts before the end of the chunk
-/// listed before it (stated durations too long, a clock step) lists no chunk:
-/// the manifest's starts must rise and its chunks must not overlap.
+/// A chunk starts at its segment's own first-sample time and lasts its
+/// fragment's `trun` sum, so it depends on no other segment of the window and
+/// keeps its start and duration while the window slides. A segment that
+/// starts before the end of the chunk listed before it (stated durations too
+/// long, a clock step) lists no chunk: the manifest's starts must rise and
+/// its chunks must not overlap.
 fn chunk_timeline(
     init: &[u8],
     segments: &[(SegmentSeq, Bytes)],
