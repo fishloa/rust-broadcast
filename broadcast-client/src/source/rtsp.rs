@@ -1532,6 +1532,9 @@ impl RtspSource {
 
     fn run_timers(&mut self, now: Instant, auth: &AuthState) {
         let _ = auth;
+        if self.is_probing() {
+            self.engine_if_due(now);
+        }
         let (phase, read_paused, seen_first, connected_at) = match self.live.as_ref() {
             Some(live) => (
                 live.phase,
@@ -1555,13 +1558,15 @@ impl RtspSource {
                 return;
             }
         }
-        let probing = self
-            .live
-            .as_ref()
-            .is_some_and(|l| l.conn.host_describes().is_none());
-        if phase == Phase::Playing || probing || self.is_2_0() {
+        if phase == Phase::Playing || self.is_probing() || self.is_2_0() {
             self.engine_if_due(now);
         }
+    }
+
+    fn is_probing(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|l| l.conn.host_describes().is_none())
     }
 
     /// Gives the engine its clock when the engine's own timer (keep-alive, session timeout, the
@@ -1700,6 +1705,10 @@ impl Source for RtspSource {
             return;
         };
         if live.lease.id() != conn || live.phase != Phase::Connecting {
+            return;
+        }
+        if live.conn.on_connected(now).is_err() {
+            self.fail_connection(now, LossCause::Transport);
             return;
         }
         self.connections = self.connections.saturating_add(1);

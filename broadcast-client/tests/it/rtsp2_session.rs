@@ -202,6 +202,20 @@ fn a_slow_connect_does_not_use_up_the_probes_time() {
 }
 
 #[test]
+fn a_slow_connect_does_not_break_the_1_0_connection_after_a_closed_probe() {
+    let (mut host, fixture) = started(preferred());
+    host.connect_takes = 5 * SEC / 2;
+    host.peer.script.insert("OPTIONS".into(), Act::Close);
+    host.drain();
+    host.peer.script.clear();
+    host.run_for(10 * SEC);
+    assert_eq!(host.connects, 2);
+    play_frames(&mut host, &fixture);
+    assert!(samples(&host) > 0, "{:?}", host.names());
+    assert_eq!(host.peer.count("OPTIONS"), 1);
+}
+
+#[test]
 fn only_2_0_refuses_a_1_0_answer_for_good() {
     let (mut host, _) = started(only());
     host.peer.rtsp1 = true;
