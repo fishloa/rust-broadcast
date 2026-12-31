@@ -34,6 +34,8 @@ pub(super) const JITTER_US: i128 = 400_000;
 pub(super) const WINDOW_US: i128 = 10_000_000;
 /// What was the longest lately is forgotten in this many times as long.
 const FADES: i128 = 32;
+/// So many times as long as the longest lately is unusual.
+const UNUSUAL: i128 = 4;
 /// How many cuts are kept for a track that returns, or whose first sample is from before them.
 const KEPT_CUTS: usize = 16;
 
@@ -276,15 +278,18 @@ impl Track {
             });
         }
         let lasts_us = self.us(held.lasts);
-        let long = held.lasts > self.frame
-            && lasts_us > part_us
-            && self.usual.0 > 0
-            && lasts_us > 2 * self.usual.0;
+        let long = held.lasts > self.frame && lasts_us > part_us && self.is_unusual(lasts_us);
         long.then(|| Absence {
             from: held.at.saturating_add(self.frame),
             to: held.at.saturating_add(held.lasts),
             by: By::Length,
         })
+    }
+
+    /// Whether the track has not had a sample or a time without one nearly as long lately: what is
+    /// usual for it says nothing about a loss.
+    fn is_unusual(&self, lasts_us: i128) -> bool {
+        self.usual.0 > 0 && lasts_us > UNUSUAL * self.usual.0
     }
 
     fn lasts_us(&self, absence: &Absence) -> i128 {
@@ -767,7 +772,7 @@ impl Places {
                 _ => return Verdict::WrongTime,
             }
         }
-        if forward && absence.by == By::Step && !track.reported && lasts_us <= 2 * track.usual.0 {
+        if forward && absence.by == By::Step && !track.reported && !track.is_unusual(lasts_us) {
             return Verdict::Gap;
         }
         let mut from_us = track.place_us(absence.from);
@@ -846,7 +851,9 @@ impl Places {
         let nothing_us = waiting.iter().filter_map(|(_, t, _)| t.waits.front());
         let nothing_us = nothing_us.map(|held| held.arrival.nothing_us).max();
         let tracks: Vec<(TrackId, Absence)> = waiting.iter().map(|(id, _, a)| (*id, *a)).collect();
-        if jumps && furthest_us - to_us <= WINDOW_US {
+        // The segments break where the leading track does: without it the others go on.
+        let of_all = lead.is_some();
+        if of_all && jumps && furthest_us - to_us <= WINDOW_US {
             let states = self.bounds.jump.is_some();
             self.cut(
                 from_us,
@@ -855,11 +862,11 @@ impl Places {
                 states,
                 &tracks,
             );
-        } else if !jumps && most_of_each {
+        } else if of_all && !jumps && most_of_each {
             self.cut(from_us, to_us, None, true, &tracks);
         } else {
             for (id, absence) in tracks {
-                if jumps && absence.by == By::Step {
+                if absence.by == By::Step && (absence.to < absence.from || (of_all && jumps)) {
                     self.jump(id, absence);
                 } else {
                     self.leave_gap(id, &absence);
@@ -1174,7 +1181,7 @@ impl Places {
             }
             track.end = Some(held.at.saturating_add(held.lasts));
             track.lasted = held.lasts;
-            if lasts_us <= part_us || lasts_us <= 2 * track.usual.0 || track.usual.0 == 0 {
+            if lasts_us <= part_us || !track.is_unusual(lasts_us) {
                 track.frame = held.lasts;
                 track.usual.observe(lasts_us, lasts_us);
             }
