@@ -2312,6 +2312,76 @@ fn closed_segments_snapshot_matches_published_segments_ascending() {
     assert!(snapshot[1].discontinuous);
 }
 
+/// The sequence numbers a media playlist starts at, how many segments it
+/// lists and how long they last together, after each of `lasts_ms`.
+fn windows(window: usize, lasts_ms: &[u64]) -> Vec<(u64, usize, u64)> {
+    let trunk = Trunk::new(test_harness::plane::trunk_config().with_segment_capacity(nz(8)));
+    let writer = trunk.segment_writer().expect("first segment writer");
+    let origin = HlsOrigin::new(HlsOriginConfig::for_profile(
+        broadcast_core::Profile::Headend,
+        Arc::clone(&trunk),
+        Duration::from_secs(2),
+        nz(window),
+        7,
+        isobmff::Limits::for_profile(broadcast_core::Profile::Headend),
+    ))
+    .expect("an origin");
+    let after = |(n, ms): (usize, &u64)| {
+        seg(&writer, n as u32 + 1, Duration::from_millis(*ms), n == 0);
+        let body = render_body(&origin);
+        let first = body
+            .lines()
+            .find_map(|l| l.strip_prefix("#EXT-X-MEDIA-SEQUENCE:"));
+        let first: usize = first.expect("a first number").parse().expect("a number");
+        let count = body.matches("#EXTINF").count();
+        let skipped = body.contains("#EXT-X-DISCONTINUITY-SEQUENCE:1");
+        assert_eq!(
+            skipped,
+            first > 1,
+            "the first segment is a discontinuity: {body}"
+        );
+        let listed = &lasts_ms[first - 1..first - 1 + count];
+        (first as u64, count, listed.iter().sum())
+    };
+    lasts_ms.iter().enumerate().map(after).collect()
+}
+
+/// RFC 8216bis section 6.2.2: no segment goes while the playlist would last
+/// less than three times its target duration without it.
+#[test]
+fn a_window_of_short_segments_lasts_three_target_durations() {
+    let mut lasts_ms = vec![2000; 5];
+    lasts_ms.extend([400; 60]);
+    let windows = windows(4, &lasts_ms);
+    for (n, (_, count, lasts)) in windows.iter().enumerate().skip(4) {
+        assert!(*lasts >= 6000, "{lasts} ms after segment {}", n + 1);
+        assert!(*count <= 15, "{count} segments");
+    }
+    assert_eq!(windows.last(), Some(&(51, 15, 6000)));
+}
+
+#[test]
+fn a_window_of_segments_as_long_as_the_target_holds_as_many_as_configured() {
+    for window in [3, 6] {
+        let last = windows(window, &[2000; 20]).pop();
+        assert_eq!(
+            last,
+            Some((21 - window as u64, window, window as u64 * 2000))
+        );
+    }
+}
+
+#[test]
+fn segments_without_duration_do_not_let_the_window_grow() {
+    let mut lasts_ms = vec![2000; 2];
+    lasts_ms.extend([0; 100]);
+    let windows = windows(4, &lasts_ms);
+    assert!(
+        windows.iter().all(|(_, count, _)| *count <= 4),
+        "{windows:?}"
+    );
+}
+
 /// A segment evicted from the window (beyond `window_segments`
 /// capacity) no longer appears in the snapshot — `closed_segments()`
 /// reports the *advertised* window, the same one `render_playlist`
@@ -2361,6 +2431,7 @@ fn window_restarts_on_a_repeated_or_decreasing_sequence_number() {
         None,
         None,
         None,
+        Duration::from_secs(1),
     );
     w.push(
         window_entry(6, 0xA6, true),
@@ -2368,6 +2439,7 @@ fn window_restarts_on_a_repeated_or_decreasing_sequence_number() {
         None,
         None,
         None,
+        Duration::from_secs(1),
     );
     assert_eq!(window_seqs(&w), vec![(5, false), (6, true)]);
 
@@ -2378,6 +2450,7 @@ fn window_restarts_on_a_repeated_or_decreasing_sequence_number() {
         None,
         None,
         None,
+        Duration::from_secs(1),
     );
     assert_eq!(window_seqs(&w), vec![(3, true)]);
     // The discontinuous 6 rolled off the front.
@@ -2396,6 +2469,7 @@ fn window_restarts_on_a_repeated_or_decreasing_sequence_number() {
         None,
         None,
         None,
+        Duration::from_secs(1),
     );
     assert_eq!(window_seqs(&w), vec![(3, true)]);
     assert_eq!(
@@ -2415,6 +2489,7 @@ fn window_handles_u32_max_sequence_numbers() {
         None,
         None,
         None,
+        Duration::from_secs(1),
     );
     w.push(
         window_entry(u32::MAX, 2, false),
@@ -2422,6 +2497,7 @@ fn window_handles_u32_max_sequence_numbers() {
         None,
         None,
         None,
+        Duration::from_secs(1),
     );
     assert_eq!(
         window_seqs(&w),
@@ -2433,6 +2509,7 @@ fn window_handles_u32_max_sequence_numbers() {
         None,
         None,
         None,
+        Duration::from_secs(1),
     );
     assert_eq!(window_seqs(&w), vec![(u32::MAX, true)]);
     assert_eq!(
@@ -2451,6 +2528,7 @@ fn window_capacity_is_never_below_three_segments() {
             None,
             None,
             None,
+            Duration::from_secs(1),
         );
     }
     assert_eq!(window_seqs(&w), vec![(3, false), (4, false), (5, false)]);
@@ -2510,6 +2588,7 @@ fn bytes_of_addresses_exactly_the_matching_entry() {
             None,
             None,
             None,
+            Duration::from_secs(1),
         );
     }
     assert_eq!(

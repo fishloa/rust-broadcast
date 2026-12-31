@@ -669,13 +669,13 @@ fn master_bandwidth_survives_the_peak_segment_leaving_the_window() {
     let (trunk, w) = trunk_with(8, 64);
     let o = origin(&trunk, 3, false);
     publish_seg_bytes(&w, 1, 1, false, vec![0; 1_000_000]); // 8 Mb/s
-    for seq in 2..=6 {
-        publish_seg_bytes(&w, seq, 1, false, vec![0; 100]);
+    for seq in 2..=5 {
+        publish_seg_bytes(&w, seq, 4, false, vec![0; 100]);
     }
     assert!(!playlist(&o).contains("seg-1-7-1.m4s"));
     assert_eq!(
         master(&o),
-        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,AVERAGE-BANDWIDTH=1334000\nmedia.m3u8\n"
+        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,AVERAGE-BANDWIDTH=470776\nmedia.m3u8\n"
     );
 }
 
