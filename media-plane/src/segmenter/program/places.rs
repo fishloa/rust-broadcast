@@ -907,7 +907,7 @@ impl Places {
         if self.joins(n, absence).is_some() {
             return Verdict::Jump;
         }
-        let clock_steps = forward && !may_be_lost && absence.by != By::LengthOfLast;
+        let clock_steps = !may_be_lost && absence.by != By::LengthOfLast;
         let clock_steps = clock_steps && self.clock_steps(n, absence);
         if clock_steps && self.others_go_on(n, absence) {
             return Verdict::Jump;
@@ -1177,6 +1177,7 @@ impl Places {
         let (track, part_us) = (&self.tracks[n], self.part_us());
         let others_us = track.waits.front().and_then(|held| held.others_us);
         let to_us = track.place_us(absence.to);
+        let to_us = to_us.max(track.place_us(absence.from) + part_us);
         self.others(n).any(|other| {
             let steps = other.in_doubt.is_some() || other.absence(part_us).is_some();
             let goes_on = !steps && !self.is_silent(other);
