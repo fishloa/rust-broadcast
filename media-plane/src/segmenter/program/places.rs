@@ -176,6 +176,9 @@ struct Track {
     /// Time without a sample before the next one; below zero what it is served behind its place,
     /// which its next gap makes up for.
     gap: i64,
+    /// What its samples start later than they follow each other, where that is no step: a gap once
+    /// it is as long as a sample.
+    drift: i64,
     /// The longest sample or time without one, the furthest behind the others, lately.
     usual: Lately,
     behind: Lately,
@@ -207,6 +210,7 @@ impl Track {
             rests: false,
             served: false,
             gap: 0,
+            drift: 0,
             usual: Lately::default(),
             behind: Lately::default(),
             heard: Heard::default(),
@@ -240,7 +244,7 @@ impl Track {
     /// Where it is served up to when its media ends at `end`: before the gap that is to come, and
     /// behind that place where its samples follow each other so that they come late.
     fn served_us(&self, end: i64) -> i128 {
-        self.place_us(end.saturating_sub(self.gap))
+        self.place_us(end.saturating_sub(self.gap).saturating_sub(self.drift))
     }
 
     /// Where its media that was handed out ends, in microseconds.
@@ -360,6 +364,7 @@ impl Track {
         self.lasted = moved(self.lasted);
         self.frame = moved(self.frame);
         self.gap = moved(self.gap);
+        self.drift = moved(self.drift);
         self.timescale = timescale;
         self
     }
@@ -720,9 +725,13 @@ impl Places {
     /// For how long nothing of `track` has arrived, since `back` at most, while the programme did.
     fn quiet_us(&self, track: &Track, back: Option<Instant>) -> i128 {
         let since = track.heard.last.max(back);
-        let quiet = self.before.zip(since);
-        micros(quiet.map_or(Duration::ZERO, |(before, since)| {
-            before.saturating_duration_since(since)
+        let pause = |(now, before): &(Instant, Instant)| {
+            now.saturating_duration_since(*before) <= self.bounds.part_target
+        };
+        let goes_on = self.heard.last.zip(self.before).filter(pause);
+        let until = goes_on.map(|(now, _)| now).or(self.before);
+        micros(until.zip(since).map_or(Duration::ZERO, |(until, since)| {
+            until.saturating_duration_since(since)
         }))
     }
 
@@ -927,7 +936,11 @@ impl Places {
             Some(Break {
                 hole: duration(hole_us.unwrap_or(0)),
                 at,
-                gap: at.saturating_sub(end).saturating_add(lead.gap).max(0),
+                gap: at
+                    .saturating_sub(end)
+                    .saturating_add(lead.gap)
+                    .saturating_add(lead.drift)
+                    .max(0),
                 opens: (id, 0),
             })
         });
@@ -944,6 +957,7 @@ impl Places {
             track.in_doubt = None;
             let served = from.saturating_sub(track.shift);
             let before = at.saturating_sub(served).saturating_add(track.gap);
+            let before = before.saturating_add(std::mem::take(&mut track.drift));
             track.shift = track.ticks(after_us + track.own_us);
             let behind = absence.to.saturating_sub(track.shift).saturating_sub(at);
             let leads = self.lead == Some(*id);
@@ -1160,6 +1174,12 @@ impl Places {
         let Some(held) = track.waits.pop_front() else {
             return false;
         };
+        if let Some(end) = track.end.filter(|_| track.lasted > 0) {
+            track.drift = (track.drift + held.at.saturating_sub(end)).max(0);
+        }
+        if track.gap > 0 || track.drift > held.lasts.max(1) {
+            track.gap = track.gap.saturating_add(std::mem::take(&mut track.drift));
+        }
         let lasts_us = track.us(held.lasts);
         let goes_on = held.at.saturating_sub(track.shift);
         if held.dropped {
