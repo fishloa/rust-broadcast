@@ -411,10 +411,14 @@ impl ProgramClock {
     /// Where the track furthest ahead on the epoch of `id`, other than `id`, is on the
     /// programme's timeline, in microseconds.
     pub(super) fn beside_us(&self, id: TrackId) -> Option<i128> {
+        self.furthest_beside(id)?.end_us()
+    }
+
+    fn furthest_beside(&self, id: TrackId) -> Option<&Track> {
         let own = self.tracks.get(&id)?;
         let others = self.tracks.iter().filter(|(other, _)| **other != id);
-        let beside = others.filter(|(_, t)| t.epoch == own.epoch);
-        beside.filter_map(|(_, t)| t.end_us()).max()
+        let beside = others.filter(|(_, t)| t.epoch == own.epoch && t.end.is_some());
+        beside.max_by_key(|(_, t)| t.end_us()).map(|(_, t)| t)
     }
 
     /// The track that `id` is compared with: one of the other kind, else of its own; among them
@@ -523,11 +527,11 @@ impl ProgramClock {
                         let step_us = track.us(step);
                         let outage = step > 0 && silence.may_hide(step_us);
                         missing_us = outage.then_some(step_us);
-                        let programme_us = missing_us.and_then(|_| self.beside_us(id));
+                        let beside = missing_us.and_then(|_| self.furthest_beside(id)).cloned();
                         let opened = self.opened;
                         self.step(id, &mut track, end, step, other);
-                        if let Some(programme_us) = programme_us.filter(|_| self.opened != opened) {
-                            gap = self.go_on_behind(&mut track, at, programme_us);
+                        if let Some(beside) = beside.filter(|_| self.opened != opened) {
+                            gap = self.go_on_behind(&mut track, at, &beside);
                         }
                         if track.epoch == on {
                             missing_us = None;
@@ -572,14 +576,15 @@ impl ProgramClock {
         })
     }
 
-    /// A step of `track` opened an epoch after an outage, and another track had media up to
-    /// `programme_us` before it: until there it was this track alone that had none.
-    fn go_on_behind(&mut self, track: &mut Track, at: i64, programme_us: i128) -> Option<Gap> {
+    /// A step of `track` opened an epoch after an outage, before which `beside` had samples that
+    /// begin past its end: up to there it was this track alone that had none.
+    fn go_on_behind(&mut self, track: &mut Track, at: i64, beside: &Track) -> Option<Gap> {
         let goes_on = |track: &Track| track.us(at.saturating_sub(track.off));
-        let ticks = track.ticks(programme_us - goes_on(track), Rounding::Floor);
-        if track.us(ticks) <= STEP_US {
+        let began_us = beside.us(beside.began.saturating_sub(beside.off));
+        if began_us < goes_on(track) {
             return None;
         }
+        let ticks = track.ticks(beside.end_us()? - goes_on(track), Rounding::Floor);
         let gap = track.leave(ticks);
         self.epochs.insert(track.epoch, track.served_us());
         self.began.insert(track.epoch, goes_on(track));

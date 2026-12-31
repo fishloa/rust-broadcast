@@ -150,8 +150,8 @@ impl Case {
         let mut moved: [Option<f64>; 3] = [None; 3];
         for (index, playlist) in playlists.iter().enumerate() {
             let mut in_playlist = [false; 3];
+            let mut stood: [Option<f64>; 3] = [None; 3];
             for segment in &playlist.segments {
-                let mut in_segment: [Option<f64>; 3] = [None; 3];
                 let mut place = segment.entry.timeline_position.as_nanos() as f64 / 1e9;
                 for (n, part) in segment.parts.iter().enumerate() {
                     let lasts = part.lasts.as_secs_f64();
@@ -170,9 +170,9 @@ impl Case {
                             .iter()
                             .map(|(id, starts)| starts - arrivals[*id as usize].source_s);
                         for by in by {
-                            let before = in_segment[*track].replace(by).unwrap_or(by);
+                            let before = stood[*track].replace(by).unwrap_or(by);
                             if (by - before).abs() > APART_S + self.not_stated_s() {
-                                broken.push(format!("track {track} of both sides of a hole"));
+                                broken.push(format!("track {track} moves by {:.3} s", by - before));
                             }
                             moved[*track] = Some(by);
                         }
@@ -399,6 +399,36 @@ fn tracks_that_end_and_return_apart() {
                             outage(SOUNDS, sound_from, to + back_ms),
                         ],
                         length_ms: 17_000,
+                        pictures: AT_25_FPS,
+                        delayed: None,
+                    });
+                }
+            }
+        }
+    }
+    assert_none_broken(cases.into_iter());
+}
+
+/// Everything is lost, the tracks end within a few frames of each other, and
+/// the sound returns before the pictures or after them.
+#[test]
+fn tracks_that_end_within_a_few_frames_of_each_other() {
+    let mut cases = Vec::new();
+    for lead_ms in [-150, -93, -45, -25, 0, 25, 45, 93, 150] {
+        for back_ms in [-1000, -300, 300, 1000, 3000] {
+            for late_ms in [0, 20, 100] {
+                for (split, in_ts) in [(false, false), (false, true), (true, false), (true, true)] {
+                    let to = 10_000 + (-back_ms).max(0);
+                    cases.push(Case {
+                        tracks: [true, true, false],
+                        split,
+                        in_ts,
+                        sounds_late_ms: [late_ms, 0],
+                        outages: vec![
+                            outage(PICTURES, 6000 - lead_ms.min(0), to),
+                            outage(SOUNDS, 6000 + lead_ms.max(0), to + back_ms),
+                        ],
+                        length_ms: 18_000,
                         pictures: AT_25_FPS,
                         delayed: None,
                     });
