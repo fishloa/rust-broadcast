@@ -1855,14 +1855,15 @@ impl LlHlsSegmenter {
     }
 
     /// Every track's decode clock goes on `by` later: time for which the
-    /// source had nothing, which no part and no segment states. Call after a
+    /// source had nothing, which no part and no segment states, though the
+    /// samples' decode times count it. Call after a
     /// [`MuxInput::Discontinuity`] with no named track, before the next
     /// sample.
     pub fn start_later(&mut self, by: Duration) {
         for t in &mut self.tracks {
             let nanos = u64::try_from(by.as_nanos()).unwrap_or(u64::MAX);
             let scale = t.spec.timescale;
-            t.pending.start_later(rescale_u64(
+            t.pending.skip(rescale_u64(
                 nanos,
                 Timescale::NANOS,
                 scale,

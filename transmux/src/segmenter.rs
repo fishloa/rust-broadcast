@@ -528,18 +528,12 @@ impl PendingBuf {
     /// state.
     #[cfg(feature = "hls")]
     pub(crate) fn skip(&mut self, gap: u64) {
-        self.start_later(gap);
-        self.shift_end_dts(gap);
-    }
-
-    /// [`skip`](Self::skip) for time that the samples' own `dts` do not count.
-    #[cfg(feature = "hls")]
-    pub(crate) fn start_later(&mut self, ticks: u64) {
-        self.start = self.start.saturating_add(ticks);
+        self.start = self.start.saturating_add(gap);
         self.ends
             .iter_mut()
-            .for_each(|end| *end = end.saturating_add(ticks));
-        self.clock.advance(ticks);
+            .for_each(|end| *end = end.saturating_add(gap));
+        self.clock.advance(gap);
+        self.shift_end_dts(gap);
     }
 
     fn shift_end_dts(&mut self, ticks: u64) {

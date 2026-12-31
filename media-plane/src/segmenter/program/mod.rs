@@ -2401,9 +2401,6 @@ impl ProgramSegmenter {
             let open = self.seg.open_segment();
             let time = Duration::from_nanos(nanos);
             *self.without_media.entry(open).or_default() += time;
-            for follower in &mut self.subtitle_followers {
-                follower.time_without_media(open, time);
-            }
         }
         self.seg.leave_gap(track_id, ticks)
     }
@@ -2515,9 +2512,6 @@ impl ProgramSegmenter {
         }
         let opened = self.seg.open_segment();
         self.playlist.break_before(opened, hole);
-        if let Some(zero_us) = &mut self.rebase.zero_us {
-            *zero_us -= i128::try_from(hole.as_micros()).unwrap_or(i128::MAX);
-        }
         if let Some(seg) = self.seg.ll_hls() {
             seg.start_later(hole);
             self.mark_renditions(opened, hole);
