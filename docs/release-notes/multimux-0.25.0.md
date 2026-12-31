@@ -36,6 +36,9 @@ Other security fixes in this release:
 - **HLS, DASH and Smooth pulls share one retry schedule**: 0.5, 1, 2, 4 and 8 s, then every 10 s. DASH and Smooth used to wait 2 s before the first retry, and HLS up to 30 s before a later one, so a pull goes on sooner after an outage. How long a missing segment is asked for before it is given up stays as it was: about 15 s for DASH, about a minute for HLS and Smooth.
 - **`max_http_body_bytes` also bounds the MPD of a DASH pull and `max_inflight_fetches` also applies to a Smooth pull**; both were ignored there. The Smooth default is unchanged (4 segments).
 - **The reason shown for a lost connection** of a pull input is the one `broadcast-client` states (`Event::ConnectionLost`). What an operator reads is unchanged.
+- **An `rtsp` input with `rtsp_version: "auto"` plays against a server that does not answer the 2.0 probe** (mediamtx closes the connection): the one more connection in 1.0 costs no failed attempt, and a probe the server resets no longer ends the later 1.0 connection with `Connection reset by peer`. A slow connect (over the probe's 2 s) no longer plays a 2.0 server in 1.0 (#5383).
+- **An input gets its UDP port back after a stall.** A `ts_udp`, `rtp` or `srt` input whose connection ended while it asked for a new one at once (no media within `ingest_connect_timeout_secs` although datagrams arrived, or a stall) failed with `udp bind ...: Address already in use`, and the route lost that attempt and its first picture each time (#5384). A closed connection now releases its socket before the next one is bound.
+- **Sources with pictures many seconds apart play.** A `ts_udp`, `rtp`, `srt` or `ts_http` input whose pictures are further apart than the start timeout was restarted at every start timeout and gave one picture per cycle (#5388); it now plays.
 - **LL-HLS parts follow Apple's rule** (#5355): each part that is not the last of its segment and does not start on a key frame lasts 85 % to 100 % of the part target. Files and channels with reordered pictures that Apple's player refused before now play at the default `part_target_ms` of 500. With a much smaller target, a stream whose single pictures last long can still miss the band.
 - **DASH routes play with sound in browsers**: a `dash` or `ll_dash` route now serves each track as its own `AdaptationSet`; browsers play the audio with the video (#5276).
 - **A WHIP publisher is asked for keyframes** when video arrives without one, after a lost picture, and when none arrived for `target_duration_secs` (#5332). A browser sends one by itself only every few thousand frames, so a viewer of such a route could wait minutes for the first picture (149 s measured); the wait is now about one segment at most. A WHEP viewer starts at a keyframe, and its own requests do not reach the publisher.
@@ -98,14 +101,13 @@ The two long README files are now nine short pages under `docs/`, one subject ea
   let spec = InputSpec::Rtsp { url, tls: TlsClientSpec::default(), .. };
   ```
 
-- Builds against `broadcast-client` 0.11, which removes `TsHttpConfig::damage_policy`; a route's `damage_policy` reaches the client through `Config::damage_policy` as before.
+- Builds against `broadcast-client` 0.11, which removes `TsHttpConfig::damage_policy` and `Config::max_unauthenticated_replays` and gives `Session::on_connected` the time; a route's `damage_policy` reaches the client through `Config::damage_policy` as before.
 - `RtmpPushError::Server`, `PushTransport::service`, `RouteStatus::push_outputs`, `PushOutputReport`, `RouteHandle::recording_error` are new.
 
 ## Known issues
 
 <!-- TODO(ll-hls): LL-HLS outages (multimux): headline and behaviour change, once the branch is merged -->
 <!-- TODO(dash): DASH segment times (multimux): headline and behaviour change, once the branch is merged -->
-<!-- TODO(inputs): multimux, RTSP/UDP inputs (#5391): headline and behaviour change, once the branches are merged -->
 
 - With sound in its own rendition, a video track that disappears and comes back as a new track can leave picture and sound apart (#5368). This exists in earlier versions.
 - A broadcast stream without IDR pictures may not start in Apple's player over `llhls`. `ts_hls` plays the one we tested; see [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md#llhls).

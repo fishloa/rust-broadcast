@@ -12,6 +12,7 @@ For code that depacketises RTP video and audio: this release adds H.265 (RFC 779
 - **`payload::aac::fmtp` states the stream's `profile-level-id`** (for example 41 for stereo AAC-LC at 48 kHz, 254 where no profile covers the configuration) instead of always 1 (#5286).
 - **`payload::h264::fu_a` never sets start and end in one FU header**; a NAL unit that fits one fragment is cut in two (#5286).
 - **`rtcp::Bye`** reads and writes a Goodbye whose reason does not end on a word boundary with padding behind it (#5286).
+- **`Ingest::next_deadline` names the instant `Ingest::poll` releases a packet**: the wait of the packet that goes first, counted from its arrival (#5387). It named the oldest arrival among all held packets, so packets held in another order than they arrived woke the caller early, to release nothing.
 
 ## What is new
 
