@@ -699,6 +699,47 @@ fn jumped(
     (media, arrivals)
 }
 
+/// An outage of both, however the source and the segments state it: every sample that arrived is
+/// served, and the sound stays with the pictures.
+#[test]
+fn an_outage_of_both_tracks_keeps_them_together_in_every_output() {
+    let media = source(30.0);
+    let mut wrong = Vec::new();
+    for (from_s, to_s, sound_back_s) in [
+        (9.5, 10.4, 10.4),
+        (9.5, 15.6, 14.6),
+        (9.5, 12.6, 13.6),
+        (1.6, 4.7, 4.7),
+    ] {
+        let mut lossy = media.clone();
+        for (index, back_s) in [(VIDEO, to_s), (AUDIO, sound_back_s)] {
+            let CollectedTrack { samples, spec, .. } = &mut lossy.tracks[index];
+            samples.retain(|s| !(from_s..back_s).contains(&(seconds(s, spec) - 1.0)));
+        }
+        for ingest in INGESTS {
+            let received = ingest.receive(&lossy);
+            for output in OUTPUTS {
+                for audio_late_s in [0.0, 0.7] {
+                    let arrivals = in_order(&received, audio_late_s);
+                    let served = serve_arrivals(output, &received, arrivals, true);
+                    let missing = [VIDEO, AUDIO].map(|index| {
+                        received.tracks[index].samples.len() - served.out[index].len()
+                    });
+                    let left = after_jump(&received, &served, 0.0);
+                    let apart = (left[0] - left[1]).abs();
+                    if missing != [0, 0] || apart > IN_SYNC_S {
+                        wrong.push(format!(
+                            "{ingest:?} {output:?} {from_s} to {to_s} s, sound {sound_back_s} s, \
+                             late {audio_late_s}: {missing:?} missing, {apart:.3} s apart"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// How much longer each track is than in a source without the jump, from its first sample to its
 /// last: less where a cut that needs an IDR picture leaves out what is before that.
 fn after_jump(media: &Collected, served: &Served, jump_s: f64) -> [f64; 2] {

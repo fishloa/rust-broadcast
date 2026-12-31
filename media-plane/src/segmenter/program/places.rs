@@ -1760,6 +1760,99 @@ mod tests {
         assert_eq!(rig.moved(OTHER), 490_000);
     }
 
+    /// Clocks that jump a hundred times, both ways, the sound's 300 ms later or alone and back,
+    /// leave nothing.
+    #[test]
+    fn jumps_leave_no_remainder() {
+        let mut rig = Rig::playing(&[VIDEO, AUDIO]);
+        rig.play(10_000..10_300, 0, &[(AUDIO, 10_000, 10_300)]);
+        let mut jumped = 0;
+        for n in 0..100 {
+            let from = 10_300 + 4000 * n;
+            let by = (7000 + 130 * n) * [1, -1, -1, 1][n as usize % 4];
+            let alone = n % 3 == 0;
+            for now in (from..from + 4000).step_by(100) {
+                let off = |at: i64, back: i64| {
+                    let behind = (from + 1500..from + back).contains(&at);
+                    if behind { jumped + by } else { jumped }
+                };
+                let of_all = if alone { 0 } else { i64::MAX - from };
+                rig.off.insert(VIDEO, off(now, of_all));
+                rig.feed(VIDEO, now, 100, now);
+                let back = if alone { 2500 } else { of_all };
+                rig.off.insert(AUDIO, off(now - 300, back));
+                rig.feed(AUDIO, now - 300, 100, now);
+            }
+            jumped += if alone { 0 } else { by };
+            let own: Vec<i128> = rig.places.tracks.iter().map(|t| t.own_us).collect();
+            assert_eq!(own, [0, 0], "{n}");
+            let moved = (rig.moved(VIDEO), rig.moved(AUDIO));
+            assert_eq!(moved, (jumped, jumped), "{n}");
+        }
+        assert!(rig.places.sides.len() <= KEPT_SIDES);
+    }
+
+    /// A track that is announced and never comes keeps nothing back.
+    #[test]
+    fn a_track_that_never_comes_delays_no_start() {
+        let played = |ids: &[u32], playing: &[u32]| {
+            let mut rig = Rig::of(ids);
+            for at in (0..1000).step_by(100) {
+                for id in playing {
+                    rig.feed(*id, at, 100, at);
+                }
+            }
+            rig.got.len()
+        };
+        let both = [VIDEO, AUDIO];
+        assert_eq!(played(&both, &both), 20);
+        assert_eq!(played(&[VIDEO, AUDIO, OTHER], &both), 20);
+        assert_eq!(played(&both, &[AUDIO]), 10);
+    }
+
+    /// Frames that are lost one at a time are no step each, and a gap together.
+    #[test]
+    fn small_steps_add_up_to_a_gap() {
+        let mut rig = Rig::playing(&[VIDEO, AUDIO]);
+        for at in (10_000..12_000).step_by(100) {
+            rig.feed(AUDIO, at, 100, at);
+            rig.feed(VIDEO, at + (at - 10_000) / 4, 100, at);
+        }
+        let gaps: i64 = rig.gaps(VIDEO).iter().map(|(_, gap)| gap).sum();
+        assert!((375..=475).contains(&gaps), "{gaps}");
+        assert_eq!(rig.moved(VIDEO), 0);
+    }
+
+    /// A picture that is stated to last far longer than the sound beside it was gone did last.
+    #[test]
+    fn a_picture_that_outlasts_the_hole_of_the_sound_is_no_break() {
+        for (sound_ends, breaks) in [(10_000, 1), (13_000, 0)] {
+            let mut rig = Rig::playing(&[VIDEO, AUDIO]);
+            rig.feed(VIDEO, 10_000, 7000, 10_000);
+            rig.play(
+                10_000..17_000,
+                0,
+                &[(VIDEO, 0, 17_000), (AUDIO, sound_ends, 17_000)],
+            );
+            rig.play(17_000..19_000, 0, &[]);
+            assert_eq!(rig.breaks().len(), breaks, "{sound_ends}");
+            assert_eq!((rig.moved(VIDEO), rig.moved(AUDIO)), (0, 0));
+        }
+    }
+
+    /// Sound whose last frame is stated to last until it is back, before the pictures are: that
+    /// frame is handed out, and no break can end it.
+    #[test]
+    fn sound_that_was_served_through_an_outage_makes_it_none() {
+        let mut rig = Rig::playing(&[VIDEO, AUDIO]);
+        rig.play(10_000..10_100, 0, &[(AUDIO, 10_000, 10_100)]);
+        rig.feed(AUDIO, 10_000, 5000, 15_000);
+        rig.play(15_000..19_000, 0, &[(VIDEO, 15_000, 17_500)]);
+        assert_eq!(rig.breaks(), []);
+        assert_eq!(rig.gaps(VIDEO), [(17_500, 7400)]);
+        assert_eq!((rig.moved(VIDEO), rig.moved(AUDIO)), (0, 0));
+    }
+
     /// The time of samples that the programme leaves out is a gap.
     #[test]
     fn the_time_of_dropped_samples_is_a_gap() {
