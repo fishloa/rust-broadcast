@@ -421,6 +421,7 @@ impl Track {
         self.shift = moved(self.shift);
         self.end = self.end.map(moved);
         self.run_end = self.run_end.map(moved);
+        self.in_doubt = self.in_doubt.map(moved);
         for held in &mut self.waits {
             (held.at, held.lasts) = (moved(held.at), moved(held.lasts));
         }

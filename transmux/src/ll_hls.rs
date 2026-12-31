@@ -560,8 +560,8 @@ pub struct LlHlsSegmenter {
     /// The time without media that the open follower segment has still to
     /// state ([`Self::state_without_media`]).
     without_media: Duration,
-    /// The open segment's parts without media that no part with media follows
-    /// yet: a segment of nothing else lists no part.
+    /// The open segment's parts that are not listed yet: those without media,
+    /// until the segment has some. A segment of nothing else lists no part.
     gap_parts: Vec<PartInfo>,
     /// Parts emitted for the segment currently being built, concatenated.
     /// The full segment is these exact bytes (owner decision 2026-12-16,
@@ -2009,8 +2009,9 @@ impl LlHlsSegmenter {
         self.close_segment(seg_bytes, duration, segment_start)
     }
 
-    /// The open segment is `bytes` and lasts `duration`: the samples that its
-    /// parts took are gone, and the next one is `opened`.
+    /// The open segment is `bytes`, lasts `duration` and starts at `start` of the
+    /// anchor's clock: the samples that its parts took are gone, and the next
+    /// one begins where its parts end.
     fn close_segment(&mut self, bytes: Vec<u8>, duration: Duration, start: i64) -> Result<()> {
         let part_count = if bytes.is_empty() {
             0
