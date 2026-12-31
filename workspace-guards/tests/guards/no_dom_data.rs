@@ -49,18 +49,6 @@ pub const TABLE: &[Crate] = &[
                 "XML 1.0 section 2.2 Char predicate used to validate decoded text, not an escaper",
             ),
             (
-                "describe_reader",
-                "renders the Display of a quick_xml::errors::Error value for callers; formats no XML and escapes nothing",
-            ),
-            (
-                "describe_write",
-                "renders the Display of the writer's std::io::Error for callers; formats no XML",
-            ),
-            (
-                "describe",
-                "formats the Display of a quick_xml::errors::Error value; escapes and parses nothing",
-            ),
-            (
                 "char_data",
                 "decodes one quick-xml event's character data (text, CDATA, resolved references) through the Char predicate, not a hand-rolled unescaper",
             ),

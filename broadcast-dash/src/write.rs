@@ -46,7 +46,7 @@ impl Prefixes {
         loop {
             let event = reader.read_event().map_err(|e| MpdError::Invalid {
                 what: "written MPD",
-                detail: broadcast_common::xml_error::describe_reader(&e),
+                detail: e.to_string(),
             })?;
             let start = match &event {
                 Event::Eof => return Ok(found),
@@ -95,7 +95,7 @@ impl Mpd {
     /// formatted or a stored string holds a character outside the XML 1.0 §2.2
     /// `Char` production.
     pub fn to_xml(&self) -> Result<String, MpdError> {
-        let mut w = Writer::new_with_indent(Vec::new(), ' ', XML_INDENT_WIDTH);
+        let mut w = Writer::new_with_indent(Vec::new(), b' ', XML_INDENT_WIDTH);
         w.write_event(Event::Decl(BytesDecl::new("1.0", Some("utf-8"), None)))
             .map_err(io_err)?;
         w.write_event(Event::Start(BytesStart::new(ROOT_NAME)))
@@ -108,7 +108,7 @@ impl Mpd {
         let root_at = bare_len - BARE_ROOT_TAG.len();
         let (head_sep, rest) = (&doc[..root_at], &doc[bare_len..]);
         let used = Prefixes::emitted_by(&String::from_utf8_lossy(&doc[root_at..]))?;
-        let mut root_writer = Writer::new_with_indent(Vec::new(), ' ', XML_INDENT_WIDTH);
+        let mut root_writer = Writer::new_with_indent(Vec::new(), b' ', XML_INDENT_WIDTH);
         root_writer
             .write_event(Event::Start(self.root_start(&used)?))
             .map_err(io_err)?;
