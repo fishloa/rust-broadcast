@@ -387,7 +387,11 @@ fn a_source_that_loses_nothing_is_served_as_it_is() {
         } else if !(lasts[0] - 0.1..lasts[0].max(lasts[1]) + 0.1).contains(&ends) {
             Some(format!("{ends:.3} s stated for {lasts:.3?} s"))
         } else {
-            misplaced(&playlists, source, *left_out)
+            // Without media beside the pictures, or in a playlist of pictures alone, parts without
+            // media stand in segments of their own.
+            let apart = *split || of_main.iter().any(|s| s.bytes.is_empty());
+            let short = short_segment(of_main).filter(|_| !apart);
+            short.or_else(|| misplaced(&playlists, source, *left_out))
         };
         found.map(|found| format!("{found}: {name}"))
     };
@@ -403,6 +407,15 @@ fn a_source_that_loses_nothing_is_served_as_it_is() {
     let of = cases.len();
     let first: Vec<&String> = broken.iter().step_by(count / 20 + 1).collect();
     assert!(broken.is_empty(), "{count} of {of} cases\n{first:#?}");
+}
+
+/// A segment that is not the last one and lasts well under the target: many of those leave a player
+/// a window of a few seconds.
+fn short_segment(segments: &[SegmentEntry]) -> Option<String> {
+    let (_, before) = segments.split_last()?;
+    let short = before.iter().find(|s| s.duration < TARGET * 3 / 4)?;
+    let count = segments.len();
+    Some(format!("a segment of {:?} among {count}", short.duration))
 }
 
 /// The segment behind a break starts where its first picture is, when the
