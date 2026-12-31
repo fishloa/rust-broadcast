@@ -2873,7 +2873,7 @@ impl LlHlsSegmenter {
         // part of no duration. Once it lists parts, the final one takes every
         // sample left (RFC 8216bis section 3.2) and states one frame of the
         // anchor where they add no time (`timeless_part_ticks`).
-        let unlisted = self.segment_part_bytes.is_empty() && paid == 0;
+        let unlisted = self.next_part_index == 0 && paid == 0;
         if stated_ticks == 0 && (!final_part || unlisted) {
             return Ok(());
         }
@@ -3769,6 +3769,26 @@ mod discontinuity_tests {
         for part in seg.take_ready_parts() {
             assert!(part.duration <= Duration::from_millis(500), "{part:?}");
         }
+    }
+
+    /// The last sound states no length, behind parts without media (fuzzing).
+    #[test]
+    fn a_last_sample_of_no_length_behind_parts_without_media_is_served() {
+        let mut seg = settled_two_tracks(4000);
+        seg.lead_without_anchor(5500).expect("lead");
+        for _ in 0..2 {
+            seg.push(TrackId::new(2), lasting(4000, 0, true))
+                .expect("push");
+        }
+        seg.flush().expect("flush");
+        let sound = segments(&mut seg)
+            .iter()
+            .map(|segment| {
+                let bytes: &[u8] = &segment.bytes;
+                bytes.windows(4).filter(|w| w == b"mdat").count()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(*sound.last().expect("a segment"), 1, "{sound:?}");
     }
 
     /// The last part before a flush holds late pictures that are no key frames, and sound.
