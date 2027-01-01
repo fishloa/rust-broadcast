@@ -127,6 +127,12 @@ def test_a_reference_definition_missing_from_rustdoc_links_is_reported(tmp_path,
     assert any("reference definition `page` is not defined in my-crate/docs/rustdoc-links.md" in f for f in found), found
 
 
+def test_a_doc_comment_link_to_a_rustdoc_page_is_reported(tmp_path, monkeypatch) -> None:
+    lib = _crate()["my-crate/src/lib.rs"] + f"/// [page]({_REPO}my-crate/docs/PAGE.md)\npub fn f() {{}}\n"
+    found = _findings(monkeypatch, tmp_path, _crate(lib=lib))
+    assert any("not a reference definition" in f for f in found), found
+
+
 def test_a_contributor_page_needs_only_the_readme(tmp_path, monkeypatch) -> None:
     files = _crate(page="<!-- audience: contributors -->\n# Page\n", lib="//! Text.\n")
     assert _findings(monkeypatch, tmp_path, files) == []

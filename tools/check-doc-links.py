@@ -533,6 +533,8 @@ def check_crate(tree: Tree, crate: str, sources: dict[str, str]) -> list[str]:
             out += check_rustdoc_link_references(tree, page, tree.text(page), shown_pages, names, links_rel)
     if readme in tree.files:
         out += check_rustdoc_link_references(tree, readme, tree.text(readme), shown_pages, names, links_rel)
+    for rel, source in sources.items():
+        out += check_rustdoc_link_references(tree, rel, doc_text(source), shown_pages, names, links_rel)
     pages = [
         f for f in tree.files
         if f.startswith(f"{crate}/docs/") and f.endswith(".md") and not f.endswith("/docs/" + RUSTDOC_LINKS)
