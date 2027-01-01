@@ -59,8 +59,16 @@ jobs:
         if: inputs.oracle-skip
         run: echo "MULTIMUX_ALLOW_ORACLE_SKIP=1" >> "$GITHUB_ENV"
 
+      # As ci.yml runs them: every test in a process of its own. Some tests
+      # measure the memory of their whole process, and in one process with the
+      # others they count what those hold (multimux, 2027-01-01).
+      - uses: taiki-e/install-action@nextest
       - name: Gate — tests
-        run: cargo test -p "$CRATE" --all-features --locked
+        run: cargo nextest run -p "$CRATE" --all-features --locked --profile ci --cargo-profile ci --no-tests=pass
+        env:
+          CRATE: ${{ inputs.crate }}
+      - name: Gate — doctests
+        run: cargo test -p "$CRATE" --all-features --locked --doc
         env:
           CRATE: ${{ inputs.crate }}
 
