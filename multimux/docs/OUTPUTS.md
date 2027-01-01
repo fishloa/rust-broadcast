@@ -66,15 +66,22 @@ MPEG-DASH (ISO/IEC 23009-1), fMP4, one `Period` per programme run.
 
 | Address | What it is |
 |---|---|
-| `GET /{name}/manifest.mpd` | The live MPD: one `AdaptationSet` per video, audio and subtitle track, `SegmentTemplate` with `$Number$`. `503` before a programme is published. |
+| `GET /{name}/manifest.mpd` | The live MPD: one `AdaptationSet` per video, audio and subtitle track, `SegmentTemplate` with `$Number$` and a `SegmentTimeline` that states each segment's own start (`S@t`, its earliest presentation time) and length (`S@d`). A request made before the first segment has closed is held, then answered `503` with `Retry-After`. |
 | `GET /{name}/track-{track}-init-{instance}-{generation}.mp4` | Init segment of the track, named by `SegmentTemplate@initialization`. |
-| `GET /{name}/track-{track}-seg-1-{n}.m4s` | The segment of one track taken out of the shared segment, named by `SegmentTemplate@media`. |
+| `GET /{name}/track-{track}-seg-1-{n}.m4s` | The segment of one track taken out of the shared segment, named by `SegmentTemplate@media`. When the track has no sample in it (its source was silent), a fragment that states the track empty for that time. |
 
 Each track is an `AdaptationSet` of its own and its init and segments are the track taken out of
 the shared segment; they are not stored twice (at most 8 are kept for each programme; older ones
 are made again when asked). A programme with one track keeps the shared names (`seg-…`).
-`availabilityStartTime` is the instant the programme's `Trunk` began, so `AST + (N - startNumber) *
-duration` holds across a reconnect. Played in dash.js and Shaka Player with audio and video.
+`availabilityStartTime` is the instant the programme's `Trunk` began; `startNumber` is the oldest
+segment of the Period the window still holds. `timeShiftBufferDepth` is the time the listed segments
+span; until the window has filled once it is at least the window's capacity in target durations.
+`minimumUpdatePeriod` is `PT0S`: a new MPD may come at any time. A Period starts where its first
+segment lies on the presentation, so a hole after a break is stated once, in `Period@start`.
+
+Played in dash.js and Shaka Player with audio and video. dash.js 5.2.0 refreshes the MPD only when
+it sees the video's play event: let it start playback itself (`true` as the third argument of
+`initialize`) or call `play()` after `STREAM_INITIALIZED`, otherwise it stands after one segment.
 
 ## `ll_dash`
 
@@ -83,7 +90,7 @@ transfer while still being produced.
 
 | Address | What it is |
 |---|---|
-| `GET /{name}/manifest-ll.mpd` | The live MPD, `minimumUpdatePeriod` half the part target, `ServiceDescription` with the latency target. |
+| `GET /{name}/manifest-ll.mpd` | The live MPD, `minimumUpdatePeriod` the part target, `ServiceDescription` with the latency target. It states the closed segments as `dash` does and lists the segment being cut last, as long as the target (or as the media it holds and one part more, when that is longer), with `availabilityTimeOffset` and `availabilityTimeComplete="false"`; the next MPD states its real length, and no stated time moves. `suggestedPresentationDelay` is the length stated for the segment being cut plus the `availabilityTimeOffset`, so it grows with a long segment; `timeShiftBufferDepth` is never less. Held like `manifest.mpd` before the first segment. |
 
 Players: dash.js.
 

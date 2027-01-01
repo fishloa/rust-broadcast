@@ -25,6 +25,7 @@ use crate::limits::Limits;
 use crate::movie_fragment::{
     MoofChild, MovieFragmentBox, TFHD_DEFAULT_BASE_IS_MOOF, TrackFragmentBox, TrafChild,
 };
+use crate::writer::{self, EmptyTrack, FragmentOptions, fragmented_segment_parts};
 
 /// The initialization segment of `track` alone: `init` without the `trak`,
 /// `trex` and `trep` of every other track.
@@ -63,24 +64,36 @@ pub fn init_for_track(init: &[u8], track: TrackId, limits: &Limits) -> Result<Ve
 /// The media segment (or part of one) of `track` alone.
 ///
 /// Every `moof` keeps the fragments of `track` and is followed by one `mdat`
-/// with their samples; a `moof` with none is left out with its data, so a
-/// segment in which the track has no sample holds no fragment. A `sidx` or
-/// `ssix` goes, because it states sizes of the multiplexed segment; every
+/// with their samples; a `moof` with none is left out with its data. A `sidx`
+/// or `ssix` goes, because it states sizes of the multiplexed segment; every
 /// other box (`styp`, `emsg`, `prft`) stays in its place.
+///
+/// A segment whose fragments have no sample of the track holds no fragment, or
+/// with `empty` the one that states the track empty for that time, in the place
+/// of the first `moof`.
 ///
 /// # Errors
 /// Any error of parsing the fragments or of locating their samples.
-pub fn segment_for_track(segment: &[u8], track: TrackId, limits: &Limits) -> Result<Vec<u8>> {
+pub fn segment_for_track(
+    segment: &[u8],
+    track: TrackId,
+    limits: &Limits,
+    empty: Option<EmptyTrack>,
+) -> Result<Vec<u8>> {
     let mdats = mdat_ranges(segment);
     let mut out = Vec::new();
+    let mut held = false;
+    let mut left_out = None;
     for piece in pieces(segment, limits)? {
         match piece {
             Piece::Other(bytes) => out.extend_from_slice(bytes),
             Piece::Fragment { moof, offset } => {
                 let Some(fragment) = TrackFragment::select(segment, &mdats, &moof, offset, track)?
                 else {
+                    left_out.get_or_insert((out.len(), moof.mfhd.sequence_number));
                     continue;
                 };
+                held = true;
                 fragment.moof.serialize_append(&mut out)?;
                 let header =
                     BoxHeader::for_payload(BoxType::from_bytes(*b"mdat"), None, fragment.data_len);
@@ -91,6 +104,17 @@ pub fn segment_for_track(segment: &[u8], track: TrackId, limits: &Limits) -> Res
             }
         }
     }
+    if let (false, Some(empty), Some((at, sequence_number))) = (held, empty, left_out) {
+        let options = FragmentOptions {
+            sequence_number,
+            styp: None,
+            events: &[],
+            layout: None,
+            position: 0,
+        };
+        let fragment = fragmented_segment_parts(&[writer::TrackFragment::Empty(empty)], &options)?;
+        out.splice(at..at, fragment.bytes);
+    }
     Ok(out)
 }
 
@@ -100,9 +124,40 @@ pub fn segment_for_track(segment: &[u8], track: TrackId, limits: &Limits) -> Res
 /// # Errors
 /// As [`segment_for_track`].
 pub fn segment_track_sizes(segment: &[u8], limits: &Limits) -> Result<Vec<(TrackId, u64)>> {
+    Ok(segment_track_spans(segment, limits)?
+        .into_iter()
+        .filter(|(_, span)| span.bytes > 0)
+        .map(|(track, span)| (track, span.bytes))
+        .collect())
+}
+
+/// Where one track's samples of a segment start, how long they last, in the
+/// track's timescale, and how many bytes they take on their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TrackSpan {
+    /// The `tfdt` of the track's first fragment (§8.8.12).
+    pub start: u64,
+    /// The earliest presentation time of any sample of the track: its decode time and
+    /// composition offset (§8.6.1.3), which is later than `start` when pictures are
+    /// reordered. `start` when the track has no sample.
+    pub shown: u64,
+    /// The sum of the durations of every sample of the track (§8.8.8).
+    pub duration: u64,
+    /// The size of what [`segment_for_track`] makes of the segment for the track, `0` when the
+    /// track has no sample in it.
+    pub bytes: u64,
+}
+
+/// The [`TrackSpan`] of each track `segment` has a fragment of, in the order
+/// the tracks first appear.
+///
+/// # Errors
+/// As [`segment_for_track`].
+pub fn segment_track_spans(segment: &[u8], limits: &Limits) -> Result<Vec<(TrackId, TrackSpan)>> {
     let mdats = mdat_ranges(segment);
     let mut shared = 0u64;
-    let mut sizes: Vec<(TrackId, u64)> = Vec::new();
+    let mut spans: Vec<(TrackId, TrackSpan)> = Vec::new();
     for piece in pieces(segment, limits)? {
         match piece {
             Piece::Other(bytes) => shared += bytes.len() as u64,
@@ -110,30 +165,57 @@ pub fn segment_track_sizes(segment: &[u8], limits: &Limits) -> Result<Vec<(Track
                 let mut seen: Vec<TrackId> = Vec::new();
                 for traf in &moof.traf {
                     let track = traf.tfhd.track_id;
+                    let default = u64::from(traf.tfhd.default_sample_duration.unwrap_or(0));
+                    let decoded = traf.tfdt.map_or(0, |tfdt| tfdt.base_media_decode_time());
+                    let (mut lasting, mut shown) = (0u64, None::<u64>);
+                    for sample in traf.trun.iter().flat_map(|run| &run.samples) {
+                        let at = decoded.saturating_add(lasting);
+                        let offset = sample.sample_composition_time_offset.unwrap_or(0);
+                        let when = at.saturating_add_signed(offset);
+                        shown = Some(shown.map_or(when, |earliest| earliest.min(when)));
+                        lasting += sample.sample_duration.map_or(default, u64::from);
+                    }
+                    let at = match spans.iter().position(|(id, _)| *id == track) {
+                        Some(at) => {
+                            let span = &mut spans[at].1;
+                            span.shown = shown.map_or(span.shown, |first| span.shown.min(first));
+                            at
+                        }
+                        None => {
+                            spans.push((
+                                track,
+                                TrackSpan {
+                                    start: decoded,
+                                    shown: shown.unwrap_or(decoded),
+                                    duration: 0,
+                                    bytes: 0,
+                                },
+                            ));
+                            spans.len() - 1
+                        }
+                    };
+                    spans[at].1.duration += lasting;
                     if seen.contains(&track) {
                         continue;
                     }
                     seen.push(track);
-                    let Some(fragment) =
+                    if let Some(fragment) =
                         TrackFragment::select(segment, &mdats, &moof, offset, track)?
-                    else {
-                        continue;
-                    };
-                    let bytes = fragment.moof.serialized_len() as u64
-                        + BOX_HEADER_MIN_SIZE as u64
-                        + fragment.data_len;
-                    match sizes.iter_mut().find(|(id, _)| *id == track) {
-                        Some((_, total)) => *total += bytes,
-                        None => sizes.push((track, bytes)),
+                    {
+                        spans[at].1.bytes += fragment.moof.serialized_len() as u64
+                            + BOX_HEADER_MIN_SIZE as u64
+                            + fragment.data_len;
                     }
                 }
             }
         }
     }
-    for (_, total) in &mut sizes {
-        *total += shared;
+    for (_, span) in &mut spans {
+        if span.bytes > 0 {
+            span.bytes += shared;
+        }
     }
-    Ok(sizes)
+    Ok(spans)
 }
 
 enum Piece<'a> {

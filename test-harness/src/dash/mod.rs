@@ -2,6 +2,7 @@ pub mod capture;
 pub mod goes_back;
 pub mod loopback;
 pub mod synth;
+pub mod timeline;
 pub mod world;
 
 use core::time::Duration;

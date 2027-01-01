@@ -416,10 +416,10 @@ impl Origin {
         out
     }
 
-    /// Smooth chunks last two seconds and start at whole chunk numbers, so a jump is a whole number
-    /// of them.
+    /// Smooth chunks last one second, as long as the fragment that every one of them is, and start
+    /// at whole chunk numbers, so a jump is a whole number of them.
     fn smooth(&self, path: &str, now_us: u64) -> Option<Vec<u8>> {
-        const CHUNK_S: u64 = 2;
+        const CHUNK_S: u64 = 1;
         let number = |index: usize| {
             u64::try_from(self.offset_us(index)).expect("positive") / (CHUNK_S * SECOND_US)
                 + index as u64
@@ -756,7 +756,9 @@ fn outputs(container: Container) -> Vec<Arc<dyn Output>> {
 /// Segments of a route whose ring turns over within a run.
 const SHORT_WINDOW: usize = 2;
 const NONE: Turn = Turn::new("none", 0, 0);
-const FORWARD: Turn = Turn::new("forward 8 s", 8, 0);
+/// More than the pull can have missed: it had nothing for 5.8 s after it was opened and has nothing
+/// for 3 s between two segments, so 8.8 s without media could be lost.
+const FORWARD: Turn = Turn::new("forward 10 s", 10, 0);
 /// As much time passes as the timeline moves: from the sample times alone, lost media.
 const FORWARD_LATE: Turn = Turn::new("forward 8 s after 8 s", 8, 8);
 const BACK: Turn = Turn::new("back 8 s", -8, 0);
@@ -777,7 +779,7 @@ const ALL: &[(Turn, bool)] = &[
 const SMOOTH: &[(Turn, bool)] = &[
     (NONE, false),
     (FORWARD, true),
-    (FORWARD_LATE, false),
+    (FORWARD_LATE, true),
     (BACK, false),
     (FORWARD_HOUR, true),
     (BACK_HOUR, true),
@@ -871,14 +873,24 @@ fn marked(playlist: &broadcast_hls::MediaPlaylist) -> Vec<usize> {
         .collect()
 }
 
-fn assert_periods(case: &str, xml: &str, periods: usize) {
+/// A Period starts where the one before it ends, later by the time for which nothing came as the
+/// segment before it states.
+fn assert_periods(case: &str, route: &RouteHandle, xml: &str, periods: usize) {
+    use test_harness::dash::timeline::template_of;
     let mpd = broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
         .expect("the MPD parses");
     assert_eq!(mpd.periods.len(), periods, "{case}:\n{xml}");
-    let mut start = Duration::ZERO;
+    let serving = route.serving(crate::route::SPTS_PROGRAM_ID);
+    let trunk = serving.expect("the program").trunk();
+    let mut end = Duration::ZERO;
     for period in &mpd.periods {
-        assert_eq!(period.start, Some(start), "{case}: a hole:\n{xml}");
-        start += period.duration.unwrap_or_default();
+        let first = template_of(period).multi.start_number.expect("a number");
+        let before = u32::try_from(first - 1).expect("fits");
+        let before = trunk.segment(media_plane::ids::SegmentSeq::new(before));
+        let hole = before.and_then(|entry| entry.break_after);
+        let start = end + hole.unwrap_or_default();
+        assert_eq!(period.start, Some(start), "{case}: {hole:?}\n{xml}");
+        end = start + period.duration.unwrap_or_default();
     }
 }
 
@@ -905,13 +917,25 @@ async fn assert_every_output(kind: Kind) {
             Rig::new(pull, *turn, Arc::clone(&route)).run().await;
             let served = Served::new(&route, kind);
             served.dump(&case, &["media.m3u8"]).await;
-            let marks = usize::from(*jumps);
+            // A segment of a transport stream cannot end at a loss: the time is in one of them, on
+            // the source's own clock, which a player follows without a mark. These sources do not
+            // say that there is a break, the others do.
+            let unsaid =
+                matches!(pull, Pull::HlsTs | Pull::Smooth | Pull::TsHttp) && turn.silence_s > 0;
+            let lost = unsaid && kind.container() == Container::MpegTs;
+            let marks = usize::from(*jumps && !lost);
             let media = served.playlist("media.m3u8").await;
             let at = marked(&media);
             assert_eq!(at.len(), marks, "{case}: marks at {at:?}");
             let demuxed_ts = matches!(pull, Pull::HlsTs | Pull::HlsMarked | Pull::TsHttp);
+            let mut with_the_loss = 0;
             for (index, segment) in media.segments.iter().enumerate() {
                 let lasts = segment.duration.get();
+                if lost && lasts > LONGEST_S {
+                    with_the_loss += 1;
+                    assert!(lasts <= LONGEST_S + turn.jump_s as f64, "{case}: {lasts} s");
+                    continue;
+                }
                 let before_jump = demuxed_ts && at.first() == Some(&(index + 1));
                 let spanned = if before_jump { turn.jump_s.max(0) } else { 0 };
                 assert!(
@@ -919,6 +943,7 @@ async fn assert_every_output(kind: Kind) {
                     "{case}: segment {index} lasts {lasts} s"
                 );
             }
+            assert_eq!(with_the_loss, usize::from(lost), "{case}");
             if let [at] = at[..]
                 && pull == Pull::Events
             {
@@ -933,8 +958,13 @@ async fn assert_every_output(kind: Kind) {
             let archived = served.playlist("catchup.m3u8").await;
             assert_eq!(marked(&archived).len(), marks, "{case}: catch-up");
             if kind.container() == Container::Fmp4 {
-                assert_periods(&case, &served.text("manifest.mpd").await, marks + 1);
-                assert_periods(&case, &served.text("manifest-ll.mpd").await, marks + 1);
+                assert_periods(&case, &route, &served.text("manifest.mpd").await, marks + 1);
+                assert_periods(
+                    &case,
+                    &route,
+                    &served.text("manifest-ll.mpd").await,
+                    marks + 1,
+                );
                 assert_smooth_goes_forward(&case, &served.text("Manifest").await);
             }
         }
@@ -1060,11 +1090,15 @@ fn shift(arrival: &mut Arrival, by_us: i64, specs: &[transmux::TrackSpec]) {
     arrival.sample.timing.as_mut().expect("timed").shift(ticks);
 }
 
-/// Gives every sample the time to the next one of its track as its duration, as the demuxers of TS
-/// video and of FLV do.
+/// Gives every picture the time to the next one as its duration, as the demuxers of TS video and of
+/// FLV do. Sound keeps its frame's length, as from those demuxers where the codec states one (AAC);
+/// an FLV sound codec without a stated frame length would be stretched too, and is not covered.
 fn last_until_the_next(arrivals: &mut [Arrival]) {
     let mut last = std::collections::HashMap::new();
     for index in 0..arrivals.len() {
+        if !arrivals[index].video {
+            continue;
+        }
         let Some(before) = last.insert(arrivals[index].track, index) else {
             continue;
         };
@@ -1257,8 +1291,8 @@ async fn slow_pictures_are_served_as_they_come() {
     }
 }
 
-/// A demuxer that gives the last picture and the last audio frame before a jump the length of it
-/// (FLV) leaves both tracks on one timeline after it.
+/// A demuxer that gives the last picture before a jump the length of it (FLV) leaves both tracks on
+/// one timeline after it.
 #[tokio::test]
 async fn audio_and_video_stay_together_when_both_span_the_jump() {
     for jump_us in [8_000_000, 3_600_000_000] {

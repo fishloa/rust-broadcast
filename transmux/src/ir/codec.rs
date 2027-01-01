@@ -523,6 +523,24 @@ impl CodecConfig {
         })
     }
 
+    /// The length of one audio frame, in ticks of `clock`, that the
+    /// configuration declares; `None` where it declares none, and for a codec
+    /// other than AAC.
+    #[cfg(any(feature = "rtp", feature = "flv"))]
+    pub(crate) fn audio_frame_ticks(
+        &self,
+        clock: broadcast_core::timescale::Timescale,
+    ) -> Option<u32> {
+        let CodecConfig::Aac { esds, .. } = self else {
+            return None;
+        };
+        let asc = esds.audio_specific_config().ok()?;
+        let rate = u64::from(asc.effective_sampling_frequency()?);
+        let frame = u64::from(asc.samples_per_frame()?) * u64::from(clock);
+        let ticks = (frame + (rate >> 1)).checked_div(rate)?;
+        u32::try_from(ticks).ok().filter(|ticks| *ticks > 0)
+    }
+
     /// Whether this is an audio codec configuration.
     pub fn is_audio(&self) -> bool {
         matches!(

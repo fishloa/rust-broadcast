@@ -37,7 +37,9 @@ pub mod fragmented;
 pub(crate) mod index;
 pub mod progressive;
 
-pub use fragmented::{FragmentedWriter, RunSample, fragmented_segment, media_fragment_run};
+pub use fragmented::{
+    FragmentedWriter, RunSample, fragmented_segment, fragmented_segment_parts, media_fragment_run,
+};
 pub use progressive::{Interleave, Layout, MovieHeader, ProgressiveWriter, Sink, Write};
 
 /// ISO-639-2 packed language code `und` (undetermined).
@@ -836,6 +838,43 @@ pub struct FragmentTrack<'a> {
     /// The track's `trex` defaults (`§8.8.3`): what a `tfhd`/`trun` field the
     /// layout omits inherits when the `tfhd` states no default of its own.
     pub trex: TrexDefaults,
+}
+
+/// A track that has no sample in a fragment for a stated time.
+///
+/// Written as a `traf` of `tfhd` (`duration-is-empty`, `default_sample_duration`
+/// = `duration`) and `tfdt`, with no `trun`: ISO/IEC 14496-12:2026 §8.8.7
+/// `tf_flags` and §8.8.8 (`private/specs-verified/mpeg/isobmff/fragment-boxes.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct EmptyTrack {
+    /// The `traf.tfhd.track_ID`.
+    pub track_id: TrackId,
+    /// Where the empty time starts (`tfdt`), in the track's timescale.
+    pub base_decode_time: u64,
+    /// How long the track is empty, in the track's timescale.
+    pub duration: u32,
+}
+
+impl EmptyTrack {
+    /// A track empty for `duration` ticks from `base_decode_time`.
+    pub const fn new(track_id: TrackId, base_decode_time: u64, duration: u32) -> Self {
+        Self {
+            track_id,
+            base_decode_time,
+            duration,
+        }
+    }
+}
+
+/// One track's part of a fragment: its samples, or an empty time.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub enum TrackFragment<'a> {
+    /// The track's samples.
+    Samples(FragmentTrack<'a>),
+    /// The track has no sample here.
+    Empty(EmptyTrack),
 }
 
 /// The segment-level choices of one fragment.

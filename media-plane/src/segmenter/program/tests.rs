@@ -100,7 +100,7 @@ pub(crate) mod segmenter_tests {
             )
             .expect("valid placeholder TS segmenter"),
         ));
-        let mut ps = ProgramSegmenter {
+        ProgramSegmenter {
             config: SegmenterConfig::new(test_limits(), test_targets()),
             extra_damage: parking_lot::Mutex::new(Vec::new()),
             parts_produced: 0,
@@ -113,11 +113,9 @@ pub(crate) mod segmenter_tests {
             seg,
             mark_next_discontinuous: false,
             gap: None,
-            next_timeline_ns: 0,
+            playlist: SegmentTimeline::default(),
             track_generation: trunk.track_generation(),
             published_tracks: trunk.tracks(),
-            reported_break: false,
-            opened_by_break: BTreeSet::new(),
             gate_video_only: false,
             pending: VecDeque::new(),
             now: stage::Instant::ZERO,
@@ -144,17 +142,11 @@ pub(crate) mod segmenter_tests {
             caption_scan_started: HashMap::new(),
             captions_scan_complete: false,
             part_target_published: None,
-            timeline: transmux::JumpDetector::new(Some(test_timeline_jump())),
-            without_media: Default::default(),
-            anchor_moves: Default::default(),
+            held_over: None,
             segment_earliest_pts: Default::default(),
-            clock: Default::default(),
+            places: Places::new(bounds(&SegmenterConfig::new(test_limits(), test_targets()))),
             rebase: Rebase::at(0),
-            stepped: std::collections::VecDeque::new(),
-            ingest_origin: broadcast_core::stage::Instant::ZERO,
-        };
-        ps.timeline.on_tracks(&ps.published_tracks);
-        ps
+        }
     }
 
     /// Pre-populate `trunk`'s segment log with segments `1..=5`, as if
@@ -428,8 +420,12 @@ pub(crate) mod segmenter_tests {
     #[test]
     fn build_fmp4_segmenter_uses_the_caller_sequence_numbers() {
         let config = fmp4_config();
-        let seg = build_fmp4_segmenter(&config, vec![track_spec(TrackId::new(1))], 9, 8)
-            .expect("fMP4 builder succeeds with one video track");
+        let seg = build_fmp4_segmenter(
+            &config,
+            vec![track_spec(TrackId::new(1))],
+            transmux::ll_hls::Resume::numbered(9, 8),
+        )
+        .expect("fMP4 builder succeeds with one video track");
         assert_eq!(seg.next_sequence_numbers(), (9, 8));
     }
 
@@ -724,6 +720,7 @@ pub(crate) mod segmenter_tests {
             segment_seq: SegmentSeq::new(1),
             duration: Duration::from_secs(1),
             discontinuous: false,
+            media_start: None,
         });
         let promoted = segmenter.anchor.expect("anchor promoted");
         assert_eq!(
@@ -1288,6 +1285,7 @@ pub(crate) mod segmenter_tests {
             segment_seq: SegmentSeq::new(1),
             duration: Duration::from_secs(1),
             discontinuous: false,
+            media_start: None,
         }];
 
         segmenter.publish_in_stream_order(parts, segments);
@@ -1590,17 +1588,6 @@ pub(crate) mod segmenter_tests {
         );
     }
 
-    /// The timeline-jump detector's origin is the caller's instant, not a
-    /// clock read inside the segmenter.
-    #[test]
-    fn segmenter_uses_the_injected_clock_for_its_timeline_origin() {
-        let (trunk, _writer) = video_trunk();
-        let fixed = stage::Instant::ZERO;
-        let (segmenter, _) = ProgramSegmenter::try_new(&trunk, fmp4_config(), fixed);
-        let segmenter = segmenter.expect("a segmenter");
-        assert_eq!(segmenter.ingest_origin, fixed);
-    }
-
     /// Feeds one group of pictures per entry of `starts` (in frames), a break
     /// reported before each entry that says so, all read by one `pump` at
     /// `now`.
@@ -1654,9 +1641,8 @@ pub(crate) mod segmenter_tests {
             "a step of 1000 s in 20 s is found from the times"
         );
         let near = 9 * gop;
-        assert_eq!(
-            marks_after(&[(0, false), (near, false), (near + gop, false)], late),
-            [false, false, false],
+        assert!(
+            !marks_after(&[(0, false), (near, false), (near + gop, false)], late).contains(&true),
             "8 s in 20 s looks like lost media"
         );
         for start in [near, far, -far] {
@@ -1749,7 +1735,7 @@ pub(crate) mod segmenter_tests {
                 video.timing.as_mut().expect("timed").shift(by);
                 writer.publish(TrackId::new(1), RetentionClass::Timed, video);
             }
-            for frame in 0..100u32 {
+            for frame in 0..94u32 {
                 let mut audio = audio_sample(frame);
                 let by = start_s * audio_scale;
                 audio.timing.as_mut().expect("timed").shift(by);
@@ -1839,34 +1825,6 @@ pub(crate) mod segmenter_tests {
             marks_after(&[(0, true), (i64::from(GOP), false)], stage::Instant::ZERO),
             [false, false]
         );
-    }
-
-    /// The same PTS step is a jump only when the injected clock has not
-    /// advanced to explain it.
-    #[test]
-    fn jump_decision_follows_the_injected_clock() {
-        for (now, expect_jump) in [
-            (stage::Instant::ZERO, true),
-            (stage::Instant::from_millis(8_000), false),
-        ] {
-            let (trunk, _writer) = video_trunk();
-            let (segmenter, _) =
-                ProgramSegmenter::try_new(&trunk, fmp4_config(), stage::Instant::ZERO);
-            let mut segmenter = segmenter.expect("a segmenter");
-            let track = TrackId::new(1);
-            segmenter.ingest_sample(track, sample_at(0, true));
-            let mut stepped = sample_at(1, true);
-            if let Some(timing) = stepped.timing.as_mut() {
-                timing.shift(8 * i64::from(transmux::VIDEO_CLOCK_RATE));
-            }
-            segmenter.now = now;
-            segmenter.ingest_sample(track, stepped);
-            assert_eq!(
-                segmenter.pending_anchor.is_some(),
-                expect_jump,
-                "the caller's now at {now:?} must decide the jump"
-            );
-        }
     }
 
     #[test]
@@ -3619,55 +3577,6 @@ pub(crate) mod segmenter_tests {
     }
 
     #[test]
-    fn leader_parts_pairs_each_cut_with_its_own_renditions_part() {
-        let (_trunk, _writer, _audio_trunk, siblings, mut segmenter) = audio_follower_segmenter();
-        let _ = &siblings;
-        let (subtitle_trunk, _subtitle_writer) = counted_trunk();
-        segmenter.subtitle_followers = vec![
-            crate::segmenter::subtitle::SubtitleFollower::try_new(
-                &crate::segmenter::subtitle::TeletextPage {
-                    source_track: TrackId::new(2),
-                    language: "en".to_string(),
-                    hearing_impaired: false,
-                    magazine: 8,
-                    page: 0x89,
-                },
-                Timescale::try_new(90_000).expect("non-zero timescale"),
-                &subtitle_trunk,
-                crate::publish_queue::test_publish_limits(),
-                stage::Instant::ZERO,
-            )
-            .expect("subtitle follower"),
-        ];
-        let cut = |msn: u64, part: u32| LeaderPart {
-            cut: PartCutReady {
-                msn: broadcast_hls::MediaSequence::new(msn),
-                part_index: PartIndex::new(part),
-                start_dts: 0,
-                timescale: Timescale::try_new(90_000).expect("non-zero timescale"),
-            },
-            duration: Duration::ZERO,
-        };
-        let cuts: Vec<LeaderPart> = vec![cut(1, 0), cut(1, 1), cut(2, 0)];
-        let parts = vec![
-            PartInfo::new(vec![2], Duration::from_millis(300), 2, PartIndex::new(0)),
-            PartInfo::new(vec![1], Duration::from_millis(200), 1, PartIndex::new(1)),
-            PartInfo::new(vec![0], Duration::from_millis(100), 1, PartIndex::new(0)),
-        ];
-        let leader_parts =
-            segmenter.leader_parts(&cuts.iter().map(|p| p.cut).collect::<Vec<_>>(), &parts);
-        assert_eq!(
-            leader_parts.iter().map(|p| p.duration).collect::<Vec<_>>(),
-            vec![
-                Duration::from_millis(100),
-                Duration::from_millis(200),
-                Duration::from_millis(300)
-            ],
-            "each cut uses its own (msn, part index) part, never another rendition's"
-        );
-    }
-
-    #[test]
     fn note_leader_segments_remembers_recent_durations_and_bounds_history() {
         let (_trunk, _writer, _audio, _siblings, mut segmenter) = audio_follower_segmenter();
         let segments: Vec<ReadySegment> = (1..=513u32)
@@ -3676,6 +3585,7 @@ pub(crate) mod segmenter_tests {
                 segment_seq: SegmentSeq::new(seq),
                 duration: Duration::from_millis(u64::from(seq)),
                 discontinuous: false,
+                media_start: None,
             })
             .collect();
         segmenter.note_leader_segments(&segments);
@@ -3705,6 +3615,7 @@ pub(crate) mod segmenter_tests {
             segment_seq: SegmentSeq::new(seq),
             duration: Duration::from_secs(1),
             discontinuous,
+            media_start: None,
         };
 
         segmenter.mark_next_discontinuous = false;

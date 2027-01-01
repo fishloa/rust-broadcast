@@ -1806,6 +1806,7 @@ pub(crate) fn route_handle_for(
         RouteHandle::new(route_config)
             .with_name(route.name.clone())
             .with_input_kind(admin::input_kind_name(&route.input))
+            .with_live_multiplex(route.input.is_live_multiplex())
             .with_source_secrets(route.input.secrets())
             .with_dvr(route.dvr.clone())
             .with_archive_start(archives),

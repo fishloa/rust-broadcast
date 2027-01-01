@@ -12,6 +12,7 @@ All notable changes to this crate are documented here. The format follows
 
 ### Changed
 
+- **Breaking:** a segment without bytes, which stands for time without media (a pause of the video), no longer fails the recording with `ArchiveError::EmptySegment`; the variant is removed. The segment is not recorded, `WriterEvent::WithoutMedia` reports it, and the next segment opens a new period at its own time. The archive format is unchanged (#5310).
 - Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ### Fixed

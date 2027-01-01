@@ -318,8 +318,6 @@ pub(crate) enum ProgramResolution {
 }
 
 use dash_runtime::server::DashWindowSegment;
-/// Re-exported from `dash_runtime::server`: the identity of one DASH Period.
-pub(crate) use dash_runtime::server::PeriodAnchor;
 
 /// The MPEG-2 `program_number` `trunk`'s tracks were declared under, if any.
 fn program_number_of(trunk: &Trunk) -> Option<u16> {
@@ -523,7 +521,7 @@ pub(crate) struct ProgramServing {
 }
 
 /// The primary origin's settings every sibling origin repeats.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct SiblingParams {
     target_duration: Duration,
     part_target: Duration,
@@ -531,6 +529,7 @@ struct SiblingParams {
     continuation: hls_runtime::server::HlsContinuation,
     program_date_time: crate::config::ProgramDateTimeSource,
     hold_cold_playlist: bool,
+    dated_from: hls_runtime::server::ArrivalAnchor,
 }
 
 pub(crate) use crate::defaults::MAX_SUBTITLE_RENDITIONS;
@@ -640,7 +639,7 @@ impl ProgramServing {
     /// segment (see [`PeriodCursor`]).
     fn build_audio_siblings(
         route: &RouteHandle,
-        params: SiblingParams,
+        params: &SiblingParams,
         decls: &[hls_runtime::server::AudioRenditionDecl],
     ) -> Result<
         (Vec<AudioServing>, Vec<Arc<hls_runtime::server::HlsOrigin>>),
@@ -669,7 +668,7 @@ impl ProgramServing {
 
     fn build_dvr_slot(
         route: &RouteHandle,
-        params: SiblingParams,
+        params: &SiblingParams,
         program: ProgramId,
         archive: ArchiveUse,
         previous: Option<&ProgramContinuation>,
@@ -729,7 +728,7 @@ impl ProgramServing {
     }
 
     fn base_hls_config(
-        params: SiblingParams,
+        params: &SiblingParams,
         trunk: Arc<Trunk>,
         container: Container,
     ) -> HlsOriginConfig {
@@ -748,9 +747,10 @@ impl ProgramServing {
         .with_continuation(params.continuation)
         .with_hold_cold_playlist(params.hold_cold_playlist);
         if params.program_date_time == crate::config::ProgramDateTimeSource::Arrival {
-            config = config.with_program_date_time_arrival(Arc::new(|| {
-                jiff::Timestamp::now().as_millisecond()
-            }));
+            let now = Arc::new(|| jiff::Timestamp::now().as_millisecond());
+            config = config
+                .with_program_date_time_arrival(now)
+                .with_arrival_anchor(params.dated_from.clone());
         }
         if matches!(container, Container::Fmp4 | Container::WebVtt) {
             config = config.with_low_latency(params.part_target);
@@ -787,8 +787,9 @@ impl ProgramServing {
             continuation: hls_continuation,
             program_date_time,
             hold_cold_playlist,
+            dated_from: Default::default(),
         };
-        let mut builder = Self::base_hls_config(params, Arc::clone(&trunk), container);
+        let mut builder = Self::base_hls_config(&params, Arc::clone(&trunk), container);
         if let Some(declared) = declared_bandwidth_bps {
             builder = builder.with_declared_bandwidth_bps(declared);
         }
@@ -806,7 +807,7 @@ impl ProgramServing {
         let sibling_decls: &[hls_runtime::server::AudioRenditionDecl] =
             if split_audio { audio_renditions } else { &[] };
         let (audio_servings, sibling_origins) =
-            Self::build_audio_siblings(route, params, sibling_decls)?;
+            Self::build_audio_siblings(route, &params, sibling_decls)?;
 
         if !sibling_origins.is_empty() {
             builder = builder.with_audio_sibling_origins(sibling_origins);
@@ -844,7 +845,7 @@ impl ProgramServing {
         }
 
         let (slot, dvr_feed, dvr_final_polls) =
-            Self::build_dvr_slot(route, params, program, archive, previous, &trunk);
+            Self::build_dvr_slot(route, &params, program, archive, previous, &trunk);
 
         Ok(Arc::new(ProgramServing {
             warms,
@@ -885,14 +886,7 @@ impl ProgramServing {
             audio_rendition_servings: audio_servings,
             track_segments: Default::default(),
             subtitle_servings: Mutex::new(Vec::new()),
-            sibling_params: SiblingParams {
-                target_duration,
-                part_target,
-                window_segments,
-                continuation: hls_continuation,
-                program_date_time,
-                hold_cold_playlist,
-            },
+            sibling_params: params,
         }))
     }
 
@@ -1118,21 +1112,6 @@ impl ProgramServing {
         &self.audio_rendition_servings
     }
 
-    /// Before the first segment closes, `Representation@bandwidth` is estimated
-    /// from its finished parts.
-    pub(crate) fn estimate_rates(&self) {
-        let rates = self.dash.rates();
-        if rates.is_measured() {
-            return;
-        }
-        let (open, _) = self.latest_progress();
-        let parts = self.trunk.parts_in_segment(open);
-        let duration = parts.iter().map(|part| part.duration).sum();
-        let bytes: Vec<Bytes> = parts.into_iter().map(|part| part.bytes).collect();
-        let limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server);
-        rates.estimate(&bytes.concat(), duration, &limits);
-    }
-
     pub(crate) fn subtitle_servings(&self) -> Vec<SubtitleServing> {
         self.subtitle_servings.lock().clone()
     }
@@ -1175,12 +1154,12 @@ impl ProgramServing {
         {
             return None;
         }
-        let params = self.sibling_params;
+        let params = self.sibling_params.clone();
         let mut built = Vec::with_capacity(decls.len());
         for (slot, (decl, identity)) in decls.iter().zip(identities).enumerate() {
             let trunk = Trunk::new(crate::source::live_trunk_config(params.window_segments));
             let builder =
-                ProgramServing::base_hls_config(params, Arc::clone(&trunk), Container::WebVtt)
+                ProgramServing::base_hls_config(&params, Arc::clone(&trunk), Container::WebVtt)
                     .with_playlist_uri(decl.uri.clone());
             let origin = match HlsOrigin::new(builder) {
                 Ok(origin) => Arc::new(origin),
@@ -1299,15 +1278,10 @@ impl ProgramServing {
         {
             let mut cursor = self.dash_cursor.lock();
             let limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server);
-            let mut items = std::iter::from_fn(|| cursor.poll()).inspect(|item| {
-                if let media_plane::trunk::SegmentCursorItem::Segment(entry) = item {
-                    self.dash
-                        .rates()
-                        .measure_tracks(&entry.bytes, entry.duration, &limits);
-                }
-            });
             self.dash
-                .drain(&mut items, |seq| self.ll_hls.init_generation_for(seq));
+                .drain(&mut std::iter::from_fn(|| cursor.poll()), &limits, |seq| {
+                    self.ll_hls.init_generation_for(seq)
+                });
         }
         self.release_expired();
         let mut window = self.dash.window_segments();
@@ -1397,19 +1371,47 @@ impl ProgramServing {
         }
     }
 
-    /// The DASH Period an MPD rendered before this program's first segment lists: the one the
-    /// first segment will open or join under the current init.
-    pub(crate) fn first_period(&self) -> PeriodAnchor {
-        self.dash
-            .first_period(self.ll_hls.current_init_generation())
-    }
-
     fn presentation_origin(&self) -> jiff::Timestamp {
         self.dash.presentation_origin()
     }
 
     fn epoch(&self) -> dash_runtime::server::PresentationEpoch {
         self.dash.epoch()
+    }
+
+    /// The segment being cut: the media its parts hold, the init generation it is cut under and
+    /// whether it opens a new media timeline. `None` once the part ring has dropped its first parts:
+    /// what is left cannot be fetched as the segment.
+    pub(crate) fn open_segment(&self) -> Option<dash_runtime::server::OpenSegment> {
+        let segment = self.trunk.open_segment()?;
+        let parts = self.trunk.parts_in_segment(segment);
+        let first = parts.first()?;
+        if first.part_index.value() > 0 {
+            return None;
+        }
+        let limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server);
+        let mut tracks: Vec<(
+            broadcast_core::ids::TrackId,
+            isobmff::track_select::TrackSpan,
+        )> = Vec::new();
+        for part in &parts {
+            let spans = isobmff::track_select::segment_track_spans(&part.bytes, &limits)
+                .unwrap_or_default();
+            for (track, span) in spans {
+                match tracks.iter_mut().find(|(id, _)| *id == track) {
+                    Some((_, held)) => {
+                        held.duration = held.duration.saturating_add(span.duration);
+                    }
+                    None => tracks.push((track, span)),
+                }
+            }
+        }
+        Some(dash_runtime::server::OpenSegment::new(
+            self.epoch().seq_offset + u64::from(segment.value()),
+            self.ll_hls.init_generation_for(segment),
+            first.discontinuous,
+            tracks,
+        ))
     }
 
     fn continuation(self: &Arc<Self>) -> ProgramContinuation {
@@ -1420,11 +1422,15 @@ impl ProgramServing {
             kept: Some(Arc::clone(self)),
             until: tokio::time::Instant::now().checked_add(self.retention(&window)),
         });
+        let epoch = window.last().map_or_else(
+            || self.epoch(),
+            |last| self.epoch().continued(last.place.number, last.end_ns()),
+        );
         ProgramContinuation {
             window,
             servings,
             tail: hls_runtime::server::OriginTail::of(&self.ll_hls),
-            epoch: self.epoch(),
+            epoch,
             init: self.init_bytes(),
             period: self.dash.period_cursor(),
         }
@@ -1883,6 +1889,13 @@ fn log_writer_event(route: &str, event: dvr_runtime::WriterEvent) {
         WriterEvent::Terminated => {
             tracing::info!(route, policy = "terminate", "DVR recording terminated");
         }
+        WriterEvent::WithoutMedia { seq } => {
+            tracing::debug!(
+                route,
+                seq = seq.value(),
+                "DVR did not record a segment without media; the next opens a period"
+            );
+        }
         WriterEvent::SkippedBeforeInit { seq } => {
             tracing::debug!(
                 route,
@@ -2236,6 +2249,9 @@ pub struct RouteHandle {
     /// for the damage metric's `source` label — the admin API's fixed token
     /// set, [`DEFAULT_INPUT_KIND`] until [`Self::with_input_kind`] is called.
     input_kind: &'static str,
+    /// The input delivers its tracks together as they are made (see
+    /// [`Self::with_live_multiplex`]).
+    live_multiplex: bool,
     /// Per-route DVR config — `None` when not configured, passed to every
     /// [`ProgramServing::new`] built by [`Self::publish_program`].
     dvr_config: Option<crate::dvr::DvrConfig>,
@@ -2359,6 +2375,7 @@ impl RouteHandle {
             programs: RwLock::new(BTreeMap::new()),
             name: DEFAULT_ROUTE_NAME.to_string(),
             input_kind: DEFAULT_INPUT_KIND,
+            live_multiplex: false,
             dvr_config: None,
             archive_floors: Mutex::new(crate::dvr::ArchiveFloors::new()),
             archive_predecessors: Mutex::new(BTreeMap::new()),
@@ -2394,6 +2411,23 @@ impl RouteHandle {
     pub fn with_input_kind(mut self, input_kind: &'static str) -> Self {
         self.input_kind = input_kind;
         self
+    }
+
+    /// Says that the input delivers its tracks together as they are made, so
+    /// that video which delivers nothing while the sound goes on is lost and
+    /// not only later: the LL-HLS parts then go on without it. Off until
+    /// called; an input that fetches each track in pieces of its own leaves
+    /// it off.
+    #[must_use]
+    pub fn with_live_multiplex(mut self, live_multiplex: bool) -> Self {
+        self.live_multiplex = live_multiplex;
+        self
+    }
+
+    /// Whether the input delivers its tracks together as they are made.
+    #[must_use]
+    pub fn live_multiplex(&self) -> bool {
+        self.live_multiplex
     }
 
     /// This route's input kind token — [`DEFAULT_INPUT_KIND`] when the route

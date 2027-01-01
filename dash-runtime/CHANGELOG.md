@@ -3,6 +3,23 @@
 All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
+### Changed
+
+- `server`: the MPD of a window states each segment as it is: a `SegmentTimeline` (`S@t` the earliest presentation time, `S@d` the segment's own duration, a hole in the next `S@t`), `startNumber` the oldest listed segment of the Period (#5385). A Period without a closed segment, and a track without a sample in it, state nothing. `publishTime` is the time of the render, as the caller gives it.
+- `server`: a `DashFlavour::LowLatency` MPD lists the segment being cut, last, when the host states it (`DashServing::open_segment`, `OpenSegment`) and it follows the newest closed segment of the Period.
+- `server`: a segment without a sample of a track, between two that have some, keeps its number in that track's list and shares the time between them; the host answers it with a fragment that states the track empty (`isobmff::track_select::segment_for_track`).
+- `server`: `timeShiftBufferDepth` is the span of the listed segments, until the window has filled once at least its capacity in target durations (it grew with each segment, and a player that joined early took the list's end for the live edge), and never less than the delay asked for. A standard MPD states `minimumUpdatePeriod="PT0S"` (it may change at any time), a low-latency one each part. A low-latency MPD states a `suggestedPresentationDelay` of the length stated for the segment being cut plus the `availabilityTimeOffset`, so it grows with a longer one (a player that takes the end of the list plus `availabilityTimeOffset` as its live edge sits 2 to 4.7 s behind, not 1.5 s).
+- Breaking, `server`:
+  - `render_mpd_at` takes the `DashState` and an `MpdRequest` (`new` and `with_*`) in place of ten arguments; the request also carries the time of the render.
+  - `DashWindowSegment` holds a `SegmentPlace` (`place`: number, position, tracks) in place of `public_seq` and `timeline_position_ns`; `PeriodAnchor` holds one (`first`) in place of `first_public_seq` and `media_start_ns`. These two and `PeriodCursor` are `Clone`, no longer `Copy`.
+  - `DashState::drain` takes the `isobmff::Limits` the segments are read with, and measures the bit rates itself.
+  - Gone because the MPD no longer needs them: `start_number`, `publish_time`, `publish_timestamp`, `DashServing::{first_period, current_init_generation}`, `DashState::{first_period, program_start}`, `DurationError::Unrepresentable`.
+  - No longer public, since only the crate used them: `period_plans`, `PeriodPlan`, `period_runs`, `PeriodRun`, `PeriodDocument`, `render_period_document`, `assemble_mpd`, `first_period`, `PeriodAnchor::{first, with_ordinal}`, `PeriodCursor::{anchor, anchor_for, advance}`, `DashWindowSegment::{new, in_period, as_gap, of_instance}`.
+
+### Fixed
+
+- `server`: the MPD of a stream whose key frames are not at the target duration lists the segments the origin serves, at their own times (it stated the target for each, so players stalled or asked for segments that did not exist).
+
 ### Documentation
 
 - The reference pages moved from the README into one page per subject under `docs/` (`CLIENT.md`, `MUTATION-TABLES.md`, with `COVERAGE.md`), shown in the rustdoc through `pages`; the README is now a short guide with a compiling quick start (#5269).
@@ -10,7 +27,7 @@ All notable changes to dash-runtime will be documented in this file.
 ### Added
 
 - `mpd::list::importable_at`: `importable` at a known time (#5286).
-- `server`: a multiplexed program is one `AdaptationSet` for each audio and video track when the host says that it serves single tracks (`DashServing::serves_tracks`, a provided method that says no; `PeriodDocument::with_serves_tracks`) (#5276). The resources are named `track-{track_id}-{name}`. Among several audio tracks the source's first has `@selectionPriority="2"`. A host that does not, and a program with one track, get the MPD they had.
+- `server`: a multiplexed program is one `AdaptationSet` for each audio and video track when the host says that it serves single tracks (`DashServing::serves_tracks`, a provided method that says no) (#5276). The resources are named `track-{track_id}-{name}`. Among several audio tracks the source's first has `@selectionPriority="2"`. A host that does not, and a program with one track, get the MPD they had.
 - `ingest::takeover` (feature `server`): `Takeover` decides when an Interface 1 source that started again with other settings replaces the running session, from the caller's `TakeoverTimings` (10 s and 30 s on every profile). `DashifIngestSession::{resume_segment, timeline}`, `SegmentHandle::{media, timeline}`, `SegmentStart`, `SegmentMedia` and `Timeline` serve it (#5224).
 - `interface2::sender::Sender::restart` and `cmaf_sender::CmafSender::restart` start a session again after `Stopped` (a 401 or 403), as a new one for a receiver that may have lost its state: what waited is forgotten, the next init or header, current media and manifest go up first, object names keep counting (#5223).
 - `DashConfig::max_doubt` (and `DashTimings`, `with_max_doubt`; 2 minutes on every profile): the longest the client stands still because a clock reading or an MPD may be wrong (#5193).
@@ -22,8 +39,8 @@ All notable changes to dash-runtime will be documented in this file.
 - A `@queryTemplate` with an opening `$` and no closing `$` is undefined (ISO/IEC 23009-1:2026 I.2.2.2): the template is not used as it stands, the Representation is dropped with cause `unusable_url` and is not requested (#5294).
 - A relative `BaseURL` of a Period, Adaptation Set or Representation is reached through every alternative above it (ISO/IEC 23009-1 5.6.5); it kept the best one only, so with one relative Period `BaseURL` a client had no second CDN to go to when the first failed. `@dvb:priority` and `@serviceLocation` are those of the entry with the absolute URL (ETSI TS 103 285 10.8.2.1), so a relative `BaseURL` no longer changes the order of the hosts. The Period of an imported MPD keeps all alternatives too (#5286).
 - An imported MPD of a list presentation with an `@availabilityEndTime` is refused only when that time has passed (5.3.2.6.3 step 1c); any end time made the import fail (#5286).
-- The origin (feature `server`) opens a new Period after a segment that lasted longer than its media (`SegmentEntry::without_media`) (#5260). `Period@start` and the numbers were both counted in target durations, so after a gap in the video every segment was announced earlier than its media, and a player that joined asked for numbers that did not exist yet. `PeriodAnchor::without_media_ns` and `PeriodCursor::time_without_media` carry it; the MPD of a presentation without such a segment is unchanged.
-- `server`: `Representation@bandwidth` states the highest bit rate of the track's segments (`DashState::rates`; a host that serves single tracks calls `TrackRates::measure_tracks` for each segment); it was always `1` (#5276).
+- The origin (feature `server`) states the segments after a gap in the video at their own times: the hole shows in the next `S@t` (#5260). They were counted in target durations, so every one was announced earlier than its media, and a player that joined asked for numbers that did not exist yet.
+- `server`: `Representation@bandwidth` states the highest bit rate of the track's segments (`DashState::rates`); it was always `1` (#5276).
 - A live `SegmentTimeline` without `@startNumber` plays on (#5252). The attribute is 1 when absent, so each refresh of a rolling window gives the segments other numbers, and the client took a new segment for one it already had: about three segments per track played and then nothing, with no error, for any window and refresh interval, since 0.1.0. The same happened when a packager started its numbers again. A segment is now known by its place on the Period's timeline. `ResourceId::Segment::number` is still the `$Number$` while that grows, and otherwise one more than the last segment requested, so it is never the same for two segments.
 - Live Segment Sequences (`S@k`) play on, also with `@startNumber`: the Partial Segments were numbered from the number of the first listed Sequence, so numbers repeated on each refresh and the presentation stopped the same way (#5252).
 - A packager that comes back with another `@timescale`, or with another media time origin and `@presentationTimeOffset`, in the same Period no longer stops the presentation, and a `Period@start` that moves together with its times no longer stalls it (#5252).

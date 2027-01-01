@@ -65,7 +65,8 @@
 //! - **`media.sample.non-sync-first`** (WARNING) — a fragment starts with a
 //!   non-sync sample (DASH-IF IOP 4.3 3.2.1: segments begin with a SAP of
 //!   type 1 or 2; an LL part need not).
-//! - **`media.trun.missing`** (ERROR) — each `traf` needs ≥1 `trun` (§8.8.8).
+//! - **`media.trun.missing`** (ERROR) — each `traf` needs ≥1 `trun` (§8.8.8), unless its `tfhd` states
+//!   `duration-is-empty` (§8.8.7) and a duration.
 //! - **`media.moof.multi-traf`** (INFO) — a fragment carries several tracks;
 //!   GPAC and Bento4 write one, FFmpeg several.
 //! - **`media.mdat.missing`** (ERROR) — a `moof` must be followed by `mdat`
@@ -111,8 +112,9 @@ use isobmff::init_segment::{
 };
 use isobmff::movie_fragment::MFHD;
 use isobmff::movie_fragment::{
-    MovieFragmentBox, MovieFragmentHeaderBox, TFDT, TFHD, TFHD_DEFAULT_BASE_IS_MOOF, TRAF, TRUN,
-    TrackFragmentBaseMediaDecodeTimeBox, TrackFragmentHeaderBox, TrackFragmentRunBox,
+    MovieFragmentBox, MovieFragmentHeaderBox, TFDT, TFHD, TFHD_DEFAULT_BASE_IS_MOOF,
+    TFHD_DURATION_IS_EMPTY, TRAF, TRUN, TrackFragmentBaseMediaDecodeTimeBox,
+    TrackFragmentHeaderBox, TrackFragmentRunBox,
 };
 use isobmff::registered::Brand;
 use isobmff::segments::{FTYP, FileTypeBox, MDAT, MOOF, STYP, SegmentTypeBox};
@@ -876,14 +878,18 @@ fn validate_traf(
         .into_iter()
         .filter(|(t, _)| t == &TRUN)
         .collect();
-    if truns.is_empty() {
+    let empty_for = tfhd
+        .as_ref()
+        .filter(|h| h.flags & TFHD_DURATION_IS_EMPTY != 0)
+        .and_then(|h| h.default_sample_duration);
+    if truns.is_empty() && empty_for.is_none() {
         issues.push(ConformanceIssue::error(
             "media.trun.missing",
             format!("moof #{moof_no}, traf #{traf_no} has no trun (ISO/IEC 14496-12:2026 §8.8.8)"),
         ));
     }
 
-    let mut total_duration: u64 = 0;
+    let mut total_duration = empty_for.map_or(0, u64::from);
     let mut span_known = true;
     // A single `media.sample.zero-duration` per traf, not one per bad sample
     // (audit r05-W30d): a fragment with a broken sample table produced

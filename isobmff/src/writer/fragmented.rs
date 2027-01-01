@@ -7,8 +7,8 @@
 
 use super::index::{WrittenFragment, WrittenTrack};
 use super::{
-    Fragment, FragmentOptions, FragmentTrack, SampleData, SampleMeta, SegmentBrands,
-    TREX_DEFAULT_DESCRIPTION_INDEX, TrackSetup, TrexDefaults,
+    EmptyTrack, Fragment, FragmentOptions, FragmentTrack, SampleData, SampleMeta, SegmentBrands,
+    TREX_DEFAULT_DESCRIPTION_INDEX, TrackFragment, TrackSetup, TrexDefaults,
 };
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, LARGESIZE_SIZE};
 use crate::cenc::{
@@ -25,10 +25,11 @@ use crate::movie_fragment::{
     CENC_AUX_INFO_TYPES, MoofChild, MovieFragmentBox, MovieFragmentHeaderBox,
     SAIZ_SUBSAMPLE_COUNT_SIZE, SAIZ_SUBSAMPLE_ENTRY_SIZE, SAMPLE_FLAG_IS_NON_SYNC,
     SAMPLE_FLAGS_NON_SYNC, SAMPLE_FLAGS_SYNC, SENC_ENTRIES_OFFSET, TFHD_DEFAULT_BASE_IS_MOOF,
-    TRUN_DATA_OFFSET_PRESENT, TRUN_SAMPLE_COMPOSITION_TIME_OFFSET_PRESENT,
-    TRUN_SAMPLE_DURATION_PRESENT, TRUN_SAMPLE_FLAGS_PRESENT, TRUN_SAMPLE_SIZE_PRESENT,
-    TrackFragmentBaseMediaDecodeTimeBox, TrackFragmentBox, TrackFragmentHeaderBox,
-    TrackFragmentRunBox, TrafChild, TrunSample, aux_info_type_of, aux_info_type_parameter_of,
+    TFHD_DEFAULT_SAMPLE_DURATION_PRESENT, TFHD_DURATION_IS_EMPTY, TRUN_DATA_OFFSET_PRESENT,
+    TRUN_SAMPLE_COMPOSITION_TIME_OFFSET_PRESENT, TRUN_SAMPLE_DURATION_PRESENT,
+    TRUN_SAMPLE_FLAGS_PRESENT, TRUN_SAMPLE_SIZE_PRESENT, TrackFragmentBaseMediaDecodeTimeBox,
+    TrackFragmentBox, TrackFragmentHeaderBox, TrackFragmentRunBox, TrafChild, TrunSample,
+    aux_info_type_of, aux_info_type_parameter_of,
 };
 use crate::segments::{MOOF, SegmentTypeBox};
 use alloc::sync::Arc;
@@ -690,6 +691,44 @@ pub fn fragmented_segment(
     tracks: &[FragmentTrack<'_>],
     options: &FragmentOptions<'_>,
 ) -> Result<Fragment> {
+    let parts: Vec<TrackFragment<'_>> =
+        tracks.iter().copied().map(TrackFragment::Samples).collect();
+    fragmented_segment_parts(&parts, options)
+}
+
+/// [`fragmented_segment`] over tracks that may have no sample in this fragment.
+///
+/// The `traf`s and the media follow the order of `parts`. A track given as
+/// [`TrackFragment::Empty`] gets a `traf` with no run and adds nothing to the
+/// `mdat`; a fragment of empty tracks only is `moof` and an `mdat` with no
+/// payload. Empty tracks write the canonical form, so they refuse a
+/// [`FragmentOptions::layout`].
+pub fn fragmented_segment_parts(
+    parts: &[TrackFragment<'_>],
+    options: &FragmentOptions<'_>,
+) -> Result<Fragment> {
+    if options.layout.is_some()
+        && parts
+            .iter()
+            .any(|part| matches!(part, TrackFragment::Empty(_)))
+    {
+        return Err(Error::InvalidInput(
+            "a recorded fragment layout cannot carry an empty track",
+        ));
+    }
+    let tracks: Vec<FragmentTrack<'_>> = parts
+        .iter()
+        .map(|part| match part {
+            TrackFragment::Samples(track) => *track,
+            TrackFragment::Empty(empty) => FragmentTrack {
+                track_id: empty.track_id,
+                base_decode_time: empty.base_decode_time,
+                samples: &[],
+                trex: TrexDefaults::default(),
+            },
+        })
+        .collect();
+    let tracks = tracks.as_slice();
     let styp = options.styp.map(|brands| SegmentTypeBox {
         major_brand: brands.major_brand,
         minor_version: brands.minor_version,
@@ -698,7 +737,7 @@ pub fn fragmented_segment(
 
     let mut moof = match options.layout {
         Some(layout) => layout_moof(tracks, layout, options.sequence_number)?,
-        None => canonical_moof(tracks, options.sequence_number)?,
+        None => canonical_moof(parts, options.sequence_number)?,
     };
 
     let emsg_bytes = event_bytes(options.events)?;
@@ -829,30 +868,49 @@ pub fn fragmented_segment(
 /// One `moof` in this crate's canonical form: per-sample `trun` fields,
 /// `trun`/`tfdt` versions derived from the samples, one run per track and
 /// `default-base-is-moof` addressing.
-fn canonical_moof(tracks: &[FragmentTrack<'_>], sequence_number: u32) -> Result<MovieFragmentBox> {
-    let mut traf_boxes = Vec::with_capacity(tracks.len());
-    for ft in tracks {
-        let description = fragment_description(ft)?;
-        let runs = ft
-            .samples
-            .iter()
-            .map(|s| {
-                Ok(RunSample {
-                    duration: s.meta.duration,
-                    size: s.data.len(),
-                    sync: s.meta.sync,
-                    composition_offset: s.meta.composition_offset,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let (tfhd, trun) = media_fragment_run(ft.track_id, runs.into_iter(), description)?;
-        let tfdt = TrackFragmentBaseMediaDecodeTimeBox::new_v1(ft.base_decode_time);
-        traf_boxes.push(TrackFragmentBox::new(tfhd, Some(tfdt), vec![trun]));
+fn canonical_moof(parts: &[TrackFragment<'_>], sequence_number: u32) -> Result<MovieFragmentBox> {
+    let mut traf_boxes = Vec::with_capacity(parts.len());
+    for part in parts {
+        traf_boxes.push(match part {
+            TrackFragment::Samples(ft) => sample_traf(ft)?,
+            TrackFragment::Empty(empty) => empty_traf(empty),
+        });
     }
     Ok(MovieFragmentBox::new(
         MovieFragmentHeaderBox::new(sequence_number),
         traf_boxes,
     ))
+}
+
+fn sample_traf(ft: &FragmentTrack<'_>) -> Result<TrackFragmentBox> {
+    let description = fragment_description(ft)?;
+    let runs = ft
+        .samples
+        .iter()
+        .map(|s| RunSample {
+            duration: s.meta.duration,
+            size: s.data.len(),
+            sync: s.meta.sync,
+            composition_offset: s.meta.composition_offset,
+        })
+        .collect::<Vec<_>>();
+    let (tfhd, trun) = media_fragment_run(ft.track_id, runs.into_iter(), description)?;
+    let tfdt = TrackFragmentBaseMediaDecodeTimeBox::new_v1(ft.base_decode_time);
+    Ok(TrackFragmentBox::new(tfhd, Some(tfdt), vec![trun]))
+}
+
+fn empty_traf(empty: &EmptyTrack) -> TrackFragmentBox {
+    let tfhd = TrackFragmentHeaderBox::new(
+        TFHD_DURATION_IS_EMPTY | TFHD_DEFAULT_BASE_IS_MOOF | TFHD_DEFAULT_SAMPLE_DURATION_PRESENT,
+        empty.track_id,
+        None,
+        None,
+        Some(empty.duration),
+        None,
+        None,
+    );
+    let tfdt = TrackFragmentBaseMediaDecodeTimeBox::new_v1(empty.base_decode_time);
+    TrackFragmentBox::new(tfhd, Some(tfdt), Vec::new())
 }
 
 /// One `moof` reproducing `layout`, with every sample value its omitted
@@ -2460,5 +2518,95 @@ mod tests {
             .expect("senc present");
         assert_eq!(built.saiz.version, 2);
         assert_eq!(built.saiz.default_sample_info_size, 8 + 2 + 6 * 11_000);
+    }
+
+    fn options(sequence_number: u32) -> FragmentOptions<'static> {
+        FragmentOptions {
+            sequence_number,
+            styp: None,
+            events: &[],
+            layout: None,
+            position: 0,
+        }
+    }
+
+    /// ISO/IEC 14496-12:2026 §8.8.7 `tf_flags` (0x030008 = duration-is-empty,
+    /// default-base-is-moof, default-sample-duration-present) and §8.8.12
+    /// `tfdt` version 1, written out field by field.
+    #[test]
+    fn a_fragment_of_one_empty_track_is_the_standards_bytes() {
+        let parts = [TrackFragment::Empty(EmptyTrack::new(
+            TrackId::new(2),
+            90_000,
+            1000,
+        ))];
+        let fragment = fragmented_segment_parts(&parts, &options(5)).unwrap();
+        let expected: &[u8] = &[
+            0, 0, 0, 72, b'm', b'o', b'o', b'f', //
+            0, 0, 0, 16, b'm', b'f', b'h', b'd', 0, 0, 0, 0, 0, 0, 0, 5, //
+            0, 0, 0, 48, b't', b'r', b'a', b'f', //
+            0, 0, 0, 20, b't', b'f', b'h', b'd', 0, 0x03, 0x00, 0x08, 0, 0, 0, 2, 0, 0, 0x03,
+            0xE8, //
+            0, 0, 0, 20, b't', b'f', b'd', b't', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x5F,
+            0x90, //
+            0, 0, 0, 8, b'm', b'd', b'a', b't',
+        ];
+        assert_eq!(fragment.bytes, expected);
+        assert_eq!(fragment.moof_len, 72);
+    }
+
+    #[test]
+    fn an_empty_track_keeps_its_place_and_the_samples_their_offsets() {
+        let meta = SampleMeta {
+            duration: 40,
+            sync: true,
+            ..SampleMeta::default()
+        };
+        let data = [SampleData {
+            meta: &meta,
+            data: b"abc",
+        }];
+        let sound = |at| TrackFragment::Empty(EmptyTrack::new(TrackId::new(2), at, 480));
+        let picture = TrackFragment::Samples(FragmentTrack {
+            track_id: TrackId::new(1),
+            base_decode_time: 7,
+            samples: &data,
+            trex: TrexDefaults::default(),
+        });
+        for parts in [[picture, sound(9)], [sound(9), picture]] {
+            let fragment = fragmented_segment_parts(&parts, &options(1)).unwrap();
+            let moof_len = fragment.moof_len;
+            let moof = MovieFragmentBox::parse_body_budgeted(
+                &fragment.bytes[BOX_HEADER_MIN_SIZE..moof_len],
+                &mut { crate::limits::TEST_LIMITS.max_zero_width_trun_samples },
+            )
+            .unwrap();
+            let ids: Vec<_> = moof.traf.iter().map(|t| t.tfhd.track_id).collect();
+            let want: Vec<_> = parts
+                .iter()
+                .map(|p| match p {
+                    TrackFragment::Samples(t) => t.track_id,
+                    TrackFragment::Empty(e) => e.track_id,
+                })
+                .collect();
+            assert_eq!(ids, want);
+            let with_samples = moof.traf.iter().find(|t| !t.trun.is_empty()).unwrap();
+            assert_eq!(
+                with_samples.trun[0].data_offset,
+                Some(i32::try_from(moof_len + BOX_HEADER_MIN_SIZE).unwrap())
+            );
+            assert_eq!(&fragment.bytes[moof_len + BOX_HEADER_MIN_SIZE..], b"abc");
+        }
+    }
+
+    #[test]
+    fn an_empty_track_refuses_a_recorded_layout() {
+        let layout = FragmentLayout::compact(&[]).unwrap();
+        let parts = [TrackFragment::Empty(EmptyTrack::new(TrackId::new(1), 0, 1))];
+        let options = FragmentOptions {
+            layout: Some(&layout),
+            ..options(1)
+        };
+        assert!(fragmented_segment_parts(&parts, &options).is_err());
     }
 }

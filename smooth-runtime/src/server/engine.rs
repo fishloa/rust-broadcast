@@ -11,7 +11,8 @@ use media_plane::Trunk;
 use media_plane::egress::{AwaitPolicy, CachePolicy, EgressResponse, ServedEgress};
 use media_plane::ids::SegmentSeq;
 use transmux::{
-    SmoothCodec, SmoothPackager, SmoothStreamType, TrackSpec, resolve_codec, to_smooth_ticks,
+    Sample, SmoothCodec, SmoothPackager, SmoothStreamType, TrackSpec, resolve_codec,
+    to_smooth_ticks,
 };
 
 use crate::demux::{SegmentDemux, Track};
@@ -774,11 +775,15 @@ fn build_plan(
 /// Track ids are 1-based, so the first interleaved track is ordinal 1.
 const FIRST_TRACK_ID: u32 = 1;
 
-/// One track's chunk timeline over the window, in the track's own timeline:
-/// each chunk starts where the previous one ended, and the first starts at its
-/// segment's own absolute first-sample time, so the timeline is stable as the
-/// window slides. After a sample that lasts longer than a fragment can state
-/// (32 bits at 10 MHz, 429 s) the next chunk starts at its own time as well.
+/// One track's chunk timeline over the window, in the track's own timeline.
+/// A chunk always starts at its segment's own first-sample time, so its start
+/// depends on no other segment and never changes while it is listed. It lasts
+/// its fragment's `trun` sum, cut back to the start of the next chunk when the
+/// stated durations run past it, so a chunk's duration only ever gets
+/// shorter, once, when its successor arrives; `c@d` may then be less than the
+/// `trun` sum, and the start names the chunk. A segment that starts at or
+/// before the start of the chunk before it (a clock step back) lists no chunk:
+/// the manifest's starts must rise.
 fn chunk_timeline(
     init: &[u8],
     segments: &[(SegmentSeq, Bytes)],
@@ -792,7 +797,7 @@ fn chunk_timeline(
         reason: error.to_string(),
     })?;
     let mut chunks: Vec<ChunkTiming> = Vec::with_capacity(segments.len());
-    for (sequence, bytes) in segments {
+    for (sequence, bytes) in segments.iter().filter(|(_, bytes)| !bytes.is_empty()) {
         let tracks =
             segment_tracks(&mut demux, bytes).map_err(|reason| SmoothOriginError::Codec {
                 track: spec.track_id.value(),
@@ -804,37 +809,37 @@ fn chunk_timeline(
         let Some(first) = track.samples.first() else {
             continue;
         };
-        // A sample without a `dts` starts at 0; a negative one (only a
-        // rebased B-frame lead-in) has no earlier position to report.
         let timescale = track.spec.timescale;
-        let decode_time = first.timing.and_then(|t| t.dts()).unwrap_or(0).max(0);
-        let absolute = u64::try_from(decode_time).unwrap_or(u64::MAX);
-        let own_start = to_smooth_ticks(absolute, timescale);
-        let start = chunks.last().map_or(own_start, |chunk: &ChunkTiming| {
-            let end = chunk.start.saturating_add(chunk.duration);
-            if chunk.duration < u64::from(u32::MAX) {
-                end
-            } else {
-                end.max(own_start)
-            }
-        });
-        let sequence_number = sequence.value();
-        // The chunk's duration is exactly the fragment's own `trun` sum, so
-        // `Σtrun == c@d` holds by construction; a track the packager refuses
-        // contributes no chunk rather than an empty entry with `d="0"`.
-        let Ok(fragment) =
-            packager.package_track_fragment(&track.spec, &track.samples, sequence_number, start)
-        else {
+        let own_start = to_smooth_ticks(decode_ticks(first), timescale);
+        if chunks.last().is_some_and(|chunk| own_start <= chunk.start) {
+            continue;
+        }
+        let Ok(fragment) = packager.package_track_fragment(
+            &track.spec,
+            &track.samples,
+            sequence.value(),
+            own_start,
+        ) else {
             continue;
         };
-        let duration = fragment.summary.duration;
+        if let Some(before) = chunks.last_mut() {
+            before.duration = before.duration.min(own_start - before.start);
+        }
         chunks.push(ChunkTiming {
             sequence: *sequence,
-            start,
-            duration,
+            start: own_start,
+            duration: fragment.summary.duration,
         });
     }
     Ok(chunks)
+}
+
+/// A sample's decode time in its track's ticks: a sample without a `dts`
+/// starts at 0, and a negative one (only a rebased B-frame lead-in) has no
+/// earlier position to report.
+fn decode_ticks(sample: &Sample) -> u64 {
+    let dts = sample.timing.and_then(|t| t.dts()).unwrap_or(0).max(0);
+    u64::try_from(dts).unwrap_or(u64::MAX)
 }
 
 /// The demuxer's report for a media segment damaged mid-box.
@@ -1100,7 +1105,6 @@ mod tests {
     use media_plane::trunk::SegmentEntry;
     use transmux::avc_config_from_sprop;
     use transmux::ll_hls::LlHlsSegmenter;
-    use transmux::pipeline::Sample;
     use transmux::{CodecConfig, TrackSpec};
 
     use super::*;
@@ -1396,6 +1400,443 @@ mod tests {
             };
             let tfxd = isobmff::smooth::fragment_tfxd(&bytes).expect("a tfxd");
             assert_eq!(tfxd, isobmff::smooth::TfxdBox::new(start, duration));
+        }
+    }
+
+    /// Time the source did not deliver is a segment without bytes: the
+    /// manifest keeps the time (each chunk starts where its segment starts),
+    /// lists no chunk for it, and every chunk it lists serves a fragment.
+    #[test]
+    fn a_segment_without_bytes_leaves_its_time_unlisted_and_the_rest_in_place() {
+        const TICKS_PER_S: u64 = 10_000_000;
+        let patterns: [&[bool]; 6] = [
+            &[false, true, false],
+            &[false, true, true, false],
+            &[true, false, false],
+            &[false, false, true],
+            &[true, true, false, true, true],
+            &[false, true, true, false, true],
+        ];
+        for pattern in patterns {
+            let mut route = publish(vec![video_spec()]);
+            let mut segmenter = LlHlsSegmenter::with_part_target(
+                route.specs(),
+                transmux::VIDEO_CLOCK_TIMESCALE,
+                std::time::Duration::from_secs(2),
+                std::time::Duration::from_millis(500),
+                test_harness::pending_limits(),
+            )
+            .expect("segmenter builds");
+            let video = TrackId::new(1);
+            let frames = u32::try_from(pattern.len()).expect("short") * FRAMES_PER_SEGMENT;
+            for frame in 0..frames {
+                let sample = Sample::new(vec![0; 9], None, None, Some(FRAME_DUR), frame % 60 == 0);
+                segmenter
+                    .push(video, sample.expect("valid timing"))
+                    .expect("push");
+            }
+            segmenter.flush().expect("flush");
+            route.init = segmenter.init_segment().expect("init");
+            let segments = segmenter.take_ready_segments().into_iter();
+            route.published = (1..)
+                .map(SegmentSeq::new)
+                .zip(segments.zip(pattern))
+                .map(|(seq, (segment, empty))| {
+                    let bytes = if *empty {
+                        Bytes::new()
+                    } else {
+                        Bytes::from(segment.bytes)
+                    };
+                    (seq, bytes)
+                })
+                .collect();
+            assert_eq!(route.published.len(), pattern.len());
+
+            let origin = origin(&route);
+            let manifest = manifest(&route);
+            let stream = &manifest.streams[0];
+            let chunks = stream
+                .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+                .expect("chunks");
+            let expected: Vec<(u64, u64)> = (0u64..)
+                .zip(pattern)
+                .filter(|(_, empty)| !**empty)
+                .map(|(at, _)| (at * 2 * TICKS_PER_S, 2 * TICKS_PER_S))
+                .collect();
+            assert_eq!(chunks, expected, "{pattern:?}");
+            for (start, _) in chunks {
+                let response =
+                    fragment_request(&origin, keys(&route)[0], stream.qualities[0].bitrate, start);
+                assert!(!fragment_bytes(response).is_empty(), "{pattern:?} {start}");
+            }
+        }
+    }
+
+    /// A stretch of both or one of the tracks the source did not deliver.
+    struct Outage {
+        at_frame: u32,
+        seconds: u64,
+        video: bool,
+        audio: bool,
+    }
+
+    /// Where each segment's pictures start against a continuous timeline, in
+    /// ticks of the video clock: a last picture stated too long overlaps the
+    /// next segment (`Overlap`), a decode time jitters (`Jitter`), the clock
+    /// steps back from segment 6 on (`StepBack`; a step of 10 s puts the
+    /// segments behind it before the start of the chunk listed already).
+    #[derive(Clone, Copy)]
+    enum Shape {
+        Steady,
+        Overlap,
+        Jitter,
+        StepBack { ticks: i64, leaves_out: bool },
+    }
+
+    impl Shape {
+        fn shift(self, segment: usize) -> i64 {
+            const FRAME: i64 = 3_000;
+            let pattern = i64::try_from(segment * 37 % 121).expect("small") - 60;
+            match self {
+                Shape::Steady => 0,
+                Shape::Overlap => -[0, FRAME, 1, 0, 2 * FRAME, 270][segment % 6],
+                Shape::Jitter if segment > 0 => pattern * 90,
+                Shape::Jitter => 0,
+                Shape::StepBack { ticks, .. } if segment >= 6 => -ticks,
+                Shape::StepBack { .. } => 0,
+            }
+        }
+    }
+
+    type Located = ([u8; 4], std::ops::Range<usize>);
+
+    fn children(data: &[u8], range: std::ops::Range<usize>) -> Vec<Located> {
+        let mut found = Vec::new();
+        let mut at = range.start;
+        while at + 8 <= range.end {
+            let size = u32::from_be_bytes(data[at..at + 4].try_into().expect("four")) as usize;
+            let kind: [u8; 4] = data[at + 4..at + 8].try_into().expect("four");
+            if size < 8 || at + size > range.end {
+                break;
+            }
+            found.push((kind, at + 8..at + size));
+            at += size;
+        }
+        found
+    }
+
+    /// `segment` with the `tfdt` of `track` moved by `by` ticks.
+    fn moved(segment: &[u8], track: u32, by: i64) -> Bytes {
+        let mut out = segment.to_vec();
+        for (_, moof) in children(segment, 0..segment.len())
+            .into_iter()
+            .filter(|(kind, _)| kind == b"moof")
+        {
+            for (_, traf) in children(segment, moof)
+                .into_iter()
+                .filter(|(kind, _)| kind == b"traf")
+            {
+                let parts = children(segment, traf);
+                let part = |name: &[u8; 4]| {
+                    parts
+                        .iter()
+                        .find(|(k, _)| k == name)
+                        .expect("box")
+                        .1
+                        .clone()
+                };
+                let tfhd = part(b"tfhd");
+                let id = u32::from_be_bytes(
+                    segment[tfhd.start + 4..tfhd.start + 8]
+                        .try_into()
+                        .expect("four"),
+                );
+                if id != track {
+                    continue;
+                }
+                let tfdt = part(b"tfdt");
+                let time = tfdt.start + 4;
+                if segment[tfdt.start] == 0 {
+                    let was = i64::from(u32::from_be_bytes(
+                        segment[time..time + 4].try_into().expect("four"),
+                    ));
+                    let now = u32::try_from((was + by).max(0)).expect("a time");
+                    out[time..time + 4].copy_from_slice(&now.to_be_bytes());
+                } else {
+                    let was = i64::try_from(u64::from_be_bytes(
+                        segment[time..time + 8].try_into().expect("eight"),
+                    ))
+                    .expect("a time");
+                    let now = u64::try_from((was + by).max(0)).expect("a time");
+                    out[time..time + 8].copy_from_slice(&now.to_be_bytes());
+                }
+            }
+        }
+        Bytes::from(out)
+    }
+
+    /// One source: its clocks, its outages and one picture that lasts longer
+    /// than the others (`(frame, seconds)`).
+    struct Source {
+        shape: Shape,
+        name: &'static str,
+        video_rate: u32,
+        frame_duration: u32,
+        audio_rate: u32,
+        audio_frame: u32,
+        outages: &'static [Outage],
+        long_frame: Option<(u32, u64)>,
+    }
+
+    const SOURCE_FRAMES: u32 = 1500;
+    const WINDOW_SEGMENTS: usize = 6;
+
+    const fn outage(at_frame: u32, seconds: u64, video: bool, audio: bool) -> Outage {
+        Outage {
+            at_frame,
+            seconds,
+            video,
+            audio,
+        }
+    }
+
+    const fn source(
+        name: &'static str,
+        video_rate: u32,
+        frame_duration: u32,
+        audio_rate: u32,
+        outages: &'static [Outage],
+        long_frame: Option<(u32, u64)>,
+    ) -> Source {
+        Source {
+            shape: Shape::Steady,
+            name,
+            video_rate,
+            frame_duration,
+            audio_rate,
+            audio_frame: AAC_FRAME_DUR,
+            outages,
+            long_frame,
+        }
+    }
+
+    fn shaped(name: &'static str, shape: Shape) -> Source {
+        Source {
+            shape,
+            ..source(name, 90_000, 3_000, 48_000, &[], None)
+        }
+    }
+
+    fn lossy_route(source: &Source) -> Route {
+        let video = TrackId::new(1);
+        let audio = TrackId::new(2);
+        let mut video_spec = video_spec();
+        video_spec.timescale = test_harness::values::timescale(source.video_rate);
+        let mut audio_spec = audio_spec(2);
+        audio_spec.timescale = test_harness::values::timescale(source.audio_rate);
+        let specs = vec![video_spec, audio_spec];
+        let mut segmenter = LlHlsSegmenter::with_part_target(
+            specs.clone(),
+            transmux::VIDEO_CLOCK_TIMESCALE,
+            std::time::Duration::from_secs(2),
+            std::time::Duration::from_millis(500),
+            test_harness::pending_limits(),
+        )
+        .expect("segmenter builds");
+        let (video_rate, audio_rate) = (u64::from(source.video_rate), u64::from(source.audio_rate));
+        let (mut video_time, mut audio_time) = (0u64, 0u64);
+        for frame in 0..SOURCE_FRAMES {
+            for lost in source.outages.iter().filter(|o| o.at_frame == frame) {
+                if lost.video {
+                    segmenter
+                        .leave_gap(video, lost.seconds * video_rate)
+                        .expect("gap");
+                    video_time += lost.seconds * video_rate;
+                }
+                if lost.audio {
+                    segmenter
+                        .leave_gap(audio, lost.seconds * audio_rate)
+                        .expect("gap");
+                    audio_time += lost.seconds * audio_rate;
+                }
+            }
+            let duration = match source.long_frame {
+                Some((at, seconds)) if at == frame => {
+                    u32::try_from(seconds * video_rate).expect("a duration")
+                }
+                _ => source.frame_duration,
+            };
+            let picture = Sample::new(vec![0; 9], None, None, Some(duration), frame % 60 == 0);
+            segmenter
+                .push(video, picture.expect("valid timing"))
+                .expect("push");
+            video_time += u64::from(duration);
+            while audio_time * video_rate <= video_time * audio_rate {
+                let sound = Sample::new(vec![0x5A; 9], None, None, Some(source.audio_frame), true);
+                segmenter
+                    .push(audio, sound.expect("valid timing"))
+                    .expect("push");
+                audio_time += u64::from(source.audio_frame);
+            }
+        }
+        segmenter.flush().expect("flush");
+        let init = segmenter.init_segment().expect("init");
+        let published = (1..)
+            .map(SegmentSeq::new)
+            .zip(
+                segmenter
+                    .take_ready_segments()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, segment)| moved(&segment.bytes, 1, source.shape.shift(at))),
+            )
+            .collect();
+        Route {
+            trunk: big_trunk(),
+            init,
+            published,
+            specs,
+        }
+    }
+
+    /// Slide the window over every segment of `source`: a chunk keeps its
+    /// start for as long as it is listed and its duration only ever gets
+    /// shorter, once, by the overlap with its successor, the manifest states
+    /// what the plan holds with rising starts, and every listed chunk serves
+    /// a fragment that carries the listed start.
+    fn assert_chunks_keep_their_times(source: &Source) {
+        let name = source.name;
+        let route = lossy_route(source);
+        assert!(route.published.len() > WINDOW_SEGMENTS, "{name}");
+        let (origin, window) = sliding(&route, WINDOW_SEGMENTS);
+        let mut first_seen: std::collections::HashMap<(String, u32), (u64, u64, u32)> =
+            std::collections::HashMap::new();
+        for first in 0..=route.published.len() - WINDOW_SEGMENTS {
+            *locked(&window) = route.published[first..first + WINDOW_SEGMENTS].to_vec();
+            let plan = origin.snapshot().ok().expect("a snapshot").plan;
+            let manifest = SmoothManifest::parse(
+                &match render(&origin) {
+                    EgressResponse::Ready { body, .. } => body,
+                    other => panic!("{name}: {other:?}"),
+                },
+                test_harness::limits::smooth_limits(),
+            )
+            .expect("manifest parses");
+            for (stream, index) in plan.streams.iter().zip(&manifest.streams) {
+                let listed = index
+                    .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+                    .unwrap_or_else(|e| panic!("{name} window {first}: {e}"));
+                let held: Vec<(u64, u64)> = stream
+                    .chunks
+                    .iter()
+                    .map(|c| (c.start, c.duration))
+                    .collect();
+                assert_eq!(listed, held, "{name} window {first}");
+                let mut demux = SegmentDemux::new(&route.init, test_harness::isobmff_limits())
+                    .expect("init demuxes");
+                let carrying: Vec<SegmentSeq> = locked(&window)
+                    .iter()
+                    .filter(|(_, bytes)| {
+                        segment_tracks(&mut demux, bytes).is_ok_and(|tracks| {
+                            find_track(&tracks, stream.key).is_some_and(|t| !t.samples.is_empty())
+                        })
+                    })
+                    .map(|(sequence, _)| *sequence)
+                    .collect();
+                let listed_sequences: Vec<SegmentSeq> =
+                    stream.chunks.iter().map(|c| c.sequence).collect();
+                if matches!(
+                    source.shape,
+                    Shape::StepBack {
+                        leaves_out: true,
+                        ..
+                    }
+                ) {
+                    assert!(
+                        listed_sequences.iter().all(|s| carrying.contains(s)),
+                        "{name} window {first}"
+                    );
+                } else {
+                    assert_eq!(listed_sequences, carrying, "{name} window {first}");
+                }
+                assert!(
+                    held.windows(2).all(|w| w[0].0 < w[1].0),
+                    "{name} window {first}: {held:?}"
+                );
+                for chunk in &stream.chunks {
+                    let at = (stream.key.name(), chunk.sequence.value());
+                    let seen =
+                        first_seen
+                            .entry(at.clone())
+                            .or_insert((chunk.start, chunk.duration, 0));
+                    assert_eq!(seen.0, chunk.start, "{name} window {first}: {at:?} moved");
+                    assert!(chunk.duration <= seen.1, "{name} window {first}: {at:?}");
+                    if chunk.duration < seen.1 {
+                        seen.1 = chunk.duration;
+                        seen.2 += 1;
+                    }
+                    assert!(seen.2 <= 1, "{name} window {first}: {at:?} shortened twice");
+                    let response =
+                        fragment_request(&origin, stream.key, stream.bitrate, chunk.start);
+                    let bytes = fragment_bytes(response);
+                    let tfxd = isobmff::smooth::fragment_tfxd(&bytes).expect("a tfxd");
+                    assert_eq!(tfxd.fragment_absolute_time(), chunk.start, "{name} {at:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_chunk_keeps_its_start_and_only_ever_gets_shorter_once() {
+        const BOTH: &[Outage] = &[outage(510, 6, true, true)];
+        const SOUND: &[Outage] = &[outage(510, 6, false, true)];
+        const PICTURES: &[Outage] = &[outage(510, 6, true, false)];
+        const SHORT: &[Outage] = &[outage(510, 1, true, true)];
+        const HALF: &[Outage] = &[outage(510, 1, true, false)];
+        const TWICE: &[Outage] = &[outage(300, 6, true, true), outage(900, 3, false, true)];
+        const LONG: &[Outage] = &[outage(300, 500, true, true)];
+        let sources = [
+            source("both lost", 90_000, 3_000, 48_000, BOTH, None),
+            source("sound lost", 90_000, 3_000, 48_000, SOUND, None),
+            source("pictures lost", 90_000, 3_000, 48_000, PICTURES, None),
+            source("1.5 s", 90_000, 3_000, 48_000, SHORT, None),
+            source("1 s of pictures", 90_000, 3_000, 48_000, HALF, None),
+            source("two outages", 90_000, 3_000, 48_000, TWICE, None),
+            source("500 s lost", 90_000, 3_000, 48_000, LONG, None),
+            source("no loss 90000/48000", 90_000, 3_000, 48_000, &[], None),
+            source("no loss 90000/44100", 90_000, 3_000, 44_100, &[], None),
+            source("no loss 30000/1001", 30_000, 1_001, 48_000, &[], None),
+            source("lost 30000/1001/44100", 30_000, 1_001, 44_100, BOTH, None),
+            source("long picture", 90_000, 3_000, 48_000, &[], Some((400, 3))),
+            source(
+                "long picture, loss",
+                30_000,
+                1_001,
+                44_100,
+                SOUND,
+                Some((200, 3)),
+            ),
+        ];
+        let shaped_sources = [
+            shaped("stated a frame too long", Shape::Overlap),
+            shaped("60 ms jitter", Shape::Jitter),
+            shaped(
+                "clock back one frame",
+                Shape::StepBack {
+                    ticks: 3_000,
+                    leaves_out: false,
+                },
+            ),
+            shaped(
+                "clock back 10 s",
+                Shape::StepBack {
+                    ticks: 900_000,
+                    leaves_out: true,
+                },
+            ),
+        ];
+        for source in sources.iter().chain(&shaped_sources) {
+            assert_chunks_keep_their_times(source);
         }
     }
 
@@ -2133,8 +2574,10 @@ mod tests {
             .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
             .expect("chunks");
         let first = chunks.first().expect("a first chunk").0;
-        let (last_start, last_duration) = chunks.last().copied().expect("a last chunk");
-        let end = last_start.checked_add(last_duration).expect("the end fits");
+        let (last_start, stated_duration) = chunks.last().copied().expect("a last chunk");
+        let end = last_start
+            .checked_add(stated_duration)
+            .expect("the end fits");
         for start in [first.checked_sub(1), Some(end), Some(u64::MAX)]
             .into_iter()
             .flatten()

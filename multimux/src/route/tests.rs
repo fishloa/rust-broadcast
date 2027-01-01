@@ -745,7 +745,8 @@ mod program_registry_tests {
     }
 
     fn seg(seq: u32, duration: Duration) -> transmux::ll_hls::SegmentInfo {
-        transmux::ll_hls::SegmentInfo::new(vec![seq as u8; 8], duration, seq).with_part_count(1)
+        let bytes = crate::testutil::video_segment(seq, duration * (seq - 1), duration);
+        transmux::ll_hls::SegmentInfo::new(bytes, duration, seq).with_part_count(1)
     }
 
     /// **The headline per-program-serving-state test (issue #805 task 6).**
@@ -3038,7 +3039,7 @@ mod program_registry_tests {
         assert_eq!(crate::testutil::get_bytes(&app, segment).await.0, ok);
         let (status, mpd) = crate::testutil::get_bytes(&app, "/cam/manifest.mpd").await;
         assert_eq!(status, ok);
-        assert_eq!(String::from_utf8_lossy(&mpd).matches("<Period").count(), 2);
+        assert_eq!(String::from_utf8_lossy(&mpd).matches("<Period").count(), 1);
 
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(old.strong_count(), 0, "the replaced session is freed");
@@ -3046,11 +3047,11 @@ mod program_registry_tests {
             crate::testutil::get_bytes(&app, segment).await.0,
             axum::http::StatusCode::NOT_FOUND
         );
-        let (status, mpd) = crate::testutil::get_bytes(&app, "/cam/manifest.mpd").await;
-        assert_eq!(status, ok);
         assert_eq!(
-            String::from_utf8_lossy(&mpd).matches("<Period").count(),
-            1,
+            crate::testutil::get_bytes(&app, "/cam/manifest.mpd")
+                .await
+                .0,
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
             "nothing that is no longer served stays listed"
         );
     }
@@ -3068,12 +3069,12 @@ mod program_registry_tests {
             let window = serving.dash_window_segments();
             assert_eq!(window.len(), trunks.len().min(RETAINED_WINDOW));
             for segment in &window {
-                let path = format!("/cam/seg-1-{}.m4s", segment.public_seq);
+                let path = format!("/cam/seg-1-{}.m4s", segment.place.number);
                 let (status, _) = crate::testutil::get_bytes(&app, &path).await;
                 assert_eq!(status, axum::http::StatusCode::OK, "{path}");
             }
             assert_eq!(live(&trunks), window.len());
-            let evicted = window[0].public_seq.checked_sub(2);
+            let evicted = window[0].place.number.checked_sub(2);
             if let Some(evicted) = evicted.filter(|n| *n > 0) {
                 let (status, _) =
                     crate::testutil::get_bytes(&app, &format!("/cam/seg-1-{evicted}.m4s")).await;
@@ -3120,7 +3121,7 @@ mod program_registry_tests {
             trunks.push(session(&next, 1));
             route.retire();
             route = next;
-            let first = route.window_segments(SPTS_PROGRAM_ID)[0].public_seq;
+            let first = route.window_segments(SPTS_PROGRAM_ID)[0].place.number;
             assert!(first > newest);
             newest = first;
         }
@@ -3146,7 +3147,7 @@ mod program_registry_tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(gone.strong_count(), 0);
         session(&new, 1);
-        assert_eq!(new.window_segments(SPTS_PROGRAM_ID)[0].public_seq, 4);
+        assert_eq!(new.window_segments(SPTS_PROGRAM_ID)[0].place.number, 4);
         let serving = new.serving(SPTS_PROGRAM_ID).expect("published");
         assert_eq!(serving.dash_window_segments().len(), 1);
     }

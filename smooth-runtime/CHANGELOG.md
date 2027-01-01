@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The origin's manifest no longer moves a chunk's start time while the chunk is listed. After time the source did not deliver, every chunk listed after it changed its start each time an older segment left the window (6 s lost, 5 of 5 later chunks per track), and the start is the chunk's name in the fragment URL, so a player could miss it or fetch it twice. A chunk now always starts at its own segment's first sample. Where the stated durations of a chunk run past the start of the next one, its listed duration ends there instead (`c@d` may be less than the fragment's `trun` sum); a segment that starts at or before the start of the chunk before it (a clock step back) lists no chunk.
+
 ### Added
 
 - `SmoothClientConfig::{max_streams, max_chunks, max_inflight_fragments}` (and `SmoothTuning`, each with a `with_*` setter) bound the streams played (8/16/32/64 by profile), the chunks all plans hold (100 000/200 000/800 000/3 200 000) and the fragment fetches outstanding (4/8/16/32; a stream whose first fragment is missing goes first) (#5193). Over a limit the first video and the first audio stream with a playable codec are kept, then the others in manifest order; the rest are left out and reported as one `Damage` (`TrackDropped`, cause `LimitExceeded`). A 291 KB manifest of 1000 streams took 2 GB and started 1000 fetches at once; it takes 17 MiB and 8 streams.

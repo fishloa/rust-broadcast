@@ -24,6 +24,21 @@ use multimux::route::RouteHandle;
 use transmux::ll_hls::SegmentInfo;
 use transmux::{CodecConfig, TrackSpec};
 
+fn media_segment() -> Vec<u8> {
+    let sample =
+        transmux::pipeline::Sample::new(vec![0x33; 8], Some(0), Some(0), Some(360_000), true)
+            .expect("sample");
+    transmux::pipeline::build_media_segment(
+        1,
+        &[transmux::pipeline::FragmentTrackData::new(
+            TrackId::new(1),
+            0,
+            std::slice::from_ref(&sample),
+        )],
+    )
+    .expect("segment")
+}
+
 fn make_app() -> (axum::Router, Arc<RouteHandle>) {
     let store = Arc::new(RouteHandle::new(
         RouteConfig::default()
@@ -48,7 +63,7 @@ fn make_app() -> (axum::Router, Arc<RouteHandle>) {
     store
         .add_segment(
             ProgramId::new(0),
-            SegmentInfo::new(vec![0x33; 16], Duration::from_secs(4), 1).with_part_count(1),
+            SegmentInfo::new(media_segment(), Duration::from_secs(4), 1).with_part_count(1),
         )
         .expect("add_segment");
 
@@ -178,7 +193,7 @@ async fn segment_with_gzip_accepted_no_encoding_and_range_exact() {
         .await
         .unwrap()
         .to_vec();
-    assert_eq!(body, vec![0x33u8; 4]);
+    assert_eq!(body, media_segment()[..4]);
 }
 
 #[tokio::test]

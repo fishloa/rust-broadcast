@@ -115,16 +115,22 @@ fn a_sequence_beyond_u32_is_refused_without_a_plan() {
 }
 
 #[test]
-fn an_empty_segment_is_refused() {
+fn a_segment_without_media_is_not_recorded_and_the_next_opens_a_period() {
     let mut writer = fmp4_writer(periods(5));
     with_init(&mut writer, 0);
-    let error = writer
-        .on_item(Instant::ZERO, None, &item(0, 0, 0, false))
-        .expect_err("must refuse");
-    assert!(matches!(
-        error,
-        ArchiveError::EmptySegment { seq, .. } if seq == SegmentSeq::new(0)
-    ));
+    step_item(&mut writer, Instant::ZERO, None, item(0, 100, 0, false));
+    let step = writer
+        .on_item(Instant::ZERO, None, &item(1, 0, 0, false))
+        .expect("time without media is no failure");
+    assert!(matches!(step, Step::Idle));
+    step_item(&mut writer, Instant::ZERO, None, item(2, 100, 0, false));
+    assert_eq!(writer.counters().segments, 2);
+    let log = events(&mut writer);
+    assert!(log.contains(&WriterEvent::WithoutMedia {
+        seq: SegmentSeq::new(1)
+    }));
+    let opened: Vec<RollReason> = opened_events(&log).iter().map(|o| o.1).collect();
+    assert_eq!(opened, [RollReason::First, RollReason::SequenceGap]);
 }
 
 #[test]

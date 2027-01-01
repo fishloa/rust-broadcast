@@ -52,7 +52,8 @@ use crate::init_segment::{
 use crate::limits::Limits;
 use crate::metadata::MovieMetadata;
 use crate::movie_fragment::{
-    MovieFragmentBox, SAMPLE_FLAG_IS_NON_SYNC, TrackFragmentBox, TrafChild, apply_trex_defaults,
+    MovieFragmentBox, SAMPLE_FLAG_IS_NON_SYNC, TFHD_DURATION_IS_EMPTY, TrackFragmentBox, TrafChild,
+    apply_trex_defaults,
 };
 use crate::plan::{BoxPosition, SamplePlan, TopLevelBox, sample_description, sample_table};
 use crate::sample_groups::{SampleGroupDescriptionBox, SampleToGroupBox};

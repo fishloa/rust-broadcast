@@ -281,6 +281,9 @@ struct StreamTrackState {
     /// The next sample is placed by its source time, beside the other tracks,
     /// and not where this track's own media ended.
     joins: bool,
+    /// The source's time of the picture that ended a wait for one, and where
+    /// that is on the segmentation timeline.
+    resync: Option<(f64, f64)>,
     /// Where the track's media on the timeline that the source is on starts
     /// and ends, in seconds of the source's clock.
     source: Option<(f64, f64)>,
@@ -299,6 +302,7 @@ impl StreamTrackState {
             waits: false,
             needs_rap: false,
             joins: false,
+            resync: None,
             source: None,
             spec,
             pending: PendingBuf::new(),
@@ -679,7 +683,7 @@ impl StreamingTsHlsSegmenter {
     /// from `next_sequence` (0-based, matching
     /// [`SegmentSummary::sequence`](crate::mux_stage::SegmentSummary::sequence)'s own
     /// convention) rather than [`Self::new`]'s implicit `0` — the classic-TS
-    /// analogue of [`crate::ll_hls::LlHlsSegmenter::with_part_target_at`]: a
+    /// analogue of [`crate::ll_hls::LlHlsSegmenter::with_part_target_resuming`]: a
     /// segmenter rebuilt after a track-set change, or built against a
     /// `Trunk` that already holds segments from an earlier `SegmentWriter`,
     /// must resume numbering from there rather than renumbering from 0
@@ -886,7 +890,25 @@ impl StreamingTsHlsSegmenter {
                 self.pending_discontinuity = self.total_segments > 0;
                 self.discontinuity_at_resync = false;
             }
+            // What the others deliver from before this picture comes late, and it goes on behind
+            // what they played meanwhile.
+            let ends = self.tracks.iter().filter(|t| t.started);
+            let ends = ends.map(StreamTrackState::end_secs).fold(0.0, f64::max);
+            let anchor = &mut self.tracks[self.anchor];
+            let behind = ends - anchor.end_secs();
+            if behind > self.timings.catch_up_hold.as_secs_f64() {
+                let gap = anchor.ticks(behind);
+                anchor.pending.skip(gap);
+                self.segment_mark = self.segment_mark.saturating_add(gap);
+            }
+            let at = source_secs(&sample, anchor.spec.timescale);
+            let resync = at.map(|at| (at, anchor.end_secs()));
             idx = self.anchor;
+            for track in &mut self.tracks {
+                track.joins |= track.started && resync.is_some();
+                track.resync = resync;
+            }
+            self.tracks[idx].joins = false;
         }
 
         let target_ticks = if self.break_at_rap {
@@ -1031,6 +1053,9 @@ impl StreamingTsHlsSegmenter {
             return track.end_secs();
         }
         let at = source_secs(sample, track.spec.timescale);
+        if let Some((at, (since, place))) = at.zip(track.resync) {
+            return track.secs(track.ticks(place + at - since));
+        }
         let start = match at.and_then(|at| self.beside(idx, at)) {
             Some((other, apart)) => (self.tracks[other].end_secs() + apart).max(0.0),
             None => {
@@ -1066,6 +1091,7 @@ impl StreamingTsHlsSegmenter {
             return false;
         }
         track.joins = false;
+        track.resync = None;
         let gap = at.saturating_sub(end);
         if !track.pending.lengthen_last(gap) {
             track.pending.skip(gap);
@@ -1204,6 +1230,10 @@ impl StreamingTsHlsSegmenter {
         let unannounced = Error::UnannouncedTrack { track: track_id };
         let idx = self.tracks.iter().position(live);
         let mut idx = idx.ok_or(unannounced.clone())?;
+        if self.awaiting_idr || self.tracks[idx].joins {
+            // Its next sample is placed by its time.
+            return Ok(());
+        }
         if !self.tracks[idx].pending.lengthen_last(ticks) {
             if !self.tracks[idx].pending.is_empty() {
                 self.flush_inner()?;
@@ -1723,7 +1753,7 @@ impl StreamingTsHlsSegmenter {
                     samples: u32::try_from(n).unwrap_or(u32::MAX),
                 });
             }
-            t.pending.drain(..n);
+            t.pending.drain(0..n);
         }
         if deferred.is_none() {
             self.set_segment_progress(0);
