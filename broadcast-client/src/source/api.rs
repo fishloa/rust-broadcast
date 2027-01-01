@@ -6,10 +6,10 @@ use alloc::vec::Vec;
 use http::{HeaderMap, StatusCode};
 
 use broadcast_auth::AuthState;
-use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use broadcast_net::mono_utc::MonoUtc;
 use buffering_runtime::Hint;
+use transmux::TimelineStep;
 
 use crate::ConnId;
 use crate::error::{Error, TransportError};
@@ -35,10 +35,8 @@ pub(crate) enum Said {
     InFlight(u64),
     /// The media starts over at the caller's wish.
     Restarted,
-    /// The demuxer's clock jumped.
-    ClockJump,
-    /// One track's timeline was re-anchored: re-arm its join without a clock jump.
-    Rejoin(TrackId),
+    /// The demuxer's clock jumped; a `None` step is a signalled jump.
+    ClockJump(Option<TimelineStep>),
     /// Bytes accepted, before what they gave.
     Bytes {
         payload: usize,

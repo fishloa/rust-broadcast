@@ -793,25 +793,6 @@ impl Feeder {
         }
     }
 
-    pub(crate) fn rejoin_track(&mut self, track: TrackId) {
-        if let Some(join) = self.live_joins.get_mut(&track) {
-            join.rejoin();
-        }
-        let joined = self.video_joined.remove(&track);
-        self.pending_ends.remove(&track);
-        self.pending_zero.remove(&track);
-        self.video_join_at.remove(&track);
-        self.video_reorder.remove(&track);
-        self.video_end.remove(&track);
-        self.audio_end.remove(&track);
-        self.audio_max_end.remove(&track);
-        self.first_seen.remove(&track);
-        if joined {
-            self.video_join_pts_27 = None;
-            self.origin = None;
-        }
-    }
-
     fn controller_config(&self) -> ControllerConfig {
         effective_controller_config(
             self.config,

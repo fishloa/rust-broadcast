@@ -19,7 +19,7 @@ use crate::source::fetch::inflight::{
     HeadRoute, Lineage, Outbox, ResponseHead, STATUS_PROXY_AUTH_REQUIRED, STATUS_UNAUTHORIZED,
     route_head,
 };
-use crate::source::ts_http::{Item, TsHttpSource};
+use crate::source::ts_http::TsHttpSource;
 use crate::source::ts_http_hold::StreamKind;
 use crate::source::wake::WakeSlot;
 use crate::tshttp::Action as TsAction;
@@ -55,19 +55,12 @@ impl TsFeed {
 
     /// What the stream gave, in order.
     pub(crate) fn event(&mut self, said: &mut VecDeque<Said>) -> bool {
-        let Some(item) = self.ts.poll_item() else {
+        let Some((event, step)) = self.ts.poll_item() else {
             return false;
         };
-        let event = match item {
-            Item::Event(event) => event,
-            Item::ClockJump => {
-                said.push_back(Said::ClockJump);
-                return true;
-            }
-            Item::Rejoin(track) => {
-                said.push_back(Said::Rejoin(track));
-                return true;
-            }
+        let Some(event) = event else {
+            said.push_back(Said::ClockJump(step));
+            return true;
         };
         if matches!(event, Event::Finite { .. }) {
             said.push_back(Said::Playout(Liveness::Vod));
