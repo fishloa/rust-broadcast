@@ -1,8 +1,8 @@
 # DVB-SI descriptors
 
-[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md) · [Types](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md) · [Tables](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md) · [Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md) · [Scoped Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md) · [Private Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md) · [Carousel](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md) · [Coded Values](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md) · [Standards](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/STANDARDS.md) · [Not Typed](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/NOT-TYPED.md)
+[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README][crate-readme] · [Types][index] · [Tables][tables] · [Descriptors][descriptors] · [Scoped Descriptors][scoped_descriptors] · [Private Descriptors][private_descriptors] · [Carousel][carousel] · [Coded Values][coded_values] · [Standards][standards] · [Not Typed][not_typed]
 
-Descriptors dispatched by tag. Generated: see the [index](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md).
+Descriptors dispatched by tag. Generated: see the [index][index].
 
 <!-- BEGIN GENERATED: dvb-si-descriptors (tools/gen-dvbsi-types-doc.py) -->
 ## By `descriptor_tag` (118)
@@ -192,3 +192,14 @@ Descriptors dispatched by tag. Generated: see the [index](https://github.com/fis
 | 0x18 | **LCEVC linkage**<br>[`LcevcLinkage`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/mpeg2_ext_codecs/struct.LcevcLinkage.html)<br>- · body as bytes; payload kept as bytes (its syntax is defined in ISO/IEC 23008-3); bytes kept: `lcevc_stream_tags`<br><sub>Rec. ITU-T H.222.0 (08/2023) \| ISO/IEC 13818-1:2023</sub> | `lcevc_stream_tags`: `Vec<u8>`<br><sub>round trip: `trailing`: `Vec<u8>`</sub> |
 | 0x19 | **Media service kind**<br>[`MediaServiceKind`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/mpeg2_ext_codecs/struct.MediaServiceKind.html)<br>-<br><sub>Rec. ITU-T H.222.0 (08/2023) \| ISO/IEC 13818-1:2023</sub> | `entries`: `Vec<`[`MediaServiceKindEntry`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/mpeg2_ext_codecs/struct.MediaServiceKindEntry.html)`>` |
 <!-- END GENERATED: dvb-si-descriptors -->
+
+[carousel]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md
+[coded_values]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md
+[descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md
+[index]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md
+[not_typed]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/NOT-TYPED.md
+[private_descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md
+[scoped_descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md
+[standards]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/STANDARDS.md
+[tables]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md
