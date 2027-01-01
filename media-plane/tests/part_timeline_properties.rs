@@ -20,7 +20,7 @@ use media_plane::ingress::ProgramId;
 use media_plane::segmenter::audio::AudioFollower;
 use media_plane::segmenter::program::{ProgramSegmenter, SegmenterConfig, SegmenterEvent};
 use media_plane::trunk::{RetentionClass, SegmentCursor, SegmentCursorItem, SegmentEntry, Trunk};
-use test_harness::collect::{CollectMode, media_from_mp4, media_from_ts};
+use test_harness::collect::{CollectMode, media_from_mp4};
 use transmux::{Sample, TrackSpec};
 
 use rig::{AudioTrunks, config, trunk};
@@ -35,6 +35,17 @@ const LENGTH_MS: i64 = 16_000;
 const FIRST_LOSS_MS: i64 = 8000;
 const SOON_AFTER_MS: i64 = 520;
 const SOUND_FIRST: Duration = Duration::from_millis(20);
+/// By default every fourth case of a sweep runs, all under `RUST_BROADCAST_SOAK=1`.
+const SWEEP_STRIDE: usize = 4;
+
+fn sweep_stride() -> usize {
+    if test_fixtures::process::browser::long_runs_enabled() {
+        1
+    } else {
+        SWEEP_STRIDE
+    }
+}
+
 const VIDEO: TrackId = TrackId::new(1);
 const SOUND: TrackId = TrackId::new(2);
 
@@ -124,13 +135,10 @@ fn hold_picture(source: &[Arrival], from_ms: i64, to_ms: i64) -> Vec<Arrival> {
 }
 
 fn specs() -> Vec<TrackSpec> {
-    let capture = media_from_ts(&test_fixtures::read("ts/h264-aac-40s.ts")).expect("demux");
+    let capture = test_harness::collect::fixture_track_specs("ts/h264-aac-40s.ts");
     let of = |video: bool| {
-        let track = capture
-            .tracks
-            .iter()
-            .find(|t| t.spec.config.is_video() == video);
-        track.expect("a track of each kind").spec.clone()
+        let track = capture.iter().find(|spec| spec.config.is_video() == video);
+        track.expect("a track of each kind").clone()
     };
     let (mut video, mut sound) = (of(true), of(false));
     video.track_id = VIDEO;
@@ -142,6 +150,7 @@ fn specs() -> Vec<TrackSpec> {
 
 /// What one track has in a part: which of the source's samples, where the
 /// first starts and where the last ends, in seconds.
+#[derive(Clone)]
 struct InPart {
     video: bool,
     samples: Vec<u32>,
@@ -149,6 +158,7 @@ struct InPart {
     ends: f64,
 }
 
+#[derive(Clone)]
 struct Part {
     index: u32,
     duration: Duration,
@@ -172,6 +182,8 @@ struct Playlist {
     segments: Vec<Segment>,
     /// Every part that was ever listed: segment number and part index.
     listed: BTreeSet<(u32, u32)>,
+    /// The parts whose media has been taken apart.
+    listed_parts: BTreeMap<(u32, u32), Part>,
     /// The longest part target the segmenter announced.
     part_target: Duration,
 }
@@ -209,29 +221,54 @@ impl Playlist {
             };
             closed.push(entry);
         }
-        let open = trunk.open_segment().map(|s| s.value());
-        let numbers = closed.iter().map(|e| e.sequence_number.value()).chain(open);
-        for number in numbers {
-            for part in trunk.parts_in_segment(SegmentSeq::new(number)) {
-                self.listed.insert((number, part.part_index.value()));
-            }
-        }
         for entry in closed {
-            let parts = trunk.parts_in_segment(entry.sequence_number);
-            let part = |p: &media_plane::trunk::PartEntry| Part {
-                index: p.part_index.value(),
-                duration: p.duration,
-                bytes: p.bytes.to_vec(),
-                tracks: tracks_in(&p.bytes, init),
-            };
+            let number = entry.sequence_number.value();
+            let held: BTreeMap<u32, _> = trunk
+                .parts_in_segment(entry.sequence_number)
+                .into_iter()
+                .map(|part| (part.part_index.value(), part))
+                .collect();
+            for index in held.keys() {
+                self.listed.insert((number, *index));
+            }
+            let listed: Vec<u32> = self
+                .listed
+                .range((number, 0)..=(number, u32::MAX))
+                .map(|(_, index)| *index)
+                .collect();
+            for index in &listed {
+                if let std::collections::btree_map::Entry::Vacant(slot) =
+                    self.listed_parts.entry((number, *index))
+                {
+                    let Some(p) = held.get(index) else {
+                        continue;
+                    };
+                    slot.insert(Part {
+                        index: p.part_index.value(),
+                        duration: p.duration,
+                        bytes: p.bytes.to_vec(),
+                        tracks: tracks_in(&p.bytes, init),
+                    });
+                }
+            }
+            let parts = listed
+                .iter()
+                .filter_map(|index| self.listed_parts.get(&(number, *index)))
+                .cloned()
+                .collect();
             self.segments.push(Segment {
-                number: entry.sequence_number.value(),
+                number,
                 starts: Duration::from_nanos(entry.timeline_position.as_nanos()),
                 duration: entry.duration,
                 discontinuous: entry.discontinuous,
                 bytes: entry.bytes.to_vec(),
-                parts: parts.iter().map(part).collect(),
+                parts,
             });
+        }
+        if let Some(number) = trunk.open_segment().map(|s| s.value()) {
+            for part in trunk.parts_in_segment(SegmentSeq::new(number)) {
+                self.listed.insert((number, part.part_index.value()));
+            }
         }
     }
 }
@@ -381,9 +418,15 @@ fn check(playlist: &Playlist, waiting: &BTreeSet<u32>, found: &mut Vec<(&'static
                 let stated = segment.duration;
                 found.push((ADD_UP, format!("segment {n}: {stated:?}, parts {sum:?}")));
             }
-            let bytes: Vec<u8> = segment.parts.iter().flat_map(|p| p.bytes.clone()).collect();
-            if bytes != segment.bytes {
-                let (whole, parts) = (segment.bytes.len(), bytes.len());
+            let held = segment.parts.iter().map(|p| p.bytes.len()).sum::<usize>();
+            let same = held == segment.bytes.len()
+                && segment
+                    .parts
+                    .iter()
+                    .flat_map(|p| &p.bytes)
+                    .eq(&segment.bytes);
+            if !same {
+                let (whole, parts) = (segment.bytes.len(), held);
                 found.push((
                     SAME_BYTES,
                     format!("segment {n}: {whole} bytes, parts {parts}"),
@@ -673,53 +716,54 @@ fn a_playlist_states_what_it_serves_whatever_the_source_does() {
     let pictures_in_a_segment = TARGET.as_millis() as i64 / PICTURE_MS;
     let mut broken: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
     let mut runs = 0;
-    for (fault, gop, sound_lag_ms, length_ms) in cases {
-        for split in [false, true] {
-            for picture in 0..pictures_in_a_segment {
-                let at_ms = FIRST_LOSS_MS + picture * PICTURE_MS;
-                let arrivals = faulty(fault, gop, sound_lag_ms, at_ms, length_ms);
-                let served = serve(split, &arrivals);
-                let mut found = Vec::new();
-                let waiting = waiting_for_a_key_frame(&served.main, &arrivals);
-                check(&served.main, &waiting, &mut found);
-                let spans_main = spans(&served.main);
-                let less = fault.holes_differ().as_secs_f64();
-                let more = less + fault.stated_twice().as_secs_f64();
-                check_time(
-                    &served.main,
-                    spans_main - less..=spans_main + more,
-                    &mut found,
-                );
-                if let Some(rendition) = &served.rendition {
-                    check(rendition, &waiting, &mut found);
-                    let spans_rendition = spans(rendition);
-                    check_time(
-                        rendition,
-                        spans_rendition - less..=spans_rendition + more,
-                        &mut found,
-                    );
-                    check_same_parts(&served.main, rendition, &mut found);
-                }
-                check_samples(&served, arrivals.len(), fault.left_out(split), &mut found);
-                if !split {
-                    let empty = served.main.segments.iter().filter(|s| s.bytes.is_empty());
-                    found.extend(empty.map(|segment| {
-                        let detail = format!("segment {}", segment.number);
-                        (
-                            "muxed: no segment without media while the programme has tracks",
-                            detail,
-                        )
-                    }));
-                }
-                runs += 1;
-                for (property, detail) in found {
-                    let case = format!(
-                        "{fault:?} of {length_ms} ms at {at_ms} ms, key frame every {gop}, \
-                         sound {sound_lag_ms} ms late, separate audio {split}: {detail}"
-                    );
-                    broken.entry(property).or_default().push(case);
-                }
-            }
+    let pictures = pictures_in_a_segment as usize;
+    for run in (0..cases.len() * 2 * pictures).step_by(sweep_stride()) {
+        let case = run / (2 * pictures);
+        let split = (run / pictures) % 2 == 1;
+        let picture = run % pictures;
+        let (fault, gop, sound_lag_ms, length_ms) = cases[case];
+        runs += 1;
+        let at_ms = FIRST_LOSS_MS + picture as i64 * PICTURE_MS;
+        let arrivals = faulty(fault, gop, sound_lag_ms, at_ms, length_ms);
+        let served = serve(split, &arrivals);
+        let mut found = Vec::new();
+        let waiting = waiting_for_a_key_frame(&served.main, &arrivals);
+        check(&served.main, &waiting, &mut found);
+        let spans_main = spans(&served.main);
+        let less = fault.holes_differ().as_secs_f64();
+        let more = less + fault.stated_twice().as_secs_f64();
+        check_time(
+            &served.main,
+            spans_main - less..=spans_main + more,
+            &mut found,
+        );
+        if let Some(rendition) = &served.rendition {
+            check(rendition, &waiting, &mut found);
+            let spans_rendition = spans(rendition);
+            check_time(
+                rendition,
+                spans_rendition - less..=spans_rendition + more,
+                &mut found,
+            );
+            check_same_parts(&served.main, rendition, &mut found);
+        }
+        check_samples(&served, arrivals.len(), fault.left_out(split), &mut found);
+        if !split {
+            let empty = served.main.segments.iter().filter(|s| s.bytes.is_empty());
+            found.extend(empty.map(|segment| {
+                let detail = format!("segment {}", segment.number);
+                (
+                    "muxed: no segment without media while the programme has tracks",
+                    detail,
+                )
+            }));
+        }
+        for (property, detail) in found {
+            let case = format!(
+                "{fault:?} of {length_ms} ms at {at_ms} ms, key frame every {gop}, \
+                 sound {sound_lag_ms} ms late, separate audio {split}: {detail}"
+            );
+            broken.entry(property).or_default().push(case);
         }
     }
     let report: Vec<String> = broken
@@ -1212,40 +1256,13 @@ fn untrue_parts(case: &str, playlist: &Playlist, arrivals: &[Arrival]) -> (usize
 /// and none of one lost picture (at 29.97 the part is half a millisecond
 /// over, less than a client tells apart); at 1 s there is none; at 0.25 s it
 /// is one position of one lost picture at 24 to 30 pictures a second.
-#[test]
-fn a_part_states_the_time_its_pictures_take() {
+///
+/// A row: the segment target in s, the part target in ms, ticks of a picture, pictures lost,
+/// positions with an untrue part.
+fn assert_parts_state_their_pictures(table: &[(i64, u64, i64, usize, usize)]) {
     const SEGMENTS: i64 = 3;
-    // (the segment target in s, the part target in ms, ticks of a picture, pictures lost,
-    // positions with an untrue part)
-    let table = [
-        (4, 500, 3750, 1, 0),
-        (4, 500, 3600, 1, 0),
-        (4, 500, 3003, 1, 0),
-        (4, 500, 3000, 1, 0),
-        (4, 500, 1800, 1, 0),
-        (4, 500, 1500, 1, 0),
-        (4, 500, 3750, 2, 1),
-        (4, 500, 3600, 2, 1),
-        (4, 500, 3003, 2, 0),
-        (4, 500, 3000, 2, 0),
-        (4, 500, 1800, 2, 0),
-        (4, 500, 1500, 2, 0),
-        (4, 1000, 3750, 2, 0),
-        (4, 1000, 3600, 2, 0),
-        (4, 1000, 3003, 2, 0),
-        (4, 1000, 3000, 2, 0),
-        (4, 1000, 1800, 2, 0),
-        (4, 1000, 1500, 2, 0),
-        (1, 250, 3750, 1, 1),
-        (1, 250, 3600, 1, 1),
-        (1, 250, 3000, 1, 1),
-        (1, 250, 1800, 1, 0),
-        (1, 250, 1500, 1, 0),
-        (1, 500, 3600, 1, 0),
-        (2, 500, 3600, 2, 1),
-    ];
     let mut broken = std::collections::BTreeSet::new();
-    for (segment_s, part_ms, picture, lost, positions) in table {
+    for &(segment_s, part_ms, picture, lost, positions) in table {
         let part_target = Duration::from_millis(part_ms);
         let gop = segment_s * VIDEO_SCALE / picture;
         let whole = source_of(picture, SEGMENTS * segment_s * 1000, gop, 0);
@@ -1278,6 +1295,55 @@ fn a_part_states_the_time_its_pictures_take() {
     assert!(broken.is_empty(), "{}", broken.join("\n"));
 }
 
+#[test]
+fn a_part_states_the_time_its_pictures_take_with_one_lost() {
+    assert_parts_state_their_pictures(&[
+        (4, 500, 3750, 1, 0),
+        (4, 500, 3600, 1, 0),
+        (4, 500, 3003, 1, 0),
+        (4, 500, 3000, 1, 0),
+        (4, 500, 1800, 1, 0),
+        (4, 500, 1500, 1, 0),
+    ]);
+}
+
+#[test]
+fn a_part_states_the_time_its_pictures_take_with_two_lost() {
+    assert_parts_state_their_pictures(&[
+        (4, 500, 3750, 2, 1),
+        (4, 500, 3600, 2, 1),
+        (4, 500, 3003, 2, 0),
+        (4, 500, 3000, 2, 0),
+        (4, 500, 1800, 2, 0),
+        (4, 500, 1500, 2, 0),
+    ]);
+}
+
+#[test]
+fn a_long_part_states_the_time_its_pictures_take() {
+    assert_parts_state_their_pictures(&[
+        (4, 1000, 3750, 2, 0),
+        (4, 1000, 3600, 2, 0),
+        (4, 1000, 3003, 2, 0),
+        (4, 1000, 3000, 2, 0),
+        (4, 1000, 1800, 2, 0),
+        (4, 1000, 1500, 2, 0),
+    ]);
+}
+
+#[test]
+fn a_part_of_a_short_segment_states_the_time_its_pictures_take() {
+    assert_parts_state_their_pictures(&[
+        (1, 250, 3750, 1, 1),
+        (1, 250, 3600, 1, 1),
+        (1, 250, 3000, 1, 1),
+        (1, 250, 1800, 1, 0),
+        (1, 250, 1500, 1, 0),
+        (1, 500, 3600, 1, 0),
+        (2, 500, 3600, 2, 1),
+    ]);
+}
+
 /// A loss of the pictures beside sound that goes on, through MPEG-TS, where
 /// the last pictures before it come only with the first one after it.
 ///
@@ -1291,9 +1357,12 @@ fn a_part_states_the_time_its_pictures_take() {
 #[test]
 fn a_hole_in_the_pictures_is_one_and_holds_no_media_of_another_time() {
     let mut broken = Vec::new();
+    // An odd step, so that both kinds of playlist come up.
+    let stride = if sweep_stride() == 1 { 1 } else { 3 };
     for lost_ms in [1000, 3000, 5000] {
         for (more, sound_lag_ms) in [(1, 0), (2, 0), (3, 300)] {
-            for (from_ms, split) in (0..25).flat_map(|n| [(n, false), (n, true)]) {
+            let positions = (0..25).flat_map(|n| [(n, false), (n, true)]);
+            for (from_ms, split) in positions.step_by(stride) {
                 let from_ms = FIRST_LOSS_MS + from_ms * PICTURE_MS;
                 let back_ms = from_ms + lost_ms;
                 let whole = source(LENGTH_MS, 25, sound_lag_ms);

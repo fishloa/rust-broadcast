@@ -20,7 +20,7 @@ use media_plane::ingress::ProgramId;
 use media_plane::segmenter::audio::AudioFollower;
 use media_plane::segmenter::program::ProgramSegmenter;
 use media_plane::trunk::{RetentionClass, SegmentCursorItem, SegmentEntry};
-use test_harness::collect::{CollectMode, media_from_mp4, media_from_ts};
+use test_harness::collect::{CollectMode, media_from_mp4};
 use transmux::{Sample, TrackSpec};
 
 use rig::{AudioTrunks, config, trunk};
@@ -278,10 +278,11 @@ fn serve(split: bool, part_target: Duration, arrivals: &[Arrival]) -> Vec<Playli
 }
 
 fn specs(count: usize) -> Vec<TrackSpec> {
-    let capture = media_from_ts(&test_fixtures::read("ts/h264-aac-40s.ts")).expect("demux");
+    let capture = test_harness::collect::fixture_track_specs("ts/h264-aac-40s.ts");
     let spec = |track: usize| {
-        let mut of_kind = capture.tracks.iter().map(|t| &t.spec);
-        let of_kind = of_kind.find(|spec| spec.config.is_video() == (track == 0));
+        let of_kind = capture
+            .iter()
+            .find(|spec| spec.config.is_video() == (track == 0));
         let mut spec = of_kind.expect("a track of each kind").clone();
         spec.track_id = TrackId::new(track as u32 + 1);
         spec.timescale = Timescale::try_new(SCALES[track] as u32).expect("non-zero");

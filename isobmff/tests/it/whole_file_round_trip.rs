@@ -976,32 +976,40 @@ fn fragmented_round_trips_exercise_a_recorded_layout() {
 
 /// Rebuild every `.mov` track's `stsd` from the typed parse (not its carried
 /// bytes) and prove the typed serialisers still reproduce the file exactly.
-#[test]
-fn quicktime_files_round_trip_from_their_typed_entries() {
-    for name in [
-        "mp4/quicktime/lavf-aac-tmcd.mov",
-        "mp4/quicktime/lavf-pcm24.mov",
-        "mp4/quicktime/iphone-x-live-photo.mov",
-    ] {
-        let Some(source) = load(name) else {
-            continue;
-        };
-        let run = drive(&source);
-        let plan = typed_plan(&run);
-        let written = rebuild_progressive_with_plan(&source, &run, plan);
-        if written != source {
-            let at = written
-                .iter()
-                .zip(&source)
-                .position(|(a, b)| a != b)
-                .unwrap_or_else(|| written.len().min(source.len()));
-            panic!(
-                "{name}: typed rewrite differs at {at} (written {} bytes, source {} bytes)",
-                written.len(),
-                source.len()
-            );
-        }
+fn assert_typed_entries_rewrite(name: &str) {
+    let Some(source) = load(name) else {
+        return;
+    };
+    let run = drive(&source);
+    let plan = typed_plan(&run);
+    let written = rebuild_progressive_with_plan(&source, &run, plan);
+    if written != source {
+        let at = written
+            .iter()
+            .zip(&source)
+            .position(|(a, b)| a != b)
+            .unwrap_or_else(|| written.len().min(source.len()));
+        panic!(
+            "{name}: typed rewrite differs at {at} (written {} bytes, source {} bytes)",
+            written.len(),
+            source.len()
+        );
     }
+}
+
+#[test]
+fn a_quicktime_file_with_timecode_round_trips_from_its_typed_entries() {
+    assert_typed_entries_rewrite("mp4/quicktime/lavf-aac-tmcd.mov");
+}
+
+#[test]
+fn a_quicktime_file_with_pcm_round_trips_from_its_typed_entries() {
+    assert_typed_entries_rewrite("mp4/quicktime/lavf-pcm24.mov");
+}
+
+#[test]
+fn a_quicktime_live_photo_round_trips_from_its_typed_entries() {
+    assert_typed_entries_rewrite("mp4/quicktime/iphone-x-live-photo.mov");
 }
 
 #[test]
@@ -1518,6 +1526,9 @@ fn a_sample_to_chunk_run_longer_than_the_track_is_trimmed_by_the_rewrite() {
 /// byte for byte.
 const MIN_SWEEP_IDENTICAL: usize = 100;
 
+/// The sweep is shared out over this many tests, which run side by side.
+const SWEEP_SHARES: usize = 4;
+
 const SWEEP_SUFFIXES: [&str; 8] = ["mp4", "m4a", "m4v", "mov", "m4s", "cmfv", "cmfa", "3gp"];
 
 fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -1794,12 +1805,16 @@ fn sweep_class(outcome: &Sweep) -> Option<String> {
     }
 }
 
-#[test]
-fn every_movie_fixture_rewrites_identically_or_is_a_listed_class() {
+fn assert_share_rewrites_identically_or_is_listed(share: usize) {
     let mut identical = 0usize;
-    let mut listed_count = 0usize;
+    let files = sweep_files();
+    let listed = |name: &str| NOT_IDENTICAL.iter().any(|(listed, _)| *listed == name);
+    assert!(
+        files.iter().any(|(name, _)| listed(name)),
+        "no listed file is there"
+    );
     let mut problems: Vec<String> = Vec::new();
-    for (name, path) in sweep_files() {
+    for (name, path) in files.into_iter().skip(share).step_by(SWEEP_SHARES) {
         let bytes = std::fs::read(&path).expect("read");
         let outcome = sweep_one(&bytes);
         let known = NOT_IDENTICAL.iter().find(|(listed, _)| *listed == name);
@@ -1825,16 +1840,34 @@ fn every_movie_fixture_rewrites_identically_or_is_a_listed_class() {
                         "{name}: the class of difference changed to {class} ({outcome:?})"
                     ));
                 }
-                listed_count += 1;
             }
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     assert!(
-        identical > MIN_SWEEP_IDENTICAL,
+        identical * SWEEP_SHARES > MIN_SWEEP_IDENTICAL,
         "{identical} files rewrote identically"
     );
-    assert!(listed_count > 0, "no listed file was seen");
+}
+
+#[test]
+fn every_movie_fixture_rewrites_identically_or_is_a_listed_class_1() {
+    assert_share_rewrites_identically_or_is_listed(0);
+}
+
+#[test]
+fn every_movie_fixture_rewrites_identically_or_is_a_listed_class_2() {
+    assert_share_rewrites_identically_or_is_listed(1);
+}
+
+#[test]
+fn every_movie_fixture_rewrites_identically_or_is_a_listed_class_3() {
+    assert_share_rewrites_identically_or_is_listed(2);
+}
+
+#[test]
+fn every_movie_fixture_rewrites_identically_or_is_a_listed_class_4() {
+    assert_share_rewrites_identically_or_is_listed(3);
 }
 
 const BASE_PROGRESSIVE: &str = "mp4/progressive/av-prog.mp4";

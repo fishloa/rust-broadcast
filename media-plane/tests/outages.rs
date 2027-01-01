@@ -21,7 +21,7 @@ use media_plane::segmenter::audio::AudioFollower;
 use media_plane::segmenter::program::{ProgramSegmenter, SegmenterEvent};
 use media_plane::trunk::{RetentionClass, SegmentCursorItem, SegmentEntry, Trunk};
 use media_plane::ts_session::TsIngestSession;
-use test_harness::collect::{CollectMode, media_from_mp4, media_from_ts};
+use test_harness::collect::{CollectMode, media_from_mp4};
 use transmux::{Sample, TrackSpec};
 
 use rig::{AudioTrunks, config, trunk};
@@ -412,10 +412,11 @@ impl Playlist {
 }
 
 fn specs(tracks: [bool; 3]) -> Vec<TrackSpec> {
-    let capture = media_from_ts(&test_fixtures::read("ts/h264-aac-40s.ts")).expect("demux");
+    let capture = test_harness::collect::fixture_track_specs("ts/h264-aac-40s.ts");
     let spec = |track: usize| {
-        let mut of_kind = capture.tracks.iter().map(|t| &t.spec);
-        let of_kind = of_kind.find(|spec| spec.config.is_video() == (track == 0));
+        let of_kind = capture
+            .iter()
+            .find(|spec| spec.config.is_video() == (track == 0));
         let mut spec = of_kind.expect("a track of each kind").clone();
         spec.track_id = TrackId::new(track as u32 + 1);
         spec.timescale = Timescale::try_new(SCALES[track] as u32).expect("non-zero");
@@ -433,6 +434,18 @@ fn outage(tracks: [bool; 3], from_ms: i64, to_ms: i64) -> Outage {
         tracks,
         from_ms,
         to_ms,
+    }
+}
+
+/// By default every seventh case of a sweep runs, all under `RUST_BROADCAST_SOAK=1`. No list
+/// of a sweep but an outermost one has a multiple of seven, so each value meets the others.
+const SWEEP_STRIDE: usize = 7;
+
+fn sweep_stride() -> usize {
+    if test_fixtures::process::browser::long_runs_enabled() {
+        1
+    } else {
+        SWEEP_STRIDE
     }
 }
 
@@ -492,7 +505,7 @@ fn tracks_that_end_and_return_apart() {
             }
         }
     }
-    assert_none_broken(cases.into_iter());
+    assert_none_broken(cases.into_iter().step_by(sweep_stride()));
 }
 
 /// Everything is lost, the tracks end within a few frames of each other, and
@@ -523,7 +536,7 @@ fn tracks_that_end_within_a_few_frames_of_each_other() {
             }
         }
     }
-    assert_none_broken(cases.into_iter());
+    assert_none_broken(cases.into_iter().step_by(sweep_stride()));
 }
 
 /// Everything is lost and comes back, one track a few milliseconds before the
@@ -586,7 +599,7 @@ fn a_second_outage_of_some_tracks() {
             }
         }
     }
-    assert_none_broken(cases.into_iter());
+    assert_none_broken(cases.into_iter().step_by(sweep_stride()));
 }
 
 /// Everything is lost, and soon after that again for a shorter time, the
@@ -624,7 +637,7 @@ fn a_shorter_outage_soon_after_the_first() {
             }
         }
     }
-    assert_none_broken(cases.into_iter());
+    assert_none_broken(cases.into_iter().step_by(sweep_stride()));
 }
 
 /// An outage of everything beside pictures that come slower than the sound

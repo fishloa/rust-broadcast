@@ -616,6 +616,31 @@ pub fn media_from_ts_delivering(bytes: &[u8]) -> Result<Collected, transmux::Err
     )
 }
 
+/// The track specs of `fixtures/<rel>`, the demux done once per test binary.
+///
+/// A fixture's spec does not change while a binary runs. A test that starts from a fixture's
+/// tracks for every case would otherwise demux the whole file for each case, and the spec it
+/// reads depends only on the fixture.
+///
+/// # Panics
+/// If the fixture is not committed or does not demux.
+#[must_use]
+pub fn fixture_track_specs(rel: &str) -> &'static [transmux::TrackSpec] {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static SPECS: OnceLock<Mutex<HashMap<String, &'static [transmux::TrackSpec]>>> =
+        OnceLock::new();
+    let cache = SPECS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache.entry(rel.to_string()).or_insert_with(|| {
+        let captured = media_from_ts(&test_fixtures::read(rel)).expect("the fixture demuxes");
+        let specs: Vec<transmux::TrackSpec> = captured.tracks.into_iter().map(|t| t.spec).collect();
+        Box::leak(specs.into_boxed_slice())
+    })
+}
+
 /// [`ts_limits`] with damaged units delivered flagged.
 pub const fn ts_limits_delivering() -> transmux::TsDemuxLimits {
     ts_limits().with_damaged_units(UnitLossPolicy::DeliverFlagged)
