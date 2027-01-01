@@ -35,16 +35,6 @@ const LENGTH_MS: i64 = 16_000;
 const FIRST_LOSS_MS: i64 = 8000;
 const SOON_AFTER_MS: i64 = 520;
 const SOUND_FIRST: Duration = Duration::from_millis(20);
-/// By default every fourth case of a sweep runs, all under `RUST_BROADCAST_SOAK=1`.
-const SWEEP_STRIDE: usize = 4;
-
-fn sweep_stride() -> usize {
-    if test_fixtures::process::browser::long_runs_enabled() {
-        1
-    } else {
-        SWEEP_STRIDE
-    }
-}
 
 const VIDEO: TrackId = TrackId::new(1);
 const SOUND: TrackId = TrackId::new(2);
@@ -717,7 +707,7 @@ fn a_playlist_states_what_it_serves_whatever_the_source_does() {
     let mut broken: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
     let mut runs = 0;
     let pictures = pictures_in_a_segment as usize;
-    for run in (0..cases.len() * 2 * pictures).step_by(sweep_stride()) {
+    for run in (0..cases.len() * 2 * pictures).step_by(test_harness::sweep_step(4)) {
         let case = run / (2 * pictures);
         let split = (run / pictures) % 2 == 1;
         let picture = run % pictures;
@@ -1358,11 +1348,11 @@ fn a_part_of_a_short_segment_states_the_time_its_pictures_take() {
 fn a_hole_in_the_pictures_is_one_and_holds_no_media_of_another_time() {
     let mut broken = Vec::new();
     // An odd step, so that both kinds of playlist come up.
-    let stride = if sweep_stride() == 1 { 1 } else { 3 };
+    let step = test_harness::sweep_step(3);
     for lost_ms in [1000, 3000, 5000] {
         for (more, sound_lag_ms) in [(1, 0), (2, 0), (3, 300)] {
             let positions = (0..25).flat_map(|n| [(n, false), (n, true)]);
-            for (from_ms, split) in positions.step_by(stride) {
+            for (from_ms, split) in positions.step_by(step) {
                 let from_ms = FIRST_LOSS_MS + from_ms * PICTURE_MS;
                 let back_ms = from_ms + lost_ms;
                 let whole = source(LENGTH_MS, 25, sound_lag_ms);
