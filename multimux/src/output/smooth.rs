@@ -255,7 +255,7 @@ impl SmoothServing {
                     .into_iter()
                     .filter(|segment| !segment.gap)
                     .filter_map(|segment| {
-                        segment_bytes(&ll_hls, segment.public_seq)
+                        segment_bytes(&ll_hls, segment.place.number)
                             .map(|bytes| (segment.segment_seq, bytes))
                     })
                     .collect::<Vec<_>>()

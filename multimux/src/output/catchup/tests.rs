@@ -1243,6 +1243,67 @@ mod catchup_tests {
         route
     }
 
+    /// A segment without bytes stands for a pause of the video: the recorder
+    /// keeps going, and catch-up serves the media on both sides of it.
+    #[tokio::test]
+    async fn catch_up_goes_on_over_a_segment_without_media() {
+        let tmp = fresh_scratch();
+        let route = archive_route(&tmp, "pause");
+        route.set_init(SPTS_PROGRAM_ID, vec![0xAA; 4]);
+        let pause = transmux::ll_hls::SegmentInfo::new(Vec::new(), Duration::from_secs(3), 2);
+        for info in [
+            seg_bytes(1, 0x11),
+            pause,
+            seg_bytes(3, 0x33),
+            seg_bytes(4, 0x44),
+        ] {
+            route
+                .add_segment(SPTS_PROGRAM_ID, info)
+                .expect("add_segment");
+        }
+        route.drain_dvr().await;
+
+        let resp = catchup_playlist(
+            State(Arc::clone(&route)),
+            Query(CatchupPlaylistQuery::default()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_string(resp).await;
+        let lines: Vec<&str> = body.lines().collect();
+        let listed: Vec<&&str> = lines
+            .iter()
+            .filter(|l| l.starts_with("catchup/seg-"))
+            .collect();
+        let names = [
+            "catchup/seg-1.m4s",
+            "catchup/seg-3.m4s",
+            "catchup/seg-4.m4s",
+        ];
+        assert!(listed.iter().map(|l| **l).eq(names), "{body}");
+        let after = lines.iter().position(|l| *l == names[1]).expect("listed");
+        let before = lines.iter().position(|l| *l == names[0]).expect("listed");
+        assert!(
+            lines[before..after].contains(&"#EXT-X-DISCONTINUITY"),
+            "the media after the pause does not follow on the media before it: {body}"
+        );
+        for (seq, byte) in [(1, 0x11u8), (3, 0x33), (4, 0x44)] {
+            let resp = catchup_resource(
+                State(Arc::clone(&route)),
+                Path(format!("seg-{seq}.m4s")),
+                Query(ProgramSelector::default()),
+            )
+            .await;
+            assert_eq!(resp.status(), StatusCode::OK, "seg-{seq}");
+            assert_eq!(body_bytes(resp).await, vec![byte; 24], "seg-{seq}");
+        }
+        let scan = crate::testutil::scan_archive(&tmp, "pause", transmux::Container::Fmp4);
+        let starts: Vec<u64> = scan.segments.iter().map(|s| s.start.as_nanos()).collect();
+        let secs = |n: u64| n * 1_000_000_000;
+        assert_eq!(starts, [secs(0), secs(6), secs(9)], "each at its own time");
+        cleanup(&tmp);
+    }
+
     /// The archive names a period `p{N}` with canonical decimal digits only:
     /// `p01` and `p+1` are no period, though `u32::from_str` reads both as 1.
     #[tokio::test]

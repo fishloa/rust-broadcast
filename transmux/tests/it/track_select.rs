@@ -61,7 +61,7 @@ fn check(source: &Collected, after: impl Fn(Collected) -> Collected) {
         let id = track.spec.track_id;
         let mut single = init_for_track(&cmaf.init_segment, id, &limits).expect("init");
         for segment in &cmaf.media_segments {
-            let one = segment_for_track(segment, id, &limits).expect("segment");
+            let one = segment_for_track(segment, id, &limits, None).expect("segment");
             let sizes = segment_track_sizes(segment, &limits).expect("sizes");
             assert!(sizes.contains(&(id, one.len() as u64)), "{sizes:?}");
             assert_eq!(sizes.len(), 2);
@@ -99,9 +99,51 @@ fn a_track_the_init_does_not_hold_is_an_error() {
     let absent = TrackId::new(9999);
     let limits = test_harness::isobmff_limits();
     assert!(init_for_track(&cmaf.init_segment, absent, &limits).is_err());
-    let left = segment_for_track(&cmaf.media_segments[0], absent, &limits).expect("no sample");
+    let left =
+        segment_for_track(&cmaf.media_segments[0], absent, &limits, None).expect("no sample");
     assert!(isobmff::BoxIter::new(&left).all(|b| {
         let kind = b.expect("box").header.box_type;
         !kind.is(b"moof") && !kind.is(b"mdat")
     }));
+}
+
+/// A segment without a sample of the track is one fragment that states the track empty, after the
+/// boxes that stay, and one with samples of it takes nothing from the empty time given.
+#[test]
+fn a_segment_without_the_track_states_it_empty() {
+    use isobmff::writer::EmptyTrack;
+    let media = muxed();
+    let cmaf = cmaf_from_media(&media, Duration::from_secs(1)).expect("mux");
+    let limits = test_harness::isobmff_limits();
+    let two = &cmaf.media_segments[..2].concat();
+    let held = media.tracks[0].spec.track_id;
+    let absent = TrackId::new(9999);
+    assert_eq!(
+        segment_for_track(two, held, &limits, Some(EmptyTrack::new(held, 0, 1))),
+        segment_for_track(two, held, &limits, None)
+    );
+    let empty = EmptyTrack::new(absent, 90_000, 48_000);
+    let one = segment_for_track(two, absent, &limits, Some(empty)).expect("a segment");
+    let boxes: Vec<_> = isobmff::BoxIter::new(&one)
+        .map(|item| item.expect("a box"))
+        .collect();
+    let moofs: Vec<_> = boxes
+        .iter()
+        .filter(|b| b.header.box_type.is(b"moof"))
+        .collect();
+    let [moof] = moofs[..] else {
+        panic!("one fragment for the whole segment, not {}", moofs.len());
+    };
+    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body_limited(
+        moof.payload(),
+        &mut limits.max_zero_width_trun_samples.clone(),
+        &limits,
+    );
+    let moof = moof.expect("a moof");
+    let traf = &moof.traf[0];
+    assert_eq!(traf.tfhd.track_id, absent);
+    assert_eq!(traf.tfhd.default_sample_duration, Some(48_000));
+    assert!(traf.trun.is_empty());
+    let starts = traf.tfdt.map(|tfdt| tfdt.base_media_decode_time());
+    assert_eq!(starts, Some(90_000));
 }

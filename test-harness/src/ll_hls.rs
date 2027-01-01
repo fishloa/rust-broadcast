@@ -24,7 +24,8 @@ const RENDERED_SLACK_PER_PART_SECS: f64 = 1e-6;
 
 /// Assert the segmenter's own parts and segments obey the invariants: every
 /// part lasts at most `part_target`, and at least 85% of it unless it is
-/// independent or the last of its segment, the parts of each segment add up to its
+/// independent, the last of its segment, without media or before a part
+/// without media, the parts of each segment add up to its
 /// duration (each part is rounded to the nanosecond separately, so the sum may
 /// differ by one nanosecond per part), the segment lists as many parts as it
 /// has, and its bytes are their exact concatenation.
@@ -35,7 +36,7 @@ pub fn assert_parts_fit(
     part_target: Duration,
 ) {
     let mut by_segment: BTreeMap<u32, Vec<&PartInfo>> = BTreeMap::new();
-    for part in parts {
+    for (at, part) in parts.iter().enumerate() {
         assert!(
             part.duration <= part_target,
             "{what}: part {}.{} lasts {:?}, over the part target {part_target:?}",
@@ -50,6 +51,8 @@ pub fn assert_parts_fit(
         assert!(
             part.independent
                 || last_of_segment
+                || part.bytes.is_empty()
+                || parts.get(at + 1).is_some_and(|next| next.bytes.is_empty())
                 || part.duration.as_nanos() * PERCENT_SCALE
                     >= part_target.as_nanos() * PART_MIN_PERCENT,
             "{what}: part {}.{} lasts {:?}, under 85% of the part target {part_target:?}",

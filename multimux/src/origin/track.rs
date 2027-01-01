@@ -11,11 +11,13 @@
 use std::collections::VecDeque;
 
 use broadcast_core::ids::TrackId;
+use broadcast_core::timescale::{Rounding, rescale_u64};
 use bytes::Bytes;
 use hls_runtime::server::{ResourceFile, SEGMENT_PREFIX};
-use isobmff::track_select::{init_for_track, segment_for_track};
+use isobmff::track_select::{init_for_track, segment_for_track, segment_track_spans};
+use isobmff::writer::EmptyTrack;
 use parking_lot::Mutex;
-use transmux::Container;
+use transmux::{Container, TrackSpec};
 
 use crate::defaults::TRACK_SEGMENTS_KEPT;
 
@@ -47,8 +49,16 @@ struct Kept {
 
 impl TrackSegments {
     /// `resource`, which is what `name` names, with only `track` in it; `None`
-    /// when it holds no such track.
-    pub(crate) fn select(&self, track: TrackId, name: &str, resource: &Bytes) -> Option<Bytes> {
+    /// when it cannot be read or is the init segment of other tracks. A whole
+    /// segment, whose tracks are `specs`, says so when it has no sample of the
+    /// track: the MPD lists it.
+    pub(crate) fn select(
+        &self,
+        track: TrackId,
+        name: &str,
+        resource: &Bytes,
+        specs: &[TrackSpec],
+    ) -> Option<Bytes> {
         let whole_segment = name.starts_with(SEGMENT_PREFIX);
         if whole_segment
             && let Some(kept) = self
@@ -62,7 +72,11 @@ impl TrackSegments {
         let limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server);
         let selected = match ResourceFile::parse(name, Container::Fmp4)? {
             ResourceFile::Init(_) => init_for_track(resource, track, &limits),
-            _ => segment_for_track(resource, track, &limits),
+            ResourceFile::Segment(_) => {
+                let empty = empty_time(resource, track, specs, &limits);
+                segment_for_track(resource, track, &limits, empty)
+            }
+            _ => segment_for_track(resource, track, &limits, None),
         };
         let bytes = match selected {
             Ok(bytes) => Bytes::from(bytes),
@@ -85,6 +99,26 @@ impl TrackSegments {
         }
         Some(bytes)
     }
+}
+
+/// The time of `segment` by the first track that has media in it, when `track` has none.
+fn empty_time(
+    segment: &[u8],
+    track: TrackId,
+    specs: &[TrackSpec],
+    limits: &isobmff::Limits,
+) -> Option<EmptyTrack> {
+    let scale_of = |id| Some(specs.iter().find(|spec| spec.track_id == id)?.timescale);
+    let spans = segment_track_spans(segment, limits).ok()?;
+    let mut with_media = spans.iter().filter(|(_, span)| span.bytes > 0);
+    let (other, span) = with_media.clone().next()?;
+    if with_media.any(|(id, _)| *id == track) {
+        return None;
+    }
+    let (from, to) = (scale_of(*other)?, scale_of(track)?);
+    let ticks = |at| rescale_u64(at, from, to, Rounding::Nearest);
+    let lasting = u32::try_from(ticks(span.duration)).ok()?;
+    Some(EmptyTrack::new(track, ticks(span.start), lasting))
 }
 
 #[cfg(test)]

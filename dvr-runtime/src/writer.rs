@@ -382,6 +382,12 @@ pub enum WriterEvent {
         /// The dropped segment's Trunk sequence number.
         seq: SegmentSeq,
     },
+    /// A segment stood for time without media (it has no bytes) and was not
+    /// recorded: the next segment opens a period at its own time.
+    WithoutMedia {
+        /// The segment's Trunk sequence number.
+        seq: SegmentSeq,
+    },
     /// An operation took effect but the store could not make it durable
     /// ([`StoreFailure::NotDurable`]); the archive is visible but a power
     /// loss may lose it.
@@ -719,7 +725,7 @@ impl ArchiveWriter {
     ///
     /// [`ArchiveError::PlanPending`] while a plan is outstanding,
     /// [`ArchiveError::SeqOverflow`], [`ArchiveError::DurationOverflow`],
-    /// [`ArchiveError::EmptySegment`], [`ArchiveError::WallClockRequired`],
+    /// [`ArchiveError::WallClockRequired`],
     /// [`ArchiveError::Render`], [`ArchiveError::PeriodNumbersExhausted`].
     pub fn on_item(
         &mut self,
@@ -1357,9 +1363,10 @@ impl ArchiveWriter {
             }
         })?;
         if entry.bytes.is_empty() {
-            return Err(ArchiveError::EmptySegment {
+            self.emit(WriterEvent::WithoutMedia {
                 seq: entry.sequence_number,
             });
+            return Ok(Step::Idle);
         }
         if self.config.programme_service.is_some() && wall.is_none() {
             return Err(ArchiveError::WallClockRequired);

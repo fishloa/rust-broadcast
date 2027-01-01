@@ -19,7 +19,9 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
+use broadcast_core::ParseWith;
 use test_fixtures::process::output_bounded;
+use test_harness::dash::timeline::{listed_segments, template_of};
 
 use crate::support::listener::bind_tcp;
 
@@ -126,7 +128,7 @@ async fn start(case: &Case) -> Started {
     let config = serde_json::from_value(config).expect("config");
     let request = crate::ServeRequest::new(config).with_prebound_media(listener);
     let server = tokio::spawn(crate::Server::new(request).serve());
-    wait_for_media(&format!("http://{bind}/cam/manifest.mpd"), case.target_secs).await;
+    wait_for_media(&format!("http://{bind}/cam/manifest.mpd")).await;
     Started { bind, server }
 }
 
@@ -215,10 +217,16 @@ fn decoded(case: &Case, choice: Option<usize>, played: &Played) -> Result<(), St
     Ok(())
 }
 
+/// How many segments the first Period of `mpd` states, none for an answer that is no MPD.
+fn stated_segments(mpd: &str) -> usize {
+    broadcast_dash::Mpd::parse_with(mpd.as_bytes(), &test_harness::limits::dash())
+        .map_or(0, |mpd| listed_segments(template_of(&mpd.periods[0])).len())
+}
+
 /// Until the live window has a few segments, so the player joins a stream and
 /// not its first second.
-async fn wait_for_media(url: &str, target_secs: u64) {
-    let windows = [3, 4].map(|n| format!("timeShiftBufferDepth=\"PT{}S\"", n * target_secs));
+async fn wait_for_media(url: &str) {
+    const SEGMENTS: usize = 3;
     let client = crate::support::http::client();
     let ready = async {
         loop {
@@ -226,7 +234,7 @@ async fn wait_for_media(url: &str, target_secs: u64) {
                 Ok(response) => response.text().await.unwrap_or_default(),
                 Err(_) => String::new(),
             };
-            if windows.iter().any(|window| mpd.contains(window)) {
+            if stated_segments(&mpd) >= SEGMENTS {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;

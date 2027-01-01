@@ -7,10 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-
 ### Added
 
+- `LlHlsSegmenter::with_part_target_resuming` (hidden) builds a segmenter from a `Resume`, which also states how far the segmenter before it had stated; `with_part_target_at` keeps its published arguments (`next_seq`, `current_segment`) and meaning.
+- `LlHlsSegmenter`, for a caller that knows the other tracks go on while the video does not: `lead_without_anchor`, `lead_until_anchor`, `led_ticks`, `push_held` (a picture that lasts longer than a part: the parts count it as long as the one before it, the bytes keep its duration, and `flush` states the rest of the last one), `leave_out_late` (pictures that come after their time was stated without them, in segments of video alone), `holds_long_samples` (whether `push_held` does so yet) and `start_later` (the timeline goes on later after a discontinuity) (#5267, #5310).
+- `LlHlsSegmenter::take_ready_stated_cuts`, `follow_part_stating` and `end_of_media`: a follower states part for part what its leader states (#5310).
 - `MediaClock` holds the track's position: `position()` reads the ticks elapsed since it began (the sum of the increments `tick` returns), and `advance(ticks)` moves it over a gap or a lengthened last sample. `tick`, `new`, `resumed_at` and `last_dts` keep their meaning.
+- `SegmentInfo::media_start` (`with_media_start`): the media time, on the `tfdt` clock, at which the segment starts, the segmenter's own; a follower's segment and `SegmentInfo::new` leave it `None`.
+- `rtp_sdp::media_sections` (`MediaSections`, `ServedSection`, `SkippedSection`, `NotServed`): one reading of the media sections of a parsed SDP for the ports a receiver feeds, up to its track limit; a section on a port not received or in an RTP mode not read is itemised, one over the limit is counted, and a codec not played or an unparsable payload type is left out silently (#5338).
+
 - DTS-HD: the TS demuxer reads the extension substream header after the core frame and builds the `ddts` box and `dtsh` sample entry from it (sampling rate, sample depth, frame duration, stream construction, multi-asset flag); the track's timescale and channel count follow the extension substream (#5283).
 - `StreamingTsHlsSegmenter::remove_track`, `tracks`, `awaits_video` and `leave_timeline`; its stage takes `MuxInput::TrackRemoved` instead of refusing it (#5265).
 - `LlHlsSegmenter::leave_gap` and `StreamingTsHlsSegmenter::leave_gap`: a track has no media for some time after its last sample, and its next sample decodes that much later; `LlHlsSegmenter::follower_offset`: how far a rendition that follows another segmenter is served from its place; `StreamingTsHlsSegmenter::open_sequence`: the number of the segment being filled (#5260).
@@ -25,17 +30,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RtpLossEvent::SourcePacketsDiscarded`: packets of a source the track did not follow, counted by SSRC (#5153).
 - H.265 over RTP (RFC 7798): `RtpMediaKind::H265`; SDP `H265/90000` with `sprop-vps`/`sprop-sps`/`sprop-pps` to an `hvcC` that carries every stated set (`hevc_config_from_fmtp`/`hevc_config_from_sprop`); in-band parameter sets when the SDP has none (`complete_hevc_config`, `video_config_is_complete`, `hevc_sps_dimensions`); the packetiser stage's H.265 single NAL unit and FU output; IRAP sync flags; decode-timestamp derivation through `dts_derive`; and `sdp_media` rendering.
 - `UnsupportedRtpMode` and `unsupported_rtp_mode`: why an SDP section of a played codec is not playable. H.265 with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused by `sdp_track` and named here.
+
 - `RtpLossEvent::UnprovenAccessUnitStart`: an access unit was emitted whose slices are all there but whose delimiter, SEI or parameter sets may have been lost with the packets before it.
-- `rtp_sdp::media_sections` (`MediaSections`, `ServedSection`, `SkippedSection`, `NotServed`): one reading of the media sections of a parsed SDP for the ports a receiver feeds, up to its track limit; a section on a port not received or in an RTP mode not read is itemised, one over the limit is counted, and a codec not played or an unparsable payload type is left out silently (#5338).
 
 ### Changed
 
+- `validate_media_segment` and `validate_cmaf_track` accept a `traf` whose `tfhd` states `duration-is-empty` and a duration, with no `trun` (#5375).
 - LL-HLS: a part of a reordering stream lasts 85% to 100% of the part target, as Apple's players require (they refuse a playlist whose non-final, non-independent, non-gap part is shorter, or any part over the target). The part is cut at the last reorder-closed boundary that leaves it 85% of the target; when none does, it is cut inside the reorder group after the last sample that fits. It states the sum of its samples' durations, so the parts still add up to `EXTINF`. The part target is no longer raised to fit the first reorder groups (a group longer than the target is cut inside), and `PART_TARGET_UNFIT` now reports only a sample that outlasts the target, or samples that cannot add up to 85% of it (#5355).
 - The RTP packetiser leaves out a NAL unit without its header (an empty AVC NAL, an HEVC NAL under two octets; RFC 6184 §5.6, RFC 7798 §4.4.1) and goes on with the access unit, the marker bit on the last packet sent; it used to send an empty or truncated single NAL unit packet. The error for an MTU too small to fragment names `FU` instead of `FU-A`.
+
 - `rtp::TsRtpSender` (`rtp::TsRtpSenderConfig`, `rtp::TsRtpPacket`, `rtp::NotTsAligned`, `rtp::RTCP_SENDER_REPORT_INTERVAL`; feature `rtp` with `std`): the one sans-IO RTP sender of an MPEG-2 TS stream (RFC 2250 §2): `plan` turns one message's TS packets into RTP packets (the rows of up to seven TS packets, transmission-time stamped by `Mp2tTransmissionClock`; sequence numbers are committed only by `sent`, so a retry stays gapless), and `report_due(now, wall)` gives the RTCP sender report (RFC 3550 §6.4.1) when one is due (the stream's start, then one per interval), committed by `reported`. The RTP-over-UDP and RTSP push of multimux both run it.
 - `pending_avc_config` is public: the placeholder `avcC` of an H.264 track whose parameter sets arrive in-band (also `rtp_sdp::pending_avc_config`); multimux's WHIP ingest uses it.
 - `rtp::sdp_media` builds the H.264 `a=fmtp` `profile-level-id` and `sprop-parameter-sets` with `rtp_packet::payload::h264`'s helpers (same bytes).
-- The transcoding (`codec` feature) and command-line packager sections moved from the README into `docs/CODEC.md` and `docs/CLI.md`, shown in the rustdoc through `pages` (#5269).
 - Tests only: the `hls-iv.txt` golden and its test now expect the `IV` of an `EXT-X-KEY` in uppercase hex digits, as `broadcast-hls` writes it (RFC 8216bis §4.2) (#5294).
 - Documented: doc comments, changelogs and release notes state the rules of ITU-T H.222.0, RFC 8216bis and the other cited standards in our own words with the clause cited, instead of quoting them word for word (#5294).
 - SAMPLE-AES `h264_encrypt_nal` and `h264_decrypt_nal` no longer unescape a NAL unit that cannot be protected (wrong type or 48 bytes or fewer): one allocation per such NAL unit instead of two, 814 to 504 per access unit of many NAL units. Output is unchanged (#5220).
@@ -45,6 +51,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- LL-HLS: sound beside a first track that is silent is cut into parts in every segment. After a segment that stated a little more than its media the next one had a single part, as long as itself. A part whose build failed is not counted in its segment. A last sample that states no length is no longer left out behind parts without media.
+- LL-HLS: a sample that lasts longer than the part it starts in (the last one before a gap in its track) is in that part, not in the one it ends in, behind parts listed without media.
+- `StreamingTsHlsSegmenter` with `SegmentCutPolicy::IdrOnly`: after a discontinuity the other tracks go on beside the key frame that ends the wait, by their times. They went on where they had stopped, so sound that is delivered later or earlier than its picture was off by that much for good (#5267).
+- `SmoothPackager::package_track_fragment` rounds each sample's time from its absolute decode time to 10 MHz, so a fragment's duration ends where the next one of a continuous track starts; it used to end up to one tick later, which overlapped the next chunk in a Manifest that states every chunk's own start.
+- LL-HLS: a video gap no longer gives one part and one segment as long as the gap. `LlHlsSegmenter::lead_without_anchor` and `lead_until_anchor` cut parts of the part target for the time without video, with what the other tracks have for it. They stand in the open segment, which ends at a key frame at or past the target, or at the target while the video is away; time for which no track has media becomes segments without bytes and without parts. They stand in segments of their own, since hls.js 1.7.5 loads no more video when one stands behind a part with media in the same segment. Known limit: over a loss of the video, Shaka stands again and again where video and sound are in one stream: it reads the time of a part that holds sound alone in the timescale of the video. Sound as a rendition of its own has no such parts.
+- LL-HLS: no part that another part follows is shorter than 85% or longer than 100% of the part target where one picture lasts longer than the others, which AVPlayer refuses (40 ms pictures and one of 120 ms gave 0.40 s or 0.52 s at 0.5 s). Where the pictures leave no cut within those limits, the part states a time within them and the next part the rest (#5377, #5267).
+- LL-HLS, a segmenter that follows another's parts: with `follow_part_stating` its parts have the leader's numbers and durations. A part of the leader for which it has no sample is a part without bytes, and the part in which its media ends states that media alone. The time of a loss was in the segment and in no part (#5310).
+- LL-HLS: a segment that a discontinuity opens ends at its first key frame; it ran on to the first one past the target (1.96 s at a target of 1 s) (#5267).
+- LL-HLS: a segmenter built after a change of the tracks starts where the one before it ended; its first part stated the time since the old track's last picture again. `flush` closes a segment that holds only parts without video (#5368).
+- `StreamingFlvDemux`: an AAC frame lasts the length that its `AudioSpecificConfig` states, also before a step of the timestamps: the last frame before an outage of 8 s was 8 s long.
 - `CmafMuxStage` states each fragment's duration from the anchor track's one clock, so on a stream without durations the first sample of a fragment adds its `dts` delta, as every other sample does; the stated durations used to fall short by one frame per fragment, and the cut came one frame late.
 - `StreamingTsHlsSegmenter` counts a gap left on a track (`leave_gap`, or a track joining late) once on a track whose samples carry no durations: the gap used to be added to the track's decode time and again by the next sample's `dts` delta, so later segments started too late (and the lengthened last sample's duration replaced its own `dts` delta).
 - `StreamingTsHlsSegmenter`: a track that takes over as the anchor measures its progress from the last `dts` it was given, also when its last buffered sample carries none; it used to measure from the last buffered sample's `dts` only.
@@ -85,6 +101,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `cli` feature builds without `cenc` (#5145).
 - H.265 parameter sets collected from an access unit or an SDP are kept one per parameter-set id (VPS and SPS 0..=15, PPS 0..=63, ITU-T H.265 §7.4.3), a later set replacing an earlier one of its id and a set whose id does not decode left out. Every set used to be compared with every kept one, so one access unit of distinct tiny parameter sets in aggregation packets cost seconds.
 - An H.265 section that states a VPS and a PPS but no SPS keeps them for the in-band SPS to complete; they were discarded and the track never played.
+
+### Documentation
+
+- The transcoding (`codec` feature) and command-line packager sections moved from the README into `docs/CODEC.md` and `docs/CLI.md`, shown in the rustdoc through `pages` (#5269).
 
 ### Security
 

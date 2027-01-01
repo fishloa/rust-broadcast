@@ -7,7 +7,7 @@ use std::time::Duration;
 use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use hls_runtime::server::{
-    BlockingQuery, DEFAULT_TRACK_ID, HlsBody, HlsOrigin, HlsOriginConfig, HlsRequest,
+    ArrivalAnchor, BlockingQuery, DEFAULT_TRACK_ID, HlsBody, HlsOrigin, HlsOriginConfig, HlsRequest,
 };
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
 use media_plane::ids::SegmentSeq;
@@ -29,6 +29,14 @@ fn trunk_with() -> (Arc<Trunk>, SegmentWriter) {
 }
 
 fn origin_arrival(trunk: &Arc<Trunk>, clock: Arc<dyn Fn() -> i64 + Send + Sync>) -> HlsOrigin {
+    origin_dated_from(trunk, clock, ArrivalAnchor::default())
+}
+
+fn origin_dated_from(
+    trunk: &Arc<Trunk>,
+    clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    anchor: ArrivalAnchor,
+) -> HlsOrigin {
     HlsOrigin::new(
         HlsOriginConfig::for_profile(
             broadcast_core::Profile::Headend,
@@ -42,7 +50,8 @@ fn origin_arrival(trunk: &Arc<Trunk>, clock: Arc<dyn Fn() -> i64 + Send + Sync>)
         .with_init_history(8)
         .with_max_frame_rate_millihertz(300_000)
         .with_low_latency(Duration::from_millis(500))
-        .with_program_date_time_arrival(clock),
+        .with_program_date_time_arrival(clock)
+        .with_arrival_anchor(anchor),
     )
     .expect("origin")
 }
@@ -348,4 +357,39 @@ fn out_of_range_pdt_omitted_without_panic() {
     seg(&writer, 1, 4.0, 0, false);
     let body = playlist_text(&origin);
     assert!(!body.contains("PROGRAM-DATE-TIME"), "body: {body}");
+}
+
+/// The origins of one programme's renditions that share an anchor state the
+/// same date for the same instant of the timeline, whenever the first
+/// segment of each arrives: a client aligns the renditions by their dates
+/// (RFC 8216 section 4.3.2.6). The sound's first segment came half a second
+/// after the picture's and starts 20 ms later on the timeline (#5267).
+#[test]
+fn renditions_that_share_an_anchor_date_the_same_instant_alike() {
+    const PICTURE_ARRIVES_MS: i64 = 1_700_000_010_000;
+    let now = Arc::new(std::sync::atomic::AtomicI64::new(PICTURE_ARRIVES_MS));
+    let clock = || {
+        let now = Arc::clone(&now);
+        Arc::new(move || now.load(Ordering::Relaxed)) as Arc<dyn Fn() -> i64 + Send + Sync>
+    };
+    let anchor = ArrivalAnchor::default();
+    let (picture_trunk, picture_writer) = trunk_with();
+    let (sound_trunk, sound_writer) = trunk_with();
+    let picture = origin_dated_from(&picture_trunk, clock(), anchor.clone());
+    let sound = origin_dated_from(&sound_trunk, clock(), anchor);
+    let date = |playlist: String| {
+        let line = playlist
+            .lines()
+            .find_map(|line| line.strip_prefix("#EXT-X-PROGRAM-DATE-TIME:"));
+        line.map(str::to_owned)
+    };
+
+    seg(&picture_writer, 1, 4.0, 0, false);
+    let picture_date = date(playlist_text(&picture));
+    now.store(PICTURE_ARRIVES_MS + 500, Ordering::Relaxed);
+    seg(&sound_writer, 1, 4.0, 20_000_000, false);
+    let sound_date = date(playlist_text(&sound));
+
+    assert_eq!(picture_date.as_deref(), Some("2023-11-14T22:13:26.000Z"));
+    assert_eq!(sound_date.as_deref(), Some("2023-11-14T22:13:26.020Z"));
 }

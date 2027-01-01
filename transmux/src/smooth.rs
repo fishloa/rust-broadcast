@@ -209,10 +209,9 @@ impl SmoothPackager {
                 "cannot package a Smooth fragment from a track with no samples",
             ));
         }
-        // Times relative to the track's own first sample: only the *durations*
-        // and composition offsets are used from here (the fragment's absolute
-        // start is the caller's `start_smooth`, not the derived one).
-        let origin = SmoothOrigin::from_tracks([(spec.timescale, samples)]);
+        // Sample times are rounded from their absolute decode time, so the
+        // fragment's duration ends where a continuous successor starts.
+        let origin = SmoothOrigin::default();
         let times = smooth_times(samples, origin, spec.timescale, None, BreakRebase::NONE)?;
         let duration: u64 = times.iter().map(|t| u64::from(t.duration)).sum();
         let data = build_smooth_fragment(

@@ -1757,3 +1757,48 @@ fn non_sync_first_sample_resolves_the_trex_default_flags() {
         "first_sample_flags wins over the trex default"
     );
 }
+
+#[test]
+fn a_traf_that_states_duration_is_empty_needs_no_trun() {
+    use isobmff::writer::{
+        EmptyTrack, FragmentOptions, FragmentTrack, SampleData, SampleMeta, TrackFragment,
+        fragmented_segment_parts,
+    };
+    let meta = SampleMeta {
+        duration: 10,
+        sync: true,
+        description_index: 1,
+        ..SampleMeta::default()
+    };
+    let data = [SampleData {
+        meta: &meta,
+        data: &[1, 2, 3],
+    }];
+    let parts = [
+        TrackFragment::Samples(FragmentTrack {
+            track_id: TrackId::new(1),
+            base_decode_time: 0,
+            samples: &data,
+            trex: Default::default(),
+        }),
+        TrackFragment::Empty(EmptyTrack::new(TrackId::new(2), 0, 30)),
+    ];
+    let options = FragmentOptions {
+        sequence_number: 1,
+        styp: None,
+        events: &[],
+        layout: None,
+        position: 0,
+    };
+    let fragment = fragmented_segment_parts(&parts, &options).expect("fragment");
+    let issues = validate_media_segment(
+        &fragment.bytes,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
+    assert!(
+        !has_code(&issues, "media.trun.missing"),
+        "{:?}",
+        errors(&issues)
+    );
+}

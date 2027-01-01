@@ -1208,6 +1208,96 @@ async fn split_audio_validator_findings() {
     }
 }
 
+/// Apple's validator finds nothing in an output with two segments of video
+/// missing that it does not find in the output of the same source with all
+/// its video, with the sound in the video's segments and in a rendition of
+/// its own (#5267).
+#[tokio::test]
+async fn a_video_gap_adds_no_validator_finding() {
+    if !test_fixtures::process::msv::available() {
+        eprintln!("SKIP a_video_gap_adds_no_validator_finding: `mediastreamvalidator` not on PATH");
+        return;
+    }
+    let sources = by_role(load("ts/h264-aac-40s.ts"));
+    let first_sync = sources[0]
+        .samples
+        .iter()
+        .find(|s| s.flags.is_sync)
+        .and_then(|s| s.timing.and_then(|t| t.dts()))
+        .expect("video sync sample");
+    let origin = sources[0].secs(first_sync);
+    let whole = rig(&sources, decls(&["eng"]), index_selectors(1), &|_, _| true);
+    let video = whole.playlist("media.m3u8").await;
+    let starts: Vec<f64> = video
+        .segments
+        .iter()
+        .scan(origin, |at, seg| {
+            *at += seg.duration.get();
+            Some(*at)
+        })
+        .collect();
+    let (from, to) = (starts[1], starts[3]);
+    let video_ts = f64::from(sources[0].spec.timescale.get());
+    let lost = |ti: usize, s: &Sample| {
+        let t = s.timing.and_then(|t| t.dts()).unwrap_or(0) as f64 / video_ts;
+        ti == 0 && t >= from && t < to
+    };
+    let held = held_through(&sources, &lost);
+    for renditions in [0, 1] {
+        let build_of = |sources: &[Source], keep: &dyn Fn(usize, &Sample) -> bool| match renditions
+        {
+            0 => rig(sources, Vec::new(), Vec::new(), keep),
+            _ => rig(sources, decls(&["eng"]), index_selectors(1), keep),
+        };
+        let build = |keep: &dyn Fn(usize, &Sample) -> bool| build_of(&sources, keep);
+        let kinds = |findings: Vec<(String, String)>| -> std::collections::BTreeSet<String> {
+            findings.into_iter().map(|(_, message)| message).collect()
+        };
+        let whole = build(&|_, _| true);
+        let without = kinds(validator_must_findings(&whole, renditions).await);
+        let gapped = build(&|ti, s| !lost(ti, s));
+        let with = kinds(validator_must_findings(&gapped, renditions).await);
+        eprintln!("KINDS[{renditions}] gap {with:?} whole {without:?}");
+        let new: Vec<_> = with.difference(&without).collect();
+        assert!(
+            new.is_empty(),
+            "{renditions} audio renditions: findings that the gap adds: {new:?}"
+        );
+        let held = build_of(&held, &|_, _| true);
+        let with = kinds(validator_must_findings(&held, renditions).await);
+        let new: Vec<_> = with.difference(&without).collect();
+        assert!(
+            new.is_empty(),
+            "{renditions} audio renditions: findings that a picture held through the gap adds: {new:?}"
+        );
+    }
+}
+
+/// `sources` without the samples that are `lost`, as a demuxer hands them
+/// over that states a sample's duration as the distance to the next one: the
+/// last sample before a loss lasts through it.
+fn held_through(sources: &[Source], lost: &dyn Fn(usize, &Sample) -> bool) -> Vec<Source> {
+    let dts = |s: &Sample| s.timing.and_then(|t| t.dts()).expect("timed");
+    let kept = |(index, source): (usize, &Source)| {
+        let mut samples: Vec<Sample> = source.samples.clone();
+        samples.retain(|s| !lost(index, s));
+        for at in 1..samples.len() {
+            let distance = u32::try_from(dts(&samples[at]) - dts(&samples[at - 1])).ok();
+            let timing = samples[at - 1].timing.as_mut().expect("timed");
+            if let Some(distance) = distance.and_then(std::num::NonZeroU32::new)
+                && source.is_video()
+            {
+                *timing = timing.with_duration(distance);
+            }
+        }
+        Source {
+            spec: source.spec.clone(),
+            samples,
+        }
+    };
+    sources.iter().enumerate().map(kept).collect()
+}
+
 fn derived_decls(n: usize) -> Vec<AudioRenditionDecl> {
     (0..n)
         .map(|i| AudioRenditionDecl {
@@ -2380,4 +2470,323 @@ fn sibling_trunk_carries_trunk_config_capacities() {
     );
     assert_eq!(sibling.config().event_capacity, trunk_config.event_capacity);
     assert_eq!(sibling.config().part_capacity, trunk_config.part_capacity);
+}
+
+/// What a playlist says about one media sequence number: whether a
+/// discontinuity stands before it, how many stand before it in all, and its
+/// date.
+#[derive(Debug, Clone, PartialEq)]
+struct Stated {
+    discontinuous: bool,
+    discontinuities: u64,
+    date: Option<String>,
+}
+
+/// One `#EXT-X-PART` line.
+struct ListedPart {
+    lasts: f64,
+    /// The number of the segment in its URI.
+    of: u64,
+    independent: bool,
+    gap: bool,
+}
+
+/// One segment as a playlist lists it: closed, or the next one when the
+/// playlist has parts or a hint for it.
+struct Listed {
+    number: u64,
+    said: Stated,
+    lasts: Option<f64>,
+    parts: Vec<ListedPart>,
+}
+
+fn listed(playlist: &str) -> Vec<Listed> {
+    let value = |tag: &str| {
+        let line = playlist.lines().find_map(|line| line.strip_prefix(tag));
+        line.and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0)
+    };
+    let mut number = value("#EXT-X-MEDIA-SEQUENCE:");
+    let mut discontinuities = value("#EXT-X-DISCONTINUITY-SEQUENCE:");
+    let mut all = Vec::new();
+    let (mut discontinuous, mut date, mut open) = (false, None, false);
+    let (mut lasts, mut parts) = (None, Vec::new());
+    for line in playlist.lines() {
+        if line == "#EXT-X-DISCONTINUITY" {
+            discontinuous = true;
+            discontinuities += 1;
+        } else if let Some(at) = line.strip_prefix("#EXT-X-PROGRAM-DATE-TIME:") {
+            date = Some(at.to_owned());
+        } else if let Some(part) = line.strip_prefix("#EXT-X-PART:DURATION=") {
+            open = true;
+            let seconds = part.split(',').next().and_then(|d| d.parse().ok());
+            let uri = part
+                .split("URI=\"")
+                .nth(1)
+                .and_then(|u| u.split('"').next());
+            let name = uri.and_then(|uri| uri.rsplit('/').next()).unwrap_or("");
+            let mut part_then_segment = name.rsplit(['-', '.']).filter_map(|n| n.parse().ok());
+            parts.push(ListedPart {
+                of: part_then_segment.nth(1).expect("a segment number"),
+                lasts: seconds.expect("a part's duration"),
+                independent: part.contains("INDEPENDENT=YES"),
+                gap: part.contains("GAP=YES"),
+            });
+        } else if line.starts_with("#EXT-X-PRELOAD-HINT:") {
+            open = true;
+        } else if let Some(seconds) = line.strip_prefix("#EXTINF:") {
+            lasts = seconds.split(',').next().and_then(|d| d.parse().ok());
+        } else if !line.starts_with('#') && !line.is_empty() {
+            let said = Stated {
+                discontinuous,
+                discontinuities,
+                date: date.take(),
+            };
+            all.push(Listed {
+                number,
+                said,
+                lasts: lasts.take(),
+                parts: std::mem::take(&mut parts),
+            });
+            number += 1;
+            (discontinuous, open) = (false, false);
+        }
+    }
+    if open {
+        let said = Stated {
+            discontinuous,
+            discontinuities,
+            date,
+        };
+        all.push(Listed {
+            number,
+            said,
+            lasts: None,
+            parts,
+        });
+    }
+    all
+}
+
+/// What a playlist says about a segment stays what it said first, from the
+/// hint of its first part on: whether a discontinuity stands before it, the
+/// count of discontinuities and, once it has one, its date. A client keeps
+/// what it saw first (hls.js 1.6 does for the discontinuity), so a statement
+/// that comes later is one it never takes (#5267). The date after a loss of
+/// every track is later by the loss.
+///
+/// A part that another part follows lasts 85% to 100% of the part target,
+/// unless it is independent or without media (RFC 8216bis §4.4.4.9;
+/// AVPlayer stops on a shorter one).
+///
+/// A segment has the same date in the picture's playlist and the sound's, to
+/// within a frame of sound: a client aligns the two by their dates.
+///
+/// Each loss begins inside a segment: one that begins right after a segment
+/// has closed is only known when the hint of the next one is out.
+#[tokio::test]
+async fn what_a_playlist_says_about_a_segment_never_changes() {
+    const LOST_S: f64 = 3.0;
+    const PLAYED_S: i64 = 16;
+    const LOOPED_FRAMES: usize = 75;
+    const SOUND_FRAME_S: f64 = 0.024;
+    let looped = |source: &Source| {
+        let scale = source.spec.timescale.get();
+        let step = match source.spec.config.audio_sample_rate() {
+            Some(rate) => 1024 * scale / rate,
+            None => scale / 25,
+        };
+        let count = PLAYED_S * i64::from(scale) / i64::from(step);
+        let frames = source.samples.iter().take(LOOPED_FRAMES).cycle();
+        let timed = |(n, sample): (i64, &Sample)| {
+            let timing = sample.timing.expect("timed");
+            let dts = n * i64::from(step);
+            let shown = timing.pts().unwrap_or(0) - timing.dts().unwrap_or(0);
+            let shown = if source.is_video() { shown } else { 0 };
+            let at = Sample::new(vec![0], Some(dts), Some(dts + shown), Some(step), true);
+            let mut sample = sample.clone();
+            sample.timing = at.expect("valid timing").timing;
+            sample
+        };
+        Source {
+            spec: source.spec.clone(),
+            samples: (0..count).zip(frames).map(timed).collect(),
+        }
+    };
+    let sources: Vec<Source> = h264_aac().iter().map(looped).collect();
+    let sources = &sources[..];
+    let seconds =
+        |ti: usize, s: &Sample| sources[ti].secs(s.timing.and_then(|t| t.dts()).unwrap_or(0));
+    let lost_from = [2.4, 8.4];
+    let in_a_loss = |at: f64| {
+        lost_from
+            .iter()
+            .any(|from| (*from..*from + LOST_S).contains(&at))
+    };
+    let part_target = f64::from(PART_TARGET_MS) / 1000.0;
+
+    // (the case, the picture is lost, the sound is lost)
+    let cases = [
+        ("nothing lost", false, false),
+        ("picture and sound lost", true, true),
+        ("the picture lost", true, false),
+        ("the sound lost", false, true),
+    ];
+    let mut broken = Vec::new();
+    for (case, picture_lost, sound_lost) in cases {
+        let lost = |ti: usize, at: f64| {
+            let its_track = if sources[ti].is_video() {
+                picture_lost
+            } else {
+                sound_lost
+            };
+            its_track && in_a_loss(at)
+        };
+        let both = picture_lost && sound_lost;
+        let breaks_each = if both { lost_from.len() } else { 0 };
+
+        let trunk = new_trunk();
+        let writer = trunk.writer().expect("trunk writer");
+        writer.set_tracks(sources.iter().map(|s| s.spec.clone()).collect());
+        let config = RouteConfig::default()
+            .with_target_duration(TARGET_DURATION)
+            .with_part_target(Duration::from_millis(u64::from(PART_TARGET_MS)))
+            .with_window_segments(WINDOW_SEGMENTS);
+        let route = Arc::new(
+            RouteHandle::new(config)
+                .with_hold_cold_playlist(false)
+                .with_live_multiplex(true)
+                .with_program_date_time(multimux::config::ProgramDateTimeSource::Arrival)
+                .with_audio_renditions(decls(&["und"]))
+                .with_audio_rendition_sources(index_selectors(1)),
+        );
+        let program = ProgramId::new(0);
+        route.publish_program(program, Arc::clone(&trunk));
+        route.set_track_specs(program, trunk.tracks().to_vec());
+        let at = |s: f64| broadcast_core::stage::Instant::from_nanos((s * 1e9) as u64);
+        let (segmenter, _) = ProgramSegmenter::try_new_with_siblings(
+            &trunk,
+            route.segmenter_config(),
+            route.as_ref(),
+            at(0.0),
+        );
+        let mut segmenter = segmenter.expect("segmenter");
+        if let Some(init) = segmenter.init_segment() {
+            route.set_init(program, init);
+        }
+        let rig = Rig {
+            app: app_for(Arc::clone(&route)),
+            live: None,
+        };
+
+        let mut order: Vec<(f64, usize, &Sample)> = Vec::new();
+        for (ti, source) in sources.iter().enumerate() {
+            let media = source.is_video() || source.is_audio();
+            let kept = source.samples.iter();
+            let kept = kept.filter(|s| media && !lost(ti, seconds(ti, s)));
+            order.extend(kept.map(|s| (seconds(ti, s), ti, s)));
+        }
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let mut said: HashMap<(&str, u64), Stated> = HashMap::new();
+        let mut lasting: HashMap<(&str, u64), f64> = HashMap::new();
+        let mut short: std::collections::BTreeSet<String> = Default::default();
+        let mut breaks = 0;
+        for (arrives, ti, sample) in order {
+            writer.publish(
+                sources[ti].spec.track_id,
+                RetentionClass::Timed,
+                sample.clone(),
+            );
+            multimux::source::segment::pump_segmenter(
+                &mut segmenter,
+                program,
+                &trunk,
+                &route,
+                at(arrives),
+            );
+            for name in ["media.m3u8", "audio/a0.m3u8"] {
+                let (status, body) = rig.get(name).await;
+                if status != StatusCode::OK {
+                    continue;
+                }
+                let playlist = String::from_utf8(body).expect("utf8 playlist");
+                for segment in listed(&playlist) {
+                    let (number, now) = (segment.number, segment.said);
+                    if let Some(part) = segment.parts.iter().find(|p| p.of != number) {
+                        broken.push(format!(
+                            "{case}: {name} at {arrives:.2} s: a part of segment {} where {number} is",
+                            part.of
+                        ));
+                    }
+                    if let Some(lasts) = segment.lasts {
+                        lasting.insert((name, number), lasts);
+                    }
+                    // The picture lost alone once more is taken for a still one, which one part
+                    // states (#5408).
+                    let again = picture_lost && !sound_lost && arrives >= lost_from[1];
+                    let still = again && segment.parts.iter().any(|p| p.lasts >= LOST_S);
+                    let followed = segment.parts.len().saturating_sub(1);
+                    let followed = if still { 0 } else { followed };
+                    for (index, part) in segment.parts.iter().take(followed).enumerate() {
+                        let whole = (0.85 * part_target..=part_target).contains(&part.lasts);
+                        if !whole && !part.independent && !part.gap {
+                            short.insert(format!(
+                                "{case}: {name} {number}.{index} lasts {} s",
+                                part.lasts
+                            ));
+                        }
+                    }
+                    let Some(before) = said.get_mut(&(name, number)) else {
+                        breaks += usize::from(now.discontinuous);
+                        said.insert((name, number), now);
+                        continue;
+                    };
+                    let dated = before.date.is_none() || before.date == now.date;
+                    if before.discontinuous != now.discontinuous
+                        || before.discontinuities != now.discontinuities
+                        || !dated
+                    {
+                        broken.push(format!(
+                            "{case}: {name} {number} at {arrives:.2} s: {before:?} then {now:?}"
+                        ));
+                    }
+                    before.date = before.date.take().or(now.date);
+                }
+            }
+        }
+        broken.extend(short);
+        let dated = |name: &str, number: u64| {
+            let date = said.get(&(name, number)).and_then(|s| s.date.as_deref());
+            let date = date.and_then(|date| date.parse::<jiff::Timestamp>().ok());
+            date.map(|date| date.as_millisecond() as f64 / 1000.0)
+        };
+        for ((name, number), stated) in &said {
+            let before = number.checked_sub(1);
+            let before = before.and_then(|n| dated(name, n).zip(lasting.get(&(*name, n))));
+            let Some((at, (before, lasted))) = dated(name, *number).zip(before) else {
+                continue;
+            };
+            let lost = if stated.discontinuous { LOST_S } else { 0.0 };
+            let since = at - before;
+            if (since - lasted - lost).abs() > part_target {
+                broken.push(format!(
+                    "{case}: {name} {number} is dated {since:.3} s after a segment of {lasted} s, discontinuous {}",
+                    stated.discontinuous
+                ));
+            }
+        }
+        for (name, number) in said.keys() {
+            let apart = dated(name, *number).zip(dated("audio/a0.m3u8", *number));
+            let apart = apart.map_or(0.0, |(picture, sound)| sound - picture);
+            if apart.abs() > SOUND_FRAME_S {
+                broken.push(format!(
+                    "{case}: segment {number} is dated {apart:.3} s later in the sound's playlist"
+                ));
+            }
+        }
+        if breaks != 2 * breaks_each {
+            broken.push(format!("{case}: {breaks} breaks in the two playlists"));
+        }
+    }
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
 }

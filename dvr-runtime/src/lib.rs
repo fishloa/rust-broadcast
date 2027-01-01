@@ -808,13 +808,6 @@ pub enum ArchiveError {
     /// The archive's period numbers are exhausted (`u32::MAX` is taken).
     #[error("archive period numbers are exhausted")]
     PeriodNumbersExhausted,
-    /// A segment with no bytes cannot be referenced by an `EXT-X-BYTERANGE`.
-    #[error("segment {seq} carries no bytes")]
-    #[non_exhaustive]
-    EmptySegment {
-        /// The Trunk's sequence number.
-        seq: SegmentSeq,
-    },
     /// The configuration tracks programmes but the caller supplied no wall
     /// time for this segment.
     #[error("programme tracking requires a wall-clock time for every segment")]

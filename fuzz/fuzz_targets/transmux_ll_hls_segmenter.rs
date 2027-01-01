@@ -70,6 +70,13 @@ fuzz_target!(|data: &[u8]| {
     let anchor = script.video_index.unwrap_or(0);
     let anchor_scale = script.specs[anchor].timescale.get();
 
+    let slowest_tick = script
+        .specs
+        .iter()
+        .map(|spec| ticks_nanos(1, spec.timescale.get()))
+        .max()
+        .unwrap_or(0);
+
     let mut tainted = false;
     let mut fed: BTreeSet<u32> = BTreeSet::new();
     let mut next_id = 0u32;
@@ -157,10 +164,15 @@ fuzz_target!(|data: &[u8]| {
     let mut part_dts: Vec<Option<i64>> = vec![None; script.specs.len()];
     let mut segment_dts: Vec<Option<i64>> = vec![None; script.specs.len()];
     let mut expected_segment = 1u32;
+    let mut stated_time = Duration::ZERO;
     let mut parts: Vec<(Vec<u32>, Duration, bool, bool, Vec<u8>)> = Vec::new();
     let mut segment_anchor_ticks = 0u64;
-    let mut segment_repair = Duration::ZERO;
     let mut segment_leader: Option<usize> = None;
+    // Time the parts so far state beyond their media (below 0: short of it),
+    // so that they last 85% to 100% of the part target.
+    let mut ahead = 0i128;
+    // Less than a player acts on: Shaka moves its buffer from 1 ms on.
+    let tolerance = Duration::from_millis(1).as_nanos();
     let mut seen: BTreeSet<u32> = BTreeSet::new();
     let mut last_per_track: Vec<Option<u32>> = vec![None; script.specs.len()];
     for (item, advertised) in &out {
@@ -205,23 +217,22 @@ fuzz_target!(|data: &[u8]| {
                     .finding
                     .as_ref()
                     .is_some_and(|finding| finding.what() == PART_TIME_REPAIRED);
+                let owes = ahead < 0;
                 if !tainted {
                     let (ticks, scale) = stated.map_or((0, anchor_scale), |t| {
                         (spans[t], script.specs[t].timescale.get())
                     });
+                    let media = ticks_nanos(ticks, scale) as i128;
+                    let beyond = part.duration.as_nanos() as i128 - media;
+                    let tick = Duration::from_secs(1) / anchor_scale;
+                    let most = tick.max(*advertised);
                     if repaired {
                         // A final part whose samples add no time states one
-                        // anchor frame within the target instead (#4985).
-                        assert_eq!(ticks, 0, "a part with time is reported as repaired");
-                        assert!(part.duration <= *advertised, "a repaired part overruns");
-                        segment_repair = part.duration;
-                    } else {
-                        assert_eq!(
-                            part.duration.as_nanos(),
-                            ticks_nanos(ticks, scale),
-                            "part states a span other than its stating track's clock: after {part_dts:?} {ids:?}"
-                        );
+                        // anchor frame within the target instead (#4985), or one
+                        // tick of the anchor's clock where that is longer.
+                        assert!(part.duration <= most, "a repaired part overruns");
                     }
+                    ahead += beyond;
                 }
                 last_dts(&script, &ids, &mut part_dts);
                 let stated_samples: Vec<&Sent> = run_ids(&script, &ids)
@@ -229,7 +240,7 @@ fuzz_target!(|data: &[u8]| {
                     .filter(|s| s.track == stated.unwrap_or(anchor))
                     .collect();
                 let has_sync = stated_samples.iter().any(|s| s.sync);
-                if !tainted || stated == Some(anchor) && !anchor_samples.is_empty() {
+                if spans[anchor] > 0 && stated == Some(anchor) {
                     assert_eq!(
                         part.independent, has_sync,
                         "INDEPENDENT disagrees with the stating track's sync samples"
@@ -242,10 +253,8 @@ fuzz_target!(|data: &[u8]| {
                         .map(|s| u64::from(s.duration.unwrap_or(0)))
                         .sum();
                     assert_eq!(
-                        part.duration.as_nanos(),
-                        ticks_nanos(sum, anchor_scale),
-                        "part states {:?}, its samples add up to {sum} ticks at {anchor_scale}",
-                        part.duration
+                        spans[anchor], sum,
+                        "part {ids:?}: its samples add up to {sum} ticks at {anchor_scale}"
                     );
                 }
                 // Apple's validator refuses a part that states no time, for
@@ -264,20 +273,31 @@ fuzz_target!(|data: &[u8]| {
                     // stating track outlasts it on its own, or a video anchor
                     // presents out of decode order in the part (#4980); an
                     // audio anchor does not reorder, so its parts end at the
-                    // target whatever its presentation times say (#4981).
+                    // target whatever its presentation times say (#4981); or
+                    // the part makes up time that the ones before left out. The
+                    // last part of a segment may be one sample (or tick) longer where no
+                    // cut leaves both halves 85% of the target.
                     let reordered = stated == Some(anchor)
                         && script.specs[anchor].config.is_video()
                         && anchor_samples.windows(2).any(|w| w[1].pts < w[0].pts);
                     assert!(
-                        tainted || longest > advertised.as_nanos() || reordered,
+                        tainted
+                            || repaired
+                            || owes
+                            || reordered
+                            || part.duration.as_nanos()
+                                <= advertised.as_nanos() + longest.max(slowest_tick)
+                            || longest > advertised.as_nanos(),
                         "part {} lasts {:?}, over PART-TARGET {advertised:?}, though no sample of its stating track does: {ids:?}",
                         part.part_index.value(),
                         part.duration
                     );
                     assert!(
-                        part.finding
-                            .as_ref()
-                            .is_some_and(|finding| finding.what() == PART_TARGET_UNFIT),
+                        repaired
+                            || part
+                                .finding
+                                .as_ref()
+                                .is_some_and(|finding| finding.what() == PART_TARGET_UNFIT),
                         "part {} lasts {:?}, over PART-TARGET {advertised:?}, and is not reported",
                         part.part_index.value(),
                         part.duration
@@ -301,6 +321,18 @@ fuzz_target!(|data: &[u8]| {
                     parts.len(),
                     "part_count disagrees"
                 );
+                stated_time = stated_time.saturating_add(segment.duration);
+                if segment.bytes.is_empty() {
+                    // Time for which no track has media (#5267).
+                    assert!(parts.is_empty(), "a segment without bytes lists parts");
+                    assert!(
+                        !segment.duration.is_zero(),
+                        "a segment without bytes states no time"
+                    );
+                    ahead += segment.duration.as_nanos() as i128;
+                    expected_segment += 1;
+                    continue;
+                }
                 let seg_ids = script.ids_in_mdat(&segment.bytes);
                 assert!(!seg_ids.is_empty(), "an empty segment");
                 assert!(
@@ -322,23 +354,11 @@ fuzz_target!(|data: &[u8]| {
                         .all(|id| sorted_seg.binary_search(id).is_ok()),
                     "a part holds a sample its segment does not"
                 );
-                let spans = track_spans(&script, &seg_ids, &segment_dts, &opens_timeline);
-                let stated = stating(&script, anchor, &spans);
-                if !tainted {
-                    let (ticks, scale) = stated.map_or((0, anchor_scale), |t| {
-                        (spans[t], script.specs[t].timescale.get())
-                    });
-                    assert_eq!(
-                        segment.duration.as_nanos(),
-                        ticks_nanos(ticks, scale) + segment_repair.as_nanos(),
-                        "segment states a span other than its stating track's clock: after {segment_dts:?} {seg_ids:?}"
-                    );
-                }
+                ahead = ahead.max(0);
                 last_dts(&script, &seg_ids, &mut segment_dts);
                 part_dts = segment_dts.clone();
                 let sum: u128 = parts.iter().map(|p| p.1.as_nanos()).sum();
                 let whole = segment.duration.as_nanos();
-                let tolerance = parts.len() as u128;
                 assert!(
                     whole >= u128::from(u64::MAX) || sum.abs_diff(whole) <= tolerance,
                     "parts sum to {sum} ns, segment states {whole} ns over {} parts",
@@ -366,7 +386,6 @@ fuzz_target!(|data: &[u8]| {
                 }
                 parts.clear();
                 segment_anchor_ticks = 0;
-                segment_repair = Duration::ZERO;
                 segment_leader = None;
                 expected_segment += 1;
             }
@@ -377,6 +396,17 @@ fuzz_target!(|data: &[u8]| {
         tainted || parts.is_empty(),
         "parts left without a segment after finish"
     );
+    if script.clean && !tainted && script.specs.len() == 1 {
+        let media: u64 = script
+            .sent
+            .values()
+            .map(|s| u64::from(s.duration.unwrap_or(0)))
+            .sum();
+        assert!(
+            stated_time.as_nanos() + tolerance >= ticks_nanos(media, anchor_scale),
+            "{stated_time:?} stated for {media} ticks at {anchor_scale}"
+        );
+    }
     if !tainted {
         assert_eq!(
             seen, fed,

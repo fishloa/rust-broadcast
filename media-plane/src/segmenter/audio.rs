@@ -19,16 +19,20 @@
 //! (RFC 8216bis §4.4.4.9: renditions carry matching media sequence numbers and
 //! parts).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
 use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage;
-use broadcast_core::timescale::cmp_ticks;
+use broadcast_core::timescale::{Timescale, cmp_ticks};
+use broadcast_hls::PartIndex;
 use transmux::audio_profile::AudioTrackSelector;
 use transmux::ll_hls::{LlHlsSegmenter, PartCutReady, PartInfo, SegmentInfo};
+
+use crate::segmenter::subtitle::LeaderPart;
+use crate::segmenter::timeline::SegmentTimeline;
 use transmux::pipeline::{Sample, TrackSpec};
 
 use crate::ids::SegmentSeq;
@@ -137,17 +141,23 @@ pub struct AudioFollower {
     now: stage::Instant,
     pending: VecDeque<PendingPublish>,
     pending_since: Option<stage::Instant>,
-    held: VecDeque<Sample>,
+    /// The samples from before the leader's first cut, each with the ticks
+    /// for which the track had none before it.
+    held: VecDeque<(u64, Sample)>,
+    /// The same for the sample that comes next.
+    gap_before_held: u64,
     origin: Option<(i64, broadcast_core::timescale::Timescale)>,
     /// See [`Self::set_origin`].
     zero_us: Option<i64>,
-    timescale: broadcast_core::timescale::Timescale,
-    cuts: VecDeque<PartCutReady>,
+    timescale: Timescale,
+    cuts: VecDeque<LeaderPart>,
     newest_dts: Option<i64>,
     next_seq: u32,
-    next_timeline_ns: u64,
+    playlist: SegmentTimeline,
     first_discontinuous: bool,
-    breaks: BTreeSet<u32>,
+    /// Where a break of the leader is in this track: its first sample behind
+    /// it decodes here.
+    resumes: Option<i64>,
     target_duration: Duration,
     part_target: Duration,
     /// The leader's own part target, once it has handed one over: a follower
@@ -167,7 +177,7 @@ pub struct AudioFollower {
 fn part_target_for_frame_ms(
     part_target: Duration,
     frame_ticks: u32,
-    timescale: broadcast_core::timescale::Timescale,
+    timescale: Timescale,
 ) -> Option<u32> {
     if frame_ticks == 0 {
         return None;
@@ -199,13 +209,12 @@ impl AudioFollower {
     ) -> Option<Self> {
         let writer = trunk.segment_writer()?;
         let next_seq = writer.next_sequence_number().value();
-        let seg = match LlHlsSegmenter::with_part_target_at(
+        let seg = match LlHlsSegmenter::with_part_target_resuming(
             vec![spec.clone()],
             transmux::VIDEO_CLOCK_TIMESCALE,
             target_duration,
             part_target,
-            next_seq,
-            next_seq,
+            transmux::ll_hls::Resume::numbered(next_seq, next_seq),
             limits.pending,
         ) {
             Ok(seg) => seg,
@@ -229,15 +238,16 @@ impl AudioFollower {
             pending: VecDeque::new(),
             pending_since: None,
             held: VecDeque::new(),
+            gap_before_held: 0,
             origin: None,
             zero_us: None,
             timescale: spec.timescale,
             cuts: VecDeque::new(),
             newest_dts: None,
             next_seq,
-            next_timeline_ns: 0,
+            playlist: SegmentTimeline::default(),
             first_discontinuous: false,
-            breaks: BTreeSet::new(),
+            resumes: None,
             target_duration,
             part_target,
             leader_part_target: None,
@@ -330,7 +340,7 @@ impl AudioFollower {
     /// the programme's epoch); the next part is marked discontinuous.
     pub fn set_start_time(&mut self, start: Duration) {
         self.seg.set_start_time(start);
-        self.next_timeline_ns = u64::try_from(start.as_nanos()).unwrap_or(u64::MAX);
+        self.playlist.start_at(start);
         self.first_discontinuous = true;
     }
 
@@ -342,10 +352,10 @@ impl AudioFollower {
     }
 
     /// The track has no media for `ticks` of its timescale before its next
-    /// sample. Before the first boundary nothing is placed yet, and the first
-    /// sample is placed by its own time.
+    /// sample.
     pub(crate) fn leave_gap(&mut self, ticks: u64) -> transmux::Result<()> {
         if self.origin.is_none() {
+            self.gap_before_held = self.gap_before_held.saturating_add(ticks);
             return Ok(());
         }
         self.seg.leave_gap(self.source_track_id, ticks)
@@ -354,8 +364,17 @@ impl AudioFollower {
     /// The leader marked its segment `seq` discontinuous: the rendition's
     /// segment of the same number is marked too (RFC 8216bis section 6.2.4:
     /// matching discontinuities in every rendition).
-    pub(crate) fn mark_discontinuous(&mut self, seq: u32) {
-        self.breaks.insert(seq);
+    ///
+    /// `hole` is the time since the segment before it for which the source
+    /// had nothing: the rendition's timeline is that much later from there.
+    pub(crate) fn mark_discontinuous(&mut self, seq: u32, hole: Duration) {
+        self.playlist.break_before(seq, hole);
+    }
+
+    /// `sample`, which is pushed next, is the first one behind the programme's
+    /// last break, whichever of the two returns first.
+    pub(crate) fn resumes_at(&mut self, sample: &Sample) {
+        self.resumes = sample.timing.and_then(|t| t.dts());
     }
 
     /// Feeds one source audio sample. Samples before the shared origin are
@@ -374,7 +393,8 @@ impl AudioFollower {
                     "audio follower held samples before the first cut",
                 );
             }
-            self.held.push_back(sample);
+            let gap = std::mem::take(&mut self.gap_before_held);
+            self.held.push_back((gap, sample));
             return;
         }
         self.push_now(sample);
@@ -403,8 +423,8 @@ impl AudioFollower {
 
     /// Applies part boundaries the leader has just cut, cutting matching
     /// audio parts as soon as the audio reaches each boundary.
-    pub fn on_part_cuts(&mut self, cuts: Vec<PartCutReady>, leaders: &LeaderDurations) {
-        self.cuts.extend(cuts);
+    pub fn on_part_cuts(&mut self, parts: &[LeaderPart], leaders: &LeaderDurations) {
+        self.cuts.extend(parts.iter().cloned());
         self.release_cuts(false);
         self.publish_ready(leaders);
     }
@@ -417,23 +437,36 @@ impl AudioFollower {
     /// Applies queued leader boundaries once the audio has reached them, so a
     /// segment is never closed before the audio it will contain has arrived.
     fn release_cuts(&mut self, force: bool) {
-        while let Some(cut) = self.cuts.front().copied() {
+        while let Some(part) = self.cuts.front().cloned() {
+            let before_its_hole = self.break_at_cut(&part.cut).is_some() && self.resumes.is_none();
             let ready = force
                 || self.origin.is_none()
-                || self.caught_up(&cut)
+                || (self.caught_up(&part.cut) && !before_its_hole)
                 || self.cuts.len() > self.limits.max_queued_cuts;
             if !ready {
                 return;
             }
             self.cuts.pop_front();
-            self.follow(&cut);
+            self.follow(&part);
         }
+    }
+
+    /// The hole of the break behind which `part` of the segment `seq` is the
+    /// first.
+    fn break_at(&self, seq: u32, part: PartIndex) -> Option<Duration> {
+        let hole = self.playlist.hole_before(seq);
+        hole.filter(|_| part.value() == 0)
+    }
+
+    fn break_at_cut(&self, cut: &PartCutReady) -> Option<Duration> {
+        self.break_at(u32::try_from(cut.msn.value()).ok()?, cut.part_index)
     }
 
     /// The first leader boundary fixes the shared origin and puts the
     /// segmenter in follower mode before any sample reaches it, so it never
     /// cuts on its own.
-    fn follow(&mut self, cut: &PartCutReady) {
+    fn follow(&mut self, part: &LeaderPart) {
+        let cut = &part.cut;
         let first = self.origin.is_none();
         if first {
             self.next_seq = u32::try_from(cut.msn.value()).unwrap_or(u32::MAX);
@@ -443,19 +476,34 @@ impl AudioFollower {
             });
             self.seg.set_timeline_origin(zero, timescale);
         }
-        if let Err(e) = self
-            .seg
-            .follow_part(cut.msn, cut.part_index, cut.start_dts, cut.timescale)
+        let hole = self.break_at_cut(cut);
+        let resumes = hole
+            .and_then(|_| self.resumes.take())
+            .filter(|at| cmp_ticks(*at, self.timescale, cut.start_dts, cut.timescale).is_lt());
+        let (start, timescale) =
+            resumes.map_or((cut.start_dts, cut.timescale), |at| (at, self.timescale));
+        if let Err(e) =
+            self.seg
+                .follow_part_stating(cut.msn, cut.part_index, start, timescale, part.duration)
         {
             self.report(DamageKind::TimelineRepaired, "audio follower leader cut");
             tracing::warn!(error = %e, "audio follower follow_part failed");
         }
+        if let Some(hole) = hole {
+            self.seg.start_later(hole);
+        }
         if first {
-            for sample in std::mem::take(&mut self.held) {
+            let mut placed = false;
+            for (gap, sample) in std::mem::take(&mut self.held) {
                 let at_or_after = sample.timing.and_then(|t| t.dts()).is_some_and(|d| {
                     cmp_ticks(d, self.timescale, cut.start_dts, cut.timescale).is_ge()
                 });
                 if at_or_after {
+                    // The first one is placed by its own time.
+                    if placed && gap > 0 && self.seg.leave_gap(self.source_track_id, gap).is_err() {
+                        self.report(DamageKind::TimelineRepaired, "audio follower gap");
+                    }
+                    placed = true;
                     self.push_now(sample);
                 }
             }
@@ -465,6 +513,7 @@ impl AudioFollower {
     /// Close the trailing segment at end of stream and pad the playlist with
     /// gaps up to the leader's last segment.
     pub fn finish(&mut self, leaders: &LeaderDurations) {
+        self.seg.end_of_media();
         self.release_cuts(true);
         if let Err(e) = self.seg.flush() {
             tracing::warn!(error = %e, "audio follower flush failed");
@@ -498,6 +547,7 @@ impl AudioFollower {
             self.next_seq = segment_seq.saturating_add(1);
         }
         for part in parts {
+            self.fill_gaps(part.segment_seq, leaders);
             self.queue_part(part);
         }
         self.drain();
@@ -512,27 +562,26 @@ impl AudioFollower {
     }
 
     fn queue_part(&mut self, part: PartInfo) {
-        let discontinuous = part.part_index.value() == 0 && self.breaks.contains(&part.segment_seq);
+        let after_break = self.break_at(part.segment_seq, part.part_index);
         self.pending.push_back(PendingPublish::Part(
-            part_entry(part).with_discontinuous(discontinuous),
+            part_entry(part).with_discontinuous(after_break.is_some()),
         ));
     }
 
     fn queue_segment(&mut self, bytes: Vec<u8>, seq: u32, duration: Duration) {
-        let start_ns = self.next_timeline_ns;
-        self.next_timeline_ns = self
-            .next_timeline_ns
-            .saturating_add(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
+        let at = self.playlist.close(seq, duration);
         let discontinuous =
-            self.breaks.remove(&seq) | std::mem::take(&mut self.first_discontinuous);
-        self.pending
-            .push_back(PendingPublish::Segment(SegmentEntry::new(
-                bytes,
-                SegmentSeq::new(seq),
-                duration,
-                stage::Instant::from_nanos(start_ns),
-                discontinuous,
-            )));
+            at.after_break.is_some() | std::mem::take(&mut self.first_discontinuous);
+        let entry = SegmentEntry::new(
+            bytes,
+            SegmentSeq::new(seq),
+            duration,
+            at.starts,
+            discontinuous,
+        );
+        self.pending.push_back(PendingPublish::Segment(
+            entry.with_break_after(at.break_after),
+        ));
     }
 
     fn drain(&mut self) {
@@ -676,16 +725,19 @@ mod follower_tests {
         Sample::new(vec![0u8; 8], Some(dts), Some(dts), Some(3_000), false).expect("valid timing")
     }
 
-    fn cut_part(msn: u64, part: u32, start_dts: i64) -> PartCutReady {
-        PartCutReady {
-            msn: broadcast_hls::MediaSequence::new(msn),
-            part_index: broadcast_hls::PartIndex::new(part),
-            start_dts,
-            timescale: ts_90k(),
+    fn cut_part(msn: u64, part: u32, start_dts: i64) -> LeaderPart {
+        LeaderPart {
+            cut: PartCutReady {
+                msn: broadcast_hls::MediaSequence::new(msn),
+                part_index: broadcast_hls::PartIndex::new(part),
+                start_dts,
+                timescale: ts_90k(),
+            },
+            duration: Duration::from_secs(1),
         }
     }
 
-    fn cut(msn: u64, start_dts: i64) -> PartCutReady {
+    fn cut(msn: u64, start_dts: i64) -> LeaderPart {
         cut_part(msn, 0, start_dts)
     }
 
@@ -764,7 +816,7 @@ mod follower_tests {
             follower
                 .held
                 .front()
-                .and_then(|s| s.timing.and_then(|t| t.dts())),
+                .and_then(|(_, s)| s.timing.and_then(|t| t.dts())),
             Some(0)
         );
         follower.push(
@@ -776,7 +828,7 @@ mod follower_tests {
             follower
                 .held
                 .front()
-                .and_then(|s| s.timing.and_then(|t| t.dts())),
+                .and_then(|(_, s)| s.timing.and_then(|t| t.dts())),
             Some(3_000),
             "the oldest sample is dropped first"
         );
@@ -822,8 +874,8 @@ mod follower_tests {
         let (_trunk, mut follower) = follower();
         follower.timescale = ts_90k();
         follower.newest_dts = Some(48_000);
-        assert!(follower.caught_up(&cut(1, 48_000)));
-        assert!(!follower.caught_up(&cut(1, 96_000)));
+        assert!(follower.caught_up(&cut(1, 48_000).cut));
+        assert!(!follower.caught_up(&cut(1, 96_000).cut));
     }
 
     #[test]
@@ -833,7 +885,7 @@ mod follower_tests {
         follower.origin = Some((0, ts_90k()));
         follower.newest_dts = Some(0);
         let leaders = LeaderDurations::new();
-        follower.on_part_cuts(vec![cut(1, 90_000)], &leaders);
+        follower.on_part_cuts(&[cut(1, 90_000)], &leaders);
         assert_eq!(follower.cuts.len(), 1, "the audio has not reached the cut");
 
         follower.push(frame(90_000), &leaders);
@@ -851,7 +903,7 @@ mod follower_tests {
         follower.newest_dts = Some(0);
         let leaders = LeaderDurations::new();
         for msn in 1..=u64::try_from(TEST_MAX_QUEUED_CUTS).unwrap() {
-            follower.on_part_cuts(vec![cut(msn, 1_000_000)], &leaders);
+            follower.on_part_cuts(&[cut(msn, 1_000_000)], &leaders);
         }
         assert_eq!(
             follower.cuts.len(),
@@ -859,7 +911,7 @@ mod follower_tests {
             "at the cap the boundaries are still held"
         );
         follower.on_part_cuts(
-            vec![cut(
+            &[cut(
                 u64::try_from(TEST_MAX_QUEUED_CUTS).unwrap() + 1,
                 1_000_000,
             )],
@@ -901,7 +953,7 @@ mod follower_tests {
         let mut cursor = trunk.subscribe_segments();
 
         follower.push(frame(0), &leaders);
-        follower.on_part_cuts(vec![cut(5, 0)], &leaders);
+        follower.on_part_cuts(&[cut(5, 0)], &leaders);
         assert_eq!(follower.next_seq, 5, "following adopts the leader's number");
         follower.push(frame(90_000), &leaders);
         follower.finish(&leaders);
@@ -930,6 +982,35 @@ mod follower_tests {
         );
     }
 
+    /// A segment states what its parts do, also where the audio starts in
+    /// the middle of it.
+    #[test]
+    fn a_segment_in_which_the_audio_starts_states_its_own_media() {
+        let (trunk, mut follower) = follower();
+        follower.timescale = ts_90k();
+        let leaders: LeaderDurations = (5..=7u32)
+            .map(|seq| (seq, Duration::from_secs(2)))
+            .collect();
+        let mut cursor = trunk.subscribe_segments();
+        follower.on_part_cuts(&[cut(5, 0), cut(6, 180_000)], &leaders);
+        for at in (270_000..540_000).step_by(3_000) {
+            follower.push(frame(at), &leaders);
+        }
+        follower.on_part_cuts(&[cut(7, 360_000)], &leaders);
+        follower.finish(&leaders);
+        let mut entries = Vec::new();
+        while let Some(item) = cursor.poll() {
+            if let crate::trunk::SegmentCursorItem::Segment(entry) = item {
+                entries.push((entry.sequence_number.value(), entry.duration));
+            }
+        }
+        let two = Duration::from_secs(2);
+        assert_eq!(
+            entries,
+            vec![(5, two), (6, Duration::from_secs(1)), (7, two)],
+        );
+    }
+
     /// The follower writes into the trunk it was given, whatever capacities the
     /// host chose for it.
     #[test]
@@ -940,7 +1021,7 @@ mod follower_tests {
 
         follower.push(frame(0), &leaders);
         follower.push(frame(90_000), &leaders);
-        follower.on_part_cuts(vec![cut_part(5, 0, 0), cut_part(5, 1, 30_000)], &leaders);
+        follower.on_part_cuts(&[cut_part(5, 0, 0), cut_part(5, 1, 30_000)], &leaders);
         follower.finish(&leaders);
 
         assert!(

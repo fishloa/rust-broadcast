@@ -532,24 +532,15 @@ impl ReloadObservation {
         (mpd, text)
     }
 }
-/// The `candidates` that are Media Segments of `period` of `mpd` still inside the time-shift
-/// buffer at `MPD@publishTime`: within the Period (`@duration`, when it has one), and with an
-/// availability end time, MPD start + segment end within the Period + `@timeShiftBufferDepth`
-/// (ISO/IEC 23009-1 §5.3.9.5.3), not before it.
-fn available_numbers(
-    mpd: &broadcast_dash::Mpd,
-    period: &broadcast_dash::Period,
-    candidates: impl IntoIterator<Item = u64>,
-) -> Vec<u64> {
+/// The segment numbers `period` of `mpd` lists that are still inside the time-shift buffer at
+/// `MPD@publishTime`: the segment's end plus `@timeShiftBufferDepth` is not before it
+/// (ISO/IEC 23009-1 §5.3.9.5.3).
+fn available_numbers(mpd: &broadcast_dash::Mpd, period: &broadcast_dash::Period) -> Vec<u64> {
     const NANOS: u128 = 1_000_000_000;
     let template = template(period);
     let timescale = u128::from(template.multi.base.timescale.expect("timescale").get());
-    let ticks = u128::from(template.multi.duration.expect("@duration"));
-    let first = template.multi.start_number.expect("startNumber");
+    let offset = u128::from(template.multi.base.presentation_time_offset.unwrap_or(0));
     let start_ns = period.start.expect("Period@start").as_nanos();
-    let count = period.duration.map_or(u64::MAX, |duration| {
-        u64::try_from(duration.as_nanos() * timescale / (ticks * NANOS)).expect("count")
-    });
     let publish_ns = mpd
         .publish_time
         .expect("publishTime")
@@ -559,13 +550,14 @@ fn available_numbers(
         .time_shift_buffer_depth
         .expect("timeShiftBufferDepth")
         .as_nanos();
-    candidates
+    test_harness::dash::timeline::listed_segments(template)
         .into_iter()
-        .filter(|number| *number >= first && number - first < count)
-        .filter(|number| {
-            let end_ns = start_ns + u128::from(number - first + 1) * ticks * NANOS / timescale;
+        .filter(|segment| {
+            let end_ns =
+                start_ns + (u128::from(segment.t + segment.d) - offset) * NANOS / timescale;
             end_ns + tsbd_ns >= publish_ns
         })
+        .map(|segment| segment.number)
         .collect()
 }
 /// The one `SegmentTemplate` of a single-rendition `period`.
@@ -761,41 +753,6 @@ fn validate_mpd(mpd: &str, name: &str) {
         test_fixtures::process::xsd::validate(&schema, name, mpd)
             .unwrap_or_else(|e| panic!("{name} fails the ISO ed6 MPD schema: {e}\n{mpd}"));
     }
-}
-/// The Media Segment numbers `period` of `mpd` lists that are available at `MPD@publishTime`:
-/// every number from `startNumber` whose segment lies inside the Period (before its
-/// `@duration` ends, or before the next Period's `@start`, ISO/IEC 23009-1 §5.3.2.1), has
-/// become available by `publishTime` and is still inside the time-shift buffer
-/// ([`available_numbers`], §5.3.9.5.3).
-fn listed_available_numbers(mpd: &broadcast_dash::Mpd, index: usize) -> Vec<u64> {
-    const NANOS: u128 = 1_000_000_000;
-    let period = &mpd.periods[index];
-    let template = template(period);
-    let timescale = u128::from(template.multi.base.timescale.expect("timescale").get());
-    let ticks = u128::from(template.multi.duration.expect("@duration"));
-    let first = template.multi.start_number.expect("startNumber");
-    let start_ns = period.start.expect("Period@start").as_nanos();
-    let end_ns = period
-        .duration
-        .map(|duration| start_ns + duration.as_nanos())
-        .or_else(|| {
-            mpd.periods
-                .get(index + 1)
-                .map(|next| next.start.expect("Period@start").as_nanos())
-        });
-    let publish_ns = mpd
-        .publish_time
-        .expect("publishTime")
-        .duration_since(mpd.availability_start_time.expect("AST"))
-        .as_nanos() as u128;
-    let candidates = (first..)
-        .take_while(|number| {
-            let segment_start = start_ns + u128::from(number - first) * ticks * NANOS / timescale;
-            let segment_end = segment_start + ticks * NANOS / timescale;
-            segment_end <= publish_ns && end_ns.is_none_or(|end| segment_start < end)
-        })
-        .collect::<Vec<_>>();
-    available_numbers(mpd, period, candidates)
 }
 /// `Config` is `Deserialize`-only (no `Serialize` — several nested types
 /// carry credentials that must never round-trip to JSON in production), so

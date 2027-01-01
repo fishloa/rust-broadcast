@@ -20,7 +20,7 @@ use dvr_runtime::writer::InitGeneration;
 use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveName, PeriodNum, RetentionLimits};
 use media_plane::ids::SegmentSeq;
 use media_plane::segmenter::program::{
-    ProgramSegmenter, SegmenterConfig, SegmenterLimits, SegmenterTargets,
+    ProgramSegmenter, SegmenterConfig, SegmenterEvent, SegmenterLimits, SegmenterTargets,
 };
 use media_plane::trunk::{RetentionClass, Trunk, TrunkConfig};
 use transmux::Container;
@@ -77,22 +77,22 @@ fn poll(
         &(),
         now,
     );
-    if let Some(init) = segmenter.init_segment() {
-        let init = Bytes::from(init);
-        if last_init.as_deref() != Some(init.as_ref()) {
-            let next = trunk
-                .last_closed_segment()
-                .map_or(SegmentSeq::new(0), |seq| seq.saturating_next());
-            crate::support::poll_fed(
-                recorder,
-                now,
-                None,
-                &[InitGeneration::new(next, init.clone())],
-            )
+    // The segmenter says from which segment on a new init holds; the first one is asked for.
+    let renewed = events.into_iter().find_map(|event| match event {
+        SegmenterEvent::InitFrom {
+            init,
+            first_segment,
+        } => Some((first_segment, Bytes::from(init))),
+        _ => None,
+    });
+    let first = || Some((SegmentSeq::new(0), Bytes::from(segmenter.init_segment()?)));
+    let renewed = renewed.or_else(|| last_init.is_none().then(first).flatten());
+    if let Some((from, init)) = renewed {
+        let generation = InitGeneration::new(from, init.clone());
+        crate::support::poll_fed(recorder, now, None, &[generation])
             .expect("poll with the new init");
-            *last_init = Some(init);
-            return;
-        }
+        *last_init = Some(init);
+        return;
     }
     recorder.poll(now, None).expect("poll");
 }

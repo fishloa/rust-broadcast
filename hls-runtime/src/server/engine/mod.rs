@@ -135,10 +135,12 @@ pub const DEFAULT_TRACK_ID: TrackId = TrackId::new(1);
 
 /// RFC 8216bis §6.2.2: the server MUST NOT remove a Media Segment from a live
 /// Playlist if that would leave a Playlist shorter than three times the
-/// Target Duration. A segment is cut at (about) the target duration, so a
-/// window of fewer than three segments cannot satisfy that; the advertised
-/// window is never shorter than this.
-const MIN_WINDOW_SEGMENTS: usize = 3;
+/// Target Duration.
+const LEAST_TARGET_DURATIONS: u32 = 3;
+
+/// A segment is cut at (about) the target duration, so a window of fewer
+/// segments cannot last [`LEAST_TARGET_DURATIONS`].
+const MIN_WINDOW_SEGMENTS: usize = LEAST_TARGET_DURATIONS as usize;
 
 /// RFC 8216bis §6.2.2: `EXT-X-PART` tags SHOULD be removed once they are
 /// greater than three Target Durations from the end of the Playlist (and the
@@ -368,11 +370,16 @@ struct WindowSegment {
     bytes: Bytes,
     duration: Duration,
     discontinuous: bool,
+    /// `SegmentEntry::break_after`.
+    break_after: Option<Duration>,
     /// Byte length of the leading I-frame slice of this segment's first
     /// video sample, when the segment is usable in an I-frame playlist;
     /// `None` otherwise (audio-first, non-sync first sample, parse failure,
     /// or no video track).
     iframe_len: Option<u64>,
+    /// The segment starts without any picture: no bytes, or no sample of the
+    /// video track in its first fragment.
+    pictureless: bool,
     /// This segment's `SegmentEntry::timeline_position`, in nanoseconds —
     /// carried through so [`HlsOrigin::closed_segments`] can hand it to a
     /// caller doing time-based windowing over a *different* source of
@@ -387,6 +394,12 @@ struct WindowSegment {
     /// the trunk's boundary table is bounded by `event_capacity`, the window is not.
     media_anchor: Option<timed_metadata::MediaTime>,
 }
+
+/// The date of one instant of a programme's timeline: `(timeline position,
+/// wall epoch ms)`, taken when the first segment of any origin that holds a
+/// clone arrives ([`HlsOriginConfig::with_arrival_anchor`]).
+#[derive(Clone, Debug, Default)]
+pub struct ArrivalAnchor(Arc<Mutex<Option<(timed_metadata::MediaTime, i64)>>>);
 
 /// One closed segment's identity/metadata as tracked by this origin's
 /// `Window` — [`HlsOrigin::closed_segments`]'s return shape. Deliberately
@@ -510,6 +523,13 @@ impl Window {
         }
     }
 
+    /// The segment pushed last starts without any picture.
+    fn note_pictureless(&mut self) {
+        if let Some(last) = self.segments.back_mut() {
+            last.pictureless = true;
+        }
+    }
+
     /// Record that the cursor lost segments: whatever is pushed next does not
     /// follow the current window contents.
     fn note_gap(&mut self) {
@@ -533,9 +553,10 @@ impl Window {
         self.segments.clear();
     }
 
-    /// Absorb one drained [`SegmentEntry`], evicting the oldest window entry
-    /// first if already at `capacity` — same evict-then-push shape as every
-    /// ring in `trunk.rs` itself.
+    /// Absorb one drained [`SegmentEntry`]. At `capacity` the oldest entries go
+    /// first, as long as what stays lasts three times the `target_duration` that
+    /// the playlist states (RFC 8216bis §6.2.2): a window of short segments holds
+    /// more of them. An entry without duration keeps none: one goes for it.
     ///
     /// A playlist numbers its segments implicitly (`EXT-X-MEDIA-SEQUENCE` +
     /// index, RFC 8216 §4.3.3.2), so the window must hold consecutive
@@ -552,6 +573,7 @@ impl Window {
         iframe_len: Option<u64>,
         video_millihertz: Option<u32>,
         media_start: Option<timed_metadata::MediaTime>,
+        target_duration: Duration,
     ) {
         let follows = self
             .segments
@@ -608,11 +630,24 @@ impl Window {
                     .saturating_add(entry.duration.as_nanos());
             }
         }
-        if self.segments.len() >= self.capacity
-            && let Some(evicted) = self.segments.pop_front()
-            && evicted.discontinuous
+        let least = target_duration.saturating_mul(LEAST_TARGET_DURATIONS);
+        let mut stays: Duration = self.segments.iter().map(|s| s.duration).sum();
+        stays = stays.saturating_add(entry.duration);
+        while self.segments.len() >= self.capacity
+            && let Some(front) = self.segments.front()
         {
-            self.discontinuity_sequence = self.discontinuity_sequence.saturating_add(1);
+            stays = stays.saturating_sub(front.duration);
+            let lasts = !front.duration.is_zero() && !entry.duration.is_zero();
+            if lasts && stays < least {
+                break;
+            }
+            self.discontinuity_sequence = self
+                .discontinuity_sequence
+                .saturating_add(u64::from(front.discontinuous));
+            self.segments.pop_front();
+            if entry.duration.is_zero() {
+                break;
+            }
         }
         self.segments.push_back(WindowSegment {
             sequence_number: entry.sequence_number,
@@ -620,17 +655,21 @@ impl Window {
             bytes: entry.bytes,
             duration: entry.duration,
             discontinuous,
+            break_after: entry.break_after,
             start: timed_metadata::MediaTime::from_90khz_ticks(
                 u64::try_from(u128::from(entry.timeline_position.as_nanos()) / NANOS_PER_PTS_TICK)
                     .unwrap_or(u64::MAX),
             ),
             iframe_len,
+            pictureless: false,
             video_millihertz,
             media_anchor: media_start,
         });
     }
 
-    /// The bytes of segment `sequence_number`. The window holds consecutive
+    /// The bytes of segment `sequence_number`; none for a gap placeholder,
+    /// whose request RFC 8216bis §4.4.4.7 forbids and which has no body to
+    /// serve. The window holds consecutive
     /// sequence numbers (see [`Self::push`]), so the number identifies at
     /// most one entry; it is addressed by offset from the front and the
     /// entry's own number is re-checked.
@@ -638,7 +677,8 @@ impl Window {
         let front = self.segments.front()?.sequence_number;
         let index = usize::try_from(sequence_number.checked_distance_from(front)?).ok()?;
         let segment = self.segments.get(index)?;
-        (segment.sequence_number == sequence_number).then(|| segment.bytes.clone())
+        (segment.sequence_number == sequence_number && !segment.bytes.is_empty())
+            .then(|| segment.bytes.clone())
     }
 }
 
@@ -686,6 +726,7 @@ struct PreparedSegment {
     entry: SegmentEntry,
     init_gen: Generation,
     iframe_len: Option<u64>,
+    pictureless: bool,
     video_rate: Option<u32>,
     media_start: Option<timed_metadata::MediaTime>,
 }
@@ -1074,6 +1115,17 @@ fn compute_iframe_len(
         return None;
     }
     Some(first.end)
+}
+
+/// Whether `segment` starts without any picture: it has no bytes, or its
+/// first fragment has no sample of the video track.
+fn starts_without_pictures(
+    segment: &[u8],
+    video_track_id: TrackId,
+    limits: &isobmff::Limits,
+) -> bool {
+    segment.is_empty()
+        || video_sample_ranges(segment, video_track_id, limits).is_some_and(|s| s.is_empty())
 }
 
 /// Byte offset of the `mdat` payload that contains `sample_start`, if any.
@@ -1532,8 +1584,8 @@ pub struct RenditionSibling {
 /// The required values are constructor arguments (as `SmoothOriginConfig::new`
 /// takes them), so "a required field was never set" is not representable and
 /// there is no missing-field build error. The advertised window is never
-/// shorter than three segments, whatever `window_segments` says (RFC 8216bis
-/// §6.2.2: a live Playlist MUST NOT be shortened below three Target Durations).
+/// shorter than three Target Durations, whatever `window_segments` says (RFC
+/// 8216bis §6.2.2): where segments are shorter than the target it holds more.
 ///
 /// ```
 /// # use std::num::NonZeroUsize;
@@ -1576,6 +1628,7 @@ pub struct HlsOriginConfig {
     max_frame_rate_millihertz: u32,
     ts_probe: transmux::TsDemuxLimits,
     arrival_clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
+    arrival_anchor: ArrivalAnchor,
     declared_bandwidth_bps: Option<u64>,
     audio_renditions: Vec<AudioRenditionDecl>,
     audio_sibling_origins: Vec<Arc<HlsOrigin>>,
@@ -1737,6 +1790,7 @@ impl HlsOriginConfig {
             max_frame_rate_millihertz,
             ts_probe,
             arrival_clock: None,
+            arrival_anchor: ArrivalAnchor::default(),
             declared_bandwidth_bps: None,
             audio_renditions: Vec::new(),
             audio_sibling_origins: Vec::new(),
@@ -1833,6 +1887,18 @@ impl HlsOriginConfig {
         clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     ) -> Self {
         self.arrival_clock = Some(clock);
+        self
+    }
+
+    /// The origins of one programme's renditions date their segments from
+    /// one anchor: give each of them a clone of the same [`ArrivalAnchor`].
+    /// The same instant of the programme's timeline then has the same
+    /// `EXT-X-PROGRAM-DATE-TIME` in every rendition, by which a client aligns
+    /// them (RFC 8216 section 4.3.2.6). Without it an origin has an anchor of
+    /// its own, taken when its own first segment arrives.
+    #[must_use]
+    pub fn with_arrival_anchor(mut self, anchor: ArrivalAnchor) -> Self {
+        self.arrival_anchor = anchor;
         self
     }
 
@@ -2058,12 +2124,11 @@ pub struct HlsOrigin {
     /// [`HlsOriginConfig::with_program_date_time_arrival`]). `None` => no arrival
     /// source.
     arrival_clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
-    /// Recorded origin: `(segment timeline start, wall epoch ms)`. Set
-    /// once, the first time a segment drains into the window while an arrival
-    /// clock is configured; never reset for the life of the origin.
-    /// Lock order: `window` -> `arrival_origin` (arrival_origin is never
-    /// taken before window).
-    arrival_origin: Mutex<Option<(timed_metadata::MediaTime, i64)>>,
+    /// Set once, the first time a segment drains into the window of an
+    /// origin that shares it while an arrival clock is configured; never
+    /// reset. Lock order: `window` -> `arrival_origin` (arrival_origin is
+    /// never taken before window).
+    arrival_origin: ArrivalAnchor,
     /// Operator-declared peak bitrate (see
     /// [`HlsOriginConfig::with_declared_bandwidth_bps`]) — `None` means none.
     declared_bandwidth_bps: Option<u64>,
@@ -2196,7 +2261,7 @@ impl HlsOrigin {
             ts_probe: config.ts_probe,
             max_cached_renders: config.max_cached_renders,
             arrival_clock: config.arrival_clock,
-            arrival_origin: Mutex::new(None),
+            arrival_origin: config.arrival_anchor,
             declared_bandwidth_bps: config.declared_bandwidth_bps,
             audio_renditions: config.audio_renditions,
             audio_sibling_origins: config.audio_sibling_origins,
@@ -2867,22 +2932,18 @@ impl HlsOrigin {
     }
 
     /// Shared D3' rule: collect I-frame entries, allowing leading `None`s but
-    /// rejecting a `None` after the first entry. Returns `None` when there is
-    /// no usable entry (or a gap occurred).
-    fn iframe_entries(&self, window: &WindowView) -> Option<Vec<(WindowSegment, u64)>> {
-        let mut entries: Vec<(WindowSegment, u64)> = Vec::new();
-        let mut seen_entry = false;
+    /// rejecting a `None` after the first entry, unless that segment starts
+    /// without any picture: it is an entry without an I-frame (`EXT-X-GAP`,
+    /// RFC 8216bis section 4.4.4.7). Returns `None` when there is no usable
+    /// entry.
+    fn iframe_entries(&self, window: &WindowView) -> Option<Vec<(WindowSegment, Option<u64>)>> {
+        let mut entries: Vec<(WindowSegment, Option<u64>)> = Vec::new();
         for s in window.segments.iter() {
             match s.iframe_len {
-                Some(len) => {
-                    seen_entry = true;
-                    entries.push((s.clone(), len));
-                }
-                None => {
-                    if seen_entry {
-                        return None;
-                    }
-                }
+                Some(len) => entries.push((s.clone(), Some(len))),
+                None if entries.is_empty() => {}
+                None if s.pictureless => entries.push((s.clone(), None)),
+                None => return None,
             }
         }
         if entries.is_empty() {
@@ -3255,6 +3316,7 @@ impl HlsOrigin {
         }
         let polled = self.drain_polled();
         let prepared = self.prepare_drained(polled);
+        let target_duration = self.published_target_duration();
 
         let mut window = locked(&self.window);
         for item in prepared {
@@ -3268,7 +3330,11 @@ impl HlsOrigin {
                         segment.iframe_len,
                         segment.video_rate,
                         segment.media_start,
+                        target_duration,
                     );
+                    if segment.pictureless {
+                        window.note_pictureless();
+                    }
                     if let Some(frozen) = *locked(&self.frozen_target_duration_secs)
                         && reach > frozen.round()
                     {
@@ -3296,6 +3362,9 @@ impl HlsOrigin {
                     init_gen: locked(&self.init).generation_for(entry.sequence_number),
                     iframe_len: video_track_id.and_then(|track_id| {
                         compute_iframe_len(&entry.bytes, track_id, &self.isobmff_limits)
+                    }),
+                    pictureless: video_track_id.is_some_and(|track_id| {
+                        starts_without_pictures(&entry.bytes, track_id, &self.isobmff_limits)
                     }),
                     video_rate: self.segment_video_rate(
                         signalled_rate,
@@ -3360,7 +3429,7 @@ impl HlsOrigin {
         // configured. "this segment ended about now, so it started
         // duration ago" (issue #1423 B2a).
         if self.arrival_clock.is_some() {
-            let mut origin = locked(&self.arrival_origin);
+            let mut origin = locked(&self.arrival_origin.0);
             if origin.is_none()
                 && let Some(clock) = &self.arrival_clock
                 && let Ok(ticks) = u64::try_from(
@@ -3491,7 +3560,7 @@ impl HlsOrigin {
             return Some(broadcast_hls::ProgramDateTime::from_timestamp(ts));
         }
         // (2) Arrival origin.
-        let origin = *locked(&self.arrival_origin);
+        let origin = *locked(&self.arrival_origin.0);
         if let Some((origin_start, origin_epoch_ms)) = origin {
             let delta_ms = (i128::from(start.ticks_90khz())
                 - i128::from(origin_start.ticks_90khz()))
@@ -3613,14 +3682,19 @@ impl HlsOrigin {
         }
         by_index
             .values()
-            .map(|p| {
-                PartSpec::new(
-                    self.part_uri(track_id, p.segment_number, p.part_index, ext),
-                    DecimalSeconds::from_duration(p.duration),
-                )
-                .with_independent(p.independent)
-            })
+            .map(|p| self.part_spec(track_id, p, ext))
             .collect()
+    }
+
+    /// The `EXT-X-PART` of `part`; one without bytes is time without media
+    /// (`GAP=YES`, RFC 8216bis §4.4.4.9).
+    fn part_spec(&self, track_id: TrackId, part: &PartEntry, ext: &str) -> PartSpec {
+        PartSpec::new(
+            self.part_uri(track_id, part.segment_number, part.part_index, ext),
+            DecimalSeconds::from_duration(part.duration),
+        )
+        .with_independent(part.independent)
+        .with_gap(part.bytes.is_empty())
     }
 
     /// This origin's own `EXT-X-TARGETDURATION` before sibling renditions are
@@ -3847,7 +3921,7 @@ impl HlsOrigin {
         };
         let mut closed_parts: Vec<Vec<PartSpec>> = Vec::with_capacity(window.segments.len());
         for s in window.segments.iter().rev() {
-            let keep = low_latency_enabled && behind_secs <= retention_secs;
+            let keep = low_latency_enabled && behind_secs <= retention_secs && !s.bytes.is_empty();
             closed_parts.push(if keep {
                 self.resident_part_specs(track_id, s.sequence_number, ext)
             } else {
@@ -4081,6 +4155,17 @@ impl HlsOrigin {
     ) -> Option<OpenSegment> {
         let ext = self.container.segment_extension();
         let (open_seq, open_parts, has_open_parts) = (edge.seq, &edge.parts[..], edge.open);
+        let last = window.segments.back();
+        let follows =
+            |s: &&WindowSegment| s.sequence_number.value().saturating_add(1) >= open_seq.value();
+        let broke = last.filter(follows).and_then(|s| s.break_after);
+        if !has_open_parts {
+            return broke.filter(|_| self.part_target.is_some()).map(|_| {
+                let mut open = OpenSegment::new(Vec::new());
+                open.discontinuous = true;
+                open
+            });
+        }
         has_open_parts.then(|| {
             // The open segment is cut against the init generation that covers its
             // sequence number (`#EXT-X-MAP` carries forward, so this repeats the
@@ -4089,26 +4174,23 @@ impl HlsOrigin {
             let mut open = OpenSegment::new(
                 open_parts
                     .iter()
-                    .map(|p| {
-                        PartSpec::new(
-                            self.part_uri(track_id, p.segment_number, p.part_index, ext),
-                            DecimalSeconds::from_duration(p.duration),
-                        )
-                        .with_independent(p.independent)
-                    })
+                    .map(|p| self.part_spec(track_id, p, ext))
                     .collect(),
             );
-            open.discontinuous = open_parts.first().is_some_and(|p| p.discontinuous);
+            open.discontinuous =
+                broke.is_some() || open_parts.first().is_some_and(|p| p.discontinuous);
             if let Some(map) = self.map_for(track_id, open_gen) {
                 open = open.with_map(map);
             }
             // Open (in-progress) segment PDT. The arrival path uses the last
-            // closed segment's start + its duration (B2a); with no closed
-            // segment yet it is omitted. The explicit-anchor path is handled
-            // inside `segment_pdt` via `segment_start_time(open_seq)`.
-            let open_start = window.segments.back().map(|s| {
+            // closed segment's start + its duration (B2a), and the time
+            // without media after it when the timeline breaks there; with no
+            // closed segment yet it is omitted. The explicit-anchor path is
+            // handled inside `segment_pdt` via `segment_start_time(open_seq)`.
+            let open_start = last.map(|s| {
+                let lasts = s.duration.saturating_add(broke.unwrap_or_default());
                 timed_metadata::MediaTime::from_90khz_ticks(s.start.ticks_90khz().saturating_add(
-                    u64::try_from(s.duration.as_nanos() / NANOS_PER_PTS_TICK).unwrap_or(u64::MAX),
+                    u64::try_from(lasts.as_nanos() / NANOS_PER_PTS_TICK).unwrap_or(u64::MAX),
                 ))
             });
             open.program_date_time = match open_start {
@@ -4399,10 +4481,11 @@ impl HlsOrigin {
                 ),
                 duration: DecimalSeconds::from_duration(s.duration),
                 discontinuous: s.discontinuous,
-                byte_range: Some(SubRange {
-                    length: *len,
+                byte_range: len.map(|length| SubRange {
+                    length,
                     offset: Some(0),
                 }),
+                gap: len.is_none(),
                 parts: Vec::new(),
                 program_date_time: self.segment_pdt(s.sequence_number, s.start, s.media_anchor),
                 ..Default::default()
@@ -4490,6 +4573,9 @@ impl HlsOrigin {
             return EgressResponse::NotFound;
         };
         if let Some(bytes) = self.trunk.part_bytes(seq, idx) {
+            if bytes.is_empty() {
+                return EgressResponse::NotFound;
+            }
             return EgressResponse::Ready {
                 body: HlsBody::Resource(bytes),
                 cache: if epoch.is_some() {

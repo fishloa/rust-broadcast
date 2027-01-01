@@ -53,10 +53,12 @@ fn parts_of(
     (segmenter, parts, segments)
 }
 
-/// `h264-aac-40s.ts` repeats a 122 ms picture every 3.04 s among 40 ms ones:
-/// no run of samples around it adds up to between 85% and 100% of a 200 ms or
-/// 120 ms target, so a part there states its true duration and is reported.
-const IRREDUCIBLE: [(&str, u64); 2] = [("ts/h264-aac-40s.ts", 200), ("ts/h264-aac-40s.ts", 120)];
+/// `h264-aac-40s.ts` repeats a 122 ms picture every 3.04 s among 40 ms ones.
+/// At a 120 ms target the 2 ms it lasts beyond a part cannot be made up by
+/// 40 ms pictures before its segment ends, so one part there states its true
+/// duration and is reported. At 200 ms the part with that picture states the
+/// target and the next one the rest (#5377).
+const IRREDUCIBLE: [(&str, u64); 1] = [("ts/h264-aac-40s.ts", 120)];
 
 #[test]
 fn parts_of_real_captures_last_85_to_100_percent_of_the_target() {

@@ -2240,6 +2240,9 @@ pub const TABLE: &[Crate] = &[
             // a primary `scif`/`mvif` entry, each variant wrapping a full
             // structured box or raw bytes, not a flat spec code.
             "NaluGroupChild",
+            // `TrackFragment`: a track's samples or an empty time, each variant a
+            // whole struct, not a spec code.
+            "TrackFragment",
             "SubsV2Source",
             "TrafChild",
             "MoofChild",

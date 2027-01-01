@@ -21,6 +21,10 @@
 //! use), so cue time `t` is the cue's PTS minus that origin and
 //! `LOCAL 0` is output time `0` (`MPEGTS_AT_ORIGIN`).
 //!
+//! The cues and the leader's samples come on one timeline, on which a time for
+//! which the source had nothing (a hole) has its place: a cue lies where the
+//! pictures of its source time lie.
+//!
 //! # Partial segments and open cues
 //!
 //! On a low-latency route every subtitle rendition publishes Partial Segments
@@ -36,7 +40,7 @@
 //! of the range, and again, with its original start, in every following part
 //! and segment until it closes, when its real end is used.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -57,6 +61,7 @@ use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::ids::SegmentSeq;
 use crate::publish_queue::{PendingPublish, PublishQueueLimits, drain_publish_queue};
 use crate::segmenter::audio::LeaderDurations;
+use crate::segmenter::timeline::SegmentTimeline;
 use crate::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk};
 use broadcast_hls::PartIndex;
 use broadcast_hls::{MediaSequence, PartIndex as HlsPartIndex};
@@ -258,6 +263,7 @@ enum Ready {
 }
 
 /// A part the leader has cut, with the duration its own playlist lists.
+#[derive(Debug, Clone)]
 pub struct LeaderPart {
     /// The leader's part boundary, including its media sequence number.
     pub cut: PartCutReady,
@@ -266,14 +272,13 @@ pub struct LeaderPart {
 }
 
 /// Cue bookkeeping and the part and segment ranges, in 90 kHz ticks relative
-/// to the timeline origin ("local" ticks).
+/// to the timeline origin ("local" ticks): the cues and the leader's cuts are
+/// on the programme's one timeline.
 struct Core<D: CueDecoder> {
     decoder: D,
     origin_raw: Option<u64>,
     origin_dts: Option<(i64, Timescale)>,
     spans: BTreeMap<MediaSequence, Span>,
-    /// Ticks of each segment that the leader has no media for.
-    without_media: BTreeMap<MediaSequence, i64>,
     next_msn: Option<MediaSequence>,
     closed: Vec<Cue>,
     edge: i64,
@@ -301,7 +306,6 @@ impl<D: CueDecoder> Core<D> {
             origin_raw: None,
             origin_dts: None,
             spans: BTreeMap::new(),
-            without_media: BTreeMap::new(),
             next_msn: None,
             closed: Vec::new(),
             edge: 0,
@@ -380,11 +384,7 @@ impl<D: CueDecoder> Core<D> {
             };
             self.close_spans(leaders);
             self.publish_segments(Some(part.cut.msn), leaders, &mut ready);
-            let ticks = duration_ticks(part.duration);
-            let gap = self.without_media.get(&part.cut.msn).copied();
-            let gap = gap.filter(|gap| *gap < ticks);
-            let ticks = ticks - gap.unwrap_or(0);
-            let end = start.saturating_add(ticks.max(1));
+            let end = start.saturating_add(duration_ticks(part.duration).max(1));
             self.edge = self.edge.max(end);
             ready.push(Ready::Part(ReadyPart {
                 msn: part.cut.msn,
@@ -403,8 +403,7 @@ impl<D: CueDecoder> Core<D> {
             if span.end.is_none()
                 && let Some(duration) = leaders.get(&u32::try_from(msn.value()).unwrap_or(u32::MAX))
             {
-                let gap = self.without_media.get(msn).copied().unwrap_or(0);
-                span.end = Some(span.start + duration_ticks(*duration) - gap);
+                span.end = Some(span.start + duration_ticks(*duration));
             }
             if let Some(end) = span.end {
                 self.edge = self.edge.max(end);
@@ -438,7 +437,6 @@ impl<D: CueDecoder> Core<D> {
                 body: self.render(span.start, end),
             }));
             self.spans.remove(&msn);
-            self.without_media.remove(&msn);
             self.next_msn = msn.checked_next();
             let boundary = end;
             let retained: Vec<Cue> = std::mem::take(&mut self.closed)
@@ -459,28 +457,25 @@ impl<D: CueDecoder> Core<D> {
     /// with the same start in each later range until it closes.
     fn render(&self, start: i64, end: i64) -> String {
         let mut cues: Vec<Cue> = Vec::new();
+        let placed = |start: i64, end: i64, text: &str| Cue {
+            start: to_media_time(start),
+            end: to_media_time(end),
+            text: text.to_string(),
+        };
         for cue in &self.closed {
             let (cue_start, cue_end) = (
                 self.local_of(cue.start.ticks_90khz()),
                 self.local_of(cue.end.ticks_90khz()),
             );
             if cue_end > start && cue_start < end && cue_end > cue_start.max(0) {
-                cues.push(Cue {
-                    start: to_media_time(cue_start),
-                    end: to_media_time(cue_end),
-                    text: cue.text.clone(),
-                });
+                cues.push(placed(cue_start, cue_end, &cue.text));
             }
         }
         if let Some((cue_start, text)) = self.open_cue()
             && cue_start < end
             && end > cue_start.max(0)
         {
-            cues.push(Cue {
-                start: to_media_time(cue_start),
-                end: to_media_time(end),
-                text,
-            });
+            cues.push(placed(cue_start, end, &text));
         }
         cues.sort_by_key(|c| c.start.ticks_90khz());
         write_mapped_document(&cues, MediaTime::from_90khz_ticks(self.mpegts_at_origin))
@@ -507,9 +502,8 @@ pub struct SubtitleFollower {
     now: stage::Instant,
     pending: VecDeque<PendingPublish>,
     pending_since: Option<stage::Instant>,
-    next_timeline_ns: u64,
+    playlist: SegmentTimeline,
     first_discontinuous: bool,
-    breaks: BTreeSet<u32>,
     publish: PublishQueueLimits,
     damage: Vec<Damage>,
 }
@@ -536,9 +530,8 @@ impl SubtitleFollower {
             now,
             pending: VecDeque::new(),
             pending_since: None,
-            next_timeline_ns: 0,
+            playlist: SegmentTimeline::default(),
             first_discontinuous: false,
-            breaks: BTreeSet::new(),
             publish,
             damage: Vec::new(),
         })
@@ -559,7 +552,7 @@ impl SubtitleFollower {
     /// Anchors the WebVTT rendition at `start` (elapsed time since the
     /// programme epoch) and marks the next part discontinuous.
     pub fn set_start_time(&mut self, start: Duration) {
-        self.next_timeline_ns = u64::try_from(start.as_nanos()).unwrap_or(u64::MAX);
+        self.playlist.start_at(start);
         self.first_discontinuous = true;
         self.core.mpegts_at_origin = u64::try_from(
             i128::try_from(start.as_nanos()).unwrap_or(i128::MAX) * PTS_HZ_TICKS
@@ -571,17 +564,11 @@ impl SubtitleFollower {
     /// The leader marked its segment `seq` discontinuous: the rendition's
     /// segment of the same number is marked too (RFC 8216bis section 6.2.4:
     /// matching discontinuities in every rendition).
-    pub(crate) fn mark_discontinuous(&mut self, seq: u32) {
-        self.breaks.insert(seq);
-    }
-
-    /// The leader's segment `seq` lasts `time` longer than its media.
-    pub(crate) fn time_without_media(&mut self, seq: u32, time: Duration) {
-        let gap = self
-            .core
-            .without_media
-            .entry(MediaSequence::new(seq.into()));
-        *gap.or_default() += duration_ticks(time);
+    ///
+    /// `hole` is the time since the segment before it for which the source
+    /// had nothing: the rendition's timeline is that much later from there.
+    pub(crate) fn mark_discontinuous(&mut self, seq: u32, hole: Duration) {
+        self.playlist.break_before(seq, hole);
     }
 
     /// Consumes one teletext PES sample, taking its 33-bit PTS if present and
@@ -618,7 +605,8 @@ impl SubtitleFollower {
             match item {
                 Ready::Part(part) => {
                     let seq = u32::try_from(part.msn.value()).unwrap_or(u32::MAX);
-                    let discontinuous = part.part_index.value() == 0 && self.breaks.contains(&seq);
+                    let discontinuous =
+                        part.part_index.value() == 0 && self.playlist.hole_before(seq).is_some();
                     self.pending.push_back(PendingPublish::Part(
                         PartEntry::new(
                             part.body.into_bytes(),
@@ -632,20 +620,19 @@ impl SubtitleFollower {
                 }
                 Ready::Segment(segment) => {
                     let seq = u32::try_from(segment.msn.value()).unwrap_or(u32::MAX);
+                    let at = self.playlist.close(seq, segment.duration);
                     let discontinuous =
-                        self.breaks.remove(&seq) | std::mem::take(&mut self.first_discontinuous);
-                    let start_ns = self.next_timeline_ns;
-                    self.next_timeline_ns = self.next_timeline_ns.saturating_add(
-                        u64::try_from(segment.duration.as_nanos()).unwrap_or(u64::MAX),
+                        at.after_break.is_some() | std::mem::take(&mut self.first_discontinuous);
+                    let entry = SegmentEntry::new(
+                        segment.body.into_bytes(),
+                        SegmentSeq::new(seq),
+                        segment.duration,
+                        at.starts,
+                        discontinuous,
                     );
-                    self.pending
-                        .push_back(PendingPublish::Segment(SegmentEntry::new(
-                            segment.body.into_bytes(),
-                            SegmentSeq::new(seq),
-                            segment.duration,
-                            stage::Instant::from_nanos(start_ns),
-                            discontinuous,
-                        )));
+                    self.pending.push_back(PendingPublish::Segment(
+                        entry.with_break_after(at.break_after),
+                    ));
                 }
             }
         }
@@ -1270,7 +1257,7 @@ mod tests {
             .into_iter()
             .collect();
         let none = LeaderDurations::new();
-        follower.mark_discontinuous(2);
+        follower.mark_discontinuous(2, Duration::ZERO);
         follower.on_part_cuts(&[part(MediaSequence::new(1), 0, CUT_START)], &none);
         follower.on_part_cuts(
             &[part(MediaSequence::new(2), 0, CUT_START + SEG_TICKS)],
@@ -1305,6 +1292,11 @@ mod tests {
         assert_eq!(entries[0].timeline_position.as_nanos(), 2_000_000_000);
         assert!(entries[0].discontinuous);
         assert!(entries[1].discontinuous, "the leader's mark on segment 2");
+        assert_eq!(
+            entries[0].break_after,
+            Some(Duration::ZERO),
+            "the segment before the mark says so when it closes"
+        );
         assert_eq!(
             entries[1].timeline_position.as_nanos(),
             4_000_000_000,
@@ -1404,33 +1396,6 @@ mod tests {
             "third part carries the real end:\n{}",
             parts(&ready)[0].body
         );
-    }
-
-    /// The segment lasts 2 s, one of them without media, and so does its second part.
-    #[test]
-    fn an_open_cue_does_not_last_through_the_time_without_media() {
-        let one = MediaSequence::new(1);
-        let mut core = core();
-        let mut leaders = LeaderDurations::new();
-        core.decoder.open = Some((10_000, "hello".into()));
-        core.without_media.insert(one, 90_000);
-        let mut long = part(one, 1, PART_TICKS);
-        long.duration = Duration::from_millis(1_500);
-        let ready = core.on_parts(&[part(one, 0, 0), long], &leaders);
-        for part in parts(&ready) {
-            let end = if part.part_index == HlsPartIndex::ZERO {
-                "00:00:00.111 --> 00:00:00.500\nhello"
-            } else {
-                "00:00:00.111 --> 00:00:01.000\nhello"
-            };
-            assert!(part.body.contains(end), "{}", part.body);
-        }
-        let ready = close_segment(&mut core, &mut leaders, one);
-        let closed = segments(&ready)[0];
-        assert_eq!(closed.duration, TARGET_SECS);
-        let end = "00:00:00.111 --> 00:00:01.000\nhello";
-        assert!(closed.body.contains(end), "{}", closed.body);
-        assert!(core.without_media.is_empty());
     }
 
     #[test]
@@ -1590,6 +1555,73 @@ mod tests {
             segments(&ready)[0]
                 .body
                 .contains("00:00:00.000 --> 00:00:00.500\nearly")
+        );
+    }
+
+    const SECOND: i64 = 90_000;
+
+    /// The bodies of two leader segments of 2 s with a hole of 5 s between them.
+    fn around_a_hole(closed: Vec<Cue>, open: Option<(u64, String)>) -> Vec<String> {
+        let mut core = core();
+        core.decoder.closed = closed;
+        core.decoder.open = open;
+        core.push_sample(0, &[]);
+        let mut leaders = LeaderDurations::new();
+        let mut bodies = Vec::new();
+        for (msn, start) in [(1, 0), (2, 7 * SECOND)] {
+            let msn = MediaSequence::new(msn);
+            core.on_parts(&four_parts(msn, start), &leaders);
+            let ready = close_segment(&mut core, &mut leaders, msn);
+            bodies.extend(segments(&ready).iter().map(|s| s.body.clone()));
+        }
+        bodies
+    }
+
+    #[test]
+    fn a_cue_behind_a_hole_lies_at_its_time() {
+        let after = vec![cue(7 * SECOND as u64 + 9_000, 8 * SECOND as u64, "after")];
+        let bodies = around_a_hole(after, None);
+        assert!(!bodies[0].contains("after"), "{}", bodies[0]);
+        assert!(bodies[1].starts_with(HEADER), "{}", bodies[1]);
+        let times = "00:00:07.100 --> 00:00:08.000\nafter";
+        assert!(bodies[1].contains(times), "{}", bodies[1]);
+    }
+
+    #[test]
+    fn a_cue_that_is_open_through_a_hole_is_in_the_segments_on_both_sides() {
+        let bodies = around_a_hole(vec![], Some((SECOND as u64, "across".to_string())));
+        for (body, end) in bodies.iter().zip(["02", "09"]) {
+            let times = format!("00:00:01.000 --> 00:00:{end}.000\nacross");
+            assert!(body.contains(&times), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_break_after_the_33_bit_wrap_places_the_cue_and_keeps_the_map_wrapped() {
+        let wrap = clock33::WRAP_33BIT;
+        let origin = i64::try_from(wrap).expect("fits") - SECOND;
+        let at = |s: u64| (wrap - SECOND as u64 + s) % wrap;
+        let closed = vec![cue(
+            at(7 * SECOND as u64 + 9_000),
+            at(8 * SECOND as u64),
+            "after",
+        )];
+        let mut core = core();
+        core.mpegts_at_origin = wrap - 45_000;
+        core.decoder.closed = closed;
+        core.push_sample(0, &[]);
+        let mut leaders = LeaderDurations::new();
+        core.on_parts(&four_parts(MediaSequence::new(1), origin), &leaders);
+        close_segment(&mut core, &mut leaders, MediaSequence::new(1));
+        let start = origin + SEG_TICKS + 5 * SECOND;
+        core.on_parts(&four_parts(MediaSequence::new(2), start), &leaders);
+        let ready = close_segment(&mut core, &mut leaders, MediaSequence::new(2));
+        let body = &segments(&ready)[0].body;
+        let map = format!("MPEGTS:{}", wrap - 45_000);
+        assert!(body.contains(&map), "{body}");
+        assert!(
+            body.contains("00:00:07.100 --> 00:00:08.000\nafter"),
+            "{body}"
         );
     }
 

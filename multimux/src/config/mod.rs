@@ -2215,6 +2215,30 @@ impl InputSpec {
 }
 
 impl InputSpec {
+    /// Whether the input delivers its tracks together as they are made: a
+    /// multiplex or a session received as it is sent. The inputs that fetch
+    /// or receive each track in pieces of its own (HLS, DASH, Smooth, DASH-IF
+    /// ingest) and those that read at their own pace do not.
+    pub(crate) fn is_live_multiplex(&self) -> bool {
+        match self {
+            InputSpec::Rtsp { .. }
+            | InputSpec::Rtp { .. }
+            | InputSpec::TsUdp { .. }
+            | InputSpec::TsHttp { .. }
+            | InputSpec::Rtmp { .. }
+            | InputSpec::Srt { .. } => true,
+            #[cfg(feature = "whip")]
+            InputSpec::Whip { .. } => true,
+            InputSpec::HlsPull { .. }
+            | InputSpec::DashPull { .. }
+            | InputSpec::SmoothPull { .. }
+            | InputSpec::DashifIngest { .. }
+            | InputSpec::DashifInterface2 { .. }
+            | InputSpec::Custom { .. }
+            | InputSpec::File { .. } => false,
+        }
+    }
+
     /// The `listen` address of an ingest listener that admits a publisher
     /// with no authentication: an RTMP route without a `stream_key`, a WHIP
     /// route (no ingest auth), or a listener-mode SRT route without a

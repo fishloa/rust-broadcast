@@ -780,6 +780,15 @@ impl Reader {
                 };
                 decode_time = next_time;
             }
+            if traf.tfhd.flags & TFHD_DURATION_IS_EMPTY != 0 {
+                let empty = traf.tfhd.default_sample_duration.unwrap_or(0);
+                decode_time =
+                    decode_time
+                        .checked_add(u64::from(empty))
+                        .ok_or(Error::ArithmeticOverflow {
+                            what: WHAT_DECODE_TIME_OVERFLOW,
+                        })?;
+            }
             match cursors.iter_mut().find(|slot| slot.0 == index) {
                 Some(slot) => {
                     slot.1 = decode_time;

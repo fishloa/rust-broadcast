@@ -699,12 +699,68 @@ fn jumped(
     (media, arrivals)
 }
 
-/// How far each track is from where a timeline without the jump has it, at the end.
+/// An outage of both, however the source and the segments state it: every sample that arrived is
+/// served, and the sound stays with the pictures.
+#[test]
+fn an_outage_of_both_tracks_keeps_them_together_in_every_output() {
+    let media = source(30.0);
+    let mut wrong = Vec::new();
+    for (from_s, to_s, sound_back_s) in [
+        (9.5, 10.4, 10.4),
+        (9.5, 15.6, 14.6),
+        (9.5, 12.6, 13.6),
+        (1.6, 4.7, 4.7),
+    ] {
+        let mut lossy = media.clone();
+        for (index, back_s) in [(VIDEO, to_s), (AUDIO, sound_back_s)] {
+            let CollectedTrack { samples, spec, .. } = &mut lossy.tracks[index];
+            samples.retain(|s| !(from_s..back_s).contains(&(seconds(s, spec) - 1.0)));
+        }
+        for ingest in INGESTS {
+            let received = ingest.receive(&lossy);
+            for output in OUTPUTS {
+                for audio_late_s in [0.0, 0.7] {
+                    let arrivals = in_order(&received, audio_late_s);
+                    let served = serve_arrivals(output, &received, arrivals, true);
+                    let missing = [VIDEO, AUDIO].map(|index| {
+                        received.tracks[index].samples.len() - served.out[index].len()
+                    });
+                    let left = after_jump(&received, &served, 0.0);
+                    let apart = (left[0] - left[1]).abs();
+                    if missing != [0, 0] || apart > IN_SYNC_S {
+                        wrong.push(format!(
+                            "{ingest:?} {output:?} {from_s} to {to_s} s, sound {sound_back_s} s, \
+                             late {audio_late_s}: {missing:?} missing, {apart:.3} s apart"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// How much longer each track is than in a source without the jump, from its first sample to its
+/// last: less where a cut that needs an IDR picture leaves out what is before that.
 fn after_jump(media: &Collected, served: &Served, jump_s: f64) -> [f64; 2] {
     [VIDEO, AUDIO].map(|index| {
-        let moved = moved(&media.tracks[index], &served.out[index]);
-        moved.last().expect("a sample").1 + jump_s
+        let CollectedTrack { samples, spec, .. } = &media.tracks[index];
+        let ends = [0, samples.len() - 1].map(|n| shown(&samples[n], spec));
+        let out = &served.out[index];
+        out[out.len() - 1] - out[0] - (ends[1] - ends[0] - jump_s)
     })
+}
+
+/// The jump took no time, in which both tracks are as one: a cut that needs an IDR picture leaves
+/// out up to a key interval.
+fn takes_no_time(output: Output, left: [f64; 2]) -> bool {
+    let before_an_idr = if output == Output::TsIdrOnly {
+        2.1
+    } else {
+        0.1
+    };
+    let short = left.iter().all(|l| (-before_an_idr..0.1).contains(l));
+    short && (left[0] - left[1]).abs() <= 0.1
 }
 
 /// A jump of the whole programme takes no time, whichever track crosses it first.
@@ -727,7 +783,7 @@ fn a_jump_of_both_tracks_leaves_no_gap() {
                 let served = serve_arrivals(output, &jumped, arrivals, true);
                 let left = after_jump(&jumped, &served, jump_s);
                 let marks = served.segments.iter().filter(|s| s.1).count();
-                if left.iter().any(|l| l.abs() > 0.1) || marks != 1 {
+                if !takes_no_time(output, left) || marks != 1 {
                     wrong.push(format!(
                         "{output:?} jump {jump_s} audio late {audio_late_s}: {left:?}, {marks} marks"
                     ));
@@ -822,7 +878,9 @@ fn events_stay_with_their_media_over_a_gap() {
                 media_from_mp4(&bytes, CollectMode::Seekable).expect("demux")
             };
             let held: Vec<f64> = samples.by_ref().take(times(&served, true).len()).collect();
-            let (first, last) = (held[0], held[held.len() - 1]);
+            let (Some(&first), Some(&last)) = (held.first(), held.last()) else {
+                continue;
+            };
             let told = again.start - 3.0..again.end + 6.0;
             if first < resumed + 1.0 || last > 74.0 || told.contains(&first) {
                 continue;
@@ -857,7 +915,7 @@ fn a_jump_with_a_gap_in_the_audio_alone_leaves_the_gap_out() {
                 let (jumped, arrivals) = jumped(&gapped, 0.0, jump_s, audio_late_s);
                 let served = serve_arrivals(output, &jumped, arrivals, true);
                 let left = after_jump(&jumped, &served, jump_s);
-                if left.iter().any(|l| l.abs() > IN_SYNC_S) {
+                if !takes_no_time(output, left) {
                     wrong.push(format!(
                         "{output:?} jump {jump_s} lost {lost_s} audio late {audio_late_s}: {left:?}"
                     ));

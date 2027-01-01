@@ -17,7 +17,8 @@ use isobmff::limits::Limits;
 use isobmff::movie_fragment::MovieFragmentBox;
 use isobmff::sample_table::{SampleRef, TrackCursor};
 use isobmff::writer::{
-    FragmentedWriter, SampleEntry, SampleMeta, TrackSetup, Writer, fragmented_segment,
+    EmptyTrack, FragmentedWriter, SampleEntry, SampleMeta, TrackFragment, TrackSetup, Writer,
+    fragmented_segment, fragmented_segment_parts,
 };
 use isobmff::{Reader, ReaderConfig, SampleOrder, Step, parse_box};
 use std::time::Duration;
@@ -534,6 +535,122 @@ fn a_caller_can_build_a_fragment_without_the_buffering_writer() {
     assert_eq!(moof.mfhd.sequence_number, 4);
     assert_eq!(moof.traf[0].trun[0].samples.len(), 2);
     assert_eq!(fragment.bytes.len(), fragment.moof_len + 8 + 5);
+}
+
+/// The fragment with its `tfdt`s dropped and the `data_offset`s kept true.
+fn without_tfdt(fragment: &[u8], moof_len: usize) -> Vec<u8> {
+    let mut moof = parse_moof(&fragment[..moof_len]);
+    for traf in &mut moof.traf {
+        traf.tfdt = None;
+    }
+    let shrunk = moof.serialized_len();
+    let mut offset = i32::try_from(shrunk + 8).expect("offset");
+    for traf in &mut moof.traf {
+        for run in &mut traf.trun {
+            run.data_offset = Some(offset);
+            offset += 3;
+        }
+    }
+    let mut out = vec![0u8; moof.serialized_len()];
+    moof.serialize_into(&mut out).expect("moof");
+    out.extend_from_slice(&fragment[moof_len..]);
+    out
+}
+
+/// The fragment of empty tracks with the `tfhd`s' own duration dropped, so the
+/// `trex` states how long they are empty.
+fn without_default_duration(fragment: &[u8], moof_len: usize) -> Vec<u8> {
+    let mut moof = parse_moof(&fragment[..moof_len]);
+    for traf in &mut moof.traf {
+        traf.tfhd.default_sample_duration = None;
+        traf.tfhd.flags &= !isobmff::movie_fragment::TFHD_DEFAULT_SAMPLE_DURATION_PRESENT;
+    }
+    let mut out = vec![0u8; moof.serialized_len()];
+    moof.serialize_into(&mut out).expect("moof");
+    out.extend_from_slice(&fragment[moof_len..]);
+    out
+}
+
+/// Two tracks; the second is empty for 30 ticks in a fragment of empty tracks
+/// only, and the reader puts the next sample after that time, also when the
+/// fragment that follows states no `tfdt`. The empty time is the `tfhd`'s own
+/// duration, or the `trex` default when the `tfhd` states none.
+#[test]
+fn the_reader_keeps_the_time_of_empty_tracks() {
+    let timescale = broadcast_core::timescale::Timescale::try_new(1000).expect("timescale");
+    let setups = [1, 2].map(|id| {
+        let mut setup = raw_video_setup();
+        setup.track_id = TrackId::new(id);
+        setup.trex = Some(isobmff::writer::TrexDefaults {
+            default_sample_duration: 30,
+            ..Default::default()
+        });
+        setup
+    });
+    let writer = Writer::fragmented(setups.to_vec(), timescale, test_harness::isobmff_limits())
+        .expect("writer");
+    let mut out = writer.init().expect("init");
+
+    let meta = SampleMeta {
+        duration: 10,
+        sync: true,
+        description_index: 1,
+        ..SampleMeta::default()
+    };
+    let data = [isobmff::writer::SampleData {
+        meta: &meta,
+        data: &[1, 2, 3],
+    }];
+    let samples = |id, at| {
+        TrackFragment::Samples(isobmff::writer::FragmentTrack {
+            track_id: TrackId::new(id),
+            base_decode_time: at,
+            samples: &data,
+            trex: Default::default(),
+        })
+    };
+    let empty = |id| TrackFragment::Empty(EmptyTrack::new(TrackId::new(id), 10, 30));
+    let options = |sequence_number| isobmff::writer::FragmentOptions {
+        sequence_number,
+        styp: None,
+        events: &[],
+        layout: None,
+        position: 0,
+    };
+    for (sequence, parts) in [
+        (1, [samples(1, 0), samples(2, 0)]),
+        (2, [empty(1), empty(2)]),
+        (3, [samples(1, 40), samples(2, 40)]),
+    ] {
+        let fragment = fragmented_segment_parts(&parts, &options(sequence)).expect("fragment");
+        out.extend_from_slice(&match sequence {
+            2 => without_default_duration(&fragment.bytes, fragment.moof_len),
+            3 => without_tfdt(&fragment.bytes, fragment.moof_len),
+            _ => fragment.bytes,
+        });
+    }
+
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits())
+            .with_total_len(Some(out.len() as u64))
+            .with_order(SampleOrder::File),
+    );
+    let mut times = Vec::new();
+    loop {
+        match reader.step().expect("step") {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
+                reader
+                    .supply(range.offset(), &out[start..end])
+                    .expect("supply");
+            }
+            Step::Sample(sample) => times.push((sample.track.value(), sample.decode_time)),
+            Step::Done => break,
+            _ => {}
+        }
+    }
+    assert_eq!(times, [(1, 0), (2, 0), (1, 40), (2, 40)]);
 }
 
 #[test]

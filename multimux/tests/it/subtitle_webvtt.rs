@@ -1474,8 +1474,8 @@ async fn no_playlist_ever_lists_a_zero_duration_part() {
     );
 }
 
-/// The video is away for three seconds, and a segment lasts that much longer than its media (issue
-/// #5260). A document of the cue on screen never says that it lasts longer than a later one does.
+/// The video is away for three seconds, and the playlist states that time without its media (issues
+/// #5260, #5267). A document of the cue on screen never says that it lasts longer than a later one does.
 #[tokio::test]
 async fn a_cue_does_not_last_through_the_time_without_video() {
     const WHO: &str = "a_cue_does_not_last_through_the_time_without_video";
@@ -1501,11 +1501,12 @@ async fn a_cue_does_not_last_through_the_time_without_video() {
         away = lost.contains(&at) || (away && !sample.flags.is_sync);
         !away
     });
+    let kept_s = track.samples.len() as f64 / 25.0;
     let rig = build_from(media, true);
     let video = rig.ok_text("media.m3u8").await;
-    let longest = video.lines().filter_map(|l| l.strip_prefix("#EXTINF:"));
-    let longest = longest.filter_map(|l| l.split(',').next()?.parse::<f64>().ok());
-    assert!(longest.fold(0.0, f64::max) > 3.0, "the gap is left out");
+    let stated = video.lines().filter_map(|l| l.strip_prefix("#EXTINF:"));
+    let stated = stated.filter_map(|l| l.split(',').next()?.parse::<f64>().ok());
+    assert!(stated.sum::<f64>() > kept_s + 2.5, "the gap is left out");
     let (_, playlist) = rig.playlist(&rig.subtitle_uri(false).await).await;
     let mut ends: BTreeMap<i64, i64> = BTreeMap::new();
     for document in fetch_vtt_segments(&rig, &playlist).await {

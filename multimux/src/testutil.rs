@@ -219,22 +219,79 @@ pub(crate) async fn served_first_dts(app: &axum::Router, seq: u64) -> i64 {
         .expect("dts")
 }
 
+/// A media segment of track 1 (90 kHz) holding one sample that starts at
+/// `start` and lasts `duration`: what the MPD's timeline reads back.
+pub(crate) fn video_segment(
+    seq: u32,
+    start: std::time::Duration,
+    duration: std::time::Duration,
+) -> Vec<u8> {
+    segment_of_track(broadcast_core::ids::TrackId::new(1), seq, start, duration)
+}
+
+/// How long the segment [`first_segment`] is.
+const FIRST_SEGMENT_DURATION: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// The bytes of the first segment of a route: one video fragment from zero.
+pub(crate) fn first_segment_bytes() -> Vec<u8> {
+    video_segment(1, std::time::Duration::ZERO, FIRST_SEGMENT_DURATION)
+}
+
+/// The first segment of a route, cut in `parts` parts.
+pub(crate) fn first_segment(parts: u32) -> transmux::ll_hls::SegmentInfo {
+    transmux::ll_hls::SegmentInfo::new(first_segment_bytes(), FIRST_SEGMENT_DURATION, 1)
+        .with_part_count(parts)
+}
+
+/// [`video_segment`] of the track `track`.
+pub(crate) fn segment_of_track(
+    track: broadcast_core::ids::TrackId,
+    seq: u32,
+    start: std::time::Duration,
+    duration: std::time::Duration,
+) -> Vec<u8> {
+    const TICKS_PER_SEC: u128 = 90_000;
+    let ticks = |time: std::time::Duration| {
+        i64::try_from(
+            time.as_nanos() * TICKS_PER_SEC / u128::from(broadcast_core::units::NANOS_PER_SEC),
+        )
+        .expect("fits")
+    };
+    let sample = transmux::pipeline::Sample::new(
+        vec![seq as u8; 8],
+        Some(ticks(start)),
+        Some(ticks(start)),
+        Some(u32::try_from(ticks(duration)).expect("fits")),
+        true,
+    )
+    .expect("sample");
+    transmux::pipeline::build_media_segment(
+        seq,
+        &[transmux::pipeline::FragmentTrackData::new(
+            track,
+            u64::try_from(ticks(start)).expect("fits"),
+            std::slice::from_ref(&sample),
+        )],
+    )
+    .expect("segment")
+}
+
 pub(crate) fn mpd_attribute(xml: &str, key: &str) -> String {
     let at = xml.find(key).unwrap_or_else(|| panic!("{key} in {xml}")) + key.len();
     xml[at..].split('"').next().expect("quote").to_string()
 }
 
 /// A source reconnect on a route serving `output` at `manifest_path`: the
-/// numbers keep counting, `availabilityStartTime`, `startNumber` and the
-/// Period's identity are unchanged, every advertised segment is served and its
-/// `tfdt` is the time its number derives (`tfdt(1)` plus whole segments; the
-/// stream has a one-second GOP and the lost open segment's slot stays empty).
+/// numbers keep counting, `availabilityStartTime` and the Period's identity are
+/// unchanged, every advertised segment is served and the `S@t` stated for its
+/// number is its `tfdt` (the lost open segment's slot stays empty).
 /// That slot is advertised by no Period (issue #2625): the first Period is early
 /// terminated before it and the new run continues in a period-connected Period
 /// starting at the next number.
 pub(crate) async fn assert_dash_continues_across_a_reconnect(
     output: std::sync::Arc<dyn crate::output::Output>,
     manifest_path: &str,
+    lists_segment_under_way: bool,
 ) {
     use axum::http::StatusCode;
     const SEGMENT_TICKS: i64 = 90_000;
@@ -259,9 +316,8 @@ pub(crate) async fn assert_dash_continues_across_a_reconnect(
     assert_eq!(status, StatusCode::OK);
     let after = String::from_utf8(after).expect("utf8");
 
-    for key in ["availabilityStartTime=\"", "startNumber=\""] {
-        assert_eq!(mpd_attribute(&before, key), mpd_attribute(&after, key));
-    }
+    let key = "availabilityStartTime=\"";
+    assert_eq!(mpd_attribute(&before, key), mpd_attribute(&after, key));
     let period = |xml: &str| {
         let at = xml.find("<Period").expect("Period");
         xml[at..].split('>').next().expect("tag").to_string()
@@ -304,25 +360,29 @@ pub(crate) async fn assert_dash_continues_across_a_reconnect(
         "{after}"
     );
 
-    let start: i64 = mpd_attribute(&after, "startNumber=\"")
-        .parse()
-        .expect("number");
-    let ast: jiff::Timestamp = mpd_attribute(&after, "availabilityStartTime=\"")
-        .parse()
-        .expect("AST");
-    let published: jiff::Timestamp = mpd_attribute(&after, "publishTime=\"")
-        .parse()
-        .expect("publishTime");
-    let newest = start + (published.as_second() - ast.as_second()) - 1;
+    let mut listed: Vec<test_harness::dash::timeline::ListedSegment> = parsed
+        .periods
+        .iter()
+        .flat_map(|period| {
+            test_harness::dash::timeline::listed_segments(
+                test_harness::dash::timeline::template_of(period),
+            )
+        })
+        .collect();
+    if lists_segment_under_way {
+        listed.pop().expect("the segment under way");
+    }
     assert!(old_end <= t0 + 8 * SEGMENT_TICKS);
-    for n in 9..=newest {
-        let dts = served_first_dts(&app, u64::try_from(n).expect("positive")).await;
+    for segment in &listed {
+        let dts = served_first_dts(&app, segment.number).await;
         assert_eq!(
+            i64::try_from(segment.t).expect("fits"),
             dts,
-            t0 + (n - start) * SEGMENT_TICKS,
-            "segment {n}: tfdt is not the time its number derives"
+            "segment {}: S@t is not the tfdt it is served with",
+            segment.number
         );
     }
+    let newest = listed.last().expect("segments").number;
     assert!(
         (14..=15).contains(&newest),
         "the MPD advertises the new run's last segment, not {newest}"

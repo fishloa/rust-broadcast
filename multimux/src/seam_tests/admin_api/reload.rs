@@ -744,20 +744,14 @@ async fn a_reload_whose_init_changed_starts_a_new_dash_period() {
         seen.old_last_number
     );
     let timescale = old_template.multi.base.timescale.expect("timescale");
-    let ticks = (start_number - old_template.multi.start_number.expect("startNumber"))
-        * old_template.multi.duration.expect("@duration");
+    let first_new = test_harness::dash::timeline::listed_segments(new_template)[0].t;
     let start = period.start.expect("Period@start");
-    assert_eq!(
-        u128::from(ticks) * 1_000_000_000,
-        start.as_nanos() * u128::from(timescale.get()),
-        "Period@start is the first new segment's MPD start on the replaced numbering: {text}"
-    );
     let replaced_end = replaced.start.expect("start") + replaced.duration.expect("closed");
     assert!(replaced_end <= start, "{text}");
     assert_eq!(new_template.multi.base.timescale, Some(timescale), "{text}");
     assert_eq!(
         new_template.multi.base.presentation_time_offset,
-        Some(ticks),
+        Some(first_new),
         "@presentationTimeOffset is the first new segment's media start: {text}"
     );
     let mut init_and_segment = seen.new_init.clone();
@@ -773,7 +767,7 @@ async fn a_reload_whose_init_changed_starts_a_new_dash_period() {
         .expect("dts");
     assert_eq!(
         u64::try_from(decode_time).expect("non-negative"),
-        ticks,
+        first_new,
         "the segment's own decode time is the Period's @presentationTimeOffset"
     );
     assert_ne!(
@@ -800,8 +794,7 @@ async fn a_reload_whose_init_changed_starts_a_new_dash_period() {
     validate_mpd(text, "reload-period-split");
 
     let checks = tokio::time::timeout(RELOAD_DEADLINE, async {
-        let last_listed = start_number - 1;
-        let available = available_numbers(new_mpd, replaced, 0..=last_listed);
+        let available = available_numbers(new_mpd, replaced);
         assert!(!available.is_empty(), "{text}");
         let mut compared = 0;
         for number in &available {
@@ -899,8 +892,10 @@ async fn a_reload_whose_init_is_unchanged_keeps_its_dash_period() {
     );
     validate_mpd(text, "reload-one-period");
     let checks = tokio::time::timeout(RELOAD_DEADLINE, async {
-        let old_numbers = seen.old_segments.iter().map(|(number, _)| *number);
-        let available = available_numbers(new_mpd, period, old_numbers);
+        let available = available_numbers(new_mpd, period)
+            .into_iter()
+            .filter(|number| seen.old_segments.iter().any(|(n, _)| n == number))
+            .collect::<Vec<_>>();
         assert!(!available.is_empty(), "{text}");
         for number in &available {
             let (status, body) = seen.status_and_body(&format!("seg-1-{number}.m4s")).await;
@@ -956,7 +951,7 @@ async fn an_identical_init_reload_lists_only_served_dash_segments() {
                     .replace("$RepresentationID$", "1");
                 let (status, _) = seen.status_and_body(&init).await;
                 assert_eq!(status, reqwest::StatusCode::OK, "{init}: {mpd_text}");
-                for number in listed_available_numbers(&mpd, index) {
+                for number in available_numbers(&mpd, &mpd.periods[index]) {
                     oldest = oldest.min(number);
                     if number == skipped {
                         checked_skipped_window = true;
@@ -1006,21 +1001,28 @@ async fn an_identical_init_reload_lists_only_served_dash_segments() {
         Some(start_number.value()),
         "{text}"
     );
-    let timescale = old_template.multi.base.timescale.expect("timescale");
-    let ticks = old_template.multi.duration.expect("@duration");
-    let first = old_template.multi.start_number.expect("startNumber");
-    let at = |number: u64| {
-        Duration::from_nanos((number - first) * ticks * 1_000_000_000 / u64::from(timescale))
+    let timescale = u128::from(old_template.multi.base.timescale.expect("timescale").get());
+    let replaced_segments = test_harness::dash::timeline::listed_segments(old_template);
+    let last = replaced_segments.last().expect("segments");
+    assert_eq!(last.number, skipped - 1, "{text}");
+    let nanos = |ticks: u64| {
+        Duration::from_nanos(
+            u64::try_from(u128::from(ticks) * 1_000_000_000 / timescale).expect("fits"),
+        )
     };
     assert_eq!(
         replaced.start.expect("start") + replaced.duration.expect("early terminated"),
-        at(skipped),
+        nanos(last.t + last.d),
         "the replaced Period ends with its last finished segment: {text}"
     );
-    assert_eq!(period.start, Some(at(start_number.value())), "{text}");
+    let first_new = test_harness::dash::timeline::listed_segments(new_template)[0].t;
+    assert!(
+        period.start.expect("start") >= nanos(last.t + last.d),
+        "the new Period starts after it: {text}"
+    );
     assert_eq!(
         new_template.multi.base.presentation_time_offset,
-        Some((start_number.value() - first) * ticks),
+        Some(first_new),
         "{text}"
     );
     let mut init_and_segment = seen.new_init.clone();
@@ -1038,7 +1040,7 @@ async fn an_identical_init_reload_lists_only_served_dash_segments() {
                 .expect("dts")
         )
         .expect("non-negative"),
-        (start_number.value() - first) * ticks,
+        first_new,
         "@presentationTimeOffset is the first new segment's decode time"
     );
     assert_eq!(

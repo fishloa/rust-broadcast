@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `DecimalSeconds::from_duration` gives the `f64` nearest to the duration's decimal seconds: a duration of 2.28 s was written as `2.2800000000000002`, the sum of its seconds and its fraction as two `f64` (#5310).
 - A playlist with a `PART` and a `MAP` preload hint keeps both (RFC 8216bis §6.2.6): the second replaced the first and could take over its byte range. The `preload_hint_*` fields hold the first `PART` hint. A hint of a `TYPE` this crate does not know was read as `PART`; it is now only kept as a line (#5286).
 - An `#EXT-X-RENDITION-REPORT` without `LAST-MSN`, which §4.4.5.4 allows, has the media sequence number of the playlist it is in; it made the whole playlist unreadable. A report or a preload hint that cannot be read is kept as a line and reported as a diagnostic, and the playlist stays usable (#5286).
 - A `PART-HOLD-BACK` between two and three part targets, which §4.4.3.8 allows, is kept on reading and writing; it was raised to three, so a client played further from the live edge than the server asked for. One under two part targets still becomes three (#5286).
