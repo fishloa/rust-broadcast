@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- LL-HLS: sound beside a first track that is silent is cut into parts in every segment. After a segment that stated a little more than its media the next one had a single part, as long as itself. A part whose build failed is not counted in its segment. A last sample that states no length is no longer left out behind parts without media.
 - LL-HLS: a sample that lasts longer than the part it starts in (the last one before a gap in its track) is in that part, not in the one it ends in, behind parts listed without media.
 - `StreamingTsHlsSegmenter` with `SegmentCutPolicy::IdrOnly`: after a discontinuity the other tracks go on beside the key frame that ends the wait, by their times. They went on where they had stopped, so sound that is delivered later or earlier than its picture was off by that much for good (#5267).
 - `SmoothPackager::package_track_fragment` rounds each sample's time from its absolute decode time to 10 MHz, so a fragment's duration ends where the next one of a continuous track starts; it used to end up to one tick later, which overlapped the next chunk in a Manifest that states every chunk's own start.

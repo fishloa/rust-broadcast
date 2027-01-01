@@ -1596,6 +1596,8 @@ impl LlHlsSegmenter {
             if self.led() > 0 && self.next_part_index > 0 {
                 self.lead_last_part()?;
             }
+        }
+        if self.tracks.iter().any(|t| !t.pending.is_empty()) {
             self.finish_segment()?;
         } else if self.next_part_index > 0 {
             self.close_led_segment()?;
@@ -1966,7 +1968,7 @@ impl LlHlsSegmenter {
                 .unwrap_or_else(|| ticks_to_i64(t.seg_base_decode()))
         };
         self.part_out_full_parts()?;
-        if self.segment_span() == 0 && self.next_part_index == 0 && self.led() == 0 {
+        if self.segment_span() == 0 && self.next_part_index == 0 && self.anchor_unparted() == 0 {
             self.emit_anchorless_parts()?;
         }
         if self.tracks.iter().any(|t| t.part_start < t.pending.len()) {
@@ -2126,15 +2128,6 @@ impl LlHlsSegmenter {
         let scale = self.tracks[self.anchor].spec.timescale;
         let on_timeline = self.stated_end.saturating_sub(self.segment_from);
         ticks_duration(on_timeline, scale).saturating_add(self.stated_beside)
-    }
-
-    /// The part that ends at `end` of the anchor's timeline states the time
-    /// up to there.
-    fn state_until(&mut self, end: u64) -> Duration {
-        let scale = self.tracks[self.anchor].spec.timescale;
-        let stated = end.saturating_sub(self.stated_end);
-        self.stated_end = self.stated_end.max(end);
-        ticks_duration(stated, scale)
     }
 
     /// The anchor's span not yet in a part, in its own ticks.
@@ -2442,7 +2435,7 @@ impl LlHlsSegmenter {
         if end <= from || self.tracks[leader].part_start == take_ends[leader] {
             return Ok(());
         }
-        let independent = self.tracks[leader].sync_before(take_ends[leader]);
+        let independent = self.any_sync(&take_ends);
         self.publish_led_part(&take_ends, from, end, independent)
     }
 
@@ -2462,7 +2455,11 @@ impl LlHlsSegmenter {
         let cut_start = end_dts
             .saturating_add(ticks_to_i64(from))
             .saturating_sub(ticks_to_i64(self.pushed_end()));
-        self.publish_part_until(take_ends, end, independent, None, (cut_start, scale))
+        let ticks = end.saturating_sub(self.stated_end);
+        let duration = ticks_duration(ticks, scale);
+        // Any part cut without the anchor may be short: what is left before it returns.
+        let finding = self.unfit_part(self.anchor, cut_start, ticks, duration, independent, true);
+        self.publish_part_until(take_ends, end, independent, finding, (cut_start, scale))
     }
 
     /// The track a segment (or part) states its duration from and that span in
@@ -2785,7 +2782,6 @@ impl LlHlsSegmenter {
             let finding = self.unfit_part(leader, cut_start, span, duration, independent, false);
             let take_ends = self.ends_beside(leader, leader_end);
             self.anchorless_leader = Some(leader);
-            self.stated_beside = self.stated_beside.saturating_add(duration);
             self.publish_part(
                 &take_ends,
                 duration,
@@ -2793,6 +2789,7 @@ impl LlHlsSegmenter {
                 finding,
                 (cut_start, leader_scale),
             )?;
+            self.stated_beside = self.stated_beside.saturating_add(duration);
         }
         Ok(())
     }
@@ -2876,7 +2873,7 @@ impl LlHlsSegmenter {
         // part of no duration. Once it lists parts, the final one takes every
         // sample left (RFC 8216bis section 3.2) and states one frame of the
         // anchor where they add no time (`timeless_part_ticks`).
-        let unlisted = self.segment_part_bytes.is_empty() && paid == 0;
+        let unlisted = self.next_part_index == 0 && paid == 0;
         if stated_ticks == 0 && (!final_part || unlisted) {
             return Ok(());
         }
@@ -2906,8 +2903,9 @@ impl LlHlsSegmenter {
         if stating != anchor {
             let t = &self.tracks[stating];
             let cut_start = (t.part_dts(), t.spec.timescale);
+            self.publish_part(&take_ends, part_duration, independent, finding, cut_start)?;
             self.stated_beside = self.stated_beside.saturating_add(part_duration);
-            return self.publish_part(&take_ends, part_duration, independent, finding, cut_start);
+            return Ok(());
         }
         self.publish_part_until(&take_ends, media_end, independent, finding, cut_start)
     }
@@ -2923,8 +2921,11 @@ impl LlHlsSegmenter {
         cut_start: (i64, Timescale),
     ) -> Result<()> {
         let take_ends = self.in_a_segment_of_its_kind(take_ends)?;
-        let duration = self.state_until(end);
-        self.publish_part(&take_ends, duration, independent, finding, cut_start)
+        let scale = self.tracks[self.anchor].spec.timescale;
+        let duration = ticks_duration(end.saturating_sub(self.stated_end), scale);
+        self.publish_part(&take_ends, duration, independent, finding, cut_start)?;
+        self.stated_end = self.stated_end.max(end);
+        Ok(())
     }
 
     /// A segment is the bytes of the parts it lists: a part without media and
@@ -3715,6 +3716,97 @@ mod discontinuity_tests {
         );
         assert_eq!(stated, Duration::from_secs(6), "all the sound is stated");
         assert_eq!(parts.iter().sum::<Duration>(), stated);
+    }
+
+    /// A part target shorter than one tick of the clock (fuzzing).
+    #[test]
+    fn a_part_without_pictures_over_the_part_target_is_reported() {
+        let part_target = Duration::from_micros(500);
+        let mut second = spec();
+        second.track_id = TrackId::new(2);
+        let mut seg = LlHlsSegmenter::with_part_target(
+            alloc::vec![spec(), second],
+            Timescale::try_new(1000).expect("non-zero timescale"),
+            Duration::from_secs(1),
+            part_target,
+            crate::segmenter::test_pending_limits(),
+        )
+        .expect("segmenter");
+        for dts in 0..4 {
+            seg.push(TrackId::new(1), lasting(dts, 1, dts == 0))
+                .expect("push");
+        }
+        for dts in 0..8 {
+            seg.push(TrackId::new(2), lasting(dts, 1, true))
+                .expect("push");
+        }
+        seg.lead_without_anchor(8).expect("lead");
+        let parts = seg.take_ready_parts();
+        assert!(parts.len() > 1, "{parts:?}");
+        for part in parts {
+            assert!(part.duration > part_target);
+            let finding = part.finding.expect("a finding");
+            assert_eq!(finding.what(), PART_TARGET_UNFIT);
+        }
+    }
+
+    /// Two sounds, the first one silent (fuzzing): time that the segment before stated beyond its
+    /// media kept the second one in a single part.
+    #[test]
+    fn sound_beside_a_silent_first_track_is_cut_into_parts() {
+        let mut seg = settled_two_tracks(4000);
+        for dts in (4000..4600).step_by(100) {
+            seg.push(TrackId::new(2), lasting(dts, 100, true))
+                .expect("push");
+        }
+        seg.lead_without_anchor(4600).expect("lead");
+        seg.flush().expect("flush");
+        for dts in (4600..6600).step_by(100) {
+            seg.push(TrackId::new(2), lasting(dts, 100, true))
+                .expect("push");
+        }
+        seg.flush().expect("flush");
+        for part in seg.take_ready_parts() {
+            assert!(part.duration <= Duration::from_millis(500), "{part:?}");
+        }
+    }
+
+    /// The last sound states no length, behind parts without media (fuzzing).
+    #[test]
+    fn a_last_sample_of_no_length_behind_parts_without_media_is_served() {
+        let mut seg = settled_two_tracks(4000);
+        seg.lead_without_anchor(5500).expect("lead");
+        for _ in 0..2 {
+            seg.push(TrackId::new(2), lasting(4000, 0, true))
+                .expect("push");
+        }
+        seg.flush().expect("flush");
+        let sound = segments(&mut seg)
+            .iter()
+            .map(|segment| {
+                let bytes: &[u8] = &segment.bytes;
+                bytes.windows(4).filter(|w| w == b"mdat").count()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(*sound.last().expect("a segment"), 1, "{sound:?}");
+    }
+
+    /// The last part before a flush holds late pictures that are no key frames, and sound.
+    #[test]
+    fn a_last_part_with_dependent_pictures_is_not_independent() {
+        let mut seg = settled_two_tracks(4000);
+        for dts in (4000..4700).step_by(100) {
+            seg.push(TrackId::new(2), lasting(dts, 100, true))
+                .expect("push");
+        }
+        seg.lead_without_anchor(4500).expect("lead");
+        seg.push(TrackId::new(1), lasting(4000, 100, false))
+            .expect("push");
+        seg.take_ready_parts();
+        seg.flush().expect("flush");
+        let parts = seg.take_ready_parts();
+        assert_eq!(parts.len(), 1);
+        assert!(!parts[0].independent);
     }
 
     #[test]
