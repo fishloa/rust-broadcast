@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+## [0.1.2] - 2027-01-01
+### Changed
+
+- Documentation: the reference pages moved from the README into one page per subject under `docs/` (`CONTRACT.md`, `GAPLESS-TRIM.md`, `REGISTRY.md`, `VOCABULARY.md`), shown in the rustdoc through `pages`; the README is now a short guide with a compiling quick start (#5269).
+
 ## [0.1.1] - 2026-12-05
 
 ### Changed

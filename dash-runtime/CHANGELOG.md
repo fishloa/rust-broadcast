@@ -3,37 +3,27 @@
 All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
+
+## [0.10.0] - 2027-01-01
 ### Changed
 
 - `server`: the MPD of a window states each segment as it is: a `SegmentTimeline` (`S@t` the earliest presentation time, `S@d` the segment's own duration, a hole in the next `S@t`), `startNumber` the oldest listed segment of the Period (#5385). A Period without a closed segment, and a track without a sample in it, state nothing. `publishTime` is the time of the render, as the caller gives it.
 - `server`: a `DashFlavour::LowLatency` MPD lists the segment being cut, last, when the host states it (`DashServing::open_segment`, `OpenSegment`) and it follows the newest closed segment of the Period.
 - `server`: a segment without a sample of a track, between two that have some, keeps its number in that track's list and shares the time between them; the host answers it with a fragment that states the track empty (`isobmff::track_select::segment_for_track`).
 - `server`: `timeShiftBufferDepth` is the span of the listed segments, until the window has filled once at least its capacity in target durations (it grew with each segment, and a player that joined early took the list's end for the live edge), and never less than the delay asked for. A standard MPD states `minimumUpdatePeriod="PT0S"` (it may change at any time), a low-latency one each part. A low-latency MPD states a `suggestedPresentationDelay` of the length stated for the segment being cut plus the `availabilityTimeOffset`, so it grows with a longer one (a player that takes the end of the list plus `availabilityTimeOffset` as its live edge sits 2 to 4.7 s behind, not 1.5 s).
+- `DashServing::serves_tracks` is a new provided method of the origin trait, and `Representation@bandwidth` is measured (`DashState::rates`) instead of always `1` (#5276).
 - Breaking, `server`:
   - `render_mpd_at` takes the `DashState` and an `MpdRequest` (`new` and `with_*`) in place of ten arguments; the request also carries the time of the render.
   - `DashWindowSegment` holds a `SegmentPlace` (`place`: number, position, tracks) in place of `public_seq` and `timeline_position_ns`; `PeriodAnchor` holds one (`first`) in place of `first_public_seq` and `media_start_ns`. These two and `PeriodCursor` are `Clone`, no longer `Copy`.
   - `DashState::drain` takes the `isobmff::Limits` the segments are read with, and measures the bit rates itself.
   - Gone because the MPD no longer needs them: `start_number`, `publish_time`, `publish_timestamp`, `DashServing::{first_period, current_init_generation}`, `DashState::{first_period, program_start}`, `DurationError::Unrepresentable`.
   - No longer public, since only the crate used them: `period_plans`, `PeriodPlan`, `period_runs`, `PeriodRun`, `PeriodDocument`, `render_period_document`, `assemble_mpd`, `first_period`, `PeriodAnchor::{first, with_ordinal}`, `PeriodCursor::{anchor, anchor_for, advance}`, `DashWindowSegment::{new, in_period, as_gap, of_instance}`.
+- Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (sizes 16 times apart), so a busy machine does not fail them.
+- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ### Fixed
 
 - `server`: the MPD of a stream whose key frames are not at the target duration lists the segments the origin serves, at their own times (it stated the target for each, so players stalled or asked for segments that did not exist).
-
-### Documentation
-
-- The reference pages moved from the README into one page per subject under `docs/` (`CLIENT.md`, `MUTATION-TABLES.md`, with `COVERAGE.md`), shown in the rustdoc through `pages`; the README is now a short guide with a compiling quick start (#5269).
-
-### Added
-
-- `mpd::list::importable_at`: `importable` at a known time (#5286).
-- `server`: a multiplexed program is one `AdaptationSet` for each audio and video track when the host says that it serves single tracks (`DashServing::serves_tracks`, a provided method that says no) (#5276). The resources are named `track-{track_id}-{name}`. Among several audio tracks the source's first has `@selectionPriority="2"`. A host that does not, and a program with one track, get the MPD they had.
-- `ingest::takeover` (feature `server`): `Takeover` decides when an Interface 1 source that started again with other settings replaces the running session, from the caller's `TakeoverTimings` (10 s and 30 s on every profile). `DashifIngestSession::{resume_segment, timeline}`, `SegmentHandle::{media, timeline}`, `SegmentStart`, `SegmentMedia` and `Timeline` serve it (#5224).
-- `interface2::sender::Sender::restart` and `cmaf_sender::CmafSender::restart` start a session again after `Stopped` (a 401 or 403), as a new one for a receiver that may have lost its state: what waited is forgotten, the next init or header, current media and manifest go up first, object names keep counting (#5223).
-- `DashConfig::max_doubt` (and `DashTimings`, `with_max_doubt`; 2 minutes on every profile): the longest the client stands still because a clock reading or an MPD may be wrong (#5193).
-
-### Fixed
-
 - A live client whose clock is set back, or that is served an MPD whose list of Periods goes back below the one played (an old copy across a Period change), no longer plays what it accepted again: a list of Periods going back is held until a second MPD lists the same Periods and more after them, and a rejoin after the clock steps back resumes where the lanes were, not at the clock edge (ISO/IEC 23009-1:2026 5.3.1, Table 3) (#5296).
 - A live media timeline that goes back between two MPDs within a Period, as after a restart of the packager, is noticed and followed: each MPD looks right by itself, only the comparison with the last accepted one shows the step. Before, the client was silent for 20 s and more, or with `S@k` asked only for the last part of each segment. A second MPD that agrees and lists more proves the step at once when the segment numbers go on although the media went back; without `@startNumber` nothing tells a restart from the old copy of an edge that lags, and the step is followed once the timeline before it has stayed away for `max_doubt` (#5299).
 - A `@queryTemplate` with an opening `$` and no closing `$` is undefined (ISO/IEC 23009-1:2026 I.2.2.2): the template is not used as it stands, the Representation is dropped with cause `unusable_url` and is not requested (#5294).
@@ -66,18 +56,23 @@ All notable changes to dash-runtime will be documented in this file.
 - A run of segments given up is one `Output::Discontinuity` where it begins, and one more where the stream goes on when other streams were output in between; it was one for each segment (#5275).
 - A segment that comes late, after its MPD window moved on, no longer brings a `Discontinuity` when nothing is missing (#5275).
 - An MPD refresh that lists no segment yet no longer reports a `Discontinuity` when the segments come back.
-
-### Fixed
 - Interface 2 receiver: eviction from a full store does work in proportion to the objects it looks at, not to the store times the victims. Measured under the store lock with the Server limits: one upload that needs 4000 victims took 11 s (now 1.2 ms), a playlist naming half of 16 384 objects 45 ms (now 1.4 ms), 4000 pinned objects at the front with 4000 victims needed 48 s (now 3.4 ms), and 8192 folders, each with a manifest that shields its media, with one upload that needs all the media 33 s with the first version of this fix (now 17 ms). A shielding manifest is looked at again only when the media under its folder changes. The victims and their order are unchanged, checked against a plain model of the documented rule over random stores with many and nested folders, and the work of one plan is bounded by a count of candidates looked at (#5189).
 - Interface 2 sender: the initialization segments still named by the window are looked up in a set, not a list (#5189).
 - Interface 2 receiver: removing duplicate playlist and manifest references takes one pass; it was quadratic (a 1.68 MB playlist took 6.1 s, now 0.12 s) (#5185).
 - Interface 1 session: a segment frame is scanned for its `mdat` from where the last frame stopped, not from the start of the buffer (8 MiB of small boxes in 16 KiB frames took 2.25 s, now 10 ms). The result does not depend on how the body is cut (#5185).
 - Interface 2 receiver: the piece of a growing upload holding an offset is found by search, not by walking from the first piece, so a reader following an upload of tiny pieces costs a step each (160 000 one-byte pieces: 5.7 s, now 0.07 s) (#5185).
 
-### Changed
+### Documentation
 
-- Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (sizes 16 times apart), so a busy machine does not fail them.
-- Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
+- The reference pages moved from the README into one page per subject under `docs/` (`CLIENT.md`, `MUTATION-TABLES.md`, with `COVERAGE.md`), shown in the rustdoc through `pages`; the README is now a short guide with a compiling quick start (#5269).
+
+### Added
+
+- `mpd::list::importable_at`: `importable` at a known time (#5286).
+- `server`: a multiplexed program is one `AdaptationSet` for each audio and video track when the host says that it serves single tracks (`DashServing::serves_tracks`, a provided method that says no) (#5276). The resources are named `track-{track_id}-{name}`. Among several audio tracks the source's first has `@selectionPriority="2"`. A host that does not, and a program with one track, get the MPD they had.
+- `ingest::takeover` (feature `server`): `Takeover` decides when an Interface 1 source that started again with other settings replaces the running session, from the caller's `TakeoverTimings` (10 s and 30 s on every profile). `DashifIngestSession::{resume_segment, timeline}`, `SegmentHandle::{media, timeline}`, `SegmentStart`, `SegmentMedia` and `Timeline` serve it (#5224).
+- `interface2::sender::Sender::restart` and `cmaf_sender::CmafSender::restart` start a session again after `Stopped` (a 401 or 403), as a new one for a receiver that may have lost its state: what waited is forgotten, the next init or header, current media and manifest go up first, object names keep counting (#5223).
+- `DashConfig::max_doubt` (and `DashTimings`, `with_max_doubt`; 2 minutes on every profile): the longest the client stands still because a clock reading or an MPD may be wrong (#5193).
 
 ## [0.9.2] - 2026-12-19
 

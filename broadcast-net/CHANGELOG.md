@@ -2,20 +2,21 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2027-01-01
 ### Added
 
-- `connection::Outbox<E, B = Vec<u8>>` and `connection::Phase` (`Idle`, `Open`, `Ended { close }`, `Closed`): what a byte-stream engine has queued to send (`push_send`, `queued`) and to tell (`push_event`, `next_event`), and the life of its connection (`open`, `end`, `end_by_host`, `poll`). `poll` gives the sends, then `Action::Close` once the events are read; `end_by_host` drops the queue and tells the end once, or only cancels a `Close` the engine had already earned. The queue that `rtmp-runtime` and `rtsp-runtime` each kept, now written once (#5348).
 - `connection`: the engine contract of `docs/ENGINES.md` (#5315): `Connection` (one byte-stream connection a host drives: `on_data`, `on_closed`, `on_deadline`, `poll(now)`, `next_event`, `next_deadline`, `queued`) and `Action<B = Vec<u8>>` (`Send`, `PauseRead`, `ResumeRead`, `Close`), `no_std` + `alloc`, with the rules and a small line-based echo engine and its loop in the module docs. `on_data` returns nothing and `Connection` has no `Error` type: a fact cannot be refused, and input to an engine that is not connected or has ended is ignored.
 - `driver` (feature `driver`, pulls `tokio`): `Driver<S, C>`, the one tokio driver of any `Connection` over any `AsyncRead` + `AsyncWrite` stream: owns the stream and the engine, writes with a no-progress bound, reads while it writes, waits for `next_deadline`, honours `PauseRead`/`ResumeRead`, closes in order within the bound, cancels at any await without losing a byte (the write resumes at its offset), reports a read or write error as `on_closed` and returns it. `DriverConfig` presets and bounds. What has arrived is heard before the clock: a deadline that has passed is served only after a non-blocking read of what is ready (and its `on_data`), and a write that made no progress gets one more chance to be taken before it fails. Reading, writing and timers take turns so a source that never pauses starves neither a write nor a timer; after a write error the stream is still read to its end, every byte fed to the engine, bounded by the engine's deadline and `DriverConfig::write`, before the error is returned. What the engine queued before `Close` is written whole, also to a peer that has ended its own side. `Driver::poll_now` polls the engine once at the driver's clock without waiting. `DriverError` is `UnwindSafe` and `RefUnwindSafe` (its transport error is a `std::io::Error`, which is not), so the driven engines keep those auto traits (#5315).
 - `driver::close_gracefully`: the graceful end of a stream, used wherever a host closes: shut the write side, then read and throw away what the peer sends until it closes, all within the bound. A socket dropped with unread answers is reset, which destroys media in flight; `Driver` takes it when the engine gives `Close`, and `Driver::config` gives the host its bounds (#5315).
-
-### Fixed
-
-- `udp_bind::bind_udp`: on Linux a socket that joined an IPv4 or IPv6 multicast group now turns `IP_MULTICAST_ALL` (or `IPV6_MULTICAST_ALL`) off, which defaults to on there. Before, two groups on one port were mixed: the reader of group A received group B's packets too. The option does not exist elsewhere, and a kernel too old to know it (`ENOPROTOOPT`) is treated as one without it (#4955).
+- `connection::Outbox<E, B = Vec<u8>>` and `connection::Phase` (`Idle`, `Open`, `Ended { close }`, `Closed`): what a byte-stream engine has queued to send (`push_send`, `queued`) and to tell (`push_event`, `next_event`), and the life of its connection (`open`, `end`, `end_by_host`, `poll`). `poll` gives the sends, then `Action::Close` once the events are read; `end_by_host` drops the queue and tells the end once, or only cancels a `Close` the engine had already earned. The queue that `rtmp-runtime` and `rtsp-runtime` each kept, now written once (#5348).
 
 ### Changed
 
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
+
+### Fixed
+
+- `udp_bind::bind_udp`: on Linux a socket that joined an IPv4 or IPv6 multicast group now turns `IP_MULTICAST_ALL` (or `IPV6_MULTICAST_ALL`) off, which defaults to on there. Before, two groups on one port were mixed: the reader of group A received group B's packets too. The option does not exist elsewhere, and a kernel too old to know it (`ENOPROTOOPT`) is treated as one without it (#4955).
 
 ## [0.2.1] - 2026-12-19
 ### Added

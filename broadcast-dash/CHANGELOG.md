@@ -6,16 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-### Changed
 
-- `Mpd::to_xml` writes the common attributes (`@profiles`, `@width`, `@height`, `@sar`, `@frameRate`, `@audioSamplingRate`, `@mimeType`, `@codecs`, `@maxPlayoutRate`, `@codingDependency`) in one order on `Preselection`, `AdaptationSet` and `Representation`, and the Segment information attributes in one order on `SegmentBase`, `SegmentList` and `SegmentTemplate`. The document means the same; only the attribute order in the text moves (#5349).
-
+## [0.5.2] - 2027-01-01
 ### Added
 
 - `Descriptor::timescale` and `Descriptor::presentation_time_offset` (and `Dropped`, `Mpd::parse_with_dropped`): an `InbandEventStream` carries `EventStreamType`'s `@timescale` and `@presentationTimeOffset`, read and written instead of dropped (#5294). `parse_with_dropped` names every element and attribute of an MPD the model does not hold.
 - `AdaptationSet::selection_priority`: `@selectionPriority` is read and written (#5276); it was dropped.
 - `inherit::resolve_segment_info_borrowed`, `BorrowedSegmentInfo` and `Inherited`: the effective Segment information with the `SegmentTimeline`, the `SegmentURL` list, the template strings and the `Initialization`/`RepresentationIndex` URLs borrowed from the document, so a check that only reads them does not copy them for each Representation (#5179).
-
 - `Mpd::has_repeated_period_id`: two Periods of the MPD have the same `@id` (#5258).
 
 ### Changed
@@ -23,14 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MPD in which two Periods have the same `@id` is read, and `Mpd::has_repeated_period_id` says so; it was refused as `MpdError::Invalid` (#5258).
 - `resolve_segment_info` is built on that resolver and clones each inherited timeline, list or string once, at the end; the per-level inheritance pass and the intermediate copies of a URL list are gone. Its result is unchanged (#5179).
 - Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
-
-### Security
-
-- A long namespace URI in a manifest is no longer copied for every element and prefixed attribute below it, so memory and work follow the length of the manifest (#5214).
+- `Mpd::to_xml` writes the common attributes (`@profiles`, `@width`, `@height`, `@sar`, `@frameRate`, `@audioSamplingRate`, `@mimeType`, `@codecs`, `@maxPlayoutRate`, `@codingDependency`) in one order on `Preselection`, `AdaptationSet` and `Representation`, and the Segment information attributes in one order on `SegmentBase`, `SegmentList` and `SegmentTemplate`. The document means the same; only the attribute order in the text moves (#5349).
 
 ### Fixed
 
 - An infinite `ImportedMPD@earliestResolutionTimeOffset` or `@maxPlayoutRate` is written as `INF`, as XML Schema spells it; it was written as `inf`, which readers refuse, this crate too (#5286).
+
+### Security
+
+- A long namespace URI in a manifest is no longer copied for every element and prefixed attribute below it, so memory and work follow the length of the manifest (#5214).
 
 ## [0.5.1] - 2026-12-17
 ### Added

@@ -7,23 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-01
 ### Changed
 
 - **Breaking:** `pacer::PacerCore` is not generic any more, and `MediaClock`, `Pcr27` and `Rtp<HZ>` are gone. A reading's wrapping counter is unwrapped once, where it is read, onto an unbounded line (`broadcast_common::modular::Unwrapper`); the core holds plain numbers, and the renormalisation that kept the distance below half a wrap is gone. The clock is a value: before `PacerCore::<Pcr27>::new(config)` and `PacerCore::<Rtp<90_000>>::new(config)`, now `PacerCore::new(config, PacerClock::PCR)` and `PacerCore::new(config, PacerClock::rtp(rate))`. `PacerConfig::validate_for_clock(rate, wrap)` takes the `PacerClock`; `Reading::rtp(ts, rate, at)` takes a `Timescale` (a zero rate cannot be built any more, `ConfigField::RtpClockRate` is gone) and `Reading::rtp_reading` returns it; `RTP_DEFAULT_CLOCK_RATE` is a `Timescale`.
 - **Breaking:** `RtpSendPacer<P, const HZ: u32>` is `RtpSendPacer<P>`, the rate is the third argument of `new`: before `RtpSendPacer::<P, 90_000>::new(core, spread)`, now `RtpSendPacer::<P>::new(core, spread, RTP_DEFAULT_CLOCK_RATE)`.
 - The step limit `pcr_step_max` is converted to ticks exactly on the PCR clock too (it was rounded down to whole microseconds): a configuration with a sub-microsecond `pcr_step_max` accepts steps up to 26 ticks (1 µs) further. Every preset is whole microseconds and unchanged.
 - A drift or latency slew that moves the anchor earlier than `Instant` zero is applied in full; the anchor used to be clamped at zero, which lost part of the slew for a stream that started within the slew's size of zero, and for as long as the anchor had not yet been advanced by renormalisation.
-
-### Fixed
-
-- `LEARN_STEPS`'s documentation said the third delivery's window closing is two closed windows; the DESIGN.md 0.7b start gate and the code count more than `LEARN_STEPS` closed windows, which IS the third delivery's window closed (three closed windows, two measured steps). The doc now says the same as the design and the code; behaviour is unchanged.
-
-### Changed
-
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 
 ### Fixed
 
+- `LEARN_STEPS`'s documentation said the third delivery's window closing is two closed windows; the DESIGN.md 0.7b start gate and the code count more than `LEARN_STEPS` closed windows, which IS the third delivery's window closed (three closed windows, two measured steps). The doc now says the same as the design and the code; behaviour is unchanged.
 - A jump of a stream without PCRs is no longer missed while a registered track is waited for, or while the track the estimator follows has reported only once (#5254). Playout started on the old timeline and stayed there, or never started; now the fill starts over on the new timeline (`DESIGN.md` section 0.11).
 - A source whose PCRs are more than `jitter.discontinuity` apart plays when it arrives in bursts (#5245): a step of at most twice the smaller of the last two is the spacing of the clock and not a jump. Before, each segment threw the fill away and playout never started. The documentation of `BufferController::on_chunk` now asks for every PCR of a chunk, not only the last.
 - A stale or corrupt first media end no longer becomes the origin the fill is measured from (#5215): a first end more than `granularity_hold` from the PCR gives way to its track's first end that is near it. A PCR restart from 7200 s to 0 followed by one late PES of the old timeline paused playout for 3582 s of an hour, now 360 ms; a first PTS one hour too high delayed the start by one hour, now by one report. One end an hour too low while playing no longer resumes an hour before the held media.

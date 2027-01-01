@@ -7,9 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2027-01-01
 ### Changed
-- Dependencies: `aes` 0.9, `cbc` 0.2, `cipher` 0.5, `hmac` 0.13 and `sha2` 0.11 (RustCrypto 0.13 generation). Decrypted content keys and written documents are byte-identical; the known-answer tests and CPIX documents decrypt as before.
 
+- Dependencies: `aes` 0.9, `cbc` 0.2, `cipher` 0.5, `hmac` 0.13 and `sha2` 0.11 (RustCrypto 0.13 generation). Decrypted content keys and written documents are byte-identical; the known-answer tests and CPIX documents decrypt as before.
 - Documentation: the standards table says what of each standard can be used, whether that part is read or written, and what is still missing (#5269).
 
 ### Security

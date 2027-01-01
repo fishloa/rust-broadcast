@@ -1,16 +1,15 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.12.3] - 2027-01-01
 ### Added
 
 - `TsHeader::transport_priority` (reads the bit from a 4-byte header), `TsHeader::to_bytes_with_priority` and `TsPacket::transport_priority`: `TsHeader` has no field for the `transport_priority` bit (ISO/IEC 13818-1 §2.4.3.3) and adding one would break every struct literal, so a caller that passes a packet on reads the bit beside the header and writes it back (#5284).
 
-### Documentation
-
-- `ts_dup` states the rule of duplicate packets in our own words (#5286).
-
 ### Changed
 
+- `ts_dup` states the rule of duplicate packets in our own words (#5286).
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 
 ## [0.12.2] - 2026-12-19

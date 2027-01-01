@@ -3,14 +3,13 @@
 All notable changes to this crate. Format: [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
-### Breaking
 
-- Builds on `ttml-subtitle` 0.12, whose model groups the shared attributes (`core`, `timing`, `binding`, `ttm`); `ttml_subtitle::Error`, which `Error::Ttml` and the TTML source's error carry, is a type of that crate, so this crate takes the next breaking version. Nothing this crate produces changes: its golden files are the same.
-
+## [0.12.0] - 2027-01-01
 ### Changed
 
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
+- **Breaking:** Builds on `ttml-subtitle` 0.12, whose model groups the shared attributes (`core`, `timing`, `binding`, `ttm`); `ttml_subtitle::Error`, which `Error::Ttml` and the TTML source's error carry, is a type of that crate, so this crate takes the next breaking version. Nothing this crate produces changes: its golden files are the same.
 
 ## [0.11.1] - 2026-12-19
 ### Changed

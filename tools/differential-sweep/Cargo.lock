@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-bitstream"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "broadcast-core",
  "isobmff",
@@ -98,7 +98,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-common"
-version = "15.3.0"
+version = "15.4.0"
 dependencies = [
  "base64",
  "broadcast-core",
@@ -113,14 +113,14 @@ dependencies = [
 
 [[package]]
 name = "broadcast-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "broadcast-dash"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -131,7 +131,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-hls"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-matroska"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "broadcast-core",
  "bytes",
@@ -152,7 +152,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-net"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "broadcast-core",
  "jiff",
@@ -162,7 +162,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-smooth"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "cc-data"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "broadcast-core",
  "serde",
@@ -278,7 +278,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "container-probe"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-core",
@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-vbi"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -632,7 +632,7 @@ checksum = "ad7d3f647f560b2e5c7d7da6d9326223893247feb3e086a388a14654683aa2f2"
 
 [[package]]
 name = "isobmff"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "broadcast-core",
  "serde",
@@ -709,7 +709,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "media-doctor"
-version = "0.20.2"
+version = "0.21.0"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-common",
@@ -732,7 +732,7 @@ dependencies = [
 
 [[package]]
 name = "media-plane"
-version = "0.16.2"
+version = "0.17.0"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-common",
@@ -762,7 +762,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "mpeg-pes"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "mpeg-ps"
-version = "0.12.2"
+version = "0.12.3"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -786,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "mpeg-ts"
-version = "0.12.2"
+version = "0.12.3"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -916,7 +916,7 @@ dependencies = [
 
 [[package]]
 name = "rtmp-runtime"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -927,7 +927,7 @@ dependencies = [
 
 [[package]]
 name = "rtp-packet"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -950,7 +950,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "scte35-splice"
-version = "9.2.0"
+version = "9.2.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1027,7 +1027,7 @@ checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
 name = "st2022"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1038,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "st291"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1111,7 +1111,7 @@ dependencies = [
 
 [[package]]
 name = "timed-metadata"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1163,7 +1163,7 @@ checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
 name = "transmux"
-version = "0.35.4"
+version = "0.35.5"
 dependencies = [
  "aes",
  "broadcast-bitstream",

@@ -1,6 +1,6 @@
 [package]
 name    = "dvb-vbi"
-version = "0.10.1"
+version = "0.10.2"
 edition = "2024"
 description = "VBI data carriage in DVB (ETSI EN 301 775) — the PES data field: VPS, WSS, Closed Captioning, EBU/Inverted Teletext, and monochrome 4:2:2 luminance sample data units."
 license      = "MIT OR Apache-2.0"
@@ -17,8 +17,8 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
-broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "15.4.0", default-features = false }
+broadcast-core = { path = "../broadcast-core", version = "0.1.3", default-features = false }
 thiserror  = { version = "2", default-features = false }
 serde      = { version = "1", default-features = false, optional = true, features = ["derive", "alloc"] }
 

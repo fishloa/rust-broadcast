@@ -9,10 +9,10 @@ Records a live stream to disk as HLS playlists plus one media file per period, a
 
 ```toml
 [dependencies]
-dvr-runtime = { version = "0.3", features = ["fs"] }
+dvr-runtime = { version = "0.4", features = ["fs"] }
 broadcast-core = "0.1"
 broadcast-hls = "0.11"
-media-plane = "0.16"
+media-plane = "0.17"
 bytes = "1"
 ```
 

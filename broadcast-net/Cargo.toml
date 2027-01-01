@@ -1,6 +1,6 @@
 [package]
 name         = "broadcast-net"
-version      = "0.2.1"
+version      = "0.2.2"
 edition      = "2024"
 description  = "Runtime foundation for the rust-broadcast network crates: retry and reconnect schedules, connection timeouts, ABR variant choice, UDP socket options, the HTTP Range header, HTTP range, Date and URL helpers. No wire format."
 license      = "MIT OR Apache-2.0"
@@ -33,8 +33,8 @@ dash = ["std", "dep:broadcast-dash"]
 driver = ["std", "dep:tokio"]
 
 [dependencies]
-broadcast-core   = { path = "../broadcast-core", version = "0.1.2", default-features = false }
-broadcast-dash   = { path = "../broadcast-dash", version = "0.5.1", optional = true }
+broadcast-core   = { path = "../broadcast-core", version = "0.1.3", default-features = false }
+broadcast-dash   = { path = "../broadcast-dash", version = "0.5.2", optional = true }
 jiff      = { version = "1", default-features = false, optional = true }
 url       = { version = "2", default-features = false, optional = true }
 thiserror = { version = "2", default-features = false }

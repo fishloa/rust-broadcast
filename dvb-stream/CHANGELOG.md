@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
+## [0.13.2] - 2027-01-01
 ### Changed
+
 - Documentation: the standards table says what of each standard can be used, whether it is read or written, and what is still missing (#5269).
 
 ### Fixed

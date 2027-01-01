@@ -9,7 +9,7 @@ Plays Microsoft Smooth Streaming (MS-SSTR) presentations to ordered, demuxed sam
 
 ```toml
 [dependencies]
-smooth-runtime = "0.6"
+smooth-runtime = "0.7"
 broadcast-core = "0.1"
 isobmff = "0.2"
 # for the quick start below:
