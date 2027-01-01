@@ -4,6 +4,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-01
 ### Changed
 
 - `server`: the MPD of a window states each segment as it is: a `SegmentTimeline` (`S@t` the earliest presentation time, `S@d` the segment's own duration, a hole in the next `S@t`), `startNumber` the oldest listed segment of the Period (#5385). A Period without a closed segment, and a track without a sample in it, state nothing. `publishTime` is the time of the render, as the caller gives it.

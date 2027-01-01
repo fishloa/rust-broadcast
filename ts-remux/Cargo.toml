@@ -1,6 +1,6 @@
 [package]
 name         = "ts-remux"
-version      = "0.2.2"
+version      = "0.2.3"
 edition      = "2024"
 license      = "MIT OR Apache-2.0"
 repository   = "https://github.com/fishloa/rust-broadcast"
@@ -11,9 +11,9 @@ categories   = ["multimedia::video", "no-std"]
 readme       = "README.md"
 
 [dependencies]
-broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
-broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
-mpeg-ts   = { path = "../mpeg-ts",  version = "0.12.2", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "15.4.0", default-features = false }
+broadcast-core = { path = "../broadcast-core", version = "0.1.3", default-features = false }
+mpeg-ts   = { path = "../mpeg-ts",  version = "0.12.3", default-features = false }
 dvb-si    = { path = "../dvb-si",   version = "17.5.0", default-features = false, features = ["ts"] }
 thiserror = { version = "2", default-features = false }
 clap      = { workspace = true, optional = true, features = ["derive"] }

@@ -6,7 +6,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-
+## [0.14.3] - 2027-01-01
 ### Changed
 
 - `flv::CodecId` and `flv::SoundFormat` are written with `spec_enum!`: names, codes, labels and `Display` are unchanged; `Reserved` is now declared after `Unknown`, and `from_code` is `const`.

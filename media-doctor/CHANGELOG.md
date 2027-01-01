@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.21.0] - 2027-01-01
 ### Added
 
 - `dts-hd` track fact (`DtsHdFact`): the DTS Specific box's sampling rate, sample depth, stream construction and whether the XLL lossless extension is present (ETSI TS 102 114 Table E-2) (#5283).

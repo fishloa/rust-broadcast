@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-
+## [0.8.0] - 2027-01-01
 ### Changed
 
 - **Breaking:** `pacer::PacerCore` is not generic any more, and `MediaClock`, `Pcr27` and `Rtp<HZ>` are gone. A reading's wrapping counter is unwrapped once, where it is read, onto an unbounded line (`broadcast_common::modular::Unwrapper`); the core holds plain numbers, and the renormalisation that kept the distance below half a wrap is gone. The clock is a value: before `PacerCore::<Pcr27>::new(config)` and `PacerCore::<Rtp<90_000>>::new(config)`, now `PacerCore::new(config, PacerClock::PCR)` and `PacerCore::new(config, PacerClock::rtp(rate))`. `PacerConfig::validate_for_clock(rate, wrap)` takes the `PacerClock`; `Reading::rtp(ts, rate, at)` takes a `Timescale` (a zero rate cannot be built any more, `ConfigField::RtpClockRate` is gone) and `Reading::rtp_reading` returns it; `RTP_DEFAULT_CLOCK_RATE` is a `Timescale`.

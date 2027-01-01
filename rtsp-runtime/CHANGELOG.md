@@ -6,7 +6,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-
+## [0.17.0] - 2027-01-01
 ### Changed
 
 - **Breaking:** `AsyncRtspClient::queue_interleaved_paced` and `pump_interleaved_paced` take a `RtpSendPacer<P>` without the clock-rate const generic (`buffering-runtime`): before `pacer: &mut RtpSendPacer<P, 90_000>` with `fn f<const HZ: u32>`, now `pacer: &mut RtpSendPacer<P>`; the rate is given to `RtpSendPacer::new`.

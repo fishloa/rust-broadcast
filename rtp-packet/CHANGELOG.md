@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.2] - 2027-01-01
 ### Added
 
 - `keyframe_request` (`KeyframeRequester`, `KeyframeEvent`, `KeyframeRequest`, `RequestPolicy`, `RequestReason`): the sans-IO decision of when to send a Picture Loss Indication to an RTP video sender — at once on video without a keyframe yet, at once on a lost picture, when no keyframe arrived for the caller's segment target, with a minimum spacing and repeats while unanswered, per video SSRC; every number is the caller's.

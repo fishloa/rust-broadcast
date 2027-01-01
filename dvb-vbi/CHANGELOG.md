@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-
+## [0.10.2] - 2027-01-01
 ### Changed
 
 - `DataUnitId` is written with `spec_enum!`: names, codes, labels and `Display` are unchanged; `Reserved` is now declared after `UserDefined`, and `from_u8` is `const`.

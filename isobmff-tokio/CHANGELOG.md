@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2027-01-01
 ### Fixed
 
 - `read_up_to` reads into its output like `isobmff::driver::read_up_to` (#5219).

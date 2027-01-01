@@ -9,7 +9,7 @@ Sans-IO MPEG-DASH (ISO/IEC 23009-1:2026): a bounded MPD parser over `broadcast-d
 
 ```toml
 [dependencies]
-dash-runtime = "0.9"
+dash-runtime = "0.10"
 broadcast-core = "0.1"
 broadcast-dash = "0.5"
 broadcast-net = "0.2"

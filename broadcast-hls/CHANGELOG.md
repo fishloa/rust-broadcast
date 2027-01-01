@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.2] - 2027-01-01
 ### Added
 
 - `MediaPlaylist::render_segments(range)`: the segments of a range in one pass; `render_segment` works out what the segments before it leave in effect, which costs as much as they are many (#5294).

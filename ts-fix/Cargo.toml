@@ -1,6 +1,6 @@
 [package]
 name         = "ts-fix"
-version      = "0.13.2"
+version      = "0.13.3"
 edition      = "2024"
 license      = "MIT OR Apache-2.0"
 repository   = "https://github.com/fishloa/rust-broadcast"
@@ -11,9 +11,9 @@ categories   = ["parser-implementations", "multimedia::video"]
 readme       = "README.md"
 
 [dependencies]
-broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
-broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
-mpeg-ts   = { path = "../mpeg-ts",  version = "0.12.2", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "15.4.0", default-features = false }
+broadcast-core = { path = "../broadcast-core", version = "0.1.3", default-features = false }
+mpeg-ts   = { path = "../mpeg-ts",  version = "0.12.3", default-features = false }
 dvb-si    = { path = "../dvb-si",   version = "17.5.0",   default-features = false }
 dvb-conformance = { path = "../dvb-conformance", version = "17.5.0", default-features = false }
 thiserror = { version = "2",        default-features = false }
@@ -41,7 +41,7 @@ required-features = ["cli"]
 # `--no-default-features` lane whenever nothing else had built the binary.
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
-scte35-splice = { path = "../scte35-splice", version = "9.2.0", default-features = false }
+scte35-splice = { path = "../scte35-splice", version = "9.2.1", default-features = false }
 # The soak stream test generates a big TS and measures live-byte peaks.
 test-harness = { path = "../test-harness" }
 test-alloc = { path = "../test-alloc" }

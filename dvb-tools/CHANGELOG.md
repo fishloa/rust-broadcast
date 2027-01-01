@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [17.5.0] - 2027-01-01
 ### Added
 
 - `dump` prints the content of a `linkage_descriptor`: the linked service and the typed software update, IP/MAC notification, downloadable font or Native IP data, or that the bytes do not follow their standard.

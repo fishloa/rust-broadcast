@@ -1,6 +1,6 @@
 [package]
 name         = "isobmff-tokio"
-version      = "0.2.0"
+version      = "0.2.1"
 edition      = "2024"
 description  = "Async (tokio) driver over the isobmff sans-IO MP4 reader."
 license      = "MIT OR Apache-2.0"
@@ -17,8 +17,8 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
-isobmff = { path = "../isobmff", version = "0.2.2", features = ["std"] }
+broadcast-core = { path = "../broadcast-core", version = "0.1.3", default-features = false }
+isobmff = { path = "../isobmff", version = "0.2.4", features = ["std"] }
 tokio   = { version = "1", default-features = false, features = ["io-util"] }
 
 [dev-dependencies]

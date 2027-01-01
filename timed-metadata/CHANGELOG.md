@@ -4,6 +4,7 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+## [0.14.1] - 2027-01-01
 ### Added
 
 - `convert::event_emsg_at`: the inband SCTE-35 `emsg` box for one event at a time in the carrying track's own timescale, `presentation_time` and `duration` taken in that timescale (ANSI/SCTE 214-1:2024 §7.7.3(3), `private/specs-verified/scte/dash/scte-214-1-2024.md`); `event_emsg` is that at 90 kHz (#5314).

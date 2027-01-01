@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2027-01-01
 ### Fixed
 
 - A subtitle rendition writes its cues where the pictures of the same source time lie, over outages, also several, and jumps of the clock, however late the subtitles come. They were off by the length of an outage or of a jump. A cue that is open through an outage is in the segments on both sides of it, with its own start; `X-TIMESTAMP-MAP` stays one value for the rendition. Subtitles that come while it is open whether the source's clock jumps wait until that is known.

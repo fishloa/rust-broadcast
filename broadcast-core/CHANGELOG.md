@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.1.3] - 2027-01-01
 ### Added
 
 - `spec_enum!`: declares a spec enum from the table of the standard, one row per code with its label (`pub enum X: u8 & MASK { 1 => Name "label", _ => Reserved }`). It generates the enum, the lossless `const fn` `from_u8` / `to_u8`, `name()` and `Display` (through `impl_spec_display!`); a code listed twice fails the build. `core_api_pin` re-blessed for this addition only.

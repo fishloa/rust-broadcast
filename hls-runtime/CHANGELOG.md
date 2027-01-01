@@ -7,6 +7,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.0] - 2027-01-01
 ### Fixed
 
 - A live playlist lasts at least three times its `EXT-X-TARGETDURATION` (RFC 8216bis section 6.2.2) also where segments are shorter than the target: it then lists more of them than `window_segments` says. It counted three segments, so a few short ones left a player that starts behind the live edge nothing to play.

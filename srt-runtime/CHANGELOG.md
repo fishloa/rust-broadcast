@@ -6,6 +6,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.14.2] - 2027-01-01
 ### Added
 
 - `SocketStats::send_dropped` and `LinkCounts::send_dropped`: sent packets the sender gave up on (#5286).

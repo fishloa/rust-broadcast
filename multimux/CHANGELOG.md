@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.25.0] - 2027-01-01
 ### Fixed
 
 - The MPD of a `dash` or `ll_dash` route states every segment as it is, in a `SegmentTimeline` addressed by `$Number$`: `S@t` where the track's samples start (the earliest presentation time), `S@d` how long they last, `startNumber` the oldest segment of the Period. It used to give every segment the target duration, so a stream with a key frame every 5 s and a 2 s target had HLS segments of 5 s and MPD segments of 2 s, and dash.js and Shaka Player stalled or asked for segments that did not exist (#5385). Every `dash` MPD changes in form.

@@ -9,7 +9,7 @@ The hub of a live media origin: sources are read into a per-program `Trunk` (sam
 
 ```toml
 [dependencies]
-media-plane = "0.16"
+media-plane = "0.17"
 broadcast-core = "0.1"
 bytes = "1"
 ```
