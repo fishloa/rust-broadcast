@@ -258,7 +258,7 @@ impl Playlist {
             let parts = listed
                 .iter()
                 .filter_map(|index| self.listed_parts.get(&(number, *index)))
-                .map(|part| part.clone())
+                .cloned()
                 .collect();
             self.segments.push(Segment {
                 number,
@@ -1293,7 +1293,12 @@ fn a_part_states_the_time_its_pictures_take() {
         (2, 500, 3600, 2, 1),
     ];
     let mut broken = std::collections::BTreeSet::new();
-    for (segment_s, part_ms, picture, lost, positions) in table {
+    for (case, (segment_s, part_ms, picture, lost, positions)) in table.iter().enumerate() {
+        if case % sweep_stride() != 0 {
+            continue;
+        }
+        let (segment_s, part_ms, picture, lost, positions) =
+            (*segment_s, *part_ms, *picture, *lost, *positions);
         let part_target = Duration::from_millis(part_ms);
         let gop = segment_s * VIDEO_SCALE / picture;
         let whole = source_of(picture, SEGMENTS * segment_s * 1000, gop, 0);
@@ -1348,7 +1353,7 @@ fn a_hole_in_the_pictures_is_one_and_holds_no_media_of_another_time() {
                 } else {
                     POSITION_STRIDE
                 };
-                if at % stride != 0 {
+                if !at.is_multiple_of(stride) {
                     continue;
                 }
                 let from_ms = FIRST_LOSS_MS + from_ms * PICTURE_MS;

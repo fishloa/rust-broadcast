@@ -978,11 +978,14 @@ fn fragmented_round_trips_exercise_a_recorded_layout() {
 /// bytes) and prove the typed serialisers still reproduce the file exactly.
 #[test]
 fn quicktime_files_round_trip_from_their_typed_entries() {
-    for name in [
+    let files = [
         "mp4/quicktime/lavf-aac-tmcd.mov",
         "mp4/quicktime/lavf-pcm24.mov",
         "mp4/quicktime/iphone-x-live-photo.mov",
-    ] {
+    ];
+    let soak = test_fixtures::process::browser::long_runs_enabled();
+    let spread = files.into_iter().enumerate();
+    for (_, name) in spread.filter(|(n, _)| soak || n % files.len() == files.len() - 1) {
         let Some(source) = load(name) else {
             continue;
         };

@@ -634,12 +634,11 @@ pub fn fixture_track_specs(rel: &str) -> &'static [transmux::TrackSpec] {
     let mut cache = cache
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let specs = cache.entry(rel.to_string()).or_insert_with(|| {
+    cache.entry(rel.to_string()).or_insert_with(|| {
         let captured = media_from_ts(&test_fixtures::read(rel)).expect("the fixture demuxes");
         let specs: Vec<transmux::TrackSpec> = captured.tracks.into_iter().map(|t| t.spec).collect();
         Box::leak(specs.into_boxed_slice())
-    });
-    specs
+    })
 }
 
 /// [`ts_limits`] with damaged units delivered flagged.
