@@ -1,6 +1,6 @@
 # dvb-mabr 0.9.1
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For hosts that parse DVB-MABR session-configuration XML from outside. A configuration with a long namespace URI no longer costs CPU in the product of its length and its element count, and `to_xml` refuses a value its own parser would reject.
 

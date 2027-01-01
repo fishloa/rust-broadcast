@@ -1,6 +1,6 @@
 # smooth-runtime 0.7.0
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For Smooth Streaming clients and origins. A live session now recovers after fragments fail for longer than the server's window, plays on after a timeline restart or a source that goes back onto listed times, honours the manifest's start time over a conflicting `tfxd`, and bounds the streams, chunks and fetches it holds. The crate has no API break of its own; it takes a new minor version because the `server` feature now builds on `media-plane` 0.17.
 

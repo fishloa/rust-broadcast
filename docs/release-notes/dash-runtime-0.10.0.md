@@ -1,6 +1,6 @@
 # dash-runtime 0.10.0
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For anyone playing live DASH, and for origins and ingest servers built on this crate. The headline fix: a live `SegmentTimeline` without `@startNumber` (common with `$Time$`) no longer stops after about three segments (#5252), and live playback now recovers from clock steps, restarts inside a Period, duplicate Period `@id`s, a stream that fails at the live edge, and every other stall listed below. The origin (`server`) now serves a track per `AdaptationSet` so browsers play DASH with sound, and Interface 2 recovery after 401/403 and Interface 1 takeover are new. The client has no API break of its own; the `server` module changes its MPD types (below), and this version takes a new minor version because the `server` feature now builds on `media-plane` 0.17.
 

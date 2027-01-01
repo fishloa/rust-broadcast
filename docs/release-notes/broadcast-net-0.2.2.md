@@ -1,6 +1,6 @@
 # broadcast-net 0.2.2
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 Two things: the shared engine contract that the RTSP, RTMP and other protocol engines now sit on, with a tokio driver for any of them; and a Linux fix so a socket joining one multicast group no longer receives packets of another group on the same port.
 

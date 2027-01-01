@@ -1,6 +1,6 @@
 # rtsp-runtime 0.17.0
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For servers and clients that build on the RTSP runtime, including `broadcast-client` and `multimux`. The RTSP 1.0 and 2.0 clients and servers now share one engine contract with a tokio driver, RTSP 2.0 headers gain typed values and conditional requests, a server now runs sessions to their timeout and sends requests itself, the 1.0 client answers server requests, and SDPs and requests are bounded. RTSP 2.0 is now built in by default, and a new `auto` client chooses between RTSP 1.0 and 2.0 for each connection. One signature changes: the two paced-send methods of `AsyncRtspClient` lose a const parameter, because `buffering-runtime` 0.8 no longer has a clock rate in the type of its RTP pacer.
 

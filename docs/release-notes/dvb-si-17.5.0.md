@@ -1,6 +1,6 @@
 # dvb-si 17.5.0
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 Lockstep minor for `dvb-si`, `dvb-t2mi`, `dvb-bbframe`, `dvb-conformance` and `dvb-tools`, from 17.4.0 to 17.5.0. `dvb-si` adds typed readers and writers for the remaining complex descriptors (linkage, data broadcast, MPEG-4 muxcode, M4Mux buffer size, MPEG-4 audio extension, AC-4), new stream descriptor types for DSM-CC stream events and NPT references, and the typed selectors of data broadcast. The old byte-only readers are deprecated and stay until the next breaking version, so 17.4 callers build unchanged. `dvb-tools` dump prints the new typed content.
 

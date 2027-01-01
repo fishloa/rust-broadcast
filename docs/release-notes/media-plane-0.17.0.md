@@ -1,6 +1,6 @@
 # media-plane 0.17.0
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For live origins built on this crate, and for the cursor and segmenter that feed HLS, DASH and TS outputs: a video track can be replaced mid-stream, audio and video come back together after a gap, a discontinuity is marked on every output once, a long-lived program tracker no longer grows without bound, and paced file playout no longer stalls after a fixed number of samples. Sound and picture of a programme now start as far apart as the source has them. The crate has one small API break of its own (`AudioFollower::on_part_cuts`); it takes a new minor version because it now builds on `caption-convert` 0.12 (see Upgrading).
 

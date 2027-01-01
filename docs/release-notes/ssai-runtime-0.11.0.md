@@ -1,6 +1,6 @@
 # ssai-runtime 0.11.0
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For systems that render SSAI `EXT-X-DATERANGE` tags from ad-server decisions. `InterstitialDateRange` is now `#[non_exhaustive]` (a breaking change, though its fields stay public), `X-` attributes the crate does not interpret are kept through parse and render, and `max_decision_text_bytes` now counts every identifier it renders.
 

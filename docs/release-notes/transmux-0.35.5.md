@@ -1,6 +1,6 @@
 # transmux 0.35.5
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For everyone who remuxes between containers or packages TS and fragmented MP4 for HLS, LL-HLS and DASH: the HLS, LL-HLS and DASH outputs keep playing through a track replacement, a track gap, a discontinuity and a restarted timeline; the RTP depacketiser emits only whole access units and follows a new SSRC cleanly; H.265 over RTP works; and the `transmux` command gains `--encrypt` alongside a fixed `--decrypt`. Each fix below stands on its own.
 

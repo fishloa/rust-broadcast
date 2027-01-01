@@ -1,6 +1,6 @@
 # ttml-subtitle 0.12.0
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For systems that read, edit and write TTML documents. **Breaking:** the attributes that TTML2 lists together on an element now sit in four groups (`core`, `timing`, `binding`, `ttm`), so `x.xml_id` becomes `x.core.xml_id` and so on (table below). Writing a document back now keeps empty attributes, namespaces a foreign attribute by its URI and refuses trees no reader would accept, and the reader is bounded against long namespace declarations.
 

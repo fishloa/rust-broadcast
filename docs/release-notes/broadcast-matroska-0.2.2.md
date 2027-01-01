@@ -1,6 +1,6 @@
 # broadcast-matroska 0.2.2
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 One behaviour change for readers of large or damaged files: `FileReader` and `ForwardReader` grow their read buffer as bytes arrive, as the `isobmff` drivers do. An element header that declares more than the source holds now costs the bytes the source delivered, not the declared length (#5349).
 

@@ -1,6 +1,6 @@
 # playout-runtime 0.11.0
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 A `Schedule` can now declare the timescale of its start times, so the same instant gives the same answer whatever timescale the playhead uses; and a schedule read from JSON with out-of-order start times is refused instead of silently skipping entries (#5216).
 

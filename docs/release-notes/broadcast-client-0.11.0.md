@@ -1,6 +1,6 @@
 # broadcast-client 0.11.0
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For every program that embeds the client: four API changes (see below), a login that fails is now reported and waits for new credentials, an RTSP source that picks its version itself (RTSP 2.0 when the server answers in 2.0, 1.0 otherwise, both built in; `Config::for_profile` asks, `Config::new` stays on 1.0), a new `Event::ConnectionLost` that says why a connection ended, H.265 over RTSP and RTP, compression-safe HTTP pulls, and a large set of playback fixes: HLS playlists that rename faster than they arrive, DASH timelines without `@startNumber`, RTMP stalls hidden by pings, bursty low bit rate streams, UDP RTP sources with several SSRCs, and RTSP 2.0 keepalive while the host pauses reading. Every source now runs on one shape, which also fixes sources whose pictures are many seconds apart, an RTSP server that is slow to connect, and the order of a few actions.
 

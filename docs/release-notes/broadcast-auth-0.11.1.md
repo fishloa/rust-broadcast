@@ -1,6 +1,6 @@
 # broadcast-auth 0.11.1
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For servers and clients that verify HTTP or RTSP Digest authentication. A server that offers both `auth` and `auth-int` is now answered with `auth`, and a client asking for `auth-int` gets the right digest. Two small additions serve RTSP servers that track users.
 

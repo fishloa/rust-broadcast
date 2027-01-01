@@ -1,6 +1,6 @@
 # scte35-splice 9.2.1
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For code that writes SCTE-35 splice descriptors: a descriptor whose body does not fit the 8-bit length is refused instead of writing a length of 255, and two fields follow their syntax tables again.
 

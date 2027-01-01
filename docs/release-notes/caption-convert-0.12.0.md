@@ -1,6 +1,6 @@
 # caption-convert 0.12.0
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 **Breaking, by dependency:** this crate now builds on `ttml-subtitle` 0.12, and `ttml_subtitle::Error`, which `Error::Ttml` and the error of the TTML source carry, is a type of that crate. Code that names `ttml_subtitle::Error` or reads `ttml-subtitle` documents handed to this crate must move to `ttml-subtitle` 0.12 (its fields moved into attribute groups; see its release note). Nothing this crate produces changes: its golden files are the same.
 

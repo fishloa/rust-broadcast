@@ -1,6 +1,6 @@
 # media-doctor 0.21.0
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For operators and scripts that run `media-doctor`. Two behaviour changes first: `check`, `check-hls` and `check-dash` now exit 1 when the report holds an error, and a closed output pipe no longer panics. The reports gain header facts (HDR, profile and level, field order, time code, dialogue level, HRD bit rate) and a new `--warnings-as-errors` flag.
 

@@ -1,6 +1,6 @@
 # webrtc-runtime 0.12.2
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For WHIP and WHEP servers built on this crate (`multimux`): grants use bounds that stop a peer from exhausting memory or CPU with DTLS fragments, SSRC floods or a flood of STUN checks; WHEP sends media to the ICE-selected pair and follows a network change; WHIP can send keyframe requests; a POST stating a non-SDP content type gets 415.
 

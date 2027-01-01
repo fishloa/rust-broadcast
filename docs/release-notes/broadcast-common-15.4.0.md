@@ -1,6 +1,6 @@
 # broadcast-common 15.4.0
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For hosts that parse XML from outside (DASH, Smooth, CPIX, DVB-MABR) and for every command-line tool of the workspace. A short document with a long namespace URI cost memory in the product of its length and its element count; each namespace declaration is now resolved once and the copied namespace text is bounded.
 

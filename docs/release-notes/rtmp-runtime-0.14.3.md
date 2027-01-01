@@ -1,6 +1,6 @@
 # rtmp-runtime 0.14.3
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For servers and clients that serve RTMP to this workspace (`broadcast-client`, `multimux`): the RTMP 1.0 client and server now have engines on the shared engine contract, and a publishing connection's idle timeout is restarted only by media, so a publisher paused longer than `read_idle` is dropped and has to reconnect.
 

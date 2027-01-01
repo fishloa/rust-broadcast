@@ -1,6 +1,6 @@
 # timed-metadata 0.14.1
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For code that builds inband SCTE-35 `emsg` boxes: the box for one event can now be built in the carrying track's own timescale (#5314).
 

@@ -1,6 +1,6 @@
 # buffering-runtime 0.8.0
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For the buffering controller that decides when a stream starts and how far it buffers, and for the pacers that decide when a sender releases each packet. Low bit rate streams that arrive in bursts and streams whose PCRs pause now start and keep playing, a stale first timestamp no longer becomes the origin, and a jump without PCRs is no longer missed while a track is waited for. The pacer no longer needs a clock type of the caller's: **code that builds `PacerCore` or `RtpSendPacer` must change** (see Upgrading). `BufferController` and `PcrPacer` keep their interfaces.
 

@@ -1,6 +1,6 @@
 # broadcast-bitstream 0.2.3
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For code that parses H.264, H.265, H.266, MPEG-2 video, AC-3/E-AC-3, DTS-HD, AV1 or AC-4 metadata: seven AC-4 tables of contents are now read, or refused, correctly; a VVC picture header is read in full for every picture; H.265 PPS ids above 15 are accepted; and the crate builds with `hevc`, `vvc` or `ac4` alone. On top of that the crate gains byte-exact writers for H.266 and H.264/H.265 parameter sets, DTS-HD asset descriptors, SEI time codes, HDR10 and HDR10+, HRD values, AC-3/E-AC-3 dialnorm and downmix fields, and a full AC-4 TOC reader and writer.
 

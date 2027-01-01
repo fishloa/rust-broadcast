@@ -1,6 +1,6 @@
 # broadcast-smooth 0.5.2
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For code that reads or writes Smooth Streaming manifests: attributes the model used to drop are now kept, `@LookaheadCount` is read as the specification names it, and a long namespace URI no longer costs memory.
 

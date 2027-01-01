@@ -1,6 +1,6 @@
 # dvb-stream 0.13.2
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For async readers of SI sections and T2-MI: a stream that is always ready no longer holds the task until it ends, so a timeout around it can fire (#5216). The README now states what the crate reads or writes from each standard and what is still missing (#5269).
 

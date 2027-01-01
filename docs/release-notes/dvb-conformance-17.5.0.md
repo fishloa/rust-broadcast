@@ -1,6 +1,6 @@
 # dvb-conformance 17.5.0
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 Lockstep minor for `dvb-si`, `dvb-t2mi`, `dvb-bbframe`, `dvb-conformance` and `dvb-tools`, from 17.4.0 to 17.5.0. Only `dvb-si` changes; this crate's release is documentation and dependency updates.
 

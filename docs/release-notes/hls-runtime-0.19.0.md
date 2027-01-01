@@ -1,6 +1,6 @@
 # hls-runtime 0.19.0
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For live HLS with and without low latency, and for origins that serve live HLS. The client no longer repeats segments from an older copy of a playlist, stops for good after an origin restart or when deltas return HTML, or requests an `EXT-X-GAP` segment; the origin now lists the right date ranges and marks the open segment correctly. In-band SCTE-35 events land at the right time on the served timeline. A delta request that has nothing to skip is now answered with the whole playlist, so Apple's players no longer refuse a short live playlist. The crate has no API break of its own; it takes a new minor version because the `server` feature now builds on `media-plane` 0.17.
 

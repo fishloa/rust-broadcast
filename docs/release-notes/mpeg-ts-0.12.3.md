@@ -1,6 +1,6 @@
 # mpeg-ts 0.12.3
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 The `transport_priority` bit of a TS header can now be read and written beside `TsHeader`, without a new field on the header (#5284). The README now states what the crate reads or writes from each standard and what is still missing (#5269).
 

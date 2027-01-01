@@ -1,6 +1,6 @@
 # isobmff 0.2.4
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For readers and rewriters of MP4, fragmented MP4 and HEIF: `timecode_from_sample` now gives the right start timecode for `tmcd` tracks written by ffmpeg and Apple's AVAssetWriter (they were read wrongly before), and drop-frame timecodes are supported; the reader bounds the heap a `moov`, `moof` or `meta` of tiny boxes can cost and no longer reports a false damage on long live streams; the writer keeps `co64` where the source had it; and the crate gains typed sample group entries, JPEG 2000 (`j2k`), camera motion metadata (`camm`), JPEG XL (`jxl`), and a `track_select` helper that takes one track out of a multiplexed fragmented movie.
 

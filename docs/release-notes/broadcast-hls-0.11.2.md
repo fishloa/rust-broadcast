@@ -1,6 +1,6 @@
 # broadcast-hls 0.11.2
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For tools that write or read HLS playlists. Playlists that could not be read or written back before (a title with a quote, a rendition report without `LAST-MSN`, a `PART-HOLD-BACK` between two and three part targets, both preload hints) now work, and a written playlist keeps the order of `EXT-X-MAP` and `EXT-X-KEY`.
 

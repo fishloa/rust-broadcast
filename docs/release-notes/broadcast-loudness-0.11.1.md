@@ -1,6 +1,6 @@
 # broadcast-loudness 0.11.1
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 The crate now ships the EBU R 128-2023 profiles so a QC check can judge a programme against the tolerance the recommendation allows (#5284).
 

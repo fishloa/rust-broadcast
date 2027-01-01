@@ -1,6 +1,6 @@
 # multimux 0.25.0
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For everyone who runs or embeds multimux. This release changes how the program is installed, refuses configurations with unknown keys, makes SRT passphrases encrypt, and fixes a token leak in logs. It adds playback of DASH routes with sound, an `rtsp` input that picks RTSP 1.0 or 2.0 by itself, one retry schedule for HLS, DASH and Smooth pulls, H.265 over RTP, push output metrics, and many input and output fixes.
 

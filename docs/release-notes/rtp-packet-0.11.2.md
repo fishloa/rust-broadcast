@@ -1,6 +1,6 @@
 # rtp-packet 0.11.2
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For code that depacketises RTP video and audio: this release adds H.265 (RFC 7798), a typed Picture Loss Indication and a keyframe-request helper for receivers, a source selector that keeps a second SSRC from corrupting a stream, and boundary tracking for access units. The H.264 reassembler now emits only complete access units, and the AAC `fmtp` states the real profile and level.
 

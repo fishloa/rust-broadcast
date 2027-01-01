@@ -1,6 +1,6 @@
 # srt-runtime 0.14.2
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For SRT senders and listeners. A security fix limits key derivation per peer on a passphrase listener; senders send retransmissions ahead of new data, drop too-late packets and back off less aggressively; a clean close delivers the packets that waited for their play time; and the tokio adapter can refuse cleartext data.
 

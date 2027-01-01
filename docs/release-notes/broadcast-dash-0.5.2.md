@@ -1,6 +1,6 @@
 # broadcast-dash 0.5.2
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For code that reads or writes MPEG-DASH MPDs: a manifest with two Periods sharing an `@id` is now read and flagged instead of refused, a relative `BaseURL` stays usable as a fallback, an infinite rate is written the way XML Schema spells it, and a long namespace URI in a manifest no longer costs memory.
 

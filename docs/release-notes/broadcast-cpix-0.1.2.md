@@ -1,6 +1,6 @@
 # broadcast-cpix 0.1.2
 
-_Released 2026-12-30._
+_Released 2027-01-01._
 
 For hosts that parse CPIX documents from outside. Unknown usage-rule filters no longer cost memory in the product of the number of filters and the length of a namespace URI, and RustCrypto dependencies move to the 0.13 generation.
 
