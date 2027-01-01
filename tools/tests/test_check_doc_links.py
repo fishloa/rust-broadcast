@@ -62,11 +62,12 @@ def _crate(**changed: str) -> dict[str, str]:
     files = {
         "Cargo.toml": _WORKSPACE,
         "my-crate/Cargo.toml": _MANIFEST,
-        "my-crate/README.md": f"# My crate\n\n[page]({_REPO}my-crate/docs/PAGE.md)\n",
+        "my-crate/README.md": f"# My crate\n\n[page][page]\n\n[page]: {_REPO}my-crate/docs/PAGE.md\n",
         "my-crate/docs/PAGE.md": "# Page\n\n## A `b` (c)\n\n[up](#a-b-c)\n",
-        "my-crate/src/lib.rs": '//! Text.\n#[cfg(doc)]\n#[doc = include_str!("../docs/PAGE.md")]\npub mod page {}\n',
+        "my-crate/docs/rustdoc-links.md": "[page]: crate::page\n",
+        "my-crate/src/lib.rs": '//! Text.\n#[cfg(doc)]\n#[doc = include_str!("../docs/rustdoc-links.md")]\n#[doc = include_str!("../docs/PAGE.md")]\npub mod page {}\n',
     }
-    names = {"manifest": "Cargo.toml", "readme": "README.md", "page": "docs/PAGE.md", "lib": "src/lib.rs"}
+    names = {"manifest": "Cargo.toml", "readme": "README.md", "page": "docs/PAGE.md", "links": "docs/rustdoc-links.md", "lib": "src/lib.rs"}
     for key, text in changed.items():
         files[f"my-crate/{names[key]}"] = text
     return files
@@ -113,6 +114,17 @@ def test_a_well_linked_crate_passes(tmp_path, monkeypatch) -> None:
 def test_each_dead_link_is_reported(tmp_path, monkeypatch, changed, expected) -> None:
     found = _findings(monkeypatch, tmp_path, _crate(**changed))
     assert any(expected in f for f in found), found
+
+
+def test_an_inline_link_to_a_rustdoc_page_is_reported(tmp_path, monkeypatch) -> None:
+    readme = f"# My crate\n\n[page]({_REPO}my-crate/docs/PAGE.md)\n"
+    found = _findings(monkeypatch, tmp_path, _crate(readme=readme))
+    assert any("not a reference definition" in f for f in found), found
+
+
+def test_a_reference_definition_missing_from_rustdoc_links_is_reported(tmp_path, monkeypatch) -> None:
+    found = _findings(monkeypatch, tmp_path, _crate(links="[other]: crate::page\n"))
+    assert any("reference definition `page` is not defined in my-crate/docs/rustdoc-links.md" in f for f in found), found
 
 
 def test_a_contributor_page_needs_only_the_readme(tmp_path, monkeypatch) -> None:
