@@ -13,7 +13,7 @@ use crate::tshttp::TsHttpConfig as TsConfig;
 use broadcast_common::clock33::PCR_TIMESCALE;
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
-use transmux::{DemuxEvent, TrackSpec};
+use transmux::{DemuxEvent, DiscontinuityKind, TrackSpec};
 
 use mpeg_ts::pid::Pid;
 
@@ -24,7 +24,16 @@ use broadcast_core::stage::Instant;
 use broadcast_core::units::MICROS_PER_SEC;
 use core::time::Duration;
 
-pub(crate) type Item = Option<Event>;
+#[derive(Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the queue carries a whole Event in place so no sample pays an allocation; the control variants are small"
+)]
+pub(crate) enum Item {
+    Event(Event),
+    ClockJump,
+    Rejoin(TrackId),
+}
 
 struct HoldState {
     started: Instant,
@@ -153,8 +162,11 @@ impl TsHttpSource {
     }
 
     #[cfg(test)]
-    pub(crate) fn inject(&mut self, item: Item) {
-        self.events.push_back(item);
+    pub(crate) fn inject(&mut self, item: Option<Event>) {
+        self.events.push_back(match item {
+            Some(event) => Item::Event(event),
+            None => Item::ClockJump,
+        });
     }
 
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
@@ -214,7 +226,7 @@ impl TsHttpSource {
     }
 
     fn push(&mut self, e: Event) {
-        self.push_item(Some(e));
+        self.push_item(Item::Event(e));
     }
 
     fn push_item(&mut self, item: Item) {
@@ -265,7 +277,7 @@ impl TsHttpSource {
         self.declared = None;
         if self.tracks_dirty {
             let vals: Vec<TrackSpec> = self.tracks.values().cloned().collect();
-            self.events.push_back(Some(Event::Tracks(vals)));
+            self.events.push_back(Item::Event(Event::Tracks(vals)));
             self.tracks_dirty = false;
         }
         self.events.append(&mut self.held);
@@ -488,8 +500,12 @@ impl TsHttpSource {
                 } => {
                     self.pcrs.push(provenance.pid, to_27mhz(ticks, clock_hz));
                 }
-                DemuxEvent::Discontinuity { .. } => {
-                    self.push_item(None);
+                DemuxEvent::Discontinuity { kind, track, .. } => {
+                    if matches!(kind, DiscontinuityKind::Signalled) {
+                        self.push_item(Item::ClockJump);
+                    } else if let Some(track) = track {
+                        self.push_item(Item::Rejoin(track));
+                    }
                 }
                 DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) => {
                     self.note_resolved(spec.source_pid);

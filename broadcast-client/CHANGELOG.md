@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A loss of a few TS packets no longer pauses playout with `PauseReason::Discontinuity` for 1.3 to 2 s while the PCR goes on. A `DemuxEvent::Discontinuity` of kind `TimelineReanchored` (one track's timestamps stepped by a frame or more) or `BudgetExceeded` (media dropped at a limit) no longer hints `PcrDiscontinuity` or restarts the buffer; only a signalled discontinuity (`DiscontinuityKind::Signalled`) does, as before. The track named in such an event re-arms its join without a pause, and a real jump of the timeline is still found by `JumpDetector` and the controller's PCR check and still emits `Event::Discontinuity`.
+
 ## [0.11.0] - 2027-01-01
 ### Added
 

@@ -1103,6 +1103,9 @@ impl Session {
                 self.playout.reset();
                 self.jump.note_reset();
             }
+            Said::Rejoin(track) => {
+                self.buffer.rejoin_track(track);
+            }
             Said::Bytes { payload, media } => {
                 self.payload_bytes = self.payload_bytes.saturating_add(payload as u64);
                 self.read_ahead.on_bytes(media);

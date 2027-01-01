@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use http::{HeaderMap, StatusCode};
 
 use broadcast_auth::AuthState;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use broadcast_net::mono_utc::MonoUtc;
 use buffering_runtime::Hint;
@@ -36,6 +37,8 @@ pub(crate) enum Said {
     Restarted,
     /// The demuxer's clock jumped.
     ClockJump,
+    /// One track's timeline was re-anchored: re-arm its join without a clock jump.
+    Rejoin(TrackId),
     /// Bytes accepted, before what they gave.
     Bytes {
         payload: usize,
