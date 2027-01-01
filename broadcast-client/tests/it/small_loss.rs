@@ -182,3 +182,28 @@ fn a_minute_step_of_all_tracks_without_the_indicator_discontinues_and_restarts()
         assert!(o.playing);
     }
 }
+
+#[test]
+fn one_audio_track_step_around_the_discontinuity_threshold() {
+    const ONE_MS_AT_90K: i64 = 90;
+    let limit = config().buffer.jitter.discontinuity;
+    let limit_ticks = i64::try_from(limit.as_micros() * 90_000 / 1_000_000).unwrap();
+    for (delta, want) in [
+        (limit_ticks - ONE_MS_AT_90K, 0),
+        (limit_ticks + ONE_MS_AT_90K, 1),
+    ] {
+        let mut c = Capture::load();
+        let first = c.pes_start(c.packet_at(10 * SEC), Shift::Audio);
+        let end = c.due.len();
+        c.shift_media(first, end, delta, Shift::Audio);
+        let o = play(&c, config(), 0);
+        report(&format!("one audio track step {delta} ticks"), &o);
+        let pauses = o
+            .pauses
+            .iter()
+            .filter(|(_, reason, _)| *reason == PauseReason::Discontinuity)
+            .count();
+        assert_eq!(pauses, want, "delta {delta} ticks: {:?}", o.pauses);
+        assert!(o.playing);
+    }
+}
