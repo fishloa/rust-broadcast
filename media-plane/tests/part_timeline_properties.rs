@@ -35,12 +35,8 @@ const LENGTH_MS: i64 = 16_000;
 const FIRST_LOSS_MS: i64 = 8000;
 const SOON_AFTER_MS: i64 = 520;
 const SOUND_FIRST: Duration = Duration::from_millis(20);
-/// How many positions a sweep takes by default: every one is `1`, and all of
-/// them run under `RUST_BROADCAST_SOAK=1`.
+/// By default every fourth case of a sweep runs, all under `RUST_BROADCAST_SOAK=1`.
 const SWEEP_STRIDE: usize = 4;
-
-/// How many cases of the per-position sweep run by default.
-const POSITION_STRIDE: usize = 3;
 
 fn sweep_stride() -> usize {
     if test_fixtures::process::browser::long_runs_enabled() {
@@ -1260,45 +1256,13 @@ fn untrue_parts(case: &str, playlist: &Playlist, arrivals: &[Arrival]) -> (usize
 /// and none of one lost picture (at 29.97 the part is half a millisecond
 /// over, less than a client tells apart); at 1 s there is none; at 0.25 s it
 /// is one position of one lost picture at 24 to 30 pictures a second.
-#[test]
-fn a_part_states_the_time_its_pictures_take() {
+///
+/// A row: the segment target in s, the part target in ms, ticks of a picture, pictures lost,
+/// positions with an untrue part.
+fn assert_parts_state_their_pictures(table: &[(i64, u64, i64, usize, usize)]) {
     const SEGMENTS: i64 = 3;
-    // (the segment target in s, the part target in ms, ticks of a picture, pictures lost,
-    // positions with an untrue part)
-    let table = [
-        (4, 500, 3750, 1, 0),
-        (4, 500, 3600, 1, 0),
-        (4, 500, 3003, 1, 0),
-        (4, 500, 3000, 1, 0),
-        (4, 500, 1800, 1, 0),
-        (4, 500, 1500, 1, 0),
-        (4, 500, 3750, 2, 1),
-        (4, 500, 3600, 2, 1),
-        (4, 500, 3003, 2, 0),
-        (4, 500, 3000, 2, 0),
-        (4, 500, 1800, 2, 0),
-        (4, 500, 1500, 2, 0),
-        (4, 1000, 3750, 2, 0),
-        (4, 1000, 3600, 2, 0),
-        (4, 1000, 3003, 2, 0),
-        (4, 1000, 3000, 2, 0),
-        (4, 1000, 1800, 2, 0),
-        (4, 1000, 1500, 2, 0),
-        (1, 250, 3750, 1, 1),
-        (1, 250, 3600, 1, 1),
-        (1, 250, 3000, 1, 1),
-        (1, 250, 1800, 1, 0),
-        (1, 250, 1500, 1, 0),
-        (1, 500, 3600, 1, 0),
-        (2, 500, 3600, 2, 1),
-    ];
     let mut broken = std::collections::BTreeSet::new();
-    for (case, (segment_s, part_ms, picture, lost, positions)) in table.iter().enumerate() {
-        if case % sweep_stride() != 0 {
-            continue;
-        }
-        let (segment_s, part_ms, picture, lost, positions) =
-            (*segment_s, *part_ms, *picture, *lost, *positions);
+    for &(segment_s, part_ms, picture, lost, positions) in table {
         let part_target = Duration::from_millis(part_ms);
         let gop = segment_s * VIDEO_SCALE / picture;
         let whole = source_of(picture, SEGMENTS * segment_s * 1000, gop, 0);
@@ -1331,6 +1295,55 @@ fn a_part_states_the_time_its_pictures_take() {
     assert!(broken.is_empty(), "{}", broken.join("\n"));
 }
 
+#[test]
+fn a_part_states_the_time_its_pictures_take_with_one_lost() {
+    assert_parts_state_their_pictures(&[
+        (4, 500, 3750, 1, 0),
+        (4, 500, 3600, 1, 0),
+        (4, 500, 3003, 1, 0),
+        (4, 500, 3000, 1, 0),
+        (4, 500, 1800, 1, 0),
+        (4, 500, 1500, 1, 0),
+    ]);
+}
+
+#[test]
+fn a_part_states_the_time_its_pictures_take_with_two_lost() {
+    assert_parts_state_their_pictures(&[
+        (4, 500, 3750, 2, 1),
+        (4, 500, 3600, 2, 1),
+        (4, 500, 3003, 2, 0),
+        (4, 500, 3000, 2, 0),
+        (4, 500, 1800, 2, 0),
+        (4, 500, 1500, 2, 0),
+    ]);
+}
+
+#[test]
+fn a_long_part_states_the_time_its_pictures_take() {
+    assert_parts_state_their_pictures(&[
+        (4, 1000, 3750, 2, 0),
+        (4, 1000, 3600, 2, 0),
+        (4, 1000, 3003, 2, 0),
+        (4, 1000, 3000, 2, 0),
+        (4, 1000, 1800, 2, 0),
+        (4, 1000, 1500, 2, 0),
+    ]);
+}
+
+#[test]
+fn a_part_of_a_short_segment_states_the_time_its_pictures_take() {
+    assert_parts_state_their_pictures(&[
+        (1, 250, 3750, 1, 1),
+        (1, 250, 3600, 1, 1),
+        (1, 250, 3000, 1, 1),
+        (1, 250, 1800, 1, 0),
+        (1, 250, 1500, 1, 0),
+        (1, 500, 3600, 1, 0),
+        (2, 500, 3600, 2, 1),
+    ]);
+}
+
 /// A loss of the pictures beside sound that goes on, through MPEG-TS, where
 /// the last pictures before it come only with the first one after it.
 ///
@@ -1344,18 +1357,12 @@ fn a_part_states_the_time_its_pictures_take() {
 #[test]
 fn a_hole_in_the_pictures_is_one_and_holds_no_media_of_another_time() {
     let mut broken = Vec::new();
+    // An odd step, so that both kinds of playlist come up.
+    let stride = if sweep_stride() == 1 { 1 } else { 3 };
     for lost_ms in [1000, 3000, 5000] {
         for (more, sound_lag_ms) in [(1, 0), (2, 0), (3, 300)] {
-            for (from_ms, split) in (0..25).flat_map(|n| [(n, false), (n, true)]) {
-                let at = from_ms as usize * 2 + usize::from(split);
-                let stride = if test_fixtures::process::browser::long_runs_enabled() {
-                    1
-                } else {
-                    POSITION_STRIDE
-                };
-                if !at.is_multiple_of(stride) {
-                    continue;
-                }
+            let positions = (0..25).flat_map(|n| [(n, false), (n, true)]);
+            for (from_ms, split) in positions.step_by(stride) {
                 let from_ms = FIRST_LOSS_MS + from_ms * PICTURE_MS;
                 let back_ms = from_ms + lost_ms;
                 let whole = source(LENGTH_MS, 25, sound_lag_ms);

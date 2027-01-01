@@ -437,9 +437,9 @@ fn outage(tracks: [bool; 3], from_ms: i64, to_ms: i64) -> Outage {
     }
 }
 
-/// How many cases of a sweep run by default: every case is `1`, and the
-/// whole sweep runs under `RUST_BROADCAST_SOAK=1`.
-const SWEEP_STRIDE: usize = 5;
+/// By default every seventh case of a sweep runs, all under `RUST_BROADCAST_SOAK=1`. No list
+/// of a sweep but an outermost one has a multiple of seven, so each value meets the others.
+const SWEEP_STRIDE: usize = 7;
 
 fn sweep_stride() -> usize {
     if test_fixtures::process::browser::long_runs_enabled() {
@@ -447,11 +447,6 @@ fn sweep_stride() -> usize {
     } else {
         SWEEP_STRIDE
     }
-}
-
-/// `cases` thinned to every `stride`-th, one after the other.
-fn swept(cases: Vec<Case>, stride: usize) -> Vec<Case> {
-    cases.into_iter().step_by(stride).collect()
 }
 
 fn assert_none_broken(cases: impl Iterator<Item = Case>) {
@@ -510,7 +505,7 @@ fn tracks_that_end_and_return_apart() {
             }
         }
     }
-    assert_none_broken(swept(cases, sweep_stride()).into_iter());
+    assert_none_broken(cases.into_iter().step_by(sweep_stride()));
 }
 
 /// Everything is lost, the tracks end within a few frames of each other, and
@@ -541,7 +536,7 @@ fn tracks_that_end_within_a_few_frames_of_each_other() {
             }
         }
     }
-    assert_none_broken(swept(cases, sweep_stride()).into_iter());
+    assert_none_broken(cases.into_iter().step_by(sweep_stride()));
 }
 
 /// Everything is lost and comes back, one track a few milliseconds before the
@@ -604,7 +599,7 @@ fn a_second_outage_of_some_tracks() {
             }
         }
     }
-    assert_none_broken(swept(cases, sweep_stride()).into_iter());
+    assert_none_broken(cases.into_iter().step_by(sweep_stride()));
 }
 
 /// Everything is lost, and soon after that again for a shorter time, the
@@ -642,7 +637,7 @@ fn a_shorter_outage_soon_after_the_first() {
             }
         }
     }
-    assert_none_broken(swept(cases, sweep_stride()).into_iter());
+    assert_none_broken(cases.into_iter().step_by(sweep_stride()));
 }
 
 /// An outage of everything beside pictures that come slower than the sound
