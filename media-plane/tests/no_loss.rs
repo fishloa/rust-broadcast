@@ -369,6 +369,10 @@ fn a_source_that_loses_nothing_is_served_as_it_is() {
             }
         }
     }
+    let cases: Vec<_> = cases
+        .into_iter()
+        .step_by(test_harness::sweep_step(7))
+        .collect();
     type Of = (String, bool, u64, usize, Arc<Vec<Arrival>>);
     let check = |(name, split, part_ms, left_out, source): &Of| {
         let playlists = serve(*split, Duration::from_millis(*part_ms), source);
@@ -582,7 +586,7 @@ fn jumping(mut source: Vec<Arrival>, jumps: &[bool], at_ms: i64, by_ms: i64) -> 
 fn a_jump_of_the_clock_moves_no_track() {
     let (pictures, sounds) = (stated(0, &[40]), vec![(1024, 1024)]);
     let mut broken = Vec::new();
-    for seed in 0..600 {
+    for seed in (0..600).step_by(test_harness::sweep_step(3)) {
         let mut dice = Dice(seed);
         let delivery = Delivery {
             frames: dice.of(&[1, 1, 4, 16]),

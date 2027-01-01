@@ -42,3 +42,15 @@ pub use collect::{
     rtmp_chunk_limits, rtmp_client_config, rtmp_server_config,
 };
 pub use dash::{capture, loopback, synth, world};
+
+/// The step of a sweep over many cases: `usual`, or 1, all of them, under
+/// `RUST_BROADCAST_SOAK=1`. A step that shares no factor with the lengths of the sweep's inner
+/// lists lets each value meet the others.
+#[must_use]
+pub fn sweep_step(usual: usize) -> usize {
+    if test_fixtures::process::browser::long_runs_enabled() {
+        1
+    } else {
+        usual
+    }
+}
