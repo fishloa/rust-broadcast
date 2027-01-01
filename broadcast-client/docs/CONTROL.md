@@ -1,4 +1,4 @@
-[broadcast-client: control and DASH](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md) · [broadcast-client README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/README.md) · [docs.rs](https://docs.rs/broadcast-client) · Other pages: [sources](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/SOURCES.md) · [host contract](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/HOST.md) · [control and DASH](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md) · [mutation tables](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/MUTATION-TABLES.md)
+[broadcast-client: control and DASH][control] · [broadcast-client README][crate-readme] · [docs.rs](https://docs.rs/broadcast-client) · Other pages: [sources][sources] · [host contract][host] · [control and DASH][control] · [mutation tables][mutation_tables]
 
 ## Read-ahead backpressure
 
@@ -216,3 +216,9 @@ and asserts samples flow, no segment is requested before it exists (strictly so 
 and no segment is missing or repeated. It skips loudly when livesim2 is not installed and fails under
 `REQUIRE_LIVESIM2=1` (the `dash-e2e` CI job). `tests/it/no_clock_guard.rs` bans clock reads in this crate and in
 `dash-runtime`.
+
+[control]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/README.md
+[host]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/HOST.md
+[mutation_tables]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/MUTATION-TABLES.md
+[sources]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/SOURCES.md

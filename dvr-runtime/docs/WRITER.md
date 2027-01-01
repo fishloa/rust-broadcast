@@ -1,6 +1,6 @@
 # dvr-runtime: the writer: a plan, not a file
 
-[dvr-runtime README](https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/README.md) · [docs.rs](https://docs.rs/dvr-runtime) · Other pages: [format](https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/FORMAT.md) · [fs](https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/FS.md) · [reader](https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/READER.md)
+[dvr-runtime README][crate-readme] · [docs.rs](https://docs.rs/dvr-runtime) · Other pages: [format][format] · [fs][fs] · [reader][reader]
 
 `ArchiveWriter` turns each decision into an ordered `Plan` of `StoreOp`s. The
 host executes it and calls `complete(PlanOutcome)`; only a `Done` commits
@@ -18,3 +18,7 @@ period opened by any of those rolls repeats the current programme's
 `EXT-X-DATERANGE` on its first segment, so the programme is findable on every
 period it covers.
 
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/README.md
+[format]: https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/FORMAT.md
+[fs]: https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/FS.md
+[reader]: https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/READER.md

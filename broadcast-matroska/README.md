@@ -58,7 +58,7 @@ assert!(frames > 0);
 - With `std`, `driver::FileReader` (seekable) and `driver::ForwardReader` (no seeking back) answer the reader's demands.
 - Every count, depth and size is checked against the caller's `Limits` first.
 
-Module table: [docs/COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/COVERAGE.md). How it is tested: [docs/TESTING.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/TESTING.md).
+Module table: [docs/COVERAGE.md][coverage]. How it is tested: [docs/TESTING.md][testing].
 
 ## What it does not do
 
@@ -75,7 +75,7 @@ Module table: [docs/COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/
 | RFC 9559 | Reading a file: `Info`, `Tracks` and `Cues`, one Cluster header and one Block at a time, unknown-size `Segment` and `Cluster`, seeking through the Cues | read | `Chapters`, `Tags` and `Attachments` are reported by their byte range and parsed on request; encrypted content is flagged, not decrypted |
 | RFC 9559 | Writing a file: EBML header, unknown-size `Segment`, `SeekHead`, `Info`, `Tracks`, Clusters, `Cues` and the `Info.Duration` patch | write | writing `Chapters`, `Tags` and `Attachments` |
 
-By design: no media model and no codec bitstream (`transmux`). Clause citations: [docs/README.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/README.md).
+By design: no media model and no codec bitstream (`transmux`). Clause citations: [docs/README.md][standards].
 
 ## Feature flags
 
@@ -101,3 +101,7 @@ Rust 1.95.0.
 ## Licence
 
 MIT OR Apache-2.0, at your option.
+
+[coverage]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/COVERAGE.md
+[standards]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/README.md
+[testing]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/TESTING.md

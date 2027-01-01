@@ -1,6 +1,6 @@
 # multimux: recording
 
-[multimux README](https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md) · [docs.rs](https://docs.rs/multimux) · Other pages: [Getting started](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md) · [Configuration](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md) · [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md) · [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md) · [Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md) · [Admin API](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md) · **Recording** · [Production](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md) · [Standards](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md)
+[multimux README][crate-readme] · [docs.rs](https://docs.rs/multimux) · Other pages: [Getting started][getting_started] · [Configuration][configuration] · [Inputs][inputs] · [Outputs][outputs] · [Security][security] · [Admin API][admin_api] · **Recording** · [Production][production] · [Standards][standards]
 
 After this page you can keep what a route receives on disk, serve it again as catch-up and VOD,
 keep the disk within a bound, and know what happens when the disk or a file fails.
@@ -145,7 +145,7 @@ The `catchup` output serves the archive under the route:
 | `GET /{name}/catchup/init-p{K}.mp4` | The init segment of period K. |
 
 Each takes `?program=<program_number>` to read one programme's archive (see
-[Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md)).
+[Outputs][outputs]).
 Catch-up shares `output_auth` with every other output. A `request_timeout_secs` and
 `max_concurrent_warms_per_route` limit how many archives are prepared at once.
 
@@ -175,3 +175,13 @@ Catch-up shares `output_auth` with every other output. A `request_timeout_secs` 
 A DVR with `overrun: "gap"` loses what the live ring evicted before the recorder read it; those
 segments are counted by `multimux_dvr_gap_segments_total{route}`. A recorder whose state was
 suspect after a failed write stops for that route and is counted by `multimux_dvr_failed_total{route}`.
+
+[admin_api]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md
+[configuration]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md
+[getting_started]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md
+[inputs]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md
+[outputs]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md
+[production]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md
+[security]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md
+[standards]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md

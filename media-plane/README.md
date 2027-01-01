@@ -51,7 +51,7 @@ assert_eq!(&merge.poll().unwrap().0[..], b"next-packet");
 - Read a bounded file input? `StreamingFileSession`, `FileInput`, `examples/file_stream_playout.rs`.
 - Reclaim old segments into storage? `RetentionDriver`, `SegmentSink`, `examples/segment_egress_retention.rs`.
 
-Layers, damage semantics and design notes: [docs/COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/media-plane/docs/COVERAGE.md).
+Layers, damage semantics and design notes: [docs/COVERAGE.md][coverage].
 
 ## What it does not do
 
@@ -62,7 +62,7 @@ Layers, damage semantics and design notes: [docs/COVERAGE.md](https://github.com
 
 ## Standards
 
-Architecture crate with no wire format of its own; the table is the standards it touches (the detail is in [docs/COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/media-plane/docs/COVERAGE.md)).
+Architecture crate with no wire format of its own; the table is the standards it touches (the detail is in [docs/COVERAGE.md][coverage]).
 
 | Standard and edition | What you can use | Read / write | Still missing |
 |---|---|---|---|
@@ -89,3 +89,5 @@ Rust 1.95.0. The byte layer is in the CI bare-metal (`no_std`) build list.
 ## Licence
 
 MIT OR Apache-2.0, at your option.
+
+[coverage]: https://github.com/fishloa/rust-broadcast/blob/main/media-plane/docs/COVERAGE.md

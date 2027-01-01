@@ -1,4 +1,4 @@
-[broadcast-client: sources](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/SOURCES.md) · [broadcast-client README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/README.md) · [docs.rs](https://docs.rs/broadcast-client) · Other pages: [sources](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/SOURCES.md) · [host contract](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/HOST.md) · [control and DASH](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md) · [mutation tables](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/MUTATION-TABLES.md)
+[broadcast-client: sources][sources] · [broadcast-client README][crate-readme] · [docs.rs](https://docs.rs/broadcast-client) · Other pages: [sources][sources] · [host contract][host] · [control and DASH][control] · [mutation tables][mutation_tables]
 
 ## Sources
 
@@ -200,3 +200,9 @@ reports. A caller whose policy fails on `Degraded` therefore ends an RTSP sessio
 before at the first loss, with `ErrorKind::DamageRefused`. Keep such a line playing with
 `DamagePolicy::with_kind(DamageKind::MediaUnitDropped, Disposition::Report)`; the default policy
 changes nothing.
+
+[control]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/README.md
+[host]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/HOST.md
+[mutation_tables]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/MUTATION-TABLES.md
+[sources]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/SOURCES.md

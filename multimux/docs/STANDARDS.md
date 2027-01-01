@@ -1,6 +1,6 @@
 # multimux: standards
 
-[multimux README](https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md) · [docs.rs](https://docs.rs/multimux) · Other pages: [Getting started](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md) · [Configuration](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md) · [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md) · [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md) · [Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md) · [Admin API](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md) · [Recording](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md) · [Production](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md) · **Standards**
+[multimux README][crate-readme] · [docs.rs](https://docs.rs/multimux) · Other pages: [Getting started][getting_started] · [Configuration][configuration] · [Inputs][inputs] · [Outputs][outputs] · [Security][security] · [Admin API][admin_api] · [Recording][recording] · [Production][production] · **Standards**
 
 After this page you know which standard each part of `multimux` follows, what can be used of it,
 whether it is read or written, and what is still missing.
@@ -74,3 +74,13 @@ output. What limits it is the input's codecs and the output's container.
 `ts_hls` cannot share a route with `llhls`, `dash`, `ll_dash` or `smooth` (one container per
 route). `catchup` needs `dvr.enabled: true`. The TS-carriable codec set is that of
 `transmux::TsMuxStage`.
+
+[admin_api]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md
+[configuration]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md
+[getting_started]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md
+[inputs]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md
+[outputs]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md
+[production]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md
+[recording]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md
+[security]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Documentation
+
+- Links between the pages of the documentation stay on docs.rs (#5417).
+
 ## [17.5.0] - 2027-01-01
 ### Added
 

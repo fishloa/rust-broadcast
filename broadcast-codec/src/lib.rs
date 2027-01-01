@@ -260,12 +260,16 @@ pub use video::{
 #[cfg(doc)]
 /// Reference pages of this crate, the same files as `docs/` in the repository.
 pub mod pages {
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/CONTRACT.md")]
     pub mod contract {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/GAPLESS-TRIM.md")]
     pub mod gapless_trim {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/REGISTRY.md")]
     pub mod registry {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/VOCABULARY.md")]
     pub mod vocabulary {}
 }

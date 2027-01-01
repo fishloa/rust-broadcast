@@ -1,6 +1,6 @@
 # broadcast-net modules
 
-[broadcast-net README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-net/README.md) · [docs.rs](https://docs.rs/broadcast-net)
+[broadcast-net README][crate-readme] · [docs.rs](https://docs.rs/broadcast-net)
 
 | Module | What it is |
 |---|---|
@@ -20,3 +20,5 @@
 | `url_ref` (feature `url`) | Guarded RFC 3986 reference resolution |
 | `mono_utc` (feature `jiff`) | `MonoUtc`: a monotonic-to-UTC anchor, mapped both ways |
 | `range_conv` (feature `dash`) | `byte_range_from_spec`: the DASH `ByteRangeSpec` resolved to a `ByteRange` |
+
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-net/README.md

@@ -1,4 +1,4 @@
-[transmux: command-line packager](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CLI.md) · [transmux README](https://github.com/fishloa/rust-broadcast/blob/main/transmux/README.md) · [docs.rs](https://docs.rs/transmux) · Other pages: [transcoding (the codec feature)](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CODEC.md) · [standards, containers and codecs](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md)
+[transmux: command-line packager][cli] · [transmux README][crate-readme] · [docs.rs](https://docs.rs/transmux) · Other pages: [transcoding (the codec feature)][codec] · [standards, containers and codecs][coverage]
 
 ```console
 $ cargo install transmux --features cli
@@ -40,4 +40,9 @@ An opaque data track crosses container families only when mapped: `--data-identi
 
 Input detection uses `container-probe`, which scores structural evidence over the leading bytes (MPEG-TS including 192-byte M2TS and mid-packet captures, ISOBMFF, MPEG-PS, WebM and Matroska, FLV). A container it recognises but this CLI has no demuxer for (MXF, WAV, Ogg, ADTS, MP3, Annex B) is reported as unsupported, and an inconclusive probe asks for the format to be given explicitly.
 
-The per-area implementation inventory, including validation evidence and the CMAF oracle results, is in [`docs/COVERAGE.md`](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md).
+The per-area implementation inventory, including validation evidence and the CMAF oracle results, is in [`docs/COVERAGE.md`][coverage].
+
+[cli]: https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CLI.md
+[codec]: https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CODEC.md
+[coverage]: https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/transmux/README.md

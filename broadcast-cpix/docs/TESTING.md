@@ -1,6 +1,6 @@
 # broadcast-cpix: how the crate is tested
 
-[broadcast-cpix README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/README.md) · [docs.rs](https://docs.rs/broadcast-cpix) · Other pages: [coverage](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/COVERAGE.md) · [decryption](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/DECRYPTION.md) · [reader writer](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/READER-WRITER.md)
+[broadcast-cpix README][crate-readme] · [docs.rs](https://docs.rs/broadcast-cpix) · Other pages: [coverage][coverage] · [decryption][decryption] · [reader writer][reader_writer]
 
 Tests parse every DASH-IF published test vector through `test-fixtures::private`
 and assert counts, system ids and decrypted key values against the upstream
@@ -28,3 +28,7 @@ Secret key material is redacted in `Debug` and zeroized on drop on a best-effort
 basis: `KeyBytes::as_bytes` lends a borrow, so bytes copied out by a caller
 cannot be wiped by this crate.
 
+[coverage]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/COVERAGE.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/README.md
+[decryption]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/DECRYPTION.md
+[reader_writer]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/READER-WRITER.md

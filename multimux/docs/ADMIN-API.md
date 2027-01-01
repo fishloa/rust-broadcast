@@ -1,6 +1,6 @@
 # multimux: admin API
 
-[multimux README](https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md) · [docs.rs](https://docs.rs/multimux) · Other pages: [Getting started](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md) · [Configuration](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md) · [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md) · [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md) · [Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md) · **Admin API** · [Recording](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md) · [Production](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md) · [Standards](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md)
+[multimux README][crate-readme] · [docs.rs](https://docs.rs/multimux) · Other pages: [Getting started][getting_started] · [Configuration][configuration] · [Inputs][inputs] · [Outputs][outputs] · [Security][security] · **Admin API** · [Recording][recording] · [Production][production] · [Standards][standards]
 
 After this page you can list, add and remove routes and reload the configuration file while the
 origin runs, without dropping the viewers of the routes you did not touch.
@@ -38,7 +38,7 @@ The keys of the `admin` object:
   a viewer can only read them.
 - `admin.auth` is a value of its own, with the same keys as `output_auth`. Its `scheme` and the
   scheme's keys are under both `auth` (the admin listener's) and `output_auth` on this page's
-  sibling [Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md).
+  sibling [Security][security].
 - With `allowed_roots` empty the process logs a warning at start: a route added here may read
   and write any path the process can, so the admin credential equals shell access. Set
   `allowed_roots` on a box where the admin listener reaches other people.
@@ -173,3 +173,13 @@ error. Add, remove and list still work there.
 The status shows a push URL as `scheme://host[:port]/<redacted>`, a passphrase, a push login and
 a plug-in's `params` as `***`. A route sent back with a placeholder instead of a secret is
 refused with `400`: read a route here to see its status, not to copy and re-post it.
+
+[configuration]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md
+[getting_started]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md
+[inputs]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md
+[outputs]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md
+[production]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md
+[recording]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md
+[security]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md
+[standards]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md

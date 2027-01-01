@@ -65,7 +65,7 @@ Playing needs a host: `DashClient::poll` yields an `Action` to perform (`FetchMp
 - Maps the monotonic clock to UTC (`UtcClock`) from `UTCTiming` measurements, with a trust-ordered replacement rule and clock-step detection. Resolves URLs by RFC 3986 through `BaseURL` alternates ordered by DVB priority, and applies Annex I URL parameters (2014 queries, and the extended 2016/2025 query and header parameters) to segment requests; `@headerParamSource` is a typed refusal, not a silently empty request.
 - Chooses AdaptationSets and Representations by role, language, codec and bandwidth, and switches them while playing: `select_representation` for video, `select_audio` for the audio AdaptationSet (`None` stops audio, a later `Some` restarts it).
 - `DashClient` plays a static presentation (inits, `sidx` indexes, a bounded in-flight window, per-track order whatever order responses arrive in, Periods back to back with `period-continuity` honoured) and a live one (live edge, never early, conditional refresh, Periods added and expired, MPD Reset, dynamic-to-static), seeks (`DashClient::seek_to`), plays Alternative MPD events (5.16) and `MPD@type="list"` Linked Periods (5.3.2.6), and sends CMCD version 2 (`cmcd`) as the MPD's `ClientDataReporting` signals it.
-- Classifies every failure (`FailureClass`: `Retry`, `GiveUp`, `NotYetAvailable`, `Expired`, `SegmentSkipped`, `EndTail`), and reports every skip as a `Damage` report: the [client page](https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/CLIENT.md) says what is reported and what stays fatal.
+- Classifies every failure (`FailureClass`: `Retry`, `GiveUp`, `NotYetAvailable`, `Expired`, `SegmentSkipped`, `EndTail`), and reports every skip as a `Damage` report: the [client page][client] says what is reported and what stays fatal.
 - `ingest`: the DASH-IF Live Media Ingest sans-IO engines: Interface-1 request classification (`classify`), MPD manifest grouping and the 5.3 status mapping, `DashifIngestSession` and `ingest::takeover` behind `server`, both ends of Interface-2 (`ingest::interface2`: receiver and sender) checked against FFmpeg 8's recorded sessions, and the Interface-1 source and producer (`ingest::cmaf_source`, `ingest::cmaf_sender`).
 - `server` (feature `server`, off by default): the live-origin engine an HTTP origin serves a dynamic MPD from (`DashState`, `render_mpd_at` over `broadcast-dash`, the low-latency flavour). `multimux`'s DASH routes are a thin HTTP adapter over it.
 
@@ -74,18 +74,18 @@ Playing needs a host: `DashClient::poll` yields an `Action` to perform (`FetchMp
 - Fetch anything, read a clock, or decide when to retry: the caller owns I/O and time.
 - Deliver low-latency DASH at chunk granularity: an LL-DASH MPD plays at segment granularity with `Notice::LowLatencyIgnored`; `DashConfig::use_availability_time_offset` requests early but still delivers whole segments.
 - Adapt automatically (the caller picks with `select_representation` and `select_audio`), decrypt, or surface `EventStream` messages of schemes other than Alternative MPD and non-linear selection.
-- Serialize an MPD. The model is consume-only; the round-trip invariant is met by a differential against `transmux`'s DASH generator (see [the client page](https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/CLIENT.md)).
+- Serialize an MPD. The model is consume-only; the round-trip invariant is met by a differential against `transmux`'s DASH generator (see [the client page][client]).
 - Demultiplex media, decrypt, or play encrypted, MPEG-2 TS, WebM, subtitle or trick-mode sets (`TrackDropped`); a progressive MP4 served as a segment is fatal. It does not resolve MPD patch or xlink (xlink `resolve-to-zero` is honoured, other remote elements are reported), and implements no `data:` address, open-ended byte range or hierarchical `sidx`: each is a typed `Unsupported` error that drops the Representation instead of misreading it. With `cross_origin_urls = false` no URL the MPD derives may leave the MPD's origin.
 
 ## Standards supported
 
-The standard, edition and scope table is in [COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/COVERAGE.md). Segment sequences (5.3.9.7) rest on real livesim2 snapshots except `S@ssp` with `Pattern`/`P@k` and `@endSubNumber`, built from the edition and marked spec-only; a `Pattern` of Patterns is a typed `Unsupported` refusal.
+The standard, edition and scope table is in [COVERAGE.md][coverage]. Segment sequences (5.3.9.7) rest on real livesim2 snapshots except `S@ssp` with `Pattern`/`P@k` and `@endSubNumber`, built from the edition and marked spec-only; a `Pattern` of Patterns is a typed `Unsupported` refusal.
 
 ## Pages
 
-- [the client](https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/CLIENT.md): how `DashClient` plays static and live presentations, damage reports, verification, examples
-- [standards and coverage](https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/COVERAGE.md): the per-clause table
-- [mutation tables](https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/MUTATION-TABLES.md): the core, the static client and the live client
+- [the client][client]: how `DashClient` plays static and live presentations, damage reports, verification, examples
+- [standards and coverage][coverage]: the per-clause table
+- [mutation tables][mutation_tables]: the core, the static client and the live client
 
 Examples (fixtures read through `std::fs` at run time):
 
@@ -120,3 +120,7 @@ Rust 1.95.0. Needs `std`.
 ## Licence
 
 MIT OR Apache-2.0, at your option.
+
+[client]: https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/CLIENT.md
+[coverage]: https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/COVERAGE.md
+[mutation_tables]: https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/MUTATION-TABLES.md

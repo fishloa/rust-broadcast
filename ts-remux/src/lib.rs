@@ -193,14 +193,19 @@ pub use remux::{Fed, Remux};
 #[cfg(doc)]
 /// Reference pages of this crate, the same files as `docs/` in the repository.
 pub mod pages {
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/BEHAVIOUR.md")]
     pub mod behaviour {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/CLI.md")]
     pub mod cli {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/GAPS.md")]
     pub mod gaps {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/LIMITS-AND-PACING.md")]
     pub mod limits_and_pacing {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/VERIFICATION.md")]
     pub mod verification {}
 }
