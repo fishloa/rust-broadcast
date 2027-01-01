@@ -38,6 +38,13 @@ jobs:
         with:
           deploy-key: ${{ secrets.PRIVATE_FIXTURES_DEPLOY_KEY }}
           skip: ${{ vars.SKIP_PRIVATE_FIXTURES }}
+      # The whole workspace is built and tested in this one job, and one test
+      # writes a file of more than 4 GB: v17.5.0 ran out of disk here. What the
+      # runner image brings for Android, .NET and Haskell is not used.
+      - name: Make room on the disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h /
       - uses: Swatinem/rust-cache@v2
 
       # dvb-stream is intentionally excluded from the lockstep v-tag publish
