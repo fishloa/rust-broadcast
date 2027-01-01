@@ -45,6 +45,7 @@ An origin that serves LL-HLS now publishes a loss of picture, sound or both as t
 - **A segment without bytes** (time the source did not deliver) lists no parts, and a request for it is not found instead of an empty 200 (RFC 8216bis section 4.4.4.7).
 - **A part without bytes** is listed with `GAP=YES`, and a request for it is not found (RFC 8216bis section 4.4.4.9); it was listed as media and served as an empty 200.
 - **The I-frame playlist** stays when a segment holds no picture (a gap in the video): that segment is an entry with `EXT-X-GAP`. One gap took the whole playlist away.
+- **A live playlist lasts at least three times its `EXT-X-TARGETDURATION`** (RFC 8216bis section 6.2.2), also where segments are shorter than the target: it then lists more of them than `window_segments` says. It counted three segments.
 - **An origin that serves several renditions** gives the same instant the same `EXT-X-PROGRAM-DATE-TIME` when they share one `ArrivalAnchor` (`HlsOriginConfig::with_arrival_anchor`); an origin without one keeps an anchor of its own.
 
 New: `ArrivalAnchor` and `HlsOriginConfig::with_arrival_anchor`. Clients that play such an origin need nothing new: the tags above are the usual ones.

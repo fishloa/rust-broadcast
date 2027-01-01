@@ -20,18 +20,18 @@ For anyone playing live DASH, and for origins and ingest servers built on this c
 - A repeated CMAF header that describes the same tracks is accepted as a repeat in Interface 1 sessions instead of being refused as `HeaderChanged` (#5224).
 - An oversized object sent to Interface 1 ingest is answered `400` instead of `413` (#5224), in line with Interface 2.
 - `Representation@bandwidth` in the origin's MPD is now the highest bit rate of the track's segments instead of always `1` (#5276).
-- The origin opens a new Period after a segment that lasted longer than its media (`SegmentEntry::without_media`), so a player that joins after a gap finds the live edge (#5260).
+- The origin states the segments after a gap in the video at their own times, so a player that joins after a gap finds the live edge (#5260).
 - A segment requested again after a refresh is named as the new MPD names it; when its URL now names another segment, `DashClient::retry` reports `Output::SegmentLost` and returns `false` (#5252).
 - `DashConfig::max_doubt` and `DashConfig::forced_resync_min_gap` are new; every profile sets both.
 
 ## What is new
 
-- **Origin (`server`)**: a multiplexed program is one `AdaptationSet` per audio and video track when the host says it serves single tracks (`DashServing::serves_tracks`, `PeriodDocument::with_serves_tracks`), with names `track-{track_id}-{name}` (#5276). The source's first audio track gets `@selectionPriority="2"`.
+- **Origin (`server`)**: a multiplexed program is one `AdaptationSet` per audio and video track when the host says it serves single tracks (`DashServing::serves_tracks`), with names `track-{track_id}-{name}` (#5276). The source's first audio track gets `@selectionPriority="2"`.
 - **`ingest::takeover`** (feature `server`): `Takeover` and `TakeoverTimings` decide when an Interface 1 source that restarted with other settings replaces the running session; `DashifIngestSession::{resume_segment, timeline}`, `SegmentHandle::{media, timeline}`, `SegmentStart`, `SegmentMedia`, `Timeline` (#5224).
 - **`Sender::restart` and `CmafSender::restart`**: the Interface 2 sender starts a session again after `Stopped` (a 401 or 403): what waited is forgotten, the next init or header, media and manifest go up first (#5223).
 - **`DashConfig::max_doubt`** (and `DashTimings`, `with_max_doubt`) (#5193).
 - **`mpd::list::importable_at`**: `importable` at a known time (#5286).
-- **`PeriodAnchor::without_media_ns`**, `PeriodCursor::time_without_media`, `DashState::rates`, `TrackRates::measure_tracks`.
+- **`DashState::rates`**: the highest bit rate of each track's segments.
 
 ## Other fixes
 
