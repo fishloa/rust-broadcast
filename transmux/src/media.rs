@@ -55,7 +55,6 @@ use broadcast_bitstream::facts::{
 use broadcast_core::ids::TrackId;
 
 use crate::mux_stage::{MuxInput, MuxOutput, SegmentOut, SegmentSummary};
-use crate::one_behind::OneBehind;
 use crate::pipeline::build_init_segment;
 #[cfg(feature = "hls")]
 use crate::segment_log::{SegmentSummaryLog, TrackSummary};
@@ -155,7 +154,6 @@ pub struct CmafMuxStage {
     part_independent: Vec<bool>,
     next_segment_sequence: u64,
     ready: alloc::collections::VecDeque<MuxOutput>,
-    one_behind: OneBehind,
 }
 
 impl core::fmt::Debug for CmafMuxStage {
@@ -172,11 +170,6 @@ impl core::fmt::Debug for CmafMuxStage {
 }
 
 impl CmafMuxStage {
-    pub(crate) fn without_one_behind(mut self) -> Self {
-        self.one_behind = OneBehind::disabled();
-        self
-    }
-
     /// Create a muxer for `movie_timescale` (the `mvhd` timescale), cutting
     /// fragments as `cut` states and numbering the first `moof` with
     /// `sequence_number`; the buffered fragment is capped by `limits`.
@@ -207,7 +200,6 @@ impl CmafMuxStage {
             part_independent: Vec::new(),
             next_segment_sequence: 0,
             ready: alloc::collections::VecDeque::new(),
-            one_behind: OneBehind::new(),
         }
     }
 
@@ -510,24 +502,13 @@ impl Stage for CmafMuxStage {
     fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(spec) => self.announce(*spec),
-            MuxInput::Sample { track, sample } => {
-                for sample in self.one_behind.push(track, sample).into_iter().flatten() {
-                    self.sample(track, sample)?;
-                }
-                Ok(())
-            }
-            MuxInput::Discontinuity { track } => {
-                for (sample_track, sample) in self.one_behind.discontinuity(track) {
-                    self.sample(sample_track, sample)?;
-                }
+            MuxInput::Sample { track, sample } => self.sample(track, sample),
+            MuxInput::Discontinuity { .. } => {
                 self.pending_discontinuity = true;
                 Ok(())
             }
             MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried { stage: "cmaf" }),
             MuxInput::Flush => {
-                for (sample_track, sample) in self.one_behind.finish() {
-                    self.sample(sample_track, sample)?;
-                }
                 self.ensure_writer()?;
                 self.flush_fragment()
             }
@@ -541,9 +522,6 @@ impl Stage for CmafMuxStage {
     fn finish(&mut self) -> Result<()> {
         if self.tracks.is_empty() {
             return Err(Error::NoTracks);
-        }
-        for (sample_track, sample) in self.one_behind.finish() {
-            self.sample(sample_track, sample)?;
         }
         self.ensure_writer()?;
         self.flush_fragment()

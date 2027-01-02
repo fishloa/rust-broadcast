@@ -19,7 +19,6 @@ use broadcast_core::timescale::{Rounding, Timescale, cmp_ticks, from_duration, r
 use crate::error::{Error, Result};
 use crate::ir::Sample;
 use crate::mux_stage::MuxInput;
-use crate::one_behind::OneBehind;
 use broadcast_core::ids::TrackId;
 
 const LIMIT_DAMAGE: &str =
@@ -254,7 +253,6 @@ pub struct InterleaveStage {
     stalls: u64,
     damage: Option<Damage>,
     lead_damage: Option<Damage>,
-    one_behind: OneBehind,
 }
 
 impl InterleaveStage {
@@ -272,7 +270,6 @@ impl InterleaveStage {
             stalls: 0,
             damage: None,
             lead_damage: None,
-            one_behind: OneBehind::new(),
         }
     }
 
@@ -312,7 +309,6 @@ impl InterleaveStage {
     }
 
     fn announce(&mut self, spec: &crate::ir::TrackSpec) {
-        self.one_behind.track(spec);
         match self.index_of(spec.track_id) {
             Some(index) => {
                 if self.tracks[index].timescale != spec.timescale {
@@ -566,15 +562,8 @@ impl Stage for InterleaveStage {
                 self.announce(&spec);
                 self.ready.push_back(MuxInput::Track(spec));
             }
-            MuxInput::Sample { track, sample } => {
-                for sample in self.one_behind.push(track, sample).into_iter().flatten() {
-                    self.push_sample(track, sample)?;
-                }
-            }
+            MuxInput::Sample { track, sample } => self.push_sample(track, sample)?,
             MuxInput::TrackRemoved { track } => {
-                for (sample_track, sample) in self.one_behind.discontinuity(Some(track)) {
-                    self.push_sample(sample_track, sample)?;
-                }
                 self.release_all();
                 if let Some(index) = self.index_of(track) {
                     self.tracks.remove(index);
@@ -582,9 +571,6 @@ impl Stage for InterleaveStage {
                 self.ready.push_back(MuxInput::TrackRemoved { track });
             }
             MuxInput::Discontinuity { track } => {
-                for (sample_track, sample) in self.one_behind.discontinuity(track) {
-                    self.push_sample(sample_track, sample)?;
-                }
                 self.release_all();
                 for held in &mut self.tracks {
                     held.silent_since = None;
@@ -597,9 +583,6 @@ impl Stage for InterleaveStage {
                 self.ready.push_back(MuxInput::Discontinuity { track });
             }
             MuxInput::Flush => {
-                for (track, sample) in self.one_behind.finish() {
-                    self.push_sample(track, sample)?;
-                }
                 self.release_all();
                 self.ready.push_back(MuxInput::Flush);
             }
@@ -612,9 +595,6 @@ impl Stage for InterleaveStage {
     }
 
     fn finish(&mut self) -> Result<()> {
-        for (track, sample) in self.one_behind.finish() {
-            self.push_sample(track, sample)?;
-        }
         self.release_all();
         Ok(())
     }

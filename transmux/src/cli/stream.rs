@@ -246,8 +246,7 @@ impl CliStream {
                     },
                     Err(_) => FragmentCut::OnFlush,
                 };
-                let mut stage = CmafMuxStage::new(movie_timescale, cut, 1, isobmff_limits())
-                    .without_one_behind();
+                let mut stage = CmafMuxStage::new(movie_timescale, cut, 1, isobmff_limits());
                 announce_tracks(&mut stage, &specs)?;
                 Kind::Cmaf(Box::new(stage))
             }
@@ -263,8 +262,7 @@ impl CliStream {
             OutputFormat::Hls => {
                 let target = Duration::from_secs(u64::from(opts.segment_duration.max(1)));
                 let mut segmenter =
-                    Segmenter::new(specs.clone(), movie_timescale, target, pending_limits())?
-                        .without_one_behind();
+                    Segmenter::new(specs.clone(), movie_timescale, target, pending_limits())?;
                 place_starts(&specs, &offsets, |track, base| {
                     segmenter.set_start_decode_time(track, base)
                 })?;
@@ -294,7 +292,7 @@ impl CliStream {
                 opts,
             )?)),
             OutputFormat::Mkv => {
-                let mut stage = MkvMuxStage::new(MKV_CLUSTER_SPAN).without_one_behind();
+                let mut stage = MkvMuxStage::new(MKV_CLUSTER_SPAN);
                 announce_tracks(&mut stage, &specs)?;
                 Kind::Mkv(Box::new(stage))
             }
@@ -317,8 +315,7 @@ impl CliStream {
                     target,
                     part_target,
                     pending_limits(),
-                )?
-                .without_one_behind();
+                )?;
                 place_starts(&specs, &offsets, |track, base| {
                     segmenter.set_start_decode_time(track, base)
                 })?;

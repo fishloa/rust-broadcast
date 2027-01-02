@@ -81,7 +81,6 @@ use broadcast_core::stage::{Demand, Instant, Stage};
 
 use crate::error::{Error, Result};
 use crate::mux_stage::{MuxInput, MuxOutput};
-use crate::one_behind::OneBehind;
 use crate::pipeline::{FragmentTrackData, Sample, TrackSpec, build_chunk, build_init_segment};
 use crate::segment_log::{PeriodBoundary, SegmentSummaryLog};
 use crate::segmenter::{PendingBuf, PendingLimits, choose_anchor};
@@ -185,7 +184,6 @@ pub struct LlSegmenter {
     /// Per-segment timing the MPD renderers read, recorded as each segment
     /// closes; see [`Self::segment_log`].
     log: SegmentSummaryLog,
-    one_behind: OneBehind,
 }
 
 impl LlSegmenter {
@@ -253,7 +251,6 @@ impl LlSegmenter {
         let target_ticks =
             crate::units::target_ticks_for(target_duration, tracks[anchor].timescale.get());
 
-        let one_behind = OneBehind::from_specs(&tracks);
         let tracks = tracks
             .into_iter()
             .map(|spec| TrackState {
@@ -278,7 +275,6 @@ impl LlSegmenter {
             pending_discontinuity: false,
             segment_independent: false,
             log: SegmentSummaryLog::with_capacity(log_capacity),
-            one_behind,
         })
     }
 
@@ -307,13 +303,6 @@ impl LlSegmenter {
     /// un-cut samples (no anchor sync sample to cut on — call
     /// [`flush`](Self::flush) to close a trailing partial segment).
     pub fn push(&mut self, track_id: TrackId, sample: Sample) -> Result<()> {
-        for sample in self.one_behind.push(track_id, sample).into_iter().flatten() {
-            self.push_sample(track_id, sample)?;
-        }
-        Ok(())
-    }
-
-    fn push_sample(&mut self, track_id: TrackId, sample: Sample) -> Result<()> {
         let idx = self
             .tracks
             .iter()
@@ -361,9 +350,6 @@ impl LlSegmenter {
     /// # Errors
     /// Propagates a chunk-build failure.
     pub fn flush(&mut self) -> Result<()> {
-        for (track, sample) in self.one_behind.finish() {
-            self.push_sample(track, sample)?;
-        }
         if self.segment_open || self.tracks.iter().any(|t| !t.pending.is_empty()) {
             self.finish_segment()?;
         }
