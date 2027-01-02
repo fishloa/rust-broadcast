@@ -1527,15 +1527,6 @@ fn registry_context(
     })
 }
 
-/// Run the multimux origin with the runtime admin API enabled — reached only
-/// from [`super::serve_with_registry_impl`] when
-/// [`crate::config::Config::admin`] is `Some`. Binds **two** listeners:
-/// [`crate::config::Config::bind`] (media, served over a router rebuilt on
-/// every admin mutation — see [`DynamicMediaService`]) and
-/// [`crate::config::AdminSpec::bind`] (admin, a plain static [`Router`] —
-/// see [`admin_router`]), and installs the same graceful-shutdown handling
-/// [`super::Server`] does for both, plus tearing down every
-/// still-registered route's supervisor task via [`RouteRegistry::shutdown_all`].
 fn watch_external_shutdown(
     mut shutdown_rx: watch::Receiver<bool>,
     shutdown_token: tokio_util::sync::CancellationToken,
@@ -1547,6 +1538,15 @@ fn watch_external_shutdown(
     })
 }
 
+/// Run the multimux origin with the runtime admin API enabled — reached only
+/// from [`super::serve_with_registry_impl`] when
+/// [`crate::config::Config::admin`] is `Some`. Binds **two** listeners:
+/// [`crate::config::Config::bind`] (media, served over a router rebuilt on
+/// every admin mutation — see [`DynamicMediaService`]) and
+/// [`crate::config::AdminSpec::bind`] (admin, a plain static [`Router`] —
+/// see [`admin_router`]), and installs the same graceful-shutdown handling
+/// [`super::Server`] does for both, plus tearing down every
+/// still-registered route's supervisor task via [`RouteRegistry::shutdown_all`].
 pub(crate) async fn serve_with_admin(
     config: Config,
     scheme_registry: SchemeRegistry,
