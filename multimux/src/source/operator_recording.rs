@@ -42,7 +42,6 @@ const PROMISED_TIMES: usize = 10;
 const TS_DATAGRAM_PACKETS: usize = 7;
 const TS_PACKET: usize = 188;
 const PEER_REQUEST_BYTES: usize = 4096;
-const PEER_SETTLE: Duration = Duration::from_millis(300);
 const MEDIA_SPACING: Duration = Duration::from_millis(10);
 const SENDS: usize = 20;
 const SEND_SPACING: Duration = Duration::from_millis(50);
@@ -223,8 +222,8 @@ async fn ts_http_cases() -> Vec<Case> {
         "connect refused",
         ts_http(
             url(test_fixtures::process::refusing_tcp_port(), "http"),
-            CONNECT,
-            READ,
+            MEDIA_COMES,
+            LONG_READ,
         ),
     );
     let port = tcp_peer(|mut s| async move {
@@ -232,24 +231,26 @@ async fn ts_http_cases() -> Vec<Case> {
         let _ = s.write_all(&status_answer("400 Bad Request")).await;
     })
     .await;
-    add("tls failure", ts_http(url(port, "https"), CONNECT, READ));
+    add(
+        "tls failure",
+        ts_http(url(port, "https"), MEDIA_COMES, LONG_READ),
+    );
     let port = tcp_peer(|mut s| async move {
         read_some(&mut s).await;
     })
     .await;
     add(
         "closed before media, no answer",
-        ts_http(url(port, "http"), CONNECT, READ),
+        ts_http(url(port, "http"), MEDIA_COMES, LONG_READ),
     );
     let port = tcp_peer(|mut s| async move {
         read_some(&mut s).await;
         let _ = s.write_all(CHUNKED_HEAD).await;
-        tokio::time::sleep(PEER_SETTLE).await;
     })
     .await;
     add(
         "closed before media, after the headers",
-        ts_http(url(port, "http"), CONNECT, READ),
+        ts_http(url(port, "http"), MEDIA_COMES, LONG_READ),
     );
     let pat = media[..TS_PACKET].to_vec();
     let port = tcp_peer(move |mut s| async move {
@@ -288,7 +289,6 @@ async fn ts_http_cases() -> Vec<Case> {
         );
         let _ = s.write_all(head.as_bytes()).await;
         let _ = s.write_all(&body).await;
-        tokio::time::sleep(PEER_SETTLE).await;
     })
     .await;
     add(
@@ -306,7 +306,12 @@ async fn ts_http_cases() -> Vec<Case> {
             let _ = s.write_all(&status_answer(status)).await;
         })
         .await;
-        add(cause, ts_http(url(port, "http"), CONNECT, READ));
+        let (connect, read) = if status.starts_with("503") {
+            (CONNECT, LONG_READ)
+        } else {
+            (MEDIA_COMES, LONG_READ)
+        };
+        add(cause, ts_http(url(port, "http"), connect, read));
     }
     let body = media;
     let port = tcp_peer(move |mut s| async move {
@@ -314,7 +319,6 @@ async fn ts_http_cases() -> Vec<Case> {
         let _ = s.write_all(CHUNKED_HEAD).await;
         let _ = s.write_all(&chunked(&body)).await;
         let _ = s.write_all(b"0\r\n\r\n").await;
-        tokio::time::sleep(PEER_SETTLE).await;
     })
     .await;
     add(
@@ -422,22 +426,25 @@ async fn rtsp_cases() -> Vec<Case> {
         "connect refused",
         rtsp(
             url(test_fixtures::process::refusing_tcp_port(), "rtsp"),
-            CONNECT,
-            READ,
+            MEDIA_COMES,
+            LONG_READ,
         ),
     );
     let port = tcp_peer(|mut s| async move {
         read_some(&mut s).await;
     })
     .await;
-    add("tls failure", rtsp(url(port, "rtsps"), CONNECT, READ));
+    add(
+        "tls failure",
+        rtsp(url(port, "rtsps"), MEDIA_COMES, LONG_READ),
+    );
     let port = tcp_peer(|mut s| async move {
         read_some(&mut s).await;
     })
     .await;
     add(
         "closed before media, no answer",
-        rtsp(url(port, "rtsp"), CONNECT, READ),
+        rtsp(url(port, "rtsp"), CONNECT, LONG_READ),
     );
     let port = tcp_peer(|mut s| async move {
         rtsp_until_play(&mut s).await;
@@ -475,10 +482,9 @@ async fn rtsp_cases() -> Vec<Case> {
     ] {
         let port = tcp_peer(move |mut s| async move {
             rtsp_answer(&mut s, status).await;
-            tokio::time::sleep(PEER_SETTLE).await;
         })
         .await;
-        add(cause, rtsp(url(port, "rtsp"), CONNECT, READ));
+        add(cause, rtsp(url(port, "rtsp"), MEDIA_COMES, LONG_READ));
     }
     let port = tcp_peer(|mut s| async move {
         rtsp_until_play(&mut s).await;
@@ -667,13 +673,64 @@ async fn srt_listener() -> (srt_runtime::io::SrtListener, std::net::SocketAddr) 
     (listener, addr)
 }
 
-async fn srt_send_media(socket: &mut srt_runtime::io::SrtSocket) {
+async fn srt_send_media(socket: &mut srt_runtime::io::SrtSocket) -> bool {
     for chunk in build_ts_bytes(TrackId::new(1), 0xAA, SRT_MEDIA_UNITS)
         .chunks(TS_DATAGRAM_PACKETS * TS_PACKET)
     {
-        socket.send(chunk).await.expect("send media");
+        if socket.send(chunk).await.is_err() {
+            return false;
+        }
         tokio::time::sleep(MEDIA_SPACING).await;
     }
+    true
+}
+
+fn srt_with_media_peer<F, Fut>(connect: Duration, read: Duration, after_media: F) -> Run
+where
+    F: FnOnce(srt_runtime::io::SrtSocket, CancellationToken) -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    Box::new(move |name, handle, cancel| {
+        Box::pin(async move {
+            let (mut listener, addr) = srt_listener().await;
+            let peer_handle = Arc::clone(&handle);
+            let peer_cancel = cancel.clone();
+            tokio::spawn(async move {
+                let Ok(mut socket) = listener.accept().await else {
+                    return;
+                };
+                let first_trunk = peer_handle.await_first_trunk();
+                tokio::pin!(first_trunk);
+                loop {
+                    tokio::select! {
+                        biased;
+                        () = peer_cancel.cancelled() => return,
+                        _ = &mut first_trunk => break,
+                        sent = srt_send_media(&mut socket) => {
+                            if !sent {
+                                return;
+                            }
+                        }
+                    }
+                }
+                after_media(socket, peer_cancel).await;
+            });
+            let route = SrtRoute::new_caller(name, addr.to_string()).with_timeouts(
+                default_timeouts()
+                    .with_connect(connect)
+                    .with_handshake(connect)
+                    .with_read_idle(read),
+            );
+            run_srt_caller(
+                &route,
+                trunk_config(),
+                handshake_policy(connect),
+                &handle,
+                cancel,
+            )
+            .await
+        })
+    })
 }
 
 async fn srt_cases() -> Vec<Case> {
@@ -682,7 +739,7 @@ async fn srt_cases() -> Vec<Case> {
     lines.push(Case::Run(
         "srt",
         "connect refused",
-        srt(format!("127.0.0.1:{refused}"), CONNECT, READ),
+        srt(format!("127.0.0.1:{refused}"), LONG_READ, READ),
     ));
     let blackhole = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
     let remote = blackhole.local_addr().expect("addr").to_string();
@@ -698,25 +755,24 @@ async fn srt_cases() -> Vec<Case> {
     lines.push(na("srt", "tls failure", "SRT has no TLS"));
     let (mut listener, addr) = srt_listener().await;
     tokio::spawn(async move {
-        let socket = listener.accept().await.expect("accepted");
-        tokio::time::sleep(PEER_SETTLE).await;
-        drop(socket);
+        let _socket = listener.accept().await.expect("accepted");
     });
     lines.push(Case::Run(
         "srt",
         "closed before media",
         srt(addr.to_string(), CONNECT, LONG_READ),
     ));
-    let (mut listener, addr) = srt_listener().await;
-    tokio::spawn(async move {
-        let mut socket = listener.accept().await.expect("accepted");
-        srt_send_media(&mut socket).await;
-        std::future::pending::<()>().await;
-    });
     lines.push(Case::Run(
         "srt",
         "stalled after media",
-        srt(addr.to_string(), MEDIA_COMES, STALL_AFTER_MEDIA),
+        srt_with_media_peer(
+            MEDIA_COMES,
+            STALL_AFTER_MEDIA,
+            |socket, cancel| async move {
+                let _socket = socket;
+                cancel.cancelled().await;
+            },
+        ),
     ));
     lines.push(na("srt", "cut short", "an SRT stream has no length"));
     lines.push(na(
@@ -724,17 +780,12 @@ async fn srt_cases() -> Vec<Case> {
         "refused with a status",
         "the peer's refusal is a handshake rejection, recorded below",
     ));
-    let (mut listener, addr) = srt_listener().await;
-    tokio::spawn(async move {
-        let mut socket = listener.accept().await.expect("accepted");
-        srt_send_media(&mut socket).await;
-        tokio::time::sleep(PEER_SETTLE).await;
-        drop(socket);
-    });
     lines.push(Case::Run(
         "srt",
         "ended by the server",
-        srt(addr.to_string(), MEDIA_COMES, LONG_READ),
+        srt_with_media_peer(MEDIA_COMES, LONG_READ, |mut socket, _cancel| async move {
+            let _ = socket.close().await;
+        }),
     ));
     lines
 }

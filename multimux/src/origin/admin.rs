@@ -1527,6 +1527,17 @@ fn registry_context(
     })
 }
 
+fn watch_external_shutdown(
+    mut shutdown_rx: watch::Receiver<bool>,
+    shutdown_token: tokio_util::sync::CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        if shutdown_rx.changed().await.is_ok() {
+            shutdown_token.cancel();
+        }
+    })
+}
+
 /// Run the multimux origin with the runtime admin API enabled — reached only
 /// from [`super::serve_with_registry_impl`] when
 /// [`crate::config::Config::admin`] is `Some`. Binds **two** listeners:
@@ -1617,11 +1628,8 @@ pub(crate) async fn serve_with_admin(
     let shutdown_token = tokio_util::sync::CancellationToken::new();
     let admin_token = shutdown_token.clone();
     let media_token = shutdown_token.clone();
-    let mut shutdown_rx = external_shutdown_rx.clone();
-    let shutdown_watch = tokio::spawn(async move {
-        let _ = shutdown_rx.changed().await;
-        shutdown_token.cancel();
-    });
+    let shutdown_watch =
+        watch_external_shutdown(external_shutdown_rx.clone(), shutdown_token.clone());
 
     let admin_built = admin_router(Arc::clone(&registry), admin_verifier);
     let serve_config = serve_config_from_admin(&config);
@@ -1698,6 +1706,26 @@ mod tests {
     use crate::config::InputSpec;
     use crate::dvr::DvrConfig;
     use crate::route::RouteConfig;
+
+    #[tokio::test]
+    async fn a_shutdown_watcher_that_loses_its_sender_does_not_stop_the_server() {
+        let (tx, rx) = watch::channel(false);
+        let token = tokio_util::sync::CancellationToken::new();
+        let watch = watch_external_shutdown(rx, token.clone());
+        drop(tx);
+        watch.await.expect("watcher ends");
+        assert!(!token.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn a_shutdown_signal_cancels_the_server_token() {
+        let (tx, rx) = watch::channel(false);
+        let token = tokio_util::sync::CancellationToken::new();
+        let watch = watch_external_shutdown(rx, token.clone());
+        tx.send(true).expect("send the shutdown signal");
+        watch.await.expect("watcher ends");
+        assert!(token.is_cancelled());
+    }
 
     fn ctx_for_tests() -> RegistryContext {
         let http_limits = HttpLimits::default();

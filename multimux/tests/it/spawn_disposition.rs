@@ -261,14 +261,14 @@ const DISPOSITION: &[(&str, &str, u32, &str)] = &[
     ),
     (
         "origin/admin.rs",
-        "serve_with_admin",
-        2,
-        "shutdown-watch task translating the signal channel into the token; aborted by hand at teardown",
+        "watch_external_shutdown",
+        1,
+        "shutdown-watch task translating the signal channel into the token; aborted by hand at admin teardown",
     ),
     (
         "origin/admin.rs",
         "serve_with_admin",
-        3,
+        2,
         "admin listener server task; joined/aborted at admin teardown",
     ),
     (
