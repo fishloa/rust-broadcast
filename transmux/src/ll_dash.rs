@@ -487,13 +487,7 @@ impl LlSegmenter {
                     samples: &t.pending[..n],
                 })
                 .collect();
-            let data_tracks: Vec<TrackId> = self
-                .tracks
-                .iter()
-                .filter(|t| matches!(t.spec.config, crate::pipeline::CodecConfig::Data { .. }))
-                .map(|t| t.spec.track_id)
-                .collect();
-            build_chunk(seq, &frags, is_start, &[], &data_tracks)?
+            build_chunk(seq, &frags, is_start, &[])?
         };
 
         for (t, &n) in self.tracks.iter_mut().zip(&take_counts) {

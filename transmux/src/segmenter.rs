@@ -1,7 +1,7 @@
 //! Stateful CMAF segmenter — a streaming wrapper over [`build_init_segment`] and
-//! [`crate::build_media_segment`].
+//! [`build_media_segment`].
 //!
-//! [`crate::build_media_segment`] is a *batch* box
+//! [`build_media_segment`] is a *batch* box
 //! builder: hand it the samples for one segment and it emits the `styp`/`moof`/
 //! `mdat`. It has no notion of *when* a segment should end. A live remuxer needs
 //! that decision: accumulate coded access units, cut a segment on a keyframe once
@@ -74,8 +74,8 @@ use broadcast_core::stage::{Demand, Instant, Stage};
 use crate::error::{Error, Result};
 use crate::mux_stage::{MuxInput, MuxOutput, SegmentOut, SegmentSummary};
 use crate::pipeline::{
-    CodecConfig, DataCarriage, DataIdentity, FragmentTrackData, Sample, TrackSpec, build_chunk,
-    build_init_segment,
+    CodecConfig, DataCarriage, DataIdentity, FragmentTrackData, Sample, TrackSpec,
+    build_init_segment, build_media_segment,
 };
 
 // ── Shared segmentation primitives (all four segmenters) ────────────────────
@@ -800,7 +800,7 @@ impl Segmenter {
     ///
     /// # Errors
     /// [`Error::InvalidInput`] if `track` matches no track, the underlying
-    /// [`crate::build_media_segment`] fails while cutting, or this track already holds
+    /// [`build_media_segment`] fails while cutting, or this track already holds
     /// the caller's [`PendingLimits`] of un-cut samples (no anchor sync sample
     /// to cut on — send [`MuxInput::Flush`] to close a trailing partial
     /// segment).
@@ -843,7 +843,7 @@ impl Segmenter {
     /// Finalize the trailing partial segment. A no-op if nothing is buffered.
     ///
     /// # Errors
-    /// Propagates a [`crate::build_media_segment`] failure.
+    /// Propagates a [`build_media_segment`] failure.
     fn flush_segment(&mut self) -> Result<()> {
         if self.tracks.iter().any(|t| !t.pending.is_empty()) {
             self.cut_segment()?;
@@ -868,13 +868,7 @@ impl Segmenter {
             if frags.is_empty() {
                 return Ok(());
             }
-            let data_tracks: Vec<TrackId> = self
-                .tracks
-                .iter()
-                .filter(|t| matches!(t.spec.config, CodecConfig::Data { .. }))
-                .map(|t| t.spec.track_id)
-                .collect();
-            build_chunk(self.next_seq, &frags, true, &[], &data_tracks)?
+            build_media_segment(self.next_seq, &frags)?
         };
 
         // The discontinuity flag is the explicit `MuxInput::Discontinuity`

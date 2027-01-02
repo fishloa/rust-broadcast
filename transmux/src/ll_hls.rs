@@ -1374,18 +1374,11 @@ impl LlHlsSegmenter {
                 samples: &t.pending[t.part_start..e],
             })
             .collect();
-        let data_tracks: Vec<_> = self
-            .tracks
-            .iter()
-            .filter(|t| matches!(t.spec.config, crate::pipeline::CodecConfig::Data { .. }))
-            .map(|t| t.spec.track_id)
-            .collect();
         let bytes = build_chunk(
             self.next_seq,
             &frags,
             self.segment_part_bytes.is_empty(),
             &[],
-            &data_tracks,
         )?;
         self.next_seq += 1;
         let independent = frags
@@ -1690,18 +1683,11 @@ impl LlHlsSegmenter {
             let Some(first) = frags.first() else {
                 continue;
             };
-            let data_tracks: Vec<_> = self
-                .tracks
-                .iter()
-                .filter(|t| matches!(t.spec.config, crate::pipeline::CodecConfig::Data { .. }))
-                .map(|t| t.spec.track_id)
-                .collect();
             let bytes = build_chunk(
                 self.next_seq,
                 &frags,
                 self.segment_part_bytes.is_empty(),
                 &[],
-                &data_tracks,
             )?;
             self.next_seq += 1;
             let first_ti = self
@@ -1797,13 +1783,7 @@ impl LlHlsSegmenter {
                     samples: &t.pending[..b],
                 })
                 .collect();
-            let data_tracks: Vec<_> = self
-                .tracks
-                .iter()
-                .filter(|t| matches!(t.spec.config, crate::pipeline::CodecConfig::Data { .. }))
-                .map(|t| t.spec.track_id)
-                .collect();
-            bytes = build_chunk(self.next_seq, &seg_frags, true, &[], &data_tracks)?;
+            bytes = crate::pipeline::build_media_segment(self.next_seq, &seg_frags)?;
             self.next_seq += 1;
         }
         self.ready.push_back(LlHlsStageOutput::Segment(SegmentInfo {
@@ -2014,13 +1994,7 @@ impl LlHlsSegmenter {
                         samples: &t.pending,
                     })
                     .collect();
-                let data_tracks: Vec<_> = self
-                    .tracks
-                    .iter()
-                    .filter(|t| matches!(t.spec.config, crate::pipeline::CodecConfig::Data { .. }))
-                    .map(|t| t.spec.track_id)
-                    .collect();
-                let bytes = build_chunk(self.next_seq, &frags, true, &[], &data_tracks)?;
+                let bytes = crate::pipeline::build_media_segment(self.next_seq, &frags)?;
                 self.next_seq += 1;
                 bytes
             };
@@ -3014,19 +2988,7 @@ impl LlHlsSegmenter {
             if frags.is_empty() {
                 Ok(Vec::new())
             } else {
-                let data_tracks: Vec<_> = self
-                    .tracks
-                    .iter()
-                    .filter(|t| matches!(t.spec.config, crate::pipeline::CodecConfig::Data { .. }))
-                    .map(|t| t.spec.track_id)
-                    .collect();
-                build_chunk(
-                    seq,
-                    &frags,
-                    self.segment_part_bytes.is_empty(),
-                    &[],
-                    &data_tracks,
-                )
+                build_chunk(seq, &frags, self.segment_part_bytes.is_empty(), &[])
             }
         };
         if held_whole.is_some() {

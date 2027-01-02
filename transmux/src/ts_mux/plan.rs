@@ -770,26 +770,14 @@ pub(crate) fn mux_tracks_at_continuing(
     let times: Vec<Vec<i64>> = samples
         .iter()
         .zip(base_dts_ticks)
-        .zip(specs)
-        .map(|((ss, &base), spec)| {
+        .map(|(ss, &base)| {
             let mut t = i64::try_from(base).unwrap_or(i64::MAX);
-            let derive = matches!(spec.config, crate::pipeline::CodecConfig::Data { .. });
             ss.iter()
-                .enumerate()
-                .map(|(i, s)| {
+                .map(|s| {
                     let now = t;
-                    let duration = s.timing.and_then(|t| t.duration()).unwrap_or_else(|| {
-                        if !derive {
-                            return 0;
-                        }
-                        let next = ss.get(i + 1).and_then(crate::pipeline::sample_timestamp);
-                        let prev = i
-                            .checked_sub(1)
-                            .and_then(|p| ss.get(p))
-                            .and_then(crate::pipeline::sample_timestamp);
-                        crate::pipeline::resolved_duration(s, next, prev)
-                    });
-                    t = t.saturating_add(i64::from(duration));
+                    t = t.saturating_add(i64::from(
+                        s.timing.and_then(|t| t.duration()).unwrap_or(0),
+                    ));
                     now
                 })
                 .collect()
