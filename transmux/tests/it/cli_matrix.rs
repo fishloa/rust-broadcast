@@ -1327,6 +1327,8 @@ fn packet_span_millis(packets: &[&Value]) -> Option<i64> {
 /// which a Matroska reader subtracts from the Block timestamp and the decoder
 /// then discards (RFC 9559 §11.2: a frame with a negative timestamp is decoded
 /// but not played; `private/specs-verified/ietf/specs/rfc9559_matroska.txt`).
+/// It is read from the packets, not from ffprobe's `start_time`: for an HLS
+/// input ffprobe 9.1 states one `start_time` for all streams.
 /// Some ffprobe versions report that start as -7 ms and others as 0, so it is
 /// clamped at zero; the pre-skip itself is compared where it is carried, as the
 /// `Skip Samples` / `initial_padding` of each output
@@ -1357,9 +1359,10 @@ fn facts(probe: &Value) -> Facts {
             width: stream["width"].as_u64(),
             height: stream["height"].as_u64(),
             span_secs_millis: packet_span_millis(&mine),
-            start_millis: stream["start_time"]
-                .as_str()
-                .and_then(|time| time.parse::<f64>().ok())
+            start_millis: mine
+                .iter()
+                .filter_map(|packet| packet["pts_time"].as_str()?.parse::<f64>().ok())
+                .reduce(f64::min)
                 .map(|secs| ((secs * MILLIS_PER_SEC) as i64).max(0)),
             pts_millis: mine
                 .iter()
