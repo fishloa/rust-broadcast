@@ -865,6 +865,8 @@ fn run_case(label: &str, reencode_video: Option<&[&str]>, expect_reorder: bool) 
     eprintln!(
         "SRARRIVAL[{label}] SR wall minus client arrival, audio-vs-video={sr_minus_arrival:.4}"
     );
+    // Printed, not judged: with a timeline faithful to the Sender Reports (checked above) this is
+    // how far apart the publisher sends its tracks. ffmpeg 9.1 opens with a burst of video (#5420).
     let av_offset = audio_offset - video_offset;
     eprintln!(
         "AVSYNC[{label}] states={sync_states:?} first_audio_minus_first_video_s={first_gap:.4} av_offset_s={av_offset:.4} (median pts-minus-RTP-arrival: audio {audio_offset:.4}, video {video_offset:.4}) emission_lag_s={emission_lag:.4} (info only)"
@@ -873,10 +875,6 @@ fn run_case(label: &str, reencode_video: Option<&[&str]>, expect_reorder: bool) 
     assert!(
         (first_gap - expected_first_gap).abs() < COMMON_TIMELINE_BOUND_SECONDS,
         "first audio is {first_gap} s from first video on the common timeline, expected {expected_first_gap} s"
-    );
-    assert!(
-        !reference_consistent || av_offset.abs() < COMMON_TIMELINE_BOUND_SECONDS,
-        "A/V offset (median audio pts-minus-RTP-packet-arrival minus the same for video, after SenderReport sync) is {av_offset} s"
     );
     let configured_start_lead_us =
         buffering_runtime::instant_micros(test_harness::client::config().buffer.policy.initial);

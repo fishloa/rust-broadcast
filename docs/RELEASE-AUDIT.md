@@ -25,7 +25,7 @@ Bare-metal `no_std` (`thumbv7em-none-eabi`) per-lib loop is the CI no_std job â€
 
 ### 1.2 External oracles (required, partly local)
 
-The `oracles` job in `ci.yml` installs ffmpeg (plus a pinned, checksum-verified OpenSSL ffmpeg with the `whip` muxer, which Ubuntu 24.04's 6.1 lacks, named by `RUST_BROADCAST_FFMPEG_WHIP`), GPAC, Bento4 (`mp4dump`, `mp4decrypt`), TSDuck and libsrt (`srt-tools`) and runs every oracle suite through `tools/run-oracles.sh ci`: each REQUIRE flag is set, and a `SKIP` line in any suite's output fails the step, so an oracle that did not run cannot read as green. Confirm that job green on the release commit.
+The `oracles` job in `ci.yml` installs one pinned, checksum-verified ffmpeg (`.github/actions/ffmpeg`, the same release line as Homebrew's), GPAC, Bento4 (`mp4dump`, `mp4decrypt`), TSDuck and libsrt (`srt-tools`) and runs every oracle suite through `tools/run-oracles.sh ci`: each REQUIRE flag is set, and a `SKIP` line in any suite's output fails the step, so an oracle that did not run cannot read as green. Confirm that job green on the release commit.
 
 Apple's `mediastreamvalidator` is macOS-only. CI runs it only when a self-hosted macOS runner is registered and the repository variable `MACOS_MSV_RUNNER=true` (see [CONTRIBUTING.md](CONTRIBUTING.md#ci-machine-for-apples-validator)); on an unprovisioned repository the job is skipped. Before every tag run `tools/run-oracles.sh local` on a macOS workstation with Apple's Additional Tools for Xcode installed (it needs every tool on `PATH`, or named by its variable, and runs the `mediastreamvalidator` suites as well); a missing tool or any skip fails the run. Record the result in the release PR.
 

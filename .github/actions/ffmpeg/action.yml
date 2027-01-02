@@ -1,0 +1,27 @@
+name: ffmpeg
+description: >-
+  Put one pinned, checksum-verified ffmpeg and ffprobe on PATH for a job, in
+  place of the distribution's (Ubuntu 24.04 has 6.1). The build is BtbN's
+  static GPL autobuild: OpenSSL without GnuTLS, the `whip` muxer and the `dash`
+  demuxer, so every suite uses the same program. Take a month-end release (the
+  project deletes the daily ones) and the SHA-256 from its `checksums.sha256`.
+
+runs:
+  using: composite
+  steps:
+    - name: Install ffmpeg (pinned, checksum-verified)
+      shell: bash
+      env:
+        FFMPEG_TAG: autobuild-2026-12-31-12-43
+        FFMPEG_ARCHIVE: ffmpeg-n9.1-70-g8012bd6348-linux64-gpl-9.1.tar.xz
+        FFMPEG_SHA256: ccf33a202987e869a76ae369baf12e5d98d4f585086f460f8980ce51e51e9943
+      run: |
+        set -euo pipefail
+        curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors -o "${RUNNER_TEMP}/${FFMPEG_ARCHIVE}" "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${FFMPEG_TAG}/${FFMPEG_ARCHIVE}"
+        echo "${FFMPEG_SHA256}  ${RUNNER_TEMP}/${FFMPEG_ARCHIVE}" | sha256sum --check
+        mkdir -p "${RUNNER_TEMP}/ffmpeg"
+        tar -xJf "${RUNNER_TEMP}/${FFMPEG_ARCHIVE}" -C "${RUNNER_TEMP}/ffmpeg" --strip-components=1
+        rm "${RUNNER_TEMP}/${FFMPEG_ARCHIVE}"
+        "${RUNNER_TEMP}/ffmpeg/bin/ffmpeg" -hide_banner -version | head -n 1
+        "${RUNNER_TEMP}/ffmpeg/bin/ffprobe" -hide_banner -version | head -n 1
+        echo "${RUNNER_TEMP}/ffmpeg/bin" >> "$GITHUB_PATH"
