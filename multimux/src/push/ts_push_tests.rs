@@ -1716,3 +1716,46 @@ async fn a_held_tail_longer_than_the_close_bound_is_cut_cleanly_at_it() {
         "the tail is cut at the bound: {delivered} of {published} samples delivered"
     );
 }
+
+#[test]
+fn a_push_data_sample_leaves_before_the_next_data_sample_arrives() {
+    let (video, _) = fixture_specs();
+    let data = data_spec(other_id(&[&video]));
+    let mut mux = TsPushMux::new();
+    mux.set_tracks(&[video.clone(), data.clone()])
+        .expect("announce tracks");
+    let mut out = Vec::new();
+    for frame in 0..4 {
+        for chunk in mux
+            .encode_sample(video.track_id, &video_frame(frame * i64::from(FRAME_TICKS)))
+            .expect("encode video")
+        {
+            out.extend_from_slice(&chunk);
+        }
+        for chunk in mux.drain_ready().expect("drain") {
+            out.extend_from_slice(&chunk);
+        }
+    }
+    let marker = vec![0xABu8; 16];
+    let sample = Sample::timed(marker.clone(), 9_000, 9_000, None);
+    for chunk in mux
+        .encode_sample(data.track_id, &sample)
+        .expect("encode data")
+    {
+        out.extend_from_slice(&chunk);
+    }
+    for chunk in mux
+        .encode_sample(video.track_id, &video_frame(6 * i64::from(FRAME_TICKS)))
+        .expect("encode video")
+    {
+        out.extend_from_slice(&chunk);
+    }
+    for chunk in mux.drain_ready().expect("drain") {
+        out.extend_from_slice(&chunk);
+    }
+    assert!(
+        out.windows(marker.len())
+            .any(|window| window == marker.as_slice()),
+        "the data sample did not leave before the next data sample arrived"
+    );
+}
