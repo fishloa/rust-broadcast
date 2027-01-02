@@ -213,15 +213,7 @@ pub const TABLE: &[Crate] = &[
     plain!("rdd29"),
     plain!("st377-1"),
     plain!("hls-runtime"),
-    Crate {
-        name: "dash-runtime",
-        allow: &[],
-        type_allow: &[],
-        facade: &[(
-            "broadcast-common",
-            "`dash_runtime::mpd::urls::append_query` re-exports `broadcast_common::url::append_query` under its old path so existing callers and tests keep working unchanged",
-        )],
-    },
+    plain!("dash-runtime"),
     plain!("media-plane"),
     plain!("ttml-subtitle"),
     plain!("broadcast-hls"),

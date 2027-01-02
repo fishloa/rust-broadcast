@@ -182,8 +182,11 @@ pub fn representation_candidates(
 pub struct UrlQueryNotUnderstood;
 
 /// Append `query` to `url`: `?` when it has none, `&` when it has one
-/// (Annex I.2.3 step 4). Re-exported from `broadcast_common::url`.
-pub use broadcast_common::url::append_query;
+/// (Annex I.2.3 step 4).
+#[must_use]
+pub fn append_query(url: &str, query: &str) -> String {
+    broadcast_common::url::append_query(url, query)
+}
 
 /// One instantiated Annex I parameter (I.3.4/I.3.5).
 #[derive(Debug, Clone, PartialEq, Eq)]

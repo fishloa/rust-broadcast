@@ -3,7 +3,7 @@
 ## [Unreleased]
 ### Added
 
-- `url`: `append_query` appends query text to a URL, with `?` or `&` and any fragment kept at the end (ISO/IEC 23009-1 Annex I.2.3 step 4). Moved from `dash-runtime`, which re-exports it under its old path (#5422).
+- `url`: `append_query` appends query text to a URL, with `?` or `&` and any fragment kept at the end (ISO/IEC 23009-1 Annex I.2.3 step 4). Moved from `dash-runtime`, which keeps it under its old path (#5422).
 
 ## [15.4.0] - 2027-01-01
 ### Added
