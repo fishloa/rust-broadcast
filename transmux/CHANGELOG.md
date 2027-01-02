@@ -7,9 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `mux_stage::SampleLengthStage`: holds a timed data sample with no stated length until the next sample of its track (or a discontinuity, a removed track, a flush or the end) gives its length, then hands it on with that span; every other sample passes through at once and in order. A caller that feeds a live demuxer's data tracks straight into an MP4 or Matroska writer needs it; the cost is that a data sample waits for the next one of its track.
+
 ### Fixed
 
-- A live PES-carried data sample (DVB subtitles, teletext, private data) no longer waits for the next sample of its PID to be handed on: it leaves with its own PES and states no duration. A viewer used to see a subtitle only when the next one of its PID arrived, seconds to minutes late (#5419). Writers that need a duration derive it from the next sample of the same track, or from the previous gap for a last sample.
+- A live PES-carried data sample (DVB subtitles, teletext, private data) no longer waits for the next sample of its PID to be handed on: it leaves with its own PES and states no duration. A viewer used to see a subtitle only when the next one of its PID arrived, seconds to minutes late (#5419).
+- A TS-HLS segment places a data sample with no stated duration at its own decode time: its step comes from the next sample's decode time instead of every subtitle in the segment taking the first one's time.
 
 ## [0.35.5] - 2027-01-01
 ### Added
