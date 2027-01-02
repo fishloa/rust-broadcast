@@ -1279,7 +1279,8 @@ def render_coverage(m: Model) -> str:
         "| | |",
         "|---|---|",
     ]
-    L += [f"| {k} | {v} |" for k, v in at_a_glance_rows(c)]
+    not_typed = "(" + BLOB + "NOT-TYPED.md)"
+    L += [f"| {k} | {v.replace('[not_typed]', not_typed)} |" for k, v in at_a_glance_rows(c)]
     L += ["", "## Standards", ""]
     L += standards_table(m, "")
     L += ["", "## Tables (table_id)", ""]
