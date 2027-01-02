@@ -1,8 +1,8 @@
 # broadcast-core modules
 
-[broadcast-core README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/README.md) · [docs.rs](https://docs.rs/broadcast-core) · Other pages: [stability](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/docs/STABILITY.md)
+[broadcast-core README][crate-readme] · [docs.rs](https://docs.rs/broadcast-core) · Other pages: [stability][stability]
 
-Every public module of `broadcast-core`, and what it holds. The crate README is [here](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/README.md).
+Every public module of `broadcast-core`, and what it holds. The crate README is [here][crate-readme].
 
 | Path | What it is |
 |---|---|
@@ -21,3 +21,6 @@ Every public module of `broadcast-core`, and what it holds. The crate README is 
 | `wire` | The checked `Reader` cursor and `Writer`, with big-endian, little-endian, signed and 24/48-bit forms, and `field::<N>()` for an offset the caller already holds; the one bounded LEB128 reader and writer (`read_leb128`, `write_leb128`, `write_leb128_padded`, `leb128_width`) shared by AV1 and IAMF. |
 | `impl_spec_display!` | The `Display`-from-`name()` macro every public spec enum uses. |
 | `spec_enum!` | A spec code table written once, one row per code (single codes and ranges), generating the enum, `from_*`/`to_*`, `name()` and `Display`. |
+
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/README.md
+[stability]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/docs/STABILITY.md

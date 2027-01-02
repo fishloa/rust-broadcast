@@ -1,6 +1,6 @@
 # multimux: production
 
-[multimux README](https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md) · [docs.rs](https://docs.rs/multimux) · Other pages: [Getting started](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md) · [Configuration](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md) · [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md) · [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md) · [Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md) · [Admin API](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md) · [Recording](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md) · **Production** · [Standards](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md)
+[multimux README][crate-readme] · [docs.rs](https://docs.rs/multimux) · Other pages: [Getting started][getting_started] · [Configuration][configuration] · [Inputs][inputs] · [Outputs][outputs] · [Security][security] · [Admin API][admin_api] · [Recording][recording] · **Production** · [Standards][standards]
 
 After this page you can put `multimux` behind a reverse proxy, watch it with Prometheus, probe it
 for health, bound its resources, run many cameras in one process, and upgrade it without
@@ -8,7 +8,7 @@ surprises.
 
 ## Behind a reverse proxy
 
-The rules are in [Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md#reverse-proxy).
+The rules are in [Security][security#reverse-proxy].
 In short: `multimux` serves HTTP only, so terminate TLS at a proxy; with the `forwarded` output
 scheme the proxy's login gates every stream; leave `max_concurrent_requests_per_ip` unset behind
 a proxy (every viewer arrives from its address). The DASH-IF ingest listeners speak plain HTTP:
@@ -137,7 +137,7 @@ The policy acts on the `hls_pull`, `dash_pull` and `smooth_pull` inputs; every o
 ## Limits
 
 Every limit is a configuration key with its default in
-[Configuration](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md). Where each applies:
+[Configuration][configuration]. Where each applies:
 
 - **HTTP listener**: `max_concurrent_requests` and `max_concurrent_requests_per_ip` bound
   requests served; `concurrency_queue_timeout_secs` how long a request waits for a free place;
@@ -196,6 +196,17 @@ not per viewer.
 - **DVR archives** stay readable across releases of the same format; archives of multimux 0.20
   and earlier (`pN.idx`) are not. An archive of a newer format is not touched: the route is
   served live and not recorded until you run the newer version (see
-  [Recording](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md)).
+  [Recording][recording]).
 - **Features**: `cargo install multimux` builds `cli`, `tls`, `whip` and `whep`. A build with
   `--no-default-features` and a feature list takes what it names.
+
+[admin_api]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md
+[configuration]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md
+[getting_started]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md
+[inputs]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md
+[outputs]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md
+[recording]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md
+[security]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md
+[security#reverse-proxy]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md#reverse-proxy
+[standards]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md

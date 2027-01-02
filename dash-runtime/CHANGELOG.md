@@ -4,6 +4,10 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+### Documentation
+
+- Links between the pages of the documentation stay on docs.rs (#5417).
+
 ## [0.10.0] - 2027-01-01
 ### Changed
 

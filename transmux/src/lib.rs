@@ -204,7 +204,7 @@
 //! 8216/8216bis (HLS), RFC 3550 (RTP/RTCP), [MS-SSTR] (Smooth). Private
 //! transcriptions: `private/specs-verified/mpeg/transmux/`.
 //!
-//! See [`README.md`](https://github.com/fishloa/rust-broadcast/blob/main/transmux/README.md)
+//! See [`README.md`](crate)
 //! for the standards, input x output and codec matrices; `examples/` holds
 //! runnable end-to-end walkthroughs.
 #![deny(missing_docs)]
@@ -220,10 +220,13 @@ struct ReadmeDoctests;
 #[cfg(doc)]
 /// Reference pages of this crate, the same files as `docs/` in the repository.
 pub mod pages {
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/CODEC.md")]
     pub mod codec {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/CLI.md")]
     pub mod cli {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/COVERAGE.md")]
     pub mod coverage {}
 }

@@ -93,12 +93,16 @@ pub use parse::{parse, parse_str};
 #[cfg(doc)]
 /// Reference pages of this crate, the same files as `docs/` in the repository.
 pub mod pages {
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/COVERAGE.md")]
     pub mod coverage {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/DECRYPTION.md")]
     pub mod decryption {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/READER-WRITER.md")]
     pub mod reader_writer {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/TESTING.md")]
     pub mod testing {}
 }

@@ -1,6 +1,6 @@
 # multimux: outputs
 
-[multimux README](https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md) · [docs.rs](https://docs.rs/multimux) · Other pages: [Getting started](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md) · [Configuration](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md) · [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md) · **Outputs** · [Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md) · [Admin API](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md) · [Recording](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md) · [Production](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md) · [Standards](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md)
+[multimux README][crate-readme] · [docs.rs](https://docs.rs/multimux) · Other pages: [Getting started][getting_started] · [Configuration][configuration] · [Inputs][inputs] · **Outputs** · [Security][security] · [Admin API][admin_api] · [Recording][recording] · [Production][production] · [Standards][standards]
 
 After this page you know which outputs a route can name, what each one serves at which address,
 its keys, and which players read it.
@@ -129,7 +129,7 @@ fMP4 only), and such a programme fails the output: the admin route status shows 
 
 Catch-up, time-shift and finished-programme VOD from the route's DVR archive. Needs
 `dvr.enabled: true`; the rest, the disk layout and retention are on
-[Recording](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md).
+[Recording][recording].
 
 | Address | What it is |
 |---|---|
@@ -151,7 +151,7 @@ mid-GOP. Only `"format": "ts"` is implemented; `"mp4"` and `"mkv"` are refused a
 A push output takes `url` (the destination), `format` (the container pushed; `"ts"`, the only
 one implemented), `reconnect` (see below), and the keys of its own section. The UDP socket
 options and `passphrase`/`pbkeylen` are the same as on a UDP or SRT input: see
-[Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md).
+[Inputs][inputs].
 
 ### `reconnect`
 
@@ -217,12 +217,12 @@ admin API's `push_outputs[].last_error`).
 | `reconnect` | 1 s doubling to 30 s, for ever | See `reconnect`. |
 | `passphrase` | none | 10 to 79 bytes; encrypts the link. |
 | `pbkeylen` | `16` | AES key length in bytes: 16, 24 or 32. |
-| `recv_buffer_bytes` | none | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
-| `reuse_address` | `false` | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
-| `reuse_port` | `false` | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
-| `multicast_interface` | none | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
-| `send_ttl` | none | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
-| `send_interface` | none | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
+| `recv_buffer_bytes` | none | See the UDP socket options on [Inputs][inputs#udp-socket-options]. |
+| `reuse_address` | `false` | See the UDP socket options on [Inputs][inputs#udp-socket-options]. |
+| `reuse_port` | `false` | See the UDP socket options on [Inputs][inputs#udp-socket-options]. |
+| `multicast_interface` | none | See the UDP socket options on [Inputs][inputs#udp-socket-options]. |
+| `send_ttl` | none | See the UDP socket options on [Inputs][inputs#udp-socket-options]. |
+| `send_interface` | none | See the UDP socket options on [Inputs][inputs#udp-socket-options]. |
 
 ```json fragment
 {
@@ -284,12 +284,12 @@ hop limit; `send_interface` is an IPv4 address or a v6 interface index.
 | `reconnect` | 1 s doubling to 30 s, for ever | See `reconnect`. |
 | `datagram_packets` | `7` | Whole 188-byte TS packets per datagram, 1 to 7 (RFC 2250 §2). |
 | `pacer` | live edge | Overrides of the PCR pacer: see `pacer`. |
-| `recv_buffer_bytes` | none | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
-| `reuse_address` | `false` | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
-| `reuse_port` | `false` | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
-| `multicast_interface` | none | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
-| `send_ttl` | none | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
-| `send_interface` | none | See the UDP socket options on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options). |
+| `recv_buffer_bytes` | none | See the UDP socket options on [Inputs][inputs#udp-socket-options]. |
+| `reuse_address` | `false` | See the UDP socket options on [Inputs][inputs#udp-socket-options]. |
+| `reuse_port` | `false` | See the UDP socket options on [Inputs][inputs#udp-socket-options]. |
+| `multicast_interface` | none | See the UDP socket options on [Inputs][inputs#udp-socket-options]. |
+| `send_ttl` | none | See the UDP socket options on [Inputs][inputs#udp-socket-options]. |
+| `send_interface` | none | See the UDP socket options on [Inputs][inputs#udp-socket-options]. |
 
 ### `dashif_cmaf_push`
 
@@ -300,7 +300,7 @@ receiver: a CMAF header per track, then segments or chunks as `$Number$`.
 |---|---|---|
 | `url` | required | The receiver's publishing point. |
 | `naming` | `"streams"` | `"streams"`: no manifest, each track's objects at `Streams(<id>.<ext>)`. `"manifest"`: a manifest whose one template pair is the same for every track. |
-| `auth` | none | Login for the receiver: see `login` on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#login). |
+| `auth` | none | Login for the receiver: see `login` on [Inputs][inputs#login]. |
 | `client_certificate` | none | Client certificate for the receiver. |
 
 Video starts on a key frame; lost video up to 10 s is filled with the last picture, labelled
@@ -322,7 +322,7 @@ output: it backs off under its `reconnect` policy.
 | `manifest` | `"hls"` | `"hls"` (a playlist) or `"dash"` (an MPD). |
 | `playlist_name` | `"media.m3u8"` | The playlist's name. |
 | `delete_after_secs` | none | Ask the receiver to delete a period this long after it ends. |
-| `auth` | none | Login for the receiver: see `login` on [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#login). |
+| `auth` | none | Login for the receiver: see `login` on [Inputs][inputs#login]. |
 | `client_certificate` | none | Client certificate for the receiver. |
 
 ### `whep`
@@ -367,3 +367,15 @@ output leaves its series at 0. The admin route status has the same as `push_outp
 `output`, `kind`, `state`, `units_sent`, `units_dropped`, `bytes_sent`, `reconnects` and
 `last_error` (the last error text with the destination's secrets removed). A push output that
 is down does not make a route not ready.
+
+[admin_api]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md
+[configuration]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md
+[getting_started]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md
+[inputs]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md
+[inputs#login]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#login
+[inputs#udp-socket-options]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md#udp-socket-options
+[production]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md
+[recording]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md
+[security]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md
+[standards]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md

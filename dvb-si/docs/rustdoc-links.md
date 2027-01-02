@@ -1,0 +1,12 @@
+[carousel]: crate::pages::carousel
+[coded_values]: crate::pages::coded_values
+[crate-readme]: crate
+[descriptors]: crate::pages::descriptors
+[design]: crate::pages::design
+[guide]: crate::pages::guide
+[index]: crate::pages::index
+[not_typed]: crate::pages::not_typed
+[private_descriptors]: crate::pages::private_descriptors
+[scoped_descriptors]: crate::pages::scoped_descriptors
+[standards]: crate::pages::standards
+[tables]: crate::pages::tables

@@ -1,6 +1,6 @@
 # multimux: getting started
 
-[multimux README](https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md) · [docs.rs](https://docs.rs/multimux) · Other pages: **Getting started** · [Configuration](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md) · [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md) · [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md) · [Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md) · [Admin API](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md) · [Recording](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md) · [Production](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md) · [Standards](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md)
+[multimux README][crate-readme] · [docs.rs](https://docs.rs/multimux) · Other pages: **Getting started** · [Configuration][configuration] · [Inputs][inputs] · [Outputs][outputs] · [Security][security] · [Admin API][admin_api] · [Recording][recording] · [Production][production] · [Standards][standards]
 
 After this page you can install `multimux`, serve one camera (or a file) through it, open the
 stream in a browser, and stop it. Picture and sound are not changed: the streams are
@@ -109,7 +109,7 @@ $ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:18080/slate/manifest
 
 The file may be MPEG-TS, MP4, fragmented MP4, Matroska, WebM, MPEG-PS or FLV. The DASH manifest is
 at `slate/manifest.mpd`. All outputs read the same segments; each is described in
-[Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md).
+[Outputs][outputs].
 
 ## Stop
 
@@ -132,7 +132,17 @@ least one route is live (`503` before). More log lines: `RUST_LOG=multimux=debug
 
 ## Next
 
-- [Configuration](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md): the file, all routes and defaults.
-- [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md) and [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md): every source and every delivery.
-- [Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md): before others may watch.
-- [Recording](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md): keep what is received and offer it again.
+- [Configuration][configuration]: the file, all routes and defaults.
+- [Inputs][inputs] and [Outputs][outputs]: every source and every delivery.
+- [Security][security]: before others may watch.
+- [Recording][recording]: keep what is received and offer it again.
+
+[admin_api]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md
+[configuration]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md
+[inputs]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md
+[outputs]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md
+[production]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md
+[recording]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md
+[security]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md
+[standards]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md

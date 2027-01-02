@@ -63,7 +63,7 @@ assert_eq!(iter_annexb_nals(&back).count(), 3);
 - With feature `isobmff`: `avcC`, `hvcC`, `vvcC` and audio configuration boxes built from parameter sets.
 - Damaged input does not stop a splitter: it carries on and records what it skipped as a `ParseFinding`.
 
-The module-by-module list is in [docs/MODULES.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/MODULES.md). Runnable examples: [docs/EXAMPLES.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/EXAMPLES.md).
+The module-by-module list is in [docs/MODULES.md][modules]. Runnable examples: [docs/EXAMPLES.md][examples].
 
 ## What it does not do
 
@@ -84,7 +84,7 @@ The module-by-module list is in [docs/MODULES.md](https://github.com/fishloa/rus
 | HDR10, HDR10+, AFD and bar data, ATSC A/53 captions | Metadata carried beside the pictures |
 | RFC 6381 | Codec strings for `avc1`, `hvc1`, `vvc1`, `mp4a` |
 
-Editions, what can be read and written, and what is still missing: [docs/STANDARDS.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/STANDARDS.md).
+Editions, what can be read and written, and what is still missing: [docs/STANDARDS.md][editions].
 
 ## Feature flags
 
@@ -109,3 +109,7 @@ Rust 1.95.0. `#![no_std]` + `alloc`; the crate is not in the CI bare-metal build
 ## Licence
 
 MIT OR Apache-2.0, at your option.
+
+[editions]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/STANDARDS.md
+[examples]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/EXAMPLES.md
+[modules]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/MODULES.md

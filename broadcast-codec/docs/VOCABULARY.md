@@ -1,6 +1,6 @@
 # broadcast-codec: the frame vocabulary
 
-[broadcast-codec README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/README.md) · [docs.rs](https://docs.rs/broadcast-codec) · Other pages: [contract](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/CONTRACT.md) · [gapless trim](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/GAPLESS-TRIM.md) · [registry](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/REGISTRY.md)
+[broadcast-codec README][crate-readme] · [docs.rs](https://docs.rs/broadcast-codec) · Other pages: [contract][contract] · [gapless trim][gapless_trim] · [registry][registry]
 
 **This crate holds no codec.** It defines the vocabulary a decoder or encoder
 adapter exchanges with the rest of the workspace:
@@ -37,3 +37,7 @@ adapter exchanges with the rest of the workspace:
   `CodecParameters::configuration_record` distinguishes the two from "none
   stated".
 
+[contract]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/CONTRACT.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/README.md
+[gapless_trim]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/GAPLESS-TRIM.md
+[registry]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/REGISTRY.md

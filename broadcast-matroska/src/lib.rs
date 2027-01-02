@@ -158,10 +158,13 @@ struct ReadmeDoctests;
 #[cfg(doc)]
 /// Reference pages of this crate, the same files as `docs/` in the repository.
 pub mod pages {
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/COVERAGE.md")]
     pub mod coverage {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/README.md")]
     pub mod standards {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/TESTING.md")]
     pub mod testing {}
 }

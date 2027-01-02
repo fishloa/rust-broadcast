@@ -113,6 +113,14 @@ of a crate must be reachable, and no link may be dead.
   letters outside ASCII; if they differ, link the page.
 - Each page under `<crate>/docs/` starts with one line that leads back to the
   README and docs.rs and across to its sibling pages.
+- A link to another page of the same crate that rustdoc shows is written as a
+  reference link (`[text][outputs]`), defined at the end of the file with the
+  page's GitHub URL; a section gets a name of its own (`[outputs#low-latency]:
+  .../OUTPUTS.md#low-latency`). The name is the page's module name (or
+  `crate-readme` for the README and crate root), and `<crate>/docs/rustdoc-links.md`
+  defines every such name for docs.rs (`crate::pages::outputs`). Every page
+  module includes that file before the page, so the link stays on docs.rs and
+  goes to GitHub from the repository.
 - `docs.rs/.../latest` shows the last release. A link to an item that is new on
   `main` is dead there until the next release; that is accepted.
 
