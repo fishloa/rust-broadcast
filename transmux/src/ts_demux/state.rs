@@ -100,7 +100,7 @@ pub(super) struct PatReceiving {
 
 /// The duration a sample states when the true span does not fit its 32-bit
 /// field: every bit set, the largest the field holds.
-pub(super) const SATURATED_SAMPLE_DURATION: u32 = !0;
+pub(super) use crate::one_behind::SATURATED_SAMPLE_DURATION;
 
 /// Per-PID state accumulated while scanning access units for the codec
 /// config. The moment enough header data is seen, [`finalize_probe`] returns

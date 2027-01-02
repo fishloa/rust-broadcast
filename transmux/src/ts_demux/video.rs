@@ -1,4 +1,6 @@
 use super::*;
+
+use crate::one_behind::one_behind_span;
 /// One access unit entering a one-behind slot: the payload and sync flag of the
 /// sample it becomes, the timing it was given, and the display events it raised.
 pub(super) struct OneBehindAu {
@@ -64,12 +66,12 @@ pub(super) fn advance_one_behind(
     let stepped_back_from =
         last_wire_dts_uw.filter(|&last_wire| dts_source == DtsSource::Wire && dts_uw < last_wire);
     if let Some(prev) = pending.take() {
-        let span = if duration_from_pts {
-            pts_uw.saturating_sub(prev.pts_uw)
+        let (previous, next) = if duration_from_pts {
+            (prev.pts_uw, pts_uw)
         } else {
-            dts_uw.saturating_sub(prev.dts_uw)
+            (prev.dts_uw, dts_uw)
         };
-        let duration = u32::try_from(span.max(0)).unwrap_or_else(|_| {
+        let duration = one_behind_span(previous, next).unwrap_or_else(|| {
             events.push_back(DemuxEvent::damage(
                 Damage::new(
                     DamageKind::LimitReached,
