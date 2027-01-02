@@ -773,11 +773,28 @@ pub(crate) fn mux_tracks_at_continuing(
         .map(|(ss, &base)| {
             let mut t = i64::try_from(base).unwrap_or(i64::MAX);
             ss.iter()
-                .map(|s| {
+                .enumerate()
+                .map(|(i, s)| {
                     let now = t;
-                    t = t.saturating_add(i64::from(
-                        s.timing.and_then(|t| t.duration()).unwrap_or(0),
-                    ));
+                    let step = match s.timing.and_then(|t| t.duration()) {
+                        Some(duration) => i64::from(duration),
+                        None => {
+                            let here = s.timing.and_then(|t| t.dts());
+                            let next = ss
+                                .get(i + 1)
+                                .and_then(|next| next.timing.and_then(|t| t.dts()));
+                            match (here, next) {
+                                (Some(here), Some(next)) => crate::one_behind::one_behind_span(
+                                    i128::from(here),
+                                    i128::from(next),
+                                )
+                                .unwrap_or(crate::one_behind::SATURATED_SAMPLE_DURATION)
+                                .into(),
+                                _ => 0,
+                            }
+                        }
+                    };
+                    t = t.saturating_add(step);
                     now
                 })
                 .collect()
