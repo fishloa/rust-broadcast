@@ -660,6 +660,20 @@ fn announcing_a_declared_pid_later_does_not_bump_pmt_version() {
 
 #[test]
 fn live_subtitle_pts_keep_their_distance_to_video_in_one_ts_hls_segment() {
+    let segments = subtitles_keep_their_distance_to_video(core::time::Duration::from_secs(30));
+    assert_eq!(segments, 1, "all subtitles share one segment");
+}
+
+#[test]
+fn live_subtitle_pts_keep_their_distance_to_video_across_ts_hls_segments() {
+    let segments = subtitles_keep_their_distance_to_video(core::time::Duration::from_secs(1));
+    assert!(
+        segments > 2,
+        "the subtitles are spread over {segments} segments"
+    );
+}
+
+fn subtitles_keep_their_distance_to_video(target: core::time::Duration) -> usize {
     let bytes = load(ARTE);
     let sources = source_pids(ARTE);
     let source = demux_source(&bytes, &sources);
@@ -689,13 +703,7 @@ fn live_subtitle_pts_keep_their_distance_to_video_in_one_ts_hls_segment() {
             (pid, pts)
         })
         .collect();
-    let (out, segments) = run_segmenter_at(
-        &bytes,
-        &source,
-        PidPolicy::Preserve,
-        core::time::Duration::from_secs(30),
-    );
-    assert_eq!(segments, 1, "all subtitles share one segment");
+    let (out, segments) = run_segmenter_at(&bytes, &source, PidPolicy::Preserve, target);
     let read = read_back(&out);
     let out_first_video = *read
         .pts_by_pid
@@ -723,4 +731,5 @@ fn live_subtitle_pts_keep_their_distance_to_video_in_one_ts_hls_segment() {
         source_subtitles[&ARTE_SUBTITLE_PIDS[0]].len() >= 2,
         "one subtitle track has at least two timed samples in the segment"
     );
+    segments
 }

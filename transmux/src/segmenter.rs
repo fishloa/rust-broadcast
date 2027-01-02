@@ -417,6 +417,21 @@ impl PendingBuf {
         self.start
     }
 
+    /// Position the front sample is played at. One that states no duration is
+    /// measured by its `dts`, and its place lies after [`start`](Self::start)
+    /// by its distance to the sample before it.
+    #[cfg(feature = "hls")]
+    pub(crate) fn front(&self) -> u64 {
+        let measured_by_dts = |sample: &Sample| {
+            let timing = sample.timing;
+            timing.and_then(|t| t.dts()).is_some() && timing.and_then(|t| t.duration()).is_none()
+        };
+        match self.samples.first() {
+            Some(sample) if measured_by_dts(sample) => self.end_of(1),
+            _ => self.start,
+        }
+    }
+
     /// Position after the last sample pushed.
     pub(crate) fn end(&self) -> u64 {
         self.clock.position()
