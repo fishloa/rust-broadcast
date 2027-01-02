@@ -1708,7 +1708,7 @@ impl StreamingTsHlsSegmenter {
         let carried = || self.tracks.iter().zip(&split_at).filter(|(t, _)| !t.waits);
         let mux_specs: Vec<TrackSpec> = carried().map(|(t, _)| t.spec.clone()).collect();
         let sample_slices: Vec<&[Sample]> = carried().map(|(t, &n)| &t.pending[..n]).collect();
-        let base_dts: Vec<u64> = carried().map(|(t, _)| t.pending.start()).collect();
+        let base_dts: Vec<u64> = carried().map(|(t, _)| t.pending.front()).collect();
         let (bytes, breaks) = mux_tracks_at_continuing(
             &mux_specs,
             &sample_slices,

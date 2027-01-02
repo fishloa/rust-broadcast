@@ -31,14 +31,14 @@ use crate::source::ts_http_pull::TsHttpPull;
 use broadcast_auth::AuthState;
 use broadcast_core::ids::TrackId;
 use broadcast_net::mono_utc::MonoUtc;
-use buffering_runtime::Hint;
+use buffering_runtime::{Hint, instant_micros};
 use rtmp_runtime::target::RTMPS_DEFAULT_PORT;
 use transmux::JumpDetector;
 use transmux::{JoinDecision, Sample, TrackSpec};
 
 use broadcast_common::clock33::Clock27;
 use broadcast_core::stage::Instant;
-use broadcast_core::timescale::Timescale;
+use broadcast_core::timescale::{Rounding, Timescale, rescale};
 
 const SCHEME_HTTP: &str = "http";
 const SCHEME_HTTPS: &str = "https";
@@ -1098,10 +1098,21 @@ impl Session {
             }
             Said::InFlight(bytes) => self.read_ahead.set_in_flight(bytes),
             Said::Restarted => self.playout.reset(),
-            Said::ClockJump => {
-                self.buffer.on_demux_discontinuity(self.now);
-                self.playout.reset();
-                self.jump.note_reset();
+            Said::ClockJump(step) => {
+                let jumps = step.is_none_or(|step| {
+                    let moved = rescale(
+                        i128::from(step.ticks()).abs(),
+                        step.timescale(),
+                        Timescale::MICROS,
+                        Rounding::TowardZero,
+                    );
+                    moved > i128::from(instant_micros(self.config.buffer.jitter.discontinuity))
+                });
+                if jumps {
+                    self.buffer.on_demux_discontinuity(self.now);
+                    self.playout.reset();
+                    self.jump.note_reset();
+                }
             }
             Said::Bytes { payload, media } => {
                 self.payload_bytes = self.payload_bytes.saturating_add(payload as u64);

@@ -117,13 +117,16 @@ pub struct Outcome {
     pub starts: Vec<(u64, u64)>,
     pub pauses: Vec<(u64, PauseReason, Option<u32>)>,
     pub discontinuities: usize,
+    pub discontinuity_times: Vec<u64>,
     pub paused_us: u64,
     pub playing: bool,
     pub log: Vec<Input>,
     pub target: Duration,
+    pub tracks: Vec<(u32, bool)>,
+    pub samples: Vec<(u32, i64)>,
 }
 
-fn play(capture: &Capture, config: Config, tail_us: u64) -> Outcome {
+pub fn play(capture: &Capture, config: Config, tail_us: u64) -> Outcome {
     play_reads(capture, config, tail_us, CHUNK_PACKETS)
 }
 
@@ -169,7 +172,21 @@ pub fn play_until(capture: &Capture, config: Config, tail_us: u64, ends: &[usize
                     held = Some(hold_at_27mhz);
                     out.pauses.push((now, reason, starving_track));
                 }
-                Event::Discontinuity => out.discontinuities += 1,
+                Event::Discontinuity => {
+                    out.discontinuities += 1;
+                    out.discontinuity_times.push(now);
+                }
+                Event::Tracks(specs) => {
+                    for spec in specs {
+                        out.tracks.retain(|(id, _)| *id != spec.track_id.value());
+                        out.tracks
+                            .push((spec.track_id.value(), spec.config.is_video()));
+                    }
+                }
+                Event::Sample { track, sample, .. } => out.samples.push((
+                    track.value(),
+                    sample.timing.and_then(|t| t.pts()).expect("a timed sample"),
+                )),
                 _ => {}
             }
         }

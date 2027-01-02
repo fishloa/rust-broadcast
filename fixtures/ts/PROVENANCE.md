@@ -417,6 +417,15 @@ padding-only tracks 9-10 and 12-13's neighbour); the rest lose the padding sampl
 
 The private `demux-baseline.txt` is re-pinned in the private repo for the same change.
 
+## `demux-baseline.txt` re-pin for a live data sample emitted with no stated duration (#5419)
+
+A PES-carried data track (DVB subtitles, teletext, private data) now emits each sample as soon as
+its PES completes and states no duration, so every `codec=Data` track with timed samples changes
+only its `timing_fnv` (the per-sample `(dts, pts, duration)` hash, where `duration` is now
+absent). Sample counts, first/last timestamps, sync counts, `bytes_fnv`, `start_decode_time`, every
+other track line and every summary line are unchanged. Public sections changed: `france2.ts` track
+4; `m2ts-192.m2ts` track 1; `tnt-5w-12732v-isi6-10s.ts` tracks 12, 14, 17.
+
 ## `h264-two-aac-tones.ts`, `h264-only-testsrc.ts`, `aac-only-tone.ts`
 
 Made with ffmpeg 8.1.2 from its own test sources, own work, MIT OR Apache-2.0 (#5276): 20 s of

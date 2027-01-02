@@ -7,7 +7,7 @@
 //! carries.
 
 use alloc::boxed::Box;
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -17,7 +17,8 @@ use bytes::Bytes;
 
 use crate::error::Result;
 pub use crate::interleave::{InterleaveLimits, InterleaveOrder, InterleaveStage};
-use crate::ir::{Sample, TrackSpec};
+use crate::ir::{CodecConfig, Sample, SampleTiming, TrackSpec};
+use crate::one_behind::{SATURATED_SAMPLE_DURATION, one_behind_span};
 use broadcast_core::ids::TrackId;
 
 /// What a muxer stage is fed.
@@ -144,6 +145,197 @@ pub enum MuxOutput {
     },
     /// A rendered playlist or manifest.
     Text(String),
+}
+
+#[derive(Debug, Default)]
+struct SampleLengthTrack {
+    pid: Option<u16>,
+    held: Option<Sample>,
+    last_ts: Option<i64>,
+    last_gap: u32,
+}
+
+/// Holds a timed data sample with no stated length until the next sample of
+/// its track (or a discontinuity, a removed track, a flush or the end) gives
+/// its length, then hands it on with that span; every sample else passes
+/// through at once and untouched, in order.
+///
+/// Compose it in front of a muxer as [`InterleaveStage`] is composed. A
+/// caller that writes the data tracks of a live source into MP4 or Matroska
+/// needs it, because such a source states no length for a data sample. The
+/// cost is that a data sample waits for the next sample of its track (or one
+/// of the events above) before it leaves.
+#[derive(Debug, Default)]
+pub struct SampleLengthStage {
+    tracks: BTreeMap<TrackId, SampleLengthTrack>,
+    held_order: Vec<TrackId>,
+    out: VecDeque<MuxInput>,
+}
+
+impl SampleLengthStage {
+    /// A stage with no tracks; announce them with [`MuxInput::Track`] before
+    /// feeding their samples.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn register(&mut self, spec: &TrackSpec) {
+        if !matches!(spec.config, CodecConfig::Data { .. }) {
+            self.tracks.remove(&spec.track_id);
+            return;
+        }
+        let state = self.tracks.entry(spec.track_id).or_default();
+        state.pid = spec.source_pid.map(|pid| pid.value());
+    }
+
+    fn push_sample(&mut self, track: TrackId, sample: Sample) -> [Option<Sample>; 2] {
+        let Some(state) = self.tracks.get_mut(&track) else {
+            return [Some(sample), None];
+        };
+        let mut ready: [Option<Sample>; 2] = [None, None];
+        let here = sample_timestamp(&sample);
+        if let Some(mut previous) = state.held.take() {
+            let duration = match (sample_timestamp(&previous), here) {
+                (Some(previous), Some(next)) => {
+                    one_behind_span(i128::from(previous), i128::from(next))
+                        .unwrap_or(SATURATED_SAMPLE_DURATION)
+                }
+                _ => state.last_gap,
+            };
+            set_duration(&mut previous, duration);
+            ready[0] = Some(previous);
+        }
+        if let Some(here) = here {
+            if let Some(previous) = state.last_ts {
+                state.last_gap = one_behind_span(i128::from(previous), i128::from(here))
+                    .unwrap_or(SATURATED_SAMPLE_DURATION);
+            }
+            state.last_ts = Some(here);
+        }
+        let held = here.is_some() && sample.timing.and_then(|timing| timing.duration()).is_none();
+        if held {
+            if !self.held_order.contains(&track) {
+                self.held_order.push(track);
+            }
+            state.held = Some(sample);
+        } else {
+            self.held_order.retain(|&id| id != track);
+            if ready[0].is_some() {
+                ready[1] = Some(sample);
+            } else {
+                ready[0] = Some(sample);
+            }
+        }
+        ready
+    }
+
+    fn flush_tracks(&mut self, track: Option<TrackId>) -> Vec<(TrackId, Sample)> {
+        let mut out = Vec::new();
+        let mut ids = core::mem::take(&mut self.held_order);
+        if track.is_none() {
+            ids.sort_by_key(|id| self.tracks.get(id).and_then(|state| state.pid));
+        }
+        for id in ids {
+            if track.is_some_and(|named| named != id) {
+                self.held_order.push(id);
+                continue;
+            }
+            let Some(state) = self.tracks.get_mut(&id) else {
+                continue;
+            };
+            if let Some(mut held) = state.held.take() {
+                set_duration(&mut held, state.last_gap);
+                out.push((id, held));
+            }
+            state.last_ts = None;
+            state.last_gap = 0;
+        }
+        match track {
+            None => {
+                for state in self.tracks.values_mut() {
+                    state.last_ts = None;
+                    state.last_gap = 0;
+                }
+            }
+            Some(id) => {
+                if let Some(state) = self.tracks.get_mut(&id) {
+                    state.last_ts = None;
+                    state.last_gap = 0;
+                }
+            }
+        }
+        out
+    }
+
+    fn emit_flushed(&mut self, track: Option<TrackId>) {
+        for (track, sample) in self.flush_tracks(track) {
+            self.out.push_back(MuxInput::Sample { track, sample });
+        }
+    }
+}
+
+fn sample_timestamp(sample: &Sample) -> Option<i64> {
+    sample
+        .timing
+        .and_then(|timing| timing.pts().or_else(|| timing.dts()))
+}
+
+fn set_duration(sample: &mut Sample, duration: u32) {
+    let Some(timing) = sample.timing else {
+        return;
+    };
+    let dts = timing.dts().unwrap_or_default();
+    let pts = timing.pts().unwrap_or_default();
+    sample.timing = Some(SampleTiming::timed_with_duration(dts, pts, duration));
+}
+
+impl Stage for SampleLengthStage {
+    type In<'a> = MuxInput;
+    type Out = MuxInput;
+    type Error = crate::Error;
+
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
+        match input {
+            MuxInput::Track(spec) => {
+                let was_data = self.tracks.contains_key(&spec.track_id);
+                let is_data = matches!(spec.config, CodecConfig::Data { .. });
+                if was_data && !is_data {
+                    self.emit_flushed(Some(spec.track_id));
+                }
+                self.register(&spec);
+                self.out.push_back(MuxInput::Track(spec));
+            }
+            MuxInput::Sample { track, sample } => {
+                for sample in self.push_sample(track, sample).into_iter().flatten() {
+                    self.out.push_back(MuxInput::Sample { track, sample });
+                }
+            }
+            MuxInput::Discontinuity { track } => {
+                self.emit_flushed(track);
+                self.out.push_back(MuxInput::Discontinuity { track });
+            }
+            MuxInput::TrackRemoved { track } => {
+                self.emit_flushed(Some(track));
+                self.tracks.remove(&track);
+                self.out.push_back(MuxInput::TrackRemoved { track });
+            }
+            MuxInput::Flush => {
+                self.emit_flushed(None);
+                self.out.push_back(MuxInput::Flush);
+            }
+        }
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Option<Self::Out> {
+        self.out.pop_front()
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        self.emit_flushed(None);
+        Ok(())
+    }
 }
 
 /// One finished media segment.
@@ -488,5 +680,240 @@ mod summary_duration_tests {
     fn large_tick_count_does_not_overflow() {
         let d = summary(u64::MAX, 90_000).duration().unwrap();
         assert!(d > Duration::from_secs(1_000_000_000));
+    }
+}
+
+#[cfg(test)]
+mod sample_length_tests {
+    use super::*;
+    use crate::ir::{DataCarriage, DataIdentity};
+    use broadcast_core::timescale::Timescale;
+
+    fn stage_data_spec(id: u32) -> TrackSpec {
+        TrackSpec::new(
+            TrackId::new(id),
+            Timescale::try_new(90_000).expect("timescale"),
+            CodecConfig::Data {
+                identity: DataIdentity::Ts {
+                    stream_type: 0x06,
+                    descriptors: Vec::new(),
+                    carriage: DataCarriage::Pes,
+                },
+            },
+        )
+    }
+
+    fn stage_video_spec(id: u32) -> TrackSpec {
+        let base = crate::units::avc_track_spec(90_000);
+        TrackSpec::new(TrackId::new(id), base.timescale, base.config)
+    }
+
+    fn stage_timed(byte: u8, ts: i64, duration: Option<u32>) -> Sample {
+        Sample::timed(
+            alloc::vec![byte],
+            ts,
+            ts,
+            duration.and_then(core::num::NonZeroU32::new),
+        )
+    }
+
+    fn stage_untimed(byte: u8) -> Sample {
+        Sample::new(alloc::vec![byte], None, None, None, false).expect("sample")
+    }
+
+    fn stage_durations(samples: &[Sample]) -> Vec<Option<u32>> {
+        samples
+            .iter()
+            .map(|sample| sample.timing.and_then(|timing| timing.duration()))
+            .collect()
+    }
+
+    fn stage_announce(stage: &mut SampleLengthStage, specs: &[TrackSpec]) {
+        for spec in specs {
+            stage
+                .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
+                .expect("track");
+        }
+        while stage.poll().is_some() {}
+    }
+
+    fn stage_samples(stage: &mut SampleLengthStage) -> Vec<(TrackId, Sample)> {
+        let mut out = Vec::new();
+        while let Some(input) = stage.poll() {
+            if let MuxInput::Sample { track, sample } = input {
+                out.push((track, sample));
+            }
+        }
+        out
+    }
+
+    fn stage_feed(
+        stage: &mut SampleLengthStage,
+        track: TrackId,
+        sample: Sample,
+    ) -> Vec<(TrackId, Sample)> {
+        stage
+            .feed(MuxInput::Sample { track, sample }, Instant::ZERO)
+            .expect("sample");
+        stage_samples(stage)
+    }
+
+    #[test]
+    fn three_data_samples_are_held_one_behind_and_flushed_at_end() {
+        let track = TrackId::new(1);
+        let mut stage = SampleLengthStage::new();
+        stage_announce(&mut stage, &[stage_data_spec(1)]);
+        assert!(stage_feed(&mut stage, track, stage_timed(1, 1_000, None)).is_empty());
+        let second = stage_feed(&mut stage, track, stage_timed(2, 1_300, None));
+        assert_eq!(stage_durations(&[second[0].1.clone()]), [Some(300)]);
+        assert_eq!(&second[0].1.data[..], &[1]);
+        let third = stage_feed(&mut stage, track, stage_timed(3, 1_600, None));
+        assert_eq!(stage_durations(&[third[0].1.clone()]), [Some(300)]);
+        assert_eq!(&third[0].1.data[..], &[2]);
+        stage.finish().expect("finish");
+        let end = stage_samples(&mut stage);
+        assert_eq!(end.len(), 1);
+        assert_eq!(end[0].0, track);
+        assert_eq!(stage_durations(&[end[0].1.clone()]), [Some(300)]);
+        assert_eq!(&end[0].1.data[..], &[3]);
+    }
+
+    #[test]
+    fn a_video_sample_passes_at_once_untouched() {
+        let data = TrackId::new(1);
+        let video = TrackId::new(2);
+        let mut stage = SampleLengthStage::new();
+        stage_announce(&mut stage, &[stage_data_spec(1), stage_video_spec(2)]);
+        assert!(stage_feed(&mut stage, data, stage_timed(1, 1_000, None)).is_empty());
+        let ready = stage_feed(&mut stage, video, stage_timed(9, 2_000, None));
+        assert_eq!(ready.len(), 1);
+        assert_eq!(&ready[0].1.data[..], &[9]);
+        assert_eq!(stage_durations(&[ready[0].1.clone()]), [None]);
+        let released = stage_feed(&mut stage, data, stage_timed(2, 1_300, None));
+        assert_eq!(stage_durations(&[released[0].1.clone()]), [Some(300)]);
+        assert_eq!(&released[0].1.data[..], &[1]);
+    }
+
+    #[test]
+    fn an_untimed_sample_passes_and_flushes_with_the_previous_gap() {
+        let track = TrackId::new(1);
+        let mut stage = SampleLengthStage::new();
+        stage_announce(&mut stage, &[stage_data_spec(1)]);
+        stage_feed(&mut stage, track, stage_timed(1, 1_000, None));
+        stage_feed(&mut stage, track, stage_timed(2, 1_500, None));
+        let ready = stage_feed(&mut stage, track, stage_untimed(3));
+        assert_eq!(ready.len(), 2);
+        assert_eq!(&ready[0].1.data[..], &[2]);
+        assert_eq!(
+            stage_durations(&[ready[0].1.clone(), ready[1].1.clone()]),
+            [Some(500), None]
+        );
+        assert_eq!(&ready[1].1.data[..], &[3]);
+    }
+
+    #[test]
+    fn a_stated_length_passes_untouched_after_the_held_sample() {
+        let track = TrackId::new(1);
+        let mut stage = SampleLengthStage::new();
+        stage_announce(&mut stage, &[stage_data_spec(1)]);
+        stage_feed(&mut stage, track, stage_timed(1, 1_000, None));
+        let ready = stage_feed(&mut stage, track, stage_timed(2, 1_400, Some(77)));
+        assert_eq!(
+            stage_durations(&[ready[0].1.clone(), ready[1].1.clone()]),
+            [Some(400), Some(77)]
+        );
+        assert_eq!(&ready[1].1.data[..], &[2]);
+        stage_feed(&mut stage, track, stage_timed(3, 1_600, None));
+        stage.finish().expect("finish");
+        let end = stage_samples(&mut stage);
+        assert_eq!(stage_durations(&[end[0].1.clone()]), [Some(200)]);
+    }
+
+    #[test]
+    fn a_discontinuity_hands_on_the_held_sample() {
+        let track = TrackId::new(1);
+        let mut stage = SampleLengthStage::new();
+        stage_announce(&mut stage, &[stage_data_spec(1)]);
+        stage_feed(&mut stage, track, stage_timed(1, 1_000, None));
+        stage_feed(&mut stage, track, stage_timed(2, 1_400, None));
+        stage
+            .feed(
+                MuxInput::Discontinuity { track: Some(track) },
+                Instant::ZERO,
+            )
+            .expect("discontinuity");
+        let mut flushed = Vec::new();
+        let mut saw_break = false;
+        while let Some(input) = stage.poll() {
+            match input {
+                MuxInput::Sample { track, sample } => flushed.push((track, sample)),
+                MuxInput::Discontinuity { track: named } => {
+                    assert_eq!(named, Some(track));
+                    saw_break = true;
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        assert!(saw_break);
+        assert_eq!(flushed.len(), 1);
+        assert_eq!(stage_durations(&[flushed[0].1.clone()]), [Some(400)]);
+        assert_eq!(&flushed[0].1.data[..], &[2]);
+        stage.finish().expect("finish");
+        assert!(stage_samples(&mut stage).is_empty());
+    }
+
+    #[test]
+    fn two_data_samples_with_the_same_timestamp_state_no_duration() {
+        let track = TrackId::new(1);
+        let mut stage = SampleLengthStage::new();
+        stage_announce(&mut stage, &[stage_data_spec(1)]);
+        assert!(stage_feed(&mut stage, track, stage_timed(1, 1_000, None)).is_empty());
+        let second = stage_feed(&mut stage, track, stage_timed(2, 1_000, None));
+        assert_eq!(stage_durations(&[second[0].1.clone()]), [None]);
+        assert_eq!(&second[0].1.data[..], &[1]);
+        stage.finish().expect("finish");
+        let end = stage_samples(&mut stage);
+        assert_eq!(stage_durations(&[end[0].1.clone()]), [None]);
+        assert_eq!(&end[0].1.data[..], &[2]);
+    }
+
+    #[test]
+    fn flush_and_track_removal_hand_on_held_samples() {
+        let track = TrackId::new(1);
+        let mut stage = SampleLengthStage::new();
+        stage_announce(&mut stage, &[stage_data_spec(1)]);
+        stage_feed(&mut stage, track, stage_timed(1, 1_000, None));
+        stage_feed(&mut stage, track, stage_timed(2, 1_400, None));
+        stage.feed(MuxInput::Flush, Instant::ZERO).expect("flush");
+        let mut saw_flush = false;
+        let mut flushed = Vec::new();
+        while let Some(input) = stage.poll() {
+            match input {
+                MuxInput::Sample { track, sample } => flushed.push((track, sample)),
+                MuxInput::Flush => saw_flush = true,
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        assert!(saw_flush);
+        assert_eq!(stage_durations(&[flushed[0].1.clone()]), [Some(400)]);
+        stage_feed(&mut stage, track, stage_timed(3, 2_000, None));
+        stage_feed(&mut stage, track, stage_timed(4, 2_300, None));
+        stage
+            .feed(MuxInput::TrackRemoved { track }, Instant::ZERO)
+            .expect("remove");
+        let mut saw_removed = false;
+        let mut removed = Vec::new();
+        while let Some(input) = stage.poll() {
+            match input {
+                MuxInput::Sample { track, sample } => removed.push((track, sample)),
+                MuxInput::TrackRemoved { track: named } => {
+                    assert_eq!(named, track);
+                    saw_removed = true;
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        assert!(saw_removed);
+        assert_eq!(stage_durations(&[removed[0].1.clone()]), [Some(300)]);
     }
 }

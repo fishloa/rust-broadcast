@@ -12,7 +12,7 @@ use super::*;
 /// # Memory
 ///
 /// Per-PID PES reassembly + PSI section-reassembly state, one pending
-/// (duration-incomplete) sample per live video/data track, and — until a
+/// (duration-incomplete) sample per live video/MPEG-H track, and — until a
 /// track's codec config first becomes recoverable — a small backlog of that
 /// PID's buffered access units. Every one of these is bounded by the
 /// caller's [`TsDemuxLimits`]: the PES unit buffer by `max_pes_unit_bytes`,
@@ -2341,7 +2341,7 @@ impl StreamingTsDemux {
     /// config never became recoverable (unblocking later-ranked `Parked`
     /// PIDs — mirrors the old batch demuxer's own "never resolved, skip"
     /// conclusion, which likewise needed the whole file), and emits the
-    /// final one-behind pending sample for every live video/data track.
+    /// final one-behind pending sample for every live video/MPEG-H track.
     pub fn finish(&mut self) -> Result<()> {
         let from = self.events.len();
         self.flush_pes_tails()?;

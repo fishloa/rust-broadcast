@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use broadcast_core::damage::DamageKind;
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
+use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
 use dvb_si::tables::pmt::StreamType;
 use mpeg_ts::pid::Pid;
 use transmux::mux_stage::{MuxInput, MuxOutput};
@@ -125,6 +126,8 @@ fn specs_has(specs: &[TrackSpec], track_id: TrackId) -> bool {
 struct ReadBack {
     /// Output sample count per output PID.
     samples_by_pid: BTreeMap<u16, usize>,
+    /// Every output sample's PTS per output PID, in arrival order.
+    pts_by_pid: BTreeMap<u16, Vec<i64>>,
     /// The last PMT's declared components, as the demuxer applied them.
     declared: Vec<DeclaredComponent>,
 }
@@ -133,6 +136,7 @@ fn read_back(ts: &[u8]) -> ReadBack {
     let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut out = ReadBack {
         samples_by_pid: BTreeMap::new(),
+        pts_by_pid: BTreeMap::new(),
         declared: Vec::new(),
     };
     let mut pid_of_track: BTreeMap<u32, u16> = BTreeMap::new();
@@ -145,9 +149,14 @@ fn read_back(ts: &[u8]) -> ReadBack {
                     let pid = spec.source_pid.expect("TS demux sets source_pid").value();
                     pid_of_track.insert(spec.track_id.value(), pid);
                 }
-                DemuxEvent::Sample { track_id, .. } => {
+                DemuxEvent::Sample {
+                    track_id, sample, ..
+                } => {
                     if let Some(&pid) = pid_of_track.get(&track_id.value()) {
                         *out.samples_by_pid.entry(pid).or_default() += 1;
+                        if let Some(pts) = sample.timing.and_then(|t| t.pts()) {
+                            out.pts_by_pid.entry(pid).or_default().push(pts);
+                        }
                     }
                 }
                 DemuxEvent::ProgramDeclared { components, .. } => {
@@ -214,9 +223,24 @@ fn pmt_versions(ts: &[u8]) -> Vec<u8> {
 }
 
 fn run_segmenter(bytes: &[u8], source: &Source, policy: PidPolicy) -> Vec<u8> {
+    run_segmenter_at(
+        bytes,
+        source,
+        policy,
+        core::time::Duration::from_secs(SEGMENT_TARGET_SECS),
+    )
+    .0
+}
+
+fn run_segmenter_at(
+    bytes: &[u8],
+    source: &Source,
+    policy: PidPolicy,
+    target: core::time::Duration,
+) -> (Vec<u8>, usize) {
     let mut seg = StreamingTsHlsSegmenter::new(
         source.specs.clone(),
-        core::time::Duration::from_secs(SEGMENT_TARGET_SECS),
+        target,
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -224,6 +248,30 @@ fn run_segmenter(bytes: &[u8], source: &Source, policy: PidPolicy) -> Vec<u8> {
     .expect("segmenter")
     .with_pid_policy(policy)
     .with_declared_components(source.declared.clone());
+    let mut first_dts = BTreeMap::new();
+    for (track, sample) in &source.samples {
+        if let Some(dts) = sample.timing.and_then(|t| t.dts()) {
+            first_dts.entry(*track).or_insert(dts);
+        }
+    }
+    let clock = Timescale::try_new(90_000).expect("timescale");
+    let anchor = source.specs.iter().find(|s| s.config.is_video());
+    if let Some(anchor) = anchor
+        && let Some(&anchor_first) = first_dts.get(&anchor.track_id)
+    {
+        let anchor_first = rescale_i64(anchor_first, anchor.timescale, clock, Rounding::Floor);
+        for spec in &source.specs {
+            if let Some(&first) = first_dts.get(&spec.track_id) {
+                let first = rescale_i64(first, spec.timescale, clock, Rounding::Floor);
+                let delta = first.saturating_sub(anchor_first);
+                if delta > 0 {
+                    let base = rescale_i64(delta, clock, spec.timescale, Rounding::Floor);
+                    seg.set_start_decode_time(spec.track_id, u64::try_from(base).unwrap_or(0))
+                        .expect("start");
+                }
+            }
+        }
+    }
     for (track, sample) in &source.samples {
         Stage::feed(
             &mut seg,
@@ -237,13 +285,15 @@ fn run_segmenter(bytes: &[u8], source: &Source, policy: PidPolicy) -> Vec<u8> {
     }
     Stage::finish(&mut seg).expect("finish");
     let mut out = Vec::new();
+    let mut segments = 0usize;
     while let Some(item) = Stage::poll(&mut seg) {
         if let MuxOutput::Segment(segment) = item {
+            segments += 1;
             out.extend_from_slice(&segment.bytes);
         }
     }
     let _ = bytes;
-    out
+    (out, segments)
 }
 
 fn assert_output_set(capture: &str, read: &ReadBack, sources: &BTreeSet<u16>) {
@@ -606,4 +656,80 @@ fn announcing_a_declared_pid_later_does_not_bump_pmt_version() {
             "announcing the declared PID must not bump the PMT version"
         );
     }
+}
+
+#[test]
+fn live_subtitle_pts_keep_their_distance_to_video_in_one_ts_hls_segment() {
+    let segments = subtitles_keep_their_distance_to_video(core::time::Duration::from_secs(30));
+    assert_eq!(segments, 1, "all subtitles share one segment");
+}
+
+#[test]
+fn live_subtitle_pts_keep_their_distance_to_video_across_ts_hls_segments() {
+    let segments = subtitles_keep_their_distance_to_video(core::time::Duration::from_secs(1));
+    assert!(
+        segments > 2,
+        "the subtitles are spread over {segments} segments"
+    );
+}
+
+fn subtitles_keep_their_distance_to_video(target: core::time::Duration) -> usize {
+    let bytes = load(ARTE);
+    let sources = source_pids(ARTE);
+    let source = demux_source(&bytes, &sources);
+    let pid_of = |track: TrackId| -> Option<u16> {
+        source
+            .specs
+            .iter()
+            .find(|spec| spec.track_id == track)
+            .and_then(|spec| spec.source_pid)
+            .map(Pid::value)
+    };
+    let source_first_video = source
+        .samples
+        .iter()
+        .find(|(track, _)| pid_of(*track) == Some(ARTE_VIDEO_PID))
+        .and_then(|(_, sample)| sample.timing.and_then(|t| t.pts()))
+        .expect("source video PTS");
+    let source_subtitles: BTreeMap<u16, Vec<i64>> = ARTE_SUBTITLE_PIDS
+        .iter()
+        .map(|&pid| {
+            let pts = source
+                .samples
+                .iter()
+                .filter(|(track, _)| pid_of(*track) == Some(pid))
+                .filter_map(|(_, sample)| sample.timing.and_then(|t| t.pts()))
+                .collect();
+            (pid, pts)
+        })
+        .collect();
+    let (out, segments) = run_segmenter_at(&bytes, &source, PidPolicy::Preserve, target);
+    let read = read_back(&out);
+    let out_first_video = *read
+        .pts_by_pid
+        .get(&ARTE_VIDEO_PID)
+        .and_then(|pts| pts.first())
+        .expect("output video PTS");
+    let mut total = 0usize;
+    for (&pid, wanted) in &source_subtitles {
+        let got = read
+            .pts_by_pid
+            .get(&pid)
+            .unwrap_or_else(|| panic!("subtitle PID {pid:#x}"));
+        assert_eq!(got.len(), wanted.len(), "subtitle PID {pid:#x} count");
+        total += got.len();
+        for (i, (source_pts, out_pts)) in wanted.iter().zip(got).enumerate() {
+            assert_eq!(
+                out_pts - out_first_video,
+                source_pts - source_first_video,
+                "subtitle PID {pid:#x} sample {i}: distance to the first video PTS"
+            );
+        }
+    }
+    assert!(total >= 2, "at least two subtitles");
+    assert!(
+        source_subtitles[&ARTE_SUBTITLE_PIDS[0]].len() >= 2,
+        "one subtitle track has at least two timed samples in the segment"
+    );
+    segments
 }

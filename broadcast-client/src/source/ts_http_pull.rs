@@ -55,11 +55,11 @@ impl TsFeed {
 
     /// What the stream gave, in order.
     pub(crate) fn event(&mut self, said: &mut VecDeque<Said>) -> bool {
-        let Some(item) = self.ts.poll_item() else {
+        let Some((event, step)) = self.ts.poll_item() else {
             return false;
         };
-        let Some(event) = item else {
-            said.push_back(Said::ClockJump);
+        let Some(event) = event else {
+            said.push_back(Said::ClockJump(step));
             return true;
         };
         if matches!(event, Event::Finite { .. }) {

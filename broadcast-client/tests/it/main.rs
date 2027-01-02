@@ -114,6 +114,7 @@ mod rtsp_zero_duration;
 mod segment_inactivity;
 mod send_sync;
 mod server_refused;
+mod small_loss;
 mod smooth_outage;
 mod smooth_pull;
 mod srt;

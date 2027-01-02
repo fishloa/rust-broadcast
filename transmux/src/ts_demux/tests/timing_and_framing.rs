@@ -724,7 +724,7 @@ fn one_behind_duration_is_the_delta_not_the_sum() {
         .collect();
     assert_eq!(durations, alloc::vec![Some(3_000), Some(3_000)]);
 
-    // A data track takes its span from the PTS delta instead.
+    // A track taking its span from the PTS delta (MPEG-H) does the same.
     let mut events = VecDeque::new();
     let mut pending = None;
     let mut last_duration = 0u32;
@@ -1803,4 +1803,76 @@ fn the_first_independent_eac3_frame_skips_dependent_and_bad_crc_frames() {
         Some(0),
         "a good whole frame is accepted with crc"
     );
+}
+
+/// A stamped data PID whose wire decode timestamp steps backwards is still
+/// reported as a per-track timeline break with its damage report, before the
+/// first sample of the new base, and each sample leaves immediately with no
+/// stated duration.
+#[test]
+fn a_data_track_timestamp_step_back_is_reported() {
+    use broadcast_core::damage::DamageKind;
+
+    let (config, timescale, kind) = data_track_config(0x06, &[]);
+    let mut live = LiveTrack {
+        track_id: TrackId::new(7),
+        kind,
+        config,
+        timescale,
+        parameter_sets: ParameterSets::default(),
+        config_header: None,
+        sps_tracker: None,
+        mpeg2_tracker: None,
+        pending_config: None,
+        display: None,
+        suppress_next_display_change: false,
+        damaged_promotion: false,
+        skip_next_reprobe: false,
+        hdr10plus: false,
+        damaged_au: false,
+    };
+    let mut events = VecDeque::new();
+    for stamp in [3_000i128, 2_000] {
+        push_live_au(
+            &mut live,
+            &bytes::Bytes::from_static(&[1, 2, 3]),
+            stamp,
+            stamp,
+            DtsSource::Wire,
+            EventProvenance::default(),
+            None,
+            &mut events,
+        )
+        .expect("a data sample");
+    }
+    let mut break_at = None;
+    for (index, event) in events.iter().enumerate() {
+        if let DemuxEvent::Discontinuity {
+            track,
+            kind: DiscontinuityKind::TimelineReanchored { .. },
+            ..
+        } = event
+        {
+            assert_eq!(*track, Some(TrackId::new(7)));
+            break_at = Some(index);
+        }
+    }
+    let break_at = break_at.expect("the stepped-back data timestamp is reported");
+    assert!(matches!(
+        events.get(break_at + 1),
+        Some(DemuxEvent::Damage(damage))
+            if damage.kind() == DamageKind::TimelineRepaired
+                && damage.location().track() == Some(TrackId::new(7))
+    ));
+    let samples: Vec<(i64, Option<u32>)> = events
+        .iter()
+        .filter_map(|event| match event {
+            DemuxEvent::Sample { track_id, sample } if *track_id == TrackId::new(7) => Some((
+                sample.timing.and_then(|t| t.dts()).expect("timed"),
+                sample.timing.and_then(|t| t.duration()),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(samples, alloc::vec![(3_000, None), (2_000, None)]);
 }

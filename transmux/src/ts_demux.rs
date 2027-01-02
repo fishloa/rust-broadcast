@@ -101,11 +101,13 @@
 //! boundaries: a PES shorter than a header, or a stream whose first PES starts
 //! mid-frame, still resolves the track (a bounded probe window joins the held
 //! tail of earlier access units to the newest one).
-//! Video/data-track sample durations are resolved **one access unit
-//! behind**: the timestamp delta to the *next* access unit (unwrapped DTS
-//! for video, PTS for data — ISO/IEC 13818-1 §2.4.3.7) finalizes the
-//! *previous* sample's duration, with the final sample of a finished stream
-//! reusing the previous duration ([`finish`](StreamingTsDemux::finish)).
+//! Video/MPEG-H sample durations are resolved **one access unit behind**: the
+//! timestamp delta to the *next* access unit (unwrapped DTS for video, PTS for
+//! MPEG-H — ISO/IEC 13818-1 §2.4.3.7) finalizes the *previous* sample's
+//! duration, with the final sample of a finished stream reusing the previous
+//! duration ([`finish`](StreamingTsDemux::finish)). A PES-carried data sample
+//! is emitted as soon as its PES completes, with no stated duration: an opaque
+//! data stream has no frame period to derive one from.
 //!
 //! Any PMT `stream_type` that is not a decoded codec is carried losslessly as
 //! an opaque [`CodecConfig::Data`] track (issues #557/#576) rather than
