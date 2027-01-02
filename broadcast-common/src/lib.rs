@@ -111,6 +111,8 @@
 //! Session and language vocabulary: [`sdp`] (the SDP media-section model),
 //! [`lang`] (ISO 639 to BCP 47, feature `lang`).
 //!
+//! URL text: [`url`] (query appending).
+//!
 //! Bounded input: [`bounded`] (size-limited whole-document reads, `std`),
 //! [`xml`] (the bounded namespace-aware XML tree reader, feature `xml`),
 //! [`xml_chars`] (XML 1.0 character-data checks, limits and the writer,
@@ -143,7 +145,9 @@
 //! - ETSI EN 300 706 V1.2.1 §8.1: the odd-parity protected byte.
 //! - SMPTE ST 336, as constrained for MXF by SMPTE ST 377-1:2019 §6.3: KLV
 //!   triplets and BER lengths.
-//! - RFC 4566 §5.13, §5.14: the SDP media section.
+//! - RFC 4566 §5.13, §5.14: the SDP media section. RFC 3986 §3.4, §3.5:
+//!   query and fragment in URL text; ISO/IEC 23009-1 Annex I.2.3 step 4: the
+//!   query separator.
 //! - RFC 4648: base64. RFC 5646: BCP 47 language tags. XML 1.0 §2.2: the
 //!   `Char` production.
 //!
@@ -209,6 +213,7 @@ pub mod modular;
 pub mod parity;
 pub mod sdp;
 pub mod time;
+pub mod url;
 mod wire_enum;
 #[cfg(feature = "xml")]
 pub mod xml;

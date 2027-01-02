@@ -182,21 +182,8 @@ pub fn representation_candidates(
 pub struct UrlQueryNotUnderstood;
 
 /// Append `query` to `url`: `?` when it has none, `&` when it has one
-/// (Annex I.2.3 step 4).
-#[must_use]
-pub fn append_query(url: &str, query: &str) -> String {
-    let (base, fragment) = match url.split_once('#') {
-        Some((b, f)) => (b, Some(f)),
-        None => (url, None),
-    };
-    let sep = if base.contains('?') { '&' } else { '?' };
-    let mut out = format!("{base}{sep}{query}");
-    if let Some(f) = fragment {
-        out.push('#');
-        out.push_str(f);
-    }
-    out
-}
+/// (Annex I.2.3 step 4). Re-exported from `broadcast_common::url`.
+pub use broadcast_common::url::append_query;
 
 /// One instantiated Annex I parameter (I.3.4/I.3.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
