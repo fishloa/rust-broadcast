@@ -67,7 +67,7 @@ track=0 codec=AVC timescale=90000 samples=66 first_dts=4535553504 first_pts=4535
 track=1 codec=E-AC-3 timescale=48000 samples=83 first_dts=2418925532 first_pts=2418925532 last_dts=2419051484 last_pts=2419051484 syncs=83 bytes_fnv=7f76bd3476a157b8 timing_fnv=de943ad803a51eb7 start_decode_time=2418925532
 track=2 codec=E-AC-3 timescale=48000 samples=83 first_dts=2418925532 first_pts=2418925532 last_dts=2419051484 last_pts=2419051484 syncs=83 bytes_fnv=5575538e5542e503 timing_fnv=de943ad803a51eb7 start_decode_time=2418925532
 track=3 codec=E-AC-3 timescale=48000 samples=82 first_dts=2418925532 first_pts=2418925532 last_dts=2419049948 last_pts=2419049948 syncs=82 bytes_fnv=e8e9ec04e8ba5968 timing_fnv=b04b7cf27699d70d start_decode_time=2418925532
-track=4 codec=Data timescale=90000 samples=2 first_dts=4535791104 first_pts=4535791104 last_dts=4535873904 last_pts=4535873904 syncs=2 bytes_fnv=a9e558c1975ed3fe timing_fnv=b17bccbfce9442b9 start_decode_time=4535791104
+track=4 codec=Data timescale=90000 samples=2 first_dts=4535791104 first_pts=4535791104 last_dts=4535873904 last_pts=4535873904 syncs=2 bytes_fnv=a9e558c1975ed3fe timing_fnv=8fb21fb44a7133d1 start_decode_time=4535791104
 movie_timescale=90000 pcr=113 degraded= skipped=
 file=gulli-opengop.ts
 track=0 codec=AVC timescale=90000 samples=147 first_dts=267120 first_pts=285120 last_dts=792720 last_pts=810720 syncs=5 bytes_fnv=c6eda555d292852c timing_fnv=e319915a1b0aa0bd start_decode_time=267120
@@ -137,7 +137,7 @@ track=3 codec=E-AC-3 timescale=48000 samples=125 first_dts=70784 first_pts=70784
 movie_timescale=90000 pcr=52 degraded= skipped=
 file=m2ts-192.m2ts
 track=0 codec=AVC timescale=90000 samples=25 first_dts=126000 first_pts=133200 last_dts=212400 last_pts=216000 syncs=1 bytes_fnv=0601559f8a9c1677 timing_fnv=9ea700df5a760233 start_decode_time=126000
-track=1 codec=Data timescale=90000 samples=4 first_dts=131280 first_pts=131280 last_dts=215760 last_pts=215760 syncs=4 bytes_fnv=1648077855db752e timing_fnv=38d6924656208952 start_decode_time=131280
+track=1 codec=Data timescale=90000 samples=4 first_dts=131280 first_pts=131280 last_dts=215760 last_pts=215760 syncs=4 bytes_fnv=1648077855db752e timing_fnv=8e31d95816646e1d start_decode_time=131280
 movie_timescale=90000 pcr=13 degraded=sync loss skipped=
 file=m6-discontinuity.ts
 track=0 codec=E-AC-3 timescale=48000 samples=1 first_dts=3956536216 first_pts=3956536216 last_dts=3956536216 last_pts=3956536216 syncs=1 bytes_fnv=b3f274a6e72945aa timing_fnv=f99abbec30faf393 start_decode_time=3956536216
@@ -196,12 +196,12 @@ track=8 codec=E-AC-3 timescale=48000 samples=300 first_dts=263614613 first_pts=2
 track=9 codec=E-AC-3 timescale=48000 samples=300 first_dts=263614613 first_pts=263614613 last_dts=264073877 last_pts=264073877 syncs=300 bytes_fnv=a7d3b045a50ed221 timing_fnv=5a7ec2185e9c9201 start_decode_time=263614613
 track=10 codec=E-AC-3 timescale=48000 samples=296 first_dts=263623829 first_pts=263623829 last_dts=264076949 last_pts=264076949 syncs=296 bytes_fnv=aa757860901a9ca8 timing_fnv=5ad9cd74da868edd start_decode_time=263623829
 track=11 codec=Data timescale=90000 samples=1 first_dts=427891773 first_pts=427891773 last_dts=427891773 last_pts=427891773 syncs=1 bytes_fnv=8b41e64bd5aec5aa timing_fnv=655ae7ec43689eb1 start_decode_time=427891773
-track=12 codec=Data timescale=90000 samples=4 first_dts=485679430 first_pts=485679430 last_dts=486071830 last_pts=486071830 syncs=4 bytes_fnv=501415b9512e8a5f timing_fnv=f6f1f1632b3b6560 start_decode_time=485679430
+track=12 codec=Data timescale=90000 samples=4 first_dts=485679430 first_pts=485679430 last_dts=486071830 last_pts=486071830 syncs=4 bytes_fnv=501415b9512e8a5f timing_fnv=f2cd713b985f15ed start_decode_time=485679430
 track=13 codec=Data timescale=90000 samples=1 first_dts=485711830 first_pts=485711830 last_dts=485711830 last_pts=485711830 syncs=1 bytes_fnv=1e325135af15b63a timing_fnv=cff368fe9fd65a21 start_decode_time=485711830
-track=14 codec=Data timescale=90000 samples=8 first_dts=546891988 first_pts=546891988 last_dts=547561588 last_pts=547561588 syncs=8 bytes_fnv=793945e6d4c10e21 timing_fnv=db50a32fb22b4ef3 start_decode_time=546891988
+track=14 codec=Data timescale=90000 samples=8 first_dts=546891988 first_pts=546891988 last_dts=547561588 last_pts=547561588 syncs=8 bytes_fnv=793945e6d4c10e21 timing_fnv=a21bfd1114ec9c39 start_decode_time=546891988
 track=15 codec=Data timescale=90000 samples=1 first_dts=547332988 first_pts=547332988 last_dts=547332988 last_pts=547332988 syncs=1 bytes_fnv=1e325135af15b63a timing_fnv=31313aa950817895 start_decode_time=547332988
 track=16 codec=Data timescale=90000 samples=1 first_dts=437428992 first_pts=437428992 last_dts=437428992 last_pts=437428992 syncs=1 bytes_fnv=8b41e64bd5aec5aa timing_fnv=65f5792d8def8855 start_decode_time=437428992
-track=17 codec=Data timescale=90000 samples=7 first_dts=494684921 first_pts=494684921 last_dts=495185321 last_pts=495185321 syncs=7 bytes_fnv=e36d347b6d7fc2ca timing_fnv=aee4aac5f39f5971 start_decode_time=494684921
+track=17 codec=Data timescale=90000 samples=7 first_dts=494684921 first_pts=494684921 last_dts=495185321 last_pts=495185321 syncs=7 bytes_fnv=e36d347b6d7fc2ca timing_fnv=685cbdd8792e2111 start_decode_time=494684921
 track=18 codec=Data timescale=90000 samples=1 first_dts=494607521 first_pts=494607521 last_dts=494607521 last_pts=494607521 syncs=1 bytes_fnv=dce293786ae5b1fa timing_fnv=57491dc920d02b1d start_decode_time=494607521
 movie_timescale=90000 pcr=0 degraded=continuity gap,continuity gap skipped=
 file=ts-204-stride-synthetic.ts

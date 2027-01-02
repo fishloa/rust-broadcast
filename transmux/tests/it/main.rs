@@ -321,6 +321,7 @@ mod subtitle_manifests;
 #[cfg(feature = "std")]
 mod subtitle_real_producers;
 mod subtitle_remux;
+mod subtitle_timing;
 #[cfg(all(feature = "rtp", feature = "matroska"))]
 mod sweep_output_golden;
 #[cfg(feature = "std")]
