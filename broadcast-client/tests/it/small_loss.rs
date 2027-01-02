@@ -207,3 +207,26 @@ fn one_audio_track_step_around_the_discontinuity_threshold() {
         assert!(o.playing);
     }
 }
+
+#[test]
+fn an_audio_track_stepping_up_one_frame_and_back_does_not_pause() {
+    let clean = play(&Capture::load(), config(), 0);
+    let mut c = Capture::load();
+    let up = c.pes_start(c.packet_at(10 * SEC), Shift::Audio);
+    let back = c.pes_start(c.packet_at(10 * SEC + 280 * MS), Shift::Audio);
+    let end = c.due.len();
+    const FRAME_TICKS_90K: i64 = 2160;
+    c.shift_media(up, back, FRAME_TICKS_90K, Shift::Audio);
+    c.shift_media(back, end, -FRAME_TICKS_90K, Shift::Audio);
+    let o = play(&c, config(), 0);
+    report("audio +2160 then -2160 after 0.28 s", &o);
+    assert!(o.pauses.is_empty(), "{:?}", o.pauses);
+    assert!(o.playing);
+    for &(track, _) in &clean.tracks {
+        assert_eq!(
+            samples_of(&o, track).len(),
+            samples_of(&clean, track).len(),
+            "track {track} sample count"
+        );
+    }
+}
