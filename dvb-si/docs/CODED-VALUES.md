@@ -1,8 +1,8 @@
 # DVB-SI coded values
 
-[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md) · [Types](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md) · [Tables](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md) · [Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md) · [Scoped Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md) · [Private Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md) · [Carousel](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md) · [Coded Values](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md) · [Standards](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/STANDARDS.md) · [Not Typed](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/NOT-TYPED.md)
+[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README][crate-readme] · [Types][index] · [Tables][tables] · [Descriptors][descriptors] · [Scoped Descriptors][scoped_descriptors] · [Private Descriptors][private_descriptors] · [Carousel][carousel] · [Coded Values][coded_values] · [Standards][standards] · [Not Typed][not_typed]
 
-Enums that name a coded value of the standard. Each has `name()` and `Display` with the standard's label; a value the standard does not allocate is kept in a catch-all variant, so it round-trips. Generated: see the [index](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md).
+Enums that name a coded value of the standard. Each has `name()` and `Display` with the standard's label; a value the standard does not allocate is kept in a catch-all variant, so it round-trips. Generated: see the [index][index].
 
 <!-- BEGIN GENERATED: dvb-si-coded-values (tools/gen-dvbsi-types-doc.py) -->
 | Enum, module, variants |
@@ -143,3 +143,14 @@ Enums that name a coded value of the standard. Each has `name()` and `Display` w
 | [`UntActionType`](https://docs.rs/dvb-si/latest/dvb_si/tables/unt/enum.UntActionType.html)<br>`tables::unt`, 4 variants<br>`Reserved`, `SystemSoftwareUpdate`, `DvbReserved`, `UserDefined` |
 | [`LegacyCharset`](https://docs.rs/dvb-si/latest/dvb_si/text/enum.LegacyCharset.html)<br>`text`, 3 variants<br>`Ksx1001`, `Gb2312`, `Big5` |
 <!-- END GENERATED: dvb-si-coded-values -->
+
+[carousel]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md
+[coded_values]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md
+[descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md
+[index]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md
+[not_typed]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/NOT-TYPED.md
+[private_descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md
+[scoped_descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md
+[standards]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/STANDARDS.md
+[tables]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md

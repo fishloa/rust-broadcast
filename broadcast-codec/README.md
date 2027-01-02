@@ -65,7 +65,7 @@ A complete decoder that turns 16-bit PCM packets into frames is in the crate-roo
 - Applies gapless trim for lossy audio (`TrimStage`, `Registry::trimmed_decoder`).
 - Reports what is available: `Registry::inventory` and `render_inventory`, probing only when asked.
 
-Details, one subject per page: [vocabulary](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/VOCABULARY.md), [driving contract and configuration records](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/CONTRACT.md), [gapless trim](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/GAPLESS-TRIM.md), [providers, selection rule, preferences as text, inventory](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/REGISTRY.md).
+Details, one subject per page: [vocabulary][vocabulary], [driving contract and configuration records][contract], [gapless trim][gapless_trim], [providers, selection rule, preferences as text, inventory][registry].
 
 ## What it does not do
 
@@ -95,3 +95,8 @@ Rust 1.95.0. Not in the CI bare-metal build list.
 ## Licence
 
 MIT OR Apache-2.0, at your option.
+
+[contract]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/CONTRACT.md
+[gapless_trim]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/GAPLESS-TRIM.md
+[registry]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/REGISTRY.md
+[vocabulary]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/VOCABULARY.md

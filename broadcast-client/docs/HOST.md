@@ -1,4 +1,4 @@
-[broadcast-client: host contract](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/HOST.md) · [broadcast-client README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/README.md) · [docs.rs](https://docs.rs/broadcast-client) · Other pages: [sources](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/SOURCES.md) · [host contract](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/HOST.md) · [control and DASH](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md) · [mutation tables](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/MUTATION-TABLES.md)
+[broadcast-client: host contract][host] · [broadcast-client README][crate-readme] · [docs.rs](https://docs.rs/broadcast-client) · Other pages: [sources][sources] · [host contract][host] · [control and DASH][control] · [mutation tables][mutation_tables]
 
 ## Host contract
 
@@ -107,3 +107,9 @@
 - `Event::AuthRequired::resource_metadata` is chosen by the server that sent the challenge: validate it
   (https, expected host, no private/loopback address) before fetching it.
 - After a fatal `Event::Error` the session emits nothing further.
+
+[control]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/README.md
+[host]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/HOST.md
+[mutation_tables]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/MUTATION-TABLES.md
+[sources]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/SOURCES.md

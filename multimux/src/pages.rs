@@ -5,30 +5,39 @@
 //! [`inputs`], [`outputs`], [`security`], [`admin_api`], [`recording`],
 //! [`production`] and [`standards`].
 
+#[doc = include_str!("../docs/rustdoc-links.md")]
 #[doc = include_str!("../docs/GETTING-STARTED.md")]
 pub mod getting_started {}
 
+#[doc = include_str!("../docs/rustdoc-links.md")]
 #[doc = include_str!("../docs/CONFIGURATION.md")]
 pub mod configuration {}
 
+#[doc = include_str!("../docs/rustdoc-links.md")]
 #[doc = include_str!("../docs/INPUTS.md")]
 pub mod inputs {}
 
+#[doc = include_str!("../docs/rustdoc-links.md")]
 #[doc = include_str!("../docs/OUTPUTS.md")]
 pub mod outputs {}
 
+#[doc = include_str!("../docs/rustdoc-links.md")]
 #[doc = include_str!("../docs/SECURITY.md")]
 pub mod security {}
 
+#[doc = include_str!("../docs/rustdoc-links.md")]
 #[doc = include_str!("../docs/ADMIN-API.md")]
 pub mod admin_api {}
 
+#[doc = include_str!("../docs/rustdoc-links.md")]
 #[doc = include_str!("../docs/RECORDING.md")]
 pub mod recording {}
 
+#[doc = include_str!("../docs/rustdoc-links.md")]
 #[doc = include_str!("../docs/PRODUCTION.md")]
 pub mod production {}
 
+#[doc = include_str!("../docs/rustdoc-links.md")]
 #[doc = include_str!("../docs/STANDARDS.md")]
 pub mod standards {}
 

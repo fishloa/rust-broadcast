@@ -684,7 +684,7 @@ def render(m):
 
     # index
     t = ["# ISO BMFF, QuickTime and HEIF box reference", "",
-         "What the [`isobmff`](../isobmff/README.md) crate types: every box, sample entry, item property, sample group and codec configuration record, "
+         "What the [`isobmff`][crate-readme] crate types: every box, sample entry, item property, sample group and codec configuration record, "
          "with its four-character code, Rust type, fields and standard. Generated from the crate's source; do not edit by hand "
          f"(`python3 {SCRIPT}`, checked by `--check` in CI).", ""]
     body = []
@@ -692,7 +692,7 @@ def render(m):
     body.append("")
     body.append(f"- **{tot[1]}** four-character codes are *structures*: a Rust type parses and writes the box, entry, property or group, field by field.")
     body.append(f"- **{tot[2]}** are *identifiers*: a value of a typed enum (a brand, a handler type, a scheme, an item or grouping type) that names something, with no body of its own.")
-    body.append(f"- {tot[3]} listed in the coverage tables are *not typed* by anything the generator can find; [the not-typed page](mp4-boxes/not-typed.md) says which and why.")
+    body.append(f"- {tot[3]} listed in the coverage tables are *not typed* by anything the generator can find; [the not-typed page][not_typed] says which and why.")
     body.append(f"- The MP4 Registration Authority publishes {reg_rows} codes in {len(m['tables'])} tables. {reg_typed} of those rows are typed by the crate, {reg_na} are not ISOBMFF structures (reserved, removed) "
                 f"and {reg_unheld} are defined by documents this repository does not hold. {nots} more typed codes are in no table (a vendor or specification-only code), and a few codes play two roles "
                 f"(a box that is also a QuickTime atom), so the {tot[0]} entries below are counted per role.")
@@ -719,7 +719,7 @@ def render(m):
             n = sum(len(t["held"]) + len(t["unheld"]) + len(t["na"]) for t in m["tables"])
         else:
             n = len(m["rows_by_page"].get(slug, []))
-        body.append(f"| [{title}](mp4-boxes/{slug}.md) | {blurb} | {n} |")
+        body.append(f"| [{title}][{slug.replace('-', '_')}] | {blurb} | {n} |")
     body.append("")
     body.append("## What \"typed\" means here")
     body.append("")
@@ -740,7 +740,7 @@ def render(m):
         if slug in ("not-typed",):
             continue
         rows = m["rows_by_page"].get(slug, [])
-        lines = [f"# {title}", "", f"{blurb} Generated: see the [index](../MP4-BOXES.md).", ""]
+        lines = [f"# {title}", "", f"{blurb} Generated: see the [index][index].", ""]
         b = []
         if slug == "identifiers":
             for kind in IDENT_KINDS:
@@ -806,7 +806,7 @@ def render(m):
 
     nt = ["# What is held but not typed", "",
           "Every MP4RA code the crate does not type, from the pinned partition in `isobmff::coverage::mp4ra`. "
-          f"Generated: see the [index](../MP4-BOXES.md).", ""]
+          f"Generated: see the [index][index].", ""]
     b = []
     if m["not_typed_codes"]:
         b += ["## Listed as typed, but nothing parses them", "",
@@ -857,16 +857,18 @@ def splice_block(text: str, name: str, block: str) -> str:
 def main():
     m = build()
     base = BLOB + "isobmff/docs/"
-    page_links = [("Index", base + "BOXES.md")] + [(t, f"{base}boxes/{sl}.md") for sl, t, _ in PAGES]
-    nav = ("[isobmff on docs.rs](https://docs.rs/isobmff) · [README](" + BLOB + "isobmff/README.md) · "
-           + " · ".join(f"[{t}]({u})" for t, u in page_links))
+    mods = [("index", "BOXES.md")] + [(sl.replace("-", "_"), f"boxes/{sl}.md") for sl, _, _ in PAGES]
+    defs = {"crate-readme": BLOB + "isobmff/README.md"}
+    defs.update({name: base + rel for name, rel in mods})
+    def_block = "\n".join(f"[{name}]: {defs[name]}" for name in sorted(defs))
+    nav = ("[isobmff on docs.rs](https://docs.rs/isobmff) · [README][crate-readme] · "
+           + " · ".join(f"[{'Index' if sl == 'index' else PAGE_TITLE[next(s for s, t, _ in PAGES if s.replace('-', '_') == sl)]}][{sl}]" for sl, _ in mods))
     outs = {}
     for k, v in render(m).items():
         key = "isobmff/docs/BOXES.md" if k == "MP4-BOXES.md" else "isobmff/docs/" + k.replace("mp4-boxes/", "boxes/")
-        v = v.replace("(../MP4-BOXES.md)", "(" + base + "BOXES.md)").replace("(mp4-boxes/", "(" + base + "boxes/")
-        v = v.replace("(../isobmff/README.md)", "(" + BLOB + "isobmff/README.md)").replace("(../isobmff/docs/COVERAGE.md)", "(" + base + "COVERAGE.md)")
+        v = v.replace("(../isobmff/docs/COVERAGE.md)", "(" + base + "COVERAGE.md)")
         v = v.replace("\n\n", "\n\n" + nav + "\n\n", 1)
-        outs[key] = v
+        outs[key] = v.rstrip("\n") + "\n\n" + def_block + "\n"
     counts = m["counts"]
     tt = m["totals"]
     rows = ["| Area | Codes | Fields, types, standards |", "|---|---|---|"]
@@ -874,21 +876,22 @@ def main():
         if slug == "not-typed":
             continue
         n = len(m["rows_by_page"].get(slug, []))
-        rows.append(f"| {title} | {n} | [boxes/{slug}.md](" + base + f"boxes/{slug}.md) |")
+        rows.append(f"| {title} | {n} | [boxes/{slug}.md][{slug.replace('-', '_')}] |")
     blurb = (f"**{tt['structs']}** four-character codes are typed as structures (a Rust type parses and writes the box field by field) and **{tt['idents']}** as identifiers "
              f"(values of a typed enum: brands, handler types, item and grouping types). {tt['notyped']} listed in the coverage tables are not typed by anything. "
              f"Of the {tt['reg_rows']} codes the MP4 Registration Authority publishes, {tt['reg_typed']} are typed, {tt['reg_na']} are not ISOBMFF structures and {tt['reg_unheld']} "
              f"are defined by documents this repository does not hold; {tt['nots']} typed codes are in no registry table. "
              f"A field kept as bytes is shown with its type. Rust type, fields and standard clause for each code, generated from the source: "
-             f"[BOXES.md](" + base + "BOXES.md).\n\n" + "\n".join(rows))
+             f"[BOXES.md][index].\n\n" + "\n".join(rows))
     rp = TARGET / "isobmff" / "README.md"
     outs["isobmff/README.md"] = splice_block(rp.read_text(encoding="utf-8"), "mp4-boxes-readme", blurb)
-    mods = [("index", "BOXES.md")] + [(sl.replace("-", "_"), f"boxes/{sl}.md") for sl, _, _ in PAGES]
     rs = ["//! Generated by `tools/gen-mp4-boxes-doc.py`; do not edit.", "//!",
           "//! The reference pages of the typed boxes, built into the documentation so they read on docs.rs.", ""]
     for name, f in mods:
-        rs += [f'#[doc = include_str!("../docs/{f}")]', f"pub mod {name} {{}}", ""]
+        rs += ['#[doc = include_str!("../docs/rustdoc-links.md")]', f'#[doc = include_str!("../docs/{f}")]', f"pub mod {name} {{}}", ""]
     outs["isobmff/src/pages.rs"] = "\n".join(rs)
+    links = ["[crate-readme]: crate"] + [f"[{name}]: crate::pages::{name}" for name, _ in mods]
+    outs["isobmff/docs/rustdoc-links.md"] = "\n".join(sorted(links)) + "\n"
     stale = []
     for rel, new in outs.items():
         path = TARGET / rel

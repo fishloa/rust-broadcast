@@ -22,16 +22,16 @@ the module map, feature flags and spec citations.
 ## What is typed
 
 <!-- BEGIN GENERATED: dvb-si-types-readme (tools/gen-dvbsi-types-doc.py) -->
-**31** table sections and **246** descriptors are typed: each parses into a struct whose fields are the syntax elements of the standard and writes back byte for byte; a field kept as bytes is marked in the pages. A tag the crate does not parse comes back as an `Unknown` variant with its bytes. Rust type, fields and standard clause for each, generated from the source: [TYPES.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md).
+**31** table sections and **246** descriptors are typed: each parses into a struct whose fields are the syntax elements of the standard and writes back byte for byte; a field kept as bytes is marked in the pages. A tag the crate does not parse comes back as an `Unknown` variant with its bytes. Rust type, fields and standard clause for each, generated from the source: [TYPES.md][index].
 
 | Area | Types | Fields, types, standards |
 |---|---|---|
-| Tables: every `table_id` the crate parses | 31 | [TABLES.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md) |
-| Descriptors: `descriptor_tag`, `descriptor_tag_extension` and MPEG-2 extension descriptors | 172 | [DESCRIPTORS.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md) |
-| Scoped descriptors: AIT, INT, UNT, RNT and data-carousel descriptor namespaces | 63 | [SCOPED-DESCRIPTORS.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md) |
-| Private descriptors: descriptors valid only under a `private_data_specifier` | 11 | [PRIVATE-DESCRIPTORS.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md) |
-| Data carousel: DSM-CC and BIOP messages | 12 | [CAROUSEL.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md) |
-| Coded values: enums with spec labels | 135 | [CODED-VALUES.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md) |
+| Tables: every `table_id` the crate parses | 31 | [TABLES.md][tables] |
+| Descriptors: `descriptor_tag`, `descriptor_tag_extension` and MPEG-2 extension descriptors | 172 | [DESCRIPTORS.md][descriptors] |
+| Scoped descriptors: AIT, INT, UNT, RNT and data-carousel descriptor namespaces | 63 | [SCOPED-DESCRIPTORS.md][scoped_descriptors] |
+| Private descriptors: descriptors valid only under a `private_data_specifier` | 11 | [PRIVATE-DESCRIPTORS.md][private_descriptors] |
+| Data carousel: DSM-CC and BIOP messages | 12 | [CAROUSEL.md][carousel] |
+| Coded values: enums with spec labels | 135 | [CODED-VALUES.md][coded_values] |
 
 Tables: `0x00` Program association table · `0x01` Conditional access table · `0x02` Program map table · `0x03` Transport stream description table · `0x04–0x05, 0x08` ISO/IEC 14496 section · `0x06` Metadata section · `0x09` Green access unit section message · `0x3A–0x3F` DSM-CC sections · `0x3E` MPE datagram section · `0x40–0x41` Network information table · `0x42, 0x46` Service description table · `0x4A` Bouquet association table · `0x4B` Update notification table · `0x4C` IP/MAC notification table · `0x4D` Satellite access table · `0x4E–0x6F` Event information table · `0x70` Time and date table · `0x71` Running status table · `0x72` Stuffing table · `0x73` Time offset table · `0x74` Application information table · `0x75` Container table section · `0x76` Related content table · `0x77` Content identifier table · `0x78` MPE-FEC section · `0x79` Resolution provider notification table · `0x7A` MPE-IFEC section · `0x7B` Protection message sections · `0x7C` Downloadable font information section · `0x7E` Discontinuity information table · `0x7F` Selection information table.
 <!-- END GENERATED: dvb-si-types-readme -->
@@ -64,7 +64,7 @@ Tables: `0x00` Program association table · `0x01` Conditional access table · `
   [`dvb-conformance`](https://crates.io/crates/dvb-conformance).
 - Guess. A field whose syntax lives in a standard the project does not hold stays a byte slice and is
   documented as such; codes a standard allocates but the crate does not type are listed in
-  [NOT-TYPED.md](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/NOT-TYPED.md),
+  [NOT-TYPED.md][not_typed],
   never silently half-decoded.
 
 ## Quick start
@@ -112,9 +112,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## More
 
-- [Guide](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/GUIDE.md): which API to use for what, a whole-capture example, private descriptors in their scope.
-- [Standards](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/STANDARDS.md): the editions implemented and counts per area; [codes not typed](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/NOT-TYPED.md).
-- [Design notes](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESIGN.md): zero-copy parse, reserved bits, checked serializers, dispatch lists.
+- [Guide][guide]: which API to use for what, a whole-capture example, private descriptors in their scope.
+- [Standards][standards]: the editions implemented and counts per area; [codes not typed][not_typed].
+- [Design notes][design]: zero-copy parse, reserved bits, checked serializers, dispatch lists.
 - The same pages are in the crate's documentation as `dvb_si::pages`.
 
 ## Feature flags
@@ -154,3 +154,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 MSRV **1.95.0** (the workspace `rust-version`; CI tests it). Licensed under either of MIT or
 Apache-2.0, at your option. The vendored TSDuck registry data in `registries/` is BSD-2-Clause
 (see [`registries/README.md`](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/registries/README.md)).
+
+[carousel]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md
+[coded_values]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md
+[descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md
+[design]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESIGN.md
+[guide]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/GUIDE.md
+[index]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md
+[not_typed]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/NOT-TYPED.md
+[private_descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md
+[scoped_descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md
+[standards]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/STANDARDS.md
+[tables]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md

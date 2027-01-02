@@ -1,6 +1,6 @@
 # broadcast-codec: gapless trim
 
-[broadcast-codec README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/README.md) · [docs.rs](https://docs.rs/broadcast-codec) · Other pages: [contract](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/CONTRACT.md) · [registry](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/REGISTRY.md) · [vocabulary](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/VOCABULARY.md)
+[broadcast-codec README][crate-readme] · [docs.rs](https://docs.rs/broadcast-codec) · Other pages: [contract][contract] · [registry][registry] · [vocabulary][vocabulary]
 
 ## Gapless trim
 
@@ -52,4 +52,7 @@ frame's `pts` is in the stream's time base; removing `n` samples at
 `sample_rate` advances it by `n * time_base / sample_rate` ticks, truncated
 toward zero (`broadcast_core::timescale::rescale_i64`).
 
-
+[contract]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/CONTRACT.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/README.md
+[registry]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/REGISTRY.md
+[vocabulary]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/VOCABULARY.md

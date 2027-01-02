@@ -68,7 +68,7 @@ assert!(matches!(Header::parse(&wire[..2]), Err(WireError::BufferTooShort(_))));
 - The streaming `Stage` contract and a nanosecond monotonic `Instant` (`stage`).
 - `Profile`, the class of deployment a limit preset is sized for.
 
-Every module is listed in [docs/MODULES.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/docs/MODULES.md).
+Every module is listed in [docs/MODULES.md][modules].
 
 ## What it does not do
 
@@ -76,7 +76,7 @@ Every module is listed in [docs/MODULES.md](https://github.com/fishloa/rust-broa
 - It carries no CRC, no 33-bit clock arithmetic, no XML reader and no HTTP helpers. These are in `broadcast-common` and `broadcast-net`.
 - It has no error enum for formats: only the cross-cutting kinds (short buffer, field overflow, CRC mismatch, invalid sync, limit exceeded). Each crate wraps them in its own `Error`.
 - It chooses no limit, timeout or retry count; no limit struct has a `Default`.
-- The API is not frozen. This is `0.1`; the intent is to freeze at `1.0`. See [docs/STABILITY.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/docs/STABILITY.md).
+- The API is not frozen. This is `0.1`; the intent is to freeze at `1.0`. See [docs/STABILITY.md][stability].
 
 ## Standards
 
@@ -102,3 +102,6 @@ Rust 1.95.0, shared by the workspace.
 ## Licence
 
 MIT OR Apache-2.0, at your option.
+
+[modules]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/docs/MODULES.md
+[stability]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/docs/STABILITY.md

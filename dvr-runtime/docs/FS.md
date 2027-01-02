@@ -1,6 +1,6 @@
 # dvr-runtime: the `fs` adapter
 
-[dvr-runtime README](https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/README.md) · [docs.rs](https://docs.rs/dvr-runtime) · Other pages: [format](https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/FORMAT.md) · [reader](https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/READER.md) · [writer](https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/WRITER.md)
+[dvr-runtime README][crate-readme] · [docs.rs](https://docs.rs/dvr-runtime) · Other pages: [format][format] · [reader][reader] · [writer][writer]
 
 `fs::FsRecorder` executes the writer's plans on `std::fs` and is the only
 driver of the writer: `poll(now, now_wall)` passes monotonic time and the wall
@@ -17,3 +17,7 @@ by the caller's `CacheLimits`, and a small index entry for every period, so a
 segment lookup reads at most one playlist however long the archive is. It
 lists the directory again only when that changed.
 
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/README.md
+[format]: https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/FORMAT.md
+[reader]: https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/READER.md
+[writer]: https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/WRITER.md

@@ -424,12 +424,16 @@ pub use user_data::{AfdSignal, PictureUserData, afd_from_t35_payload, bar_data_f
 #[cfg(doc)]
 /// Reference pages of this crate, the same files as `docs/` in the repository.
 pub mod pages {
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/EXAMPLES.md")]
     pub mod examples {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/FACTS-ONLY.md")]
     pub mod facts_only {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/MODULES.md")]
     pub mod modules {}
+    #[doc = include_str!("../docs/rustdoc-links.md")]
     #[doc = include_str!("../docs/STANDARDS.md")]
     pub mod editions {}
 }

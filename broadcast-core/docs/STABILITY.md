@@ -1,6 +1,6 @@
 # broadcast-core stability
 
-[broadcast-core README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/README.md) · [docs.rs](https://docs.rs/broadcast-core) · Other pages: [modules](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/docs/MODULES.md)
+[broadcast-core README][crate-readme] · [docs.rs](https://docs.rs/broadcast-core) · Other pages: [modules][modules]
 
 This is `0.1`: the API is **not yet frozen**. It is meant to freeze at
 `1.0`, as the stable floor the wire-format crates build on. What `1.0` will
@@ -19,3 +19,6 @@ promise:
 
 `Display` text is diagnostic and outside the promise. Before `1.0`,
 additions are still possible as reviewed edits of the pin.
+
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/README.md
+[modules]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-core/docs/MODULES.md

@@ -1,6 +1,6 @@
 # dvr-runtime: the on-disk format
 
-[dvr-runtime README](https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/README.md) · [docs.rs](https://docs.rs/dvr-runtime) · Other pages: [fs](https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/FS.md) · [reader](https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/READER.md) · [writer](https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/WRITER.md)
+[dvr-runtime README][crate-readme] · [docs.rs](https://docs.rs/dvr-runtime) · Other pages: [fs][fs] · [reader][reader] · [writer][writer]
 
 One directory per archive, one period per media file:
 
@@ -29,3 +29,7 @@ and the `X-DVB-*` attributes.
 Every line is produced and read by `broadcast-hls`; this crate never
 assembles tag text by hand.
 
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/README.md
+[fs]: https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/FS.md
+[reader]: https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/READER.md
+[writer]: https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/WRITER.md

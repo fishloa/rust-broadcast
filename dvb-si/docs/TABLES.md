@@ -1,8 +1,8 @@
 # DVB-SI tables
 
-[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md) · [Types](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md) · [Tables](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md) · [Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md) · [Scoped Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md) · [Private Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md) · [Carousel](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md) · [Coded Values](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md) · [Standards](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/STANDARDS.md) · [Not Typed](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/NOT-TYPED.md)
+[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README][crate-readme] · [Types][index] · [Tables][tables] · [Descriptors][descriptors] · [Scoped Descriptors][scoped_descriptors] · [Private Descriptors][private_descriptors] · [Carousel][carousel] · [Coded Values][coded_values] · [Standards][standards] · [Not Typed][not_typed]
 
-31 section types. Generated: see the [index](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md).
+31 section types. Generated: see the [index][index].
 
 <!-- BEGIN GENERATED: dvb-si-tables (tools/gen-dvbsi-types-doc.py) -->
 | table_id | What it is, standard | Fields |
@@ -39,3 +39,14 @@
 | 0x7E | **Discontinuity information table**<br>[`DitSection`](https://docs.rs/dvb-si/latest/dvb_si/tables/dit/struct.DitSection.html)<br>read + write<br><sub>ETSI EN 300 468 V1.20.1 §7.1.1</sub> | `transition_flag`: `bool`<br><sub>round trip: `reserved_future_use`:<br>&emsp;`ReservedOnes<DIT_RESERVED_BITS>`, `bits`: [`SectionBits`](https://docs.rs/dvb-si/latest/dvb_si/tables/struct.SectionBits.html)</sub> |
 | 0x7F | **Selection information table**<br>[`SitSection`](https://docs.rs/dvb-si/latest/dvb_si/tables/sit/struct.SitSection.html)<br>read + write<br><sub>ETSI EN 300 468 §7.1.2</sub> | `table_id_extension`: `u16`<br>`version_number`: `u8`<br>`current_next_indicator`: `bool`<br>`section_number`: `u8`<br>`last_section_number`: `u8`<br>`transmission_info_descriptors`:<br>&emsp;[`DescriptorLoop`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/any/struct.DescriptorLoop.html)`<'a>`<br>`services`: `Vec<`[`SitService`](https://docs.rs/dvb-si/latest/dvb_si/tables/sit/struct.SitService.html)`<'a>>`<br><sub>round trip: `bits`: [`SectionBits`](https://docs.rs/dvb-si/latest/dvb_si/tables/struct.SectionBits.html), `reserved_transmission_info_loop_length`:<br>&emsp;`ReservedOnes<RESERVED_TRANSMISSION_INFO_LEN_BITS>`</sub> |
 <!-- END GENERATED: dvb-si-tables -->
+
+[carousel]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md
+[coded_values]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md
+[descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md
+[index]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md
+[not_typed]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/NOT-TYPED.md
+[private_descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md
+[scoped_descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md
+[standards]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/STANDARDS.md
+[tables]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md

@@ -1,6 +1,6 @@
 # transmux coverage
 
-[transmux: standards, containers and codecs](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md) · [transmux README](https://github.com/fishloa/rust-broadcast/blob/main/transmux/README.md) · [docs.rs](https://docs.rs/transmux) · Other pages: [transcoding (the codec feature)](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CODEC.md) · [command-line packager](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CLI.md)
+[transmux: standards, containers and codecs][coverage] · [transmux README][crate-readme] · [docs.rs](https://docs.rs/transmux) · Other pages: [transcoding (the codec feature)][codec] · [command-line packager][cli]
 
 ## Standards supported
 
@@ -99,3 +99,7 @@ Header parse and the container box only; no encode or decode.
 - **Payload plug-ins:** `payload::PayloadRegistry` holds caller-registered `PayloadDecoder`s and runs the first one that claims a data-track sample, rendering named `PayloadValue`s (`payload::PayloadScalar`). The crate ships no plug-in; `media-doctor` carries the MISB ST 0601 one.
 - **Helpers:** `frag_offsets` (the single `trun`/`tfhd` sample-offset resolver shared by demux, decrypt and validator), NAL conversion Annex B and length-prefixed, `is_keyframe_nal`.
 
+[cli]: https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CLI.md
+[codec]: https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CODEC.md
+[coverage]: https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/transmux/README.md

@@ -43,7 +43,7 @@ assert_eq!(doc, parse_str(std::str::from_utf8(&canonical)?, &limits)?);
 - Writes a canonical document built from typed fields only; it never echoes source bytes.
 - Decrypts AES-256-CBC content keys with HMAC-SHA512 verification, from document and MAC keys the caller supplies (`crypto::decrypt_content_key`).
 
-Pages: [coverage by clause](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/COVERAGE.md), [reader and writer](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/READER-WRITER.md), [decryption and the key-to-KID binding](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/DECRYPTION.md), [testing](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/TESTING.md).
+Pages: [coverage by clause][coverage], [reader and writer][reader_writer], [decryption and the key-to-KID binding][decryption], [testing][testing].
 
 ## What it does not do
 
@@ -60,7 +60,7 @@ Pages: [coverage by clause](https://github.com/fishloa/rust-broadcast/blob/main/
 | DASH-IF CPIX 2.3, section 6.1.3 | `ds:Signature`: its id and reference URI | read | signing and verifying; the writer never emits a signature |
 | DASH-IF CPIX 2.3, sections 6.1.2 and 6.1.4 | Content-key decryption: AES-256-CBC with HMAC-SHA512, from caller-supplied delivery data | decrypt | encrypting a content key |
 
-By design: no licence fetch, no media playback. The clause table is in [COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/COVERAGE.md).
+By design: no licence fetch, no media playback. The clause table is in [COVERAGE.md][coverage].
 
 ## Feature flags
 
@@ -81,3 +81,8 @@ Rust 1.95.0.
 ## Licence
 
 MIT OR Apache-2.0, at your option.
+
+[coverage]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/COVERAGE.md
+[decryption]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/DECRYPTION.md
+[reader_writer]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/READER-WRITER.md
+[testing]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/TESTING.md

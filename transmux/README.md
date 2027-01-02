@@ -7,7 +7,7 @@ Any-to-any media **container** muxing hub. Demux TS, fMP4/CMAF, progressive MP4,
 
 ## What it does / what it does not
 
-**Does:** parse containers into one streaming IR and write it into any other container, so every input composes with every output except the codecs a container has no published carriage for (Vorbis outside WebM/Matroska; AV1, VP9, Opus, FLAC and subtitles in TS; the [coverage matrix](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md) lists each). Around that it provides streaming segmenters (CMAF, LL-HLS parts, TS-HLS, LL-DASH chunks), IR timeline transforms (rebase, offset, discontinuity gap, splice and concat for SSAI, trick-play track derivation), CENC (`cenc`, `cens`, `cbc1`, `cbcs`) decrypt and encrypt with DASH and HLS DRM signalling, HLS Sample-AES, RTP and RTCP packetising with SDP helpers, KLV metadata, and a structural fMP4/CMAF conformance validator. A `cli`-gated `transmux` binary wires it into a packager.
+**Does:** parse containers into one streaming IR and write it into any other container, so every input composes with every output except the codecs a container has no published carriage for (Vorbis outside WebM/Matroska; AV1, VP9, Opus, FLAC and subtitles in TS; the [coverage matrix][coverage] lists each). Around that it provides streaming segmenters (CMAF, LL-HLS parts, TS-HLS, LL-DASH chunks), IR timeline transforms (rebase, offset, discontinuity gap, splice and concat for SSAI, trick-play track derivation), CENC (`cenc`, `cens`, `cbc1`, `cbcs`) decrypt and encrypt with DASH and HLS DRM signalling, HLS Sample-AES, RTP and RTCP packetising with SDP helpers, KLV metadata, and a structural fMP4/CMAF conformance validator. A `cli`-gated `transmux` binary wires it into a packager.
 
 AV1 subsample encryption follows the AV1 ISO Media binding v1.3.0 §4.1.
 Callers supply the OBU/tile walk bounds with `EncryptConfig::with_av1_limits`;
@@ -27,7 +27,7 @@ refused for VP9 under `SubsamplePolicy::Video` as for AV1.
 
 ## Standards, containers and codecs
 
-The standards table, input x output matrix and codec matrix are in [COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md), with the verified cell-by-cell CLI evidence and the carriage exceptions. Two pages cover one subject each: [transcoding (the codec feature)](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CODEC.md) and the [command-line packager](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CLI.md).
+The standards table, input x output matrix and codec matrix are in [COVERAGE.md][coverage], with the verified cell-by-cell CLI evidence and the carriage exceptions. Two pages cover one subject each: [transcoding (the codec feature)][codec] and the [command-line packager][cli].
 
 ## Features
 
@@ -44,9 +44,9 @@ The standards table, input x output matrix and codec matrix are in [COVERAGE.md]
 | `captions` | yes | Caption presence detection (`caption_detect`): the `cc_data()` triplet walk and the CEA-608/708 service decoders from `cc-data`. |
 | `cpix` | no | `cpix::plan`: DASH-IF CPIX 2.3 usage rules choose one content key per track and yield the KID, key, scheme, IV, `pssh` boxes and the `KeyMap` the CENC stages take, over `broadcast-cpix`; implies `std` and `cenc`. Every document needs the caller's `TrustedTransport`, because CPIX signatures are not verified. |
 | `sample-aes` | no | HLS Sample-AES and whole-segment AES-128; implies `cenc` and `hls`. |
-| `codec` | no | The codec seam in the pipeline: `TranscodeStage` over `broadcast-codec`'s `Decoder`/`Encoder` traits, and the `TrackSpec` <-> `CodecParameters` conversions. Adds a dependency on that crate only — never on a codec. Not implied by `cli` or any other feature. See [transcoding](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CODEC.md). |
+| `codec` | no | The codec seam in the pipeline: `TranscodeStage` over `broadcast-codec`'s `Decoder`/`Encoder` traits, and the `TrackSpec` <-> `CodecParameters` conversions. Adds a dependency on that crate only — never on a codec. Not implied by `cli` or any other feature. See [transcoding][codec]. |
 | `motion-imagery-metadata` | no | `Sample::misb()`, a lazy typed MISB ST 0601 view of a KLV sample through the `motion-imagery-metadata` crate. Off by default: no container path decodes a payload unless the caller asks. |
-| `cli` | no | The `transmux` binary (`clap`, `container-probe`; implies `std` and every container spoke). See [command-line packager](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CLI.md). |
+| `cli` | no | The `transmux` binary (`clap`, `container-probe`; implies `std` and every container spoke). See [command-line packager][cli]. |
 
 Every container spoke is a feature, so a consumer that repackages fMP4 or TS only
 can turn the rest off: `features = ["std"]` with `default-features = false`
@@ -215,3 +215,7 @@ Depends on `broadcast-common` (`Parse`/`Serialize` and the `Stage` contract), `b
 ## MSRV and licence
 
 MSRV 1.95.0. Licensed under MIT OR Apache-2.0.
+
+[cli]: https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CLI.md
+[codec]: https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CODEC.md
+[coverage]: https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md

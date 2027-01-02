@@ -80,10 +80,10 @@ With the `fs` feature the host loop is `FsRecorder::poll(now, now_wall)`, which 
 
 ## What it does
 
-- Defines the on-disk format: one directory per archive, one period per media file (`pN.m4s` or `pN.ts`), indexed by an HLS Media Playlist (`pN.m3u8`) with two vendor tags and a programme `EXT-X-DATERANGE`. [Format](https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/FORMAT.md)
-- `ArchiveWriter` turns each input into an ordered `Plan` of `StoreOp`s that commits only on `complete(Done)`, and rolls a period on a first segment, sequence gap, target duration, byte budget, playlist size, init change, period duration and programme transition. [Writer](https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/WRITER.md)
-- `read` parses a period, merges the archive with the live tail, cuts the DVR window and checks byte ranges; `recover` rescans an fMP4 period after a lost playlist. [Reader](https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/READER.md)
-- With `fs`: `FsRecorder`, `RecorderSlot` (directory lock, retry, handover, final flush), `enforce_retention` and `FsArchive` (cached reads). [The fs adapter](https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/FS.md)
+- Defines the on-disk format: one directory per archive, one period per media file (`pN.m4s` or `pN.ts`), indexed by an HLS Media Playlist (`pN.m3u8`) with two vendor tags and a programme `EXT-X-DATERANGE`. [Format][format]
+- `ArchiveWriter` turns each input into an ordered `Plan` of `StoreOp`s that commits only on `complete(Done)`, and rolls a period on a first segment, sequence gap, target duration, byte budget, playlist size, init change, period duration and programme transition. [Writer][writer]
+- `read` parses a period, merges the archive with the live tail, cuts the DVR window and checks byte ranges; `recover` rescans an fMP4 period after a lost playlist. [Reader][reader]
+- With `fs`: `FsRecorder`, `RecorderSlot` (directory lock, retry, handover, final flush), `enforce_retention` and `FsArchive` (cached reads). [The fs adapter][fs]
 - Every playlist line is produced and read by `broadcast-hls`; this crate never assembles tag text by hand.
 
 ## What it does not do
@@ -127,3 +127,8 @@ Rust 1.95.0.
 ## Licence
 
 MIT OR Apache-2.0, at your option.
+
+[format]: https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/FORMAT.md
+[fs]: https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/FS.md
+[reader]: https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/READER.md
+[writer]: https://github.com/fishloa/rust-broadcast/blob/main/dvr-runtime/docs/WRITER.md

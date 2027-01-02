@@ -1,6 +1,6 @@
 # broadcast-codec: providers, selection, preferences, inventory
 
-[broadcast-codec README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/README.md) · [docs.rs](https://docs.rs/broadcast-codec) · Other pages: [contract](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/CONTRACT.md) · [gapless trim](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/GAPLESS-TRIM.md) · [vocabulary](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/VOCABULARY.md)
+[broadcast-codec README][crate-readme] · [docs.rs](https://docs.rs/broadcast-codec) · Other pages: [contract][contract] · [gapless trim][gapless_trim] · [vocabulary][vocabulary]
 
 ## Providers and the registry
 
@@ -144,3 +144,7 @@ that does not recognise a key returns `CodecError::Refused` naming that key.
 A provider never ignores an unknown key: silently dropping a setting encodes
 something other than what the caller asked for.
 
+[contract]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/CONTRACT.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/README.md
+[gapless_trim]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/GAPLESS-TRIM.md
+[vocabulary]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/VOCABULARY.md

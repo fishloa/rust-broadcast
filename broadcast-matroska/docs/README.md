@@ -1,9 +1,9 @@
 # broadcast-matroska docs
 
-[broadcast-matroska README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/README.md) · [docs.rs](https://docs.rs/broadcast-matroska) · Other pages: [coverage](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/COVERAGE.md) · [testing](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/TESTING.md)
+[broadcast-matroska README][crate-readme] · [docs.rs](https://docs.rs/broadcast-matroska) · Other pages: [coverage][coverage] · [testing][testing]
 
-- [COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/COVERAGE.md): modules and the elements each holds.
-- [TESTING.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/TESTING.md): the round-trip gate and the oracles.
+- [COVERAGE.md][coverage]: modules and the elements each holds.
+- [TESTING.md][testing]: the round-trip gate and the oracles.
 
 Standards:
 
@@ -16,3 +16,7 @@ Standards:
   `private/specs-verified/mpeg/transmux/webm/ebml-matroska.md`.
 
 The standards are transcribed in the private companion repository; nothing is copied into the public tree.
+
+[coverage]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/COVERAGE.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/README.md
+[testing]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/TESTING.md
