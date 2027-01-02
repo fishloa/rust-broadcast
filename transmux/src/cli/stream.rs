@@ -145,6 +145,7 @@ pub(crate) type DecryptKeys = Option<core::convert::Infallible>;
 
 pub(crate) struct CliStream {
     kind: Kind,
+    lengths: crate::mux_stage::SampleLengthStage,
     interleave: InterleaveStage,
     /// Present when the input's earliest decode time is negative (B-frame
     /// lead-in): no output states a negative decode time, so every track
@@ -341,6 +342,8 @@ impl CliStream {
                 Kind::Progressive(Box::new(stage))
             }
         };
+        let mut lengths = crate::mux_stage::SampleLengthStage::new();
+        announce_tracks(&mut lengths, &specs)?;
         let mut interleave = InterleaveStage::new(
             interleave_limits(),
             if matches!(opts.format, OutputFormat::Hls | OutputFormat::LlHls) {
@@ -349,7 +352,9 @@ impl CliStream {
                 InterleaveOrder::Arrival
             },
         );
-        announce_tracks(&mut interleave, &specs)?;
+        while let Some(input) = lengths.poll() {
+            interleave.feed(input, Instant::ZERO)?;
+        }
         while interleave.poll().is_some() {}
         let origin = starts.origin(&specs);
         let rebase =
@@ -367,6 +372,7 @@ impl CliStream {
             .collect();
         Ok(Self {
             kind,
+            lengths,
             interleave,
             rebase,
             specs,
@@ -406,8 +412,7 @@ impl CliStream {
         if self.decrypt.is_some() {
             self.drain_decrypt(None)?;
         }
-        self.interleave
-            .feed(MuxInput::Discontinuity { track }, Instant::ZERO)?;
+        self.feed_lengths(MuxInput::Discontinuity { track })?;
         self.drain_order(emit)
     }
 
@@ -485,13 +490,19 @@ impl CliStream {
         self.drain_order(emit)
     }
 
+    fn feed_lengths(&mut self, input: MuxInput) -> CliResult<()> {
+        self.lengths.feed(input, Instant::ZERO)?;
+        while let Some(input) = self.lengths.poll() {
+            self.interleave.feed(input, Instant::ZERO)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn interleave_sample(&mut self, track: TrackId, sample: Sample) -> CliResult<()> {
         if !self.specs.iter().any(|kept| kept.track_id == track) {
             return Ok(());
         }
-        self.interleave
-            .feed(MuxInput::Sample { track, sample }, Instant::ZERO)?;
-        Ok(())
+        self.feed_lengths(MuxInput::Sample { track, sample })
     }
 
     /// Collect the decrypt stage's output and interleave the samples it
@@ -534,11 +545,11 @@ impl CliStream {
                 if self.specs.contains(&spec) {
                     return Ok(());
                 }
-                self.interleave.feed(MuxInput::Track(spec), Instant::ZERO)?;
+                self.feed_lengths(MuxInput::Track(spec))?;
                 self.drain_order(emit)
             }
             other => {
-                self.interleave.feed(other, Instant::ZERO)?;
+                self.feed_lengths(other)?;
                 self.drain_order(emit)
             }
         }
@@ -705,6 +716,10 @@ impl CliStream {
     }
 
     pub(crate) fn finish(&mut self, emit: &mut dyn Emit) -> CliResult<()> {
+        self.lengths.finish()?;
+        while let Some(input) = self.lengths.poll() {
+            self.interleave.feed(input, Instant::ZERO)?;
+        }
         self.interleave.finish()?;
         self.drain_order(emit)?;
         if self.interleave.degraded_releases() > 0 {
