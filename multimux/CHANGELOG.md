@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Fixed
+
+- The admin API no longer shuts the origin down when its Ctrl-C/SIGTERM watcher ends without a signal: a handler that could not be installed, or a watcher that failed, made both listeners close while the origin was still running and reset the requests in flight (#5395).
 
 ## [0.25.0] - 2027-01-01
 ### Fixed
