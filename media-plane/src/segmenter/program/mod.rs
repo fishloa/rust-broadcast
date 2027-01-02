@@ -75,7 +75,10 @@
 //! all) is the addressing question `crate::route`'s own module doc records
 //! options for.
 
+mod drive;
 mod places;
+
+pub use drive::{SegmenterHost, drive_program_segmenters, finish_segmenter, pump_segmenter};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
@@ -3688,5 +3691,7 @@ fn leader_parts(seg: &mut LlHlsSegmenter) -> Vec<LeaderPart> {
         .collect()
 }
 
+#[cfg(test)]
+mod drive_tests;
 #[cfg(test)]
 mod tests;
