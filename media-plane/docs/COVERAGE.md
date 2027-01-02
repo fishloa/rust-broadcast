@@ -1,6 +1,6 @@
 # media-plane
 
-[media-plane README](https://github.com/fishloa/rust-broadcast/blob/main/media-plane/README.md) · [docs.rs](https://docs.rs/media-plane)
+[media-plane README][crate-readme] · [docs.rs](https://docs.rs/media-plane)
 
 [![Crates.io](https://img.shields.io/crates/v/media-plane.svg)](https://crates.io/crates/media-plane)
 [![docs.rs](https://img.shields.io/docsrs/media-plane)](https://docs.rs/media-plane)
@@ -170,3 +170,5 @@ Depends on `broadcast-core` (`Stage`, `Instant`, `Demand`, `TrackId`), `transmux
 ## MSRV and licence
 
 MSRV 1.95.0. Licensed under MIT OR Apache-2.0.
+
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/media-plane/README.md

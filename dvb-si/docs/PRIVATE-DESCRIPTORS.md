@@ -1,8 +1,8 @@
 # DVB-SI private descriptors
 
-[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md) · [Types](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md) · [Tables](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md) · [Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md) · [Scoped Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md) · [Private Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md) · [Carousel](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md) · [Coded Values](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md) · [Standards](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/STANDARDS.md) · [Not Typed](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/NOT-TYPED.md)
+[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README][crate-readme] · [Types][index] · [Tables][tables] · [Descriptors][descriptors] · [Scoped Descriptors][scoped_descriptors] · [Private Descriptors][private_descriptors] · [Carousel][carousel] · [Coded Values][coded_values] · [Standards][standards] · [Not Typed][not_typed]
 
-Descriptors defined under a `private_data_specifier` (or a registration descriptor). They are parsed only when the caller opts in through `DescriptorRegistry`; the scope column says which specifier. Generated: see the [index](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md).
+Descriptors defined under a `private_data_specifier` (or a registration descriptor). They are parsed only when the caller opts in through `DescriptorRegistry`; the scope column says which specifier. Generated: see the [index][index].
 
 <!-- BEGIN GENERATED: dvb-si-private-descriptors (tools/gen-dvbsi-types-doc.py) -->
 | Tag | What it is, standard | Fields |
@@ -19,3 +19,14 @@ Descriptors defined under a `private_data_specifier` (or a registration descript
 | 0x86 | **China caption service descriptor**<br>[`ChinaCaptionServiceDescriptor`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/china_caption_service/struct.ChinaCaptionServiceDescriptor.html)<br>read + write · scope: none — explicit, PDS-agnostic opt-in<br><sub>GY/T 270-2013 clause 6.4 (Table 8, character sets Table 9), tag 0x86</sub> | `services`: `Vec<`[`ChinaCaptionService`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/china_caption_service/struct.ChinaCaptionService.html)`>`<br>`caption_service_pid`: `Pid`<br><sub>round trip: `reserved_head`: `ReservedOnes<3>`, `reserved_pid`: `ReservedOnes<3>`</sub> |
 | 0xB0 | **DOVI video stream descriptor**<br>[`DoviVideoStreamDescriptor`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/dovi_video_stream/struct.DoviVideoStreamDescriptor.html)<br>read + write · scope: none — explicit, PDS-agnostic opt-in; bytes kept: `extension`<br><sub>Dolby Vision MPEG-2 TS carriage of a Dolby Vision configuration record (Dolby Vision Streams Within the MPEG-2 Transport Stream Format, Table 3-2 …</sub> | `version_major`: `u8`<br>`version_minor`: `u8`<br>`profile`: `u8`<br>`level`: `u8`<br>`rpu_present`: `bool`<br>`el_present`: `bool`<br>`bl_present`: `bool`<br>`dependency_pid`: `Option<u16>`<br>`dependency_reserved`: `u8`<br>`bl_signal_compatibility_id`: `u8`<br>`extension`: `Vec<u8>`<br><sub>round trip: `reserved`: `u8`</sub> |
 <!-- END GENERATED: dvb-si-private-descriptors -->
+
+[carousel]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md
+[coded_values]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md
+[descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md
+[index]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md
+[not_typed]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/NOT-TYPED.md
+[private_descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md
+[scoped_descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md
+[standards]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/STANDARDS.md
+[tables]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md

@@ -1,6 +1,6 @@
 # multimux: inputs
 
-[multimux README](https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md) · [docs.rs](https://docs.rs/multimux) · Other pages: [Getting started](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md) · [Configuration](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md) · **Inputs** · [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md) · [Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md) · [Admin API](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md) · [Recording](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md) · [Production](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md) · [Standards](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md)
+[multimux README][crate-readme] · [docs.rs](https://docs.rs/multimux) · Other pages: [Getting started][getting_started] · [Configuration][configuration] · **Inputs** · [Outputs][outputs] · [Security][security] · [Admin API][admin_api] · [Recording][recording] · [Production][production] · [Standards][standards]
 
 After this page you can configure any input `multimux` accepts: the smallest working example,
 the keys it takes, and what to do when it does not deliver.
@@ -381,7 +381,7 @@ What the sender gets back:
   segment sent before them gets the header refused.
 - Not covered: TLS on the listener (put a reverse proxy in front), redundant ingest sources.
 - The route fails if the stream carries codecs an output cannot carry; see
-  [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md).
+  [Outputs][outputs].
 
 ## `dashif_interface2`
 
@@ -476,6 +476,16 @@ A source that loses or cannot read media reports it: counted as
 once, then one summary line per `damage_log_interval_secs`), and shown in the admin route status
 as `source_error` for a source that does not deliver. `damage_policy` on the route decides
 what a report means; see
-[Production](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md).
+[Production][production].
 A refused login, a wrong path and no answer are `multimux_source_failures_total{route,cause}`
 with `cause` `login_refused`, `not_found`, `config` or `other`.
+
+[admin_api]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md
+[configuration]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md
+[getting_started]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md
+[outputs]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md
+[production]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md
+[recording]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md
+[security]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md
+[standards]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md

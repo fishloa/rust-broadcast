@@ -39,7 +39,7 @@ assert_eq!((reply.first, reply.last, reply.complete_length), (240, 255, Some(256
 - Behind features: `http_date`, `url_ref`, `mono_utc`, `range_conv`, and `udp_bind`, the one applier of `UdpOptions` to a real socket.
 - It moved out of `broadcast-common` so a change to a retry schedule or an HTTP helper no longer forces a major release on every parser crate.
 
-Every module: [docs/MODULES.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-net/docs/MODULES.md).
+Every module: [docs/MODULES.md][modules].
 
 ## What it does not do
 
@@ -81,3 +81,5 @@ Rust 1.95.0. In the CI bare-metal (`no_std`) build list.
 ## Licence
 
 MIT OR Apache-2.0, at your option.
+
+[modules]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-net/docs/MODULES.md

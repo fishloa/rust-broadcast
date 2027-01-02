@@ -1,4 +1,4 @@
-[dash-runtime: mutation tables](https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/MUTATION-TABLES.md) · [dash-runtime README](https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/README.md) · [docs.rs](https://docs.rs/dash-runtime) · Other pages: [the client](https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/CLIENT.md) · [standards and coverage](https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/COVERAGE.md)
+[dash-runtime: mutation tables][mutation_tables] · [dash-runtime README][crate-readme] · [docs.rs](https://docs.rs/dash-runtime) · Other pages: [the client][client] · [standards and coverage][coverage]
 
 # dash-runtime mutation tables
 
@@ -228,3 +228,8 @@ Survivors:
 - M55 (`a > utc` to `a >= utc` for the first-segment wake): equivalent; at equality the segment is already available and the lane is then evaluated as ready on the next pass.
 
 Rows of DESIGN 8.4 not repeated here: `$Number$`, Timeline and URLs are in the core table, Containers and the Period/URL rows of the static client in the static client's table; the adapter-level `Retry-After` row belongs to the `broadcast-client` adapter (W-e).
+
+[client]: https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/CLIENT.md
+[coverage]: https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/COVERAGE.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/README.md
+[mutation_tables]: https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/MUTATION-TABLES.md

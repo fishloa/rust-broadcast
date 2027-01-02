@@ -1,6 +1,6 @@
 # dash-runtime coverage
 
-[dash-runtime: coverage and standards](https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/COVERAGE.md) · [README](https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/README.md) · [docs.rs](https://docs.rs/dash-runtime) · Other pages: [mutation tables](https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/MUTATION-TABLES.md)
+[dash-runtime: coverage and standards][coverage] · [README][crate-readme] · [docs.rs](https://docs.rs/dash-runtime) · Other pages: [mutation tables][mutation_tables]
 
 ## Standards supported
 
@@ -21,3 +21,7 @@
 | RFC 8470 | `425 Too Early` is classified as not yet available for a live presentation | client | nothing |
 | ISO/IEC 14496-12:2026, 8.8.4 and 8.14.3 | The structural check of a segment (`moof` then `mdat`, complete, through `container-probe`) and `sidx` ranges (through `isobmff`) | check | an index that points at another index |
 | W3C XML Schema Part 2 (2004), 3.2.7 | `xs:dateTime`: the subset in `private/specs-verified/dash/docs-specs/xs-datetime-subset.md` | read | years outside 0001 to 9999; the time zone is not kept |
+
+[coverage]: https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/COVERAGE.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/README.md
+[mutation_tables]: https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/MUTATION-TABLES.md

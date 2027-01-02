@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `segmenter::program`: the programme segmenter loop moved here from `multimux`: `SegmenterHost`, `drive_program_segmenters`, `pump_segmenter` and `finish_segmenter`. A host supplies the segmenter events, the audio follower part targets and each programme's media start after a reconnect, and receives the parts and segments produced (#5422).
 
+### Documentation
+
+- Links between the pages of the documentation stay on docs.rs (#5417).
+
 ## [0.17.0] - 2027-01-01
 ### Fixed
 
