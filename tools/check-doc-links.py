@@ -20,7 +20,10 @@ and the rules of docs/DOC-STANDARD.md, "Where a page lives and how it links":
   6. a docs.rs URL of a workspace crate starts with the crate's module name and,
      with --rustdoc, names a page and an anchor of the built documentation;
   7. every Markdown page under <crate>/docs/ is reached from the crate's README
-     and, unless it carries `<!-- audience: contributors -->`, from its rustdoc.
+     and, unless it carries `<!-- audience: contributors -->`, from its rustdoc;
+  8. a GitHub URL to a page the same crate shows in its rustdoc (its included
+     pages and its README) is only allowed as a reference definition whose name
+     is also defined in that crate's `docs/rustdoc-links.md`.
 
 Checks 3 to 7 skip records of the past (CHANGELOG.md, docs/history/,
 docs/release-notes/, docs/superpowers/). A crate named in DEBT still has findings
@@ -231,6 +234,8 @@ DOCS_RS_URL = re.compile(r"https://docs\.rs/([A-Za-z0-9_-]+)(?:/latest(?:/([^\s)
 INCLUDE = re.compile(r"doc\s*=\s*include_str!\(\s*\"([^\"]+\.md)\"\s*\)")
 INLINE_LINK = re.compile(r"\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 LINK_DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*<?(\S+?)>?\s*$", re.M)
+DEF_LINE = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*<?(\S+?)>?\s*$")
+RUSTDOC_LINKS = "rustdoc-links.md"
 INTRA_DOC = re.compile(r"(?<![\]\w!])\[(`[^`\]]+`)\](?![\[(:])")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1[`~]*\s*$", re.M | re.S)
 CODE_SPAN = re.compile(r"(`+)(?!`).+?(?<!`)\1(?!`)", re.S)
@@ -445,6 +450,8 @@ def check_included_page(tree: Tree, source: str, crate: str, rel: str) -> list[s
         return [f"{source}: rustdoc includes a missing file: {rel}"]
     if excluded_from_package(tree.crates[crate], rel.removeprefix(crate + "/")):
         out.append(f"{source}: rustdoc includes a file the package excludes: {rel}")
+    if rel.endswith("/docs/" + RUSTDOC_LINKS):
+        return out
     text = tree.text(rel)
     prose = without_code(text)
     for target in link_targets(text):
@@ -458,6 +465,26 @@ def check_included_page(tree: Tree, source: str, crate: str, rel: str) -> list[s
     for name in INTRA_DOC.findall(FENCE.sub("", text)):
         if name not in defined:
             out.append(f"{rel}: intra-doc link is dead on GitHub: [{name}]")
+    return out
+
+
+def check_rustdoc_link_references(
+    tree: Tree, rel: str, text: str, shown: set[str], names: set[str], links_rel: str
+) -> list[str]:
+    """Rule 8: links to a rustdoc page of this crate are reference definitions named in rustdoc-links.md."""
+    out = []
+    for line in without_code(text).splitlines():
+        m = DEF_LINE.match(line)
+        if m:
+            name, target = m.group(1), m.group(2)
+            found = repo_target(target, rel)
+            if found and found[0] in shown and name not in names:
+                out.append(f"{rel}: reference definition `{name}` is not defined in {links_rel}")
+            continue
+        for m in REPO_URL.finditer(line):
+            found = repo_target(m.group(0), rel)
+            if found and found[0] in shown:
+                out.append(f"{rel}: GitHub URL to a rustdoc page is not a reference definition: {m.group(0)}")
     return out
 
 
@@ -484,7 +511,7 @@ def check_crate(tree: Tree, crate: str, sources: dict[str, str]) -> list[str]:
         for target in link_targets(tree.text(readme)):
             if is_file_link(target):
                 out.append(f"{readme}: relative link in a crate README, write the full URL: {target}")
-    included = set()
+    included: dict[str, str] = {}
     rustdoc_pages = []
     for rel, source in sources.items():
         shown = doc_text(source)
@@ -494,15 +521,29 @@ def check_crate(tree: Tree, crate: str, sources: dict[str, str]) -> list[str]:
                 out.append(f"{rel}: relative link is dead on docs.rs: {target}")
         for name in rustdoc_includes(source):
             page = posixpath.normpath(posixpath.join(posixpath.dirname(rel), name))
-            if page not in included:
-                included.add(page)
-                out += check_included_page(tree, rel, crate, page)
-    pages = [f for f in tree.files if f.startswith(f"{crate}/docs/") and f.endswith(".md")]
+            included.setdefault(page, rel)
+    links_rel = f"{crate}/docs/{RUSTDOC_LINKS}"
+    names = {name for name, _ in LINK_DEFINITION.findall(tree.text(links_rel))} if tree.exists(links_rel) else set()
+    shown_pages = {p for p in included if not p.endswith("/docs/" + RUSTDOC_LINKS)}
+    if readme in tree.files:
+        shown_pages.add(readme)
+    for page, source in included.items():
+        out += check_included_page(tree, source, crate, page)
+        if not page.endswith("/docs/" + RUSTDOC_LINKS) and tree.exists(page):
+            out += check_rustdoc_link_references(tree, page, tree.text(page), shown_pages, names, links_rel)
+    if readme in tree.files:
+        out += check_rustdoc_link_references(tree, readme, tree.text(readme), shown_pages, names, links_rel)
+    for rel, source in sources.items():
+        out += check_rustdoc_link_references(tree, rel, doc_text(source), shown_pages, names, links_rel)
+    pages = [
+        f for f in tree.files
+        if f.startswith(f"{crate}/docs/") and f.endswith(".md") and not f.endswith("/docs/" + RUSTDOC_LINKS)
+    ]
     if not pages:
         return out
     from_readme = reached_from(tree, [(readme, tree.text(readme))]) if readme in tree.files else set()
-    shown_pages = [(p, tree.text(p)) for p in included if p in tree.files]
-    from_rustdoc = included | reached_from(tree, rustdoc_pages + shown_pages)
+    included_texts = [(p, tree.text(p)) for p in included if p in tree.files]
+    from_rustdoc = set(included) | reached_from(tree, rustdoc_pages + included_texts)
     for page in sorted(pages):
         if page not in from_readme:
             out.append(f"{page}: not reached from {readme}")

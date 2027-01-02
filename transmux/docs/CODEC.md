@@ -1,4 +1,4 @@
-[transmux: transcoding (the codec feature)](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CODEC.md) · [transmux README](https://github.com/fishloa/rust-broadcast/blob/main/transmux/README.md) · [docs.rs](https://docs.rs/transmux) · Other pages: [command-line packager](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CLI.md) · [standards, containers and codecs](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md)
+[transmux: transcoding (the codec feature)][codec] · [transmux README][crate-readme] · [docs.rs](https://docs.rs/transmux) · Other pages: [command-line packager][cli] · [standards, containers and codecs][coverage]
 
 The crate still never encodes or decodes media. What the `codec` feature adds is
 the *place* a codec plugs in, so adding one later is additive:
@@ -40,3 +40,8 @@ Where a caller inserts a stage between the demuxer and a muxer:
 ```toml
 transmux = { version = "0.35", features = ["serde"] }
 ```
+
+[cli]: https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CLI.md
+[codec]: https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CODEC.md
+[coverage]: https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/transmux/README.md

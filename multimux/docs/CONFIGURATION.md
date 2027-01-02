@@ -1,6 +1,6 @@
 # multimux: configuration
 
-[multimux README](https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md) · [docs.rs](https://docs.rs/multimux) · Other pages: [Getting started](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md) · **Configuration** · [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md) · [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md) · [Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md) · [Admin API](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md) · [Recording](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md) · [Production](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md) · [Standards](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md)
+[multimux README][crate-readme] · [docs.rs](https://docs.rs/multimux) · Other pages: [Getting started][getting_started] · **Configuration** · [Inputs][inputs] · [Outputs][outputs] · [Security][security] · [Admin API][admin_api] · [Recording][recording] · [Production][production] · [Standards][standards]
 
 After this page you can write a configuration file: one object for the server, a list of
 routes, each route one input and its outputs, and the defaults and limits that apply to both.
@@ -53,9 +53,9 @@ One object in the file is the server: the `config` object.
 | `playlist_name` | `"media.m3u8"` | Name of the media playlist under `/{name}/`. Must end in `.m3u8`, contain no slash, and not be `master.m3u8` or `iframe.m3u8`. |
 | `program_date_time` | `"arrival"` | Where live HLS playlists get `EXT-X-PROGRAM-DATE-TIME`: `"arrival"` (wall clock at arrival) or `"off"` (none). |
 | `hold_cold_playlist` | `true` | Hold a media-playlist request made before the first segment closes until one closes (`503` after the blocking-reload timeout). `false` answers at once with what exists. |
-| `output_auth` | none | One credential for every media output. See [Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md). |
-| `admin` | none | The admin listener. See [Admin API](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md). |
-| `allow_open_ingest` | `false` | Allow an input that accepts any publisher on a non-loopback address. See [Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md). |
+| `output_auth` | none | One credential for every media output. See [Security][security]. |
+| `admin` | none | The admin listener. See [Admin API][admin_api]. |
+| `allow_open_ingest` | `false` | Allow an input that accepts any publisher on a non-loopback address. See [Security][security]. |
 | `request_timeout_secs` | `10.0` | Per-request HTTP timeout, in seconds. Must exceed `blocking_wait_timeout_secs` and 5. |
 | `max_concurrent_requests` | `4096` | Requests served at once across every route. Over it a request waits `concurrency_queue_timeout_secs`, then gets `503`. |
 | `max_concurrent_requests_per_ip` | none | Requests one client address may hold at once (IPv6 by /64). None leaves the whole pool open to one address. |
@@ -73,7 +73,7 @@ One object in the file is the server: the `config` object.
 | `reconnect_max_wait_secs` | `30.0` | Longest wait before an input is opened again. |
 | `reconnect_growth` | `2.0` | Factor each further wait is multiplied by. Must be at least 1. |
 | `blocking_wait_timeout_secs` | `5.0` | How long a request may wait for a part, segment or playlist not yet written. |
-| `damage_log_interval_secs` | `10.0` | How often damage reports are summarised in the log. See [Production](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md). |
+| `damage_log_interval_secs` | `10.0` | How often damage reports are summarised in the log. See [Production][production]. |
 | `max_ingest_pes_unit_bytes` | `4194304` | Largest PES unit a network TS input may collect for one PID; `null` removes the limit. |
 | `damaged_units` | `"deliver-flagged"` | What a TS input does with a unit that lost packets: `"deliver-flagged"` delivers it marked damaged, `"drop"` drops it. |
 | `max_http_body_bytes` | `67108864` | Largest manifest or segment body a pull input reads, in bytes. |
@@ -91,14 +91,14 @@ Each entry of `routes` is a `route` object.
 | Key | Default | Meaning |
 |---|---|---|
 | `name` | none, required | The served name, the first part of every URL of the route. |
-| `input` | none, required | The source. See [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md). |
-| `outputs` | `["llhls"]` | What is served from it. See [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md). |
+| `input` | none, required | The source. See [Inputs][inputs]. |
+| `outputs` | `["llhls"]` | What is served from it. See [Outputs][outputs]. |
 | `declared_bandwidth_bps` | none | Peak bitrate in bits per second for the master playlist until a segment measures it. Must be above 0 and at most 4294967295. |
-| `dvr` | disabled | Recording and catch-up. See [Recording](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md). |
+| `dvr` | disabled | Recording and catch-up. See [Recording][recording]. |
 | `subtitles` | `true` | Serve teletext subtitle pages as WebVTT subtitle renditions, one per page the stream's PMT lists as subtitles. |
 | `ts_hls_cut` | `"idr_only"` | Which pictures a `ts_hls` segment may start on: `"idr_only"` or `"any_rap"`. |
 | `ts_hls_idr_fallback` | `"auto"` | What `ts_hls` does when the stream has no IDR picture: `"auto"` (after 3 target durations, at least 6 s), `"never"`, or `{"targets": N}`. |
-| `damage_policy` | report | What a damage report means. See [Production](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md). |
+| `damage_policy` | report | What a damage report means. See [Production][production]. |
 | `audio_renditions` | `[]` | Audio renditions advertised in the HLS master playlist. |
 | `audio_rendition_sources` | `[]` | For each rendition in `audio_renditions`, the source audio track it serves as a playlist of its own. |
 | `closed_caption_overrides` | `[]` | `NAME` and `LANGUAGE` for detected closed captions. |
@@ -170,7 +170,7 @@ playlist (`audio_rendition_sources`): one `audio track` per entry, in the same o
 ### `damage_policy`
 
 What each damage report of the route's input means. See
-[Production](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md)
+[Production][production]
 for the reports and their severities.
 
 | Key | Default | Meaning |
@@ -206,16 +206,16 @@ durations, at least 6 s), `"never"`, or `{"targets": N}` for N target durations.
 ### `output_auth` and `admin`
 
 Both hold one credential, chosen by `scheme`. The keys of each scheme are in
-[Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md#output_auth);
+[Security][security#output_auth];
 the keys of `admin` are in
-[Admin API](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md#admin).
+[Admin API][admin_api#admin].
 
 ## Reload
 
 `POST /admin/reload` re-reads the file the process was started with. Routes added, removed and
 changed are applied; a route whose configuration is unchanged is never restarted. A file that
 cannot be read or fails validation leaves every running route as it was. The response lists the
-four sets of names; see [Admin API](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md).
+four sets of names; see [Admin API][admin_api].
 Without the `admin` block there is no reload: stop the process and start it again, which drops
 every viewer for a moment.
 
@@ -231,11 +231,11 @@ every viewer for a moment.
 - A push output may share a position with another push output, but not twice the same output.
 - `request_timeout_secs` above `blocking_wait_timeout_secs` and above 5; every timeout positive.
 - An input without login on a non-loopback address is refused unless `allow_open_ingest` is true;
-  see [Security](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md).
+  see [Security][security].
 - The files a route names (certificates, SDP) exist and can be read; with `admin.allowed_roots`
   each must lie within a root.
 - A DVR with `enabled` true names an `archive_root` and at least one retention limit. See
-  [Recording](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md).
+  [Recording][recording].
 
 ## Ready-made files
 
@@ -249,3 +249,15 @@ Under `examples/` in the repository:
 | `reverse-proxy.json` | Outputs behind a reverse proxy that authenticates the viewer. |
 | `broadcast-origin.json` | Eight sources over seven transports, three delivery protocols, signed URLs, and the admin API. Its companion `broadcast-origin.md` explains the values. |
 | `custom-scheme.json` | A route built by a plug-in scheme, with `custom_scheme.rs`. |
+
+[admin_api]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md
+[admin_api#admin]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md#admin
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md
+[getting_started]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md
+[inputs]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md
+[outputs]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md
+[production]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md
+[recording]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md
+[security]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md
+[security#output_auth]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/SECURITY.md#output_auth
+[standards]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md

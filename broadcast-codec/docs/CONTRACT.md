@@ -1,6 +1,6 @@
 # broadcast-codec: the driving contract and configuration records
 
-[broadcast-codec README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/README.md) · [docs.rs](https://docs.rs/broadcast-codec) · Other pages: [gapless trim](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/GAPLESS-TRIM.md) · [registry](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/REGISTRY.md) · [vocabulary](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/VOCABULARY.md)
+[broadcast-codec README][crate-readme] · [docs.rs](https://docs.rs/broadcast-codec) · Other pages: [gapless trim][gapless_trim] · [registry][registry] · [vocabulary][vocabulary]
 
 ## The driving contract
 
@@ -31,3 +31,7 @@ band (the encoder wrote it into its first access unit), or absent.
 Every public struct has private fields, a constructor or builder, and
 accessor methods. Every public struct and enum is `#[non_exhaustive]`.
 
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/README.md
+[gapless_trim]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/GAPLESS-TRIM.md
+[registry]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/REGISTRY.md
+[vocabulary]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-codec/docs/VOCABULARY.md

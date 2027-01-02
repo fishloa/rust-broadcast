@@ -1,6 +1,6 @@
 # dvb-si guide: which API to use
 
-[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md) · [Index](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md) · [Guide](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/GUIDE.md) · [Design](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESIGN.md)
+[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README][crate-readme] · [Index][index] · [Guide][guide] · [Design][design]
 
 ### Pump a whole capture: services, PMT streams, descriptors
 
@@ -115,3 +115,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md
+[design]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESIGN.md
+[guide]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/GUIDE.md
+[index]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md

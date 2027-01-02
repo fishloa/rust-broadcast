@@ -1,8 +1,8 @@
 # broadcast-bitstream: what each module holds
 
-[broadcast-bitstream README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/README.md) · [docs.rs](https://docs.rs/broadcast-bitstream) · Other pages: [examples](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/EXAMPLES.md) · [facts only](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/FACTS-ONLY.md) · [standards](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/STANDARDS.md)
+[broadcast-bitstream README][crate-readme] · [docs.rs](https://docs.rs/broadcast-bitstream) · Other pages: [examples][examples] · [facts only][facts_only] · [standards][editions]
 
-The crate README is [here](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/README.md). Feature names are in `Cargo.toml`.
+The crate README is [here][crate-readme]. Feature names are in `Cargo.toml`.
 
 - **AV1** (`av1`, `av1`) — `leb128()` and OBU headers with byte-exact
   serializers, the one low-overhead OBU walk (`LowOverheadObus`, bounded
@@ -97,3 +97,7 @@ The crate README is [here](https://github.com/fishloa/rust-broadcast/blob/main/b
   identifiers and the one AFD / bar-data decoder each, shared by the MPEG-2
   picture user data, AVC SEI and HEVC prefix SEI paths.
 
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/README.md
+[editions]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/STANDARDS.md
+[examples]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/EXAMPLES.md
+[facts_only]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/FACTS-ONLY.md

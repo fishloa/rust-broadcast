@@ -1,6 +1,6 @@
 # broadcast-cpix: CPIX 2.3 coverage
 
-[broadcast-cpix README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/README.md) · [docs.rs](https://docs.rs/broadcast-cpix) · Other pages: [decryption](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/DECRYPTION.md) · [reader writer](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/READER-WRITER.md) · [testing](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/TESTING.md)
+[broadcast-cpix README][crate-readme] · [docs.rs](https://docs.rs/broadcast-cpix) · Other pages: [decryption][decryption] · [reader writer][reader_writer] · [testing][testing]
 
 | CPIX 2.3 structure | Spec | Modelled |
 |---|---|---|
@@ -20,3 +20,7 @@ Sources: `private/specs-verified/dash/cpix/cpix-2.3-dashif.md`,
 transcriptions of the published DASH-IF CPIX 2.3 edition (also ETSI TS 103799
 V1.1.1).
 
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/README.md
+[decryption]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/DECRYPTION.md
+[reader_writer]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/READER-WRITER.md
+[testing]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/TESTING.md

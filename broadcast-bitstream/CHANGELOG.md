@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Documentation
+
+- Links between the pages of the documentation stay on docs.rs (#5417).
+
 ## [0.2.3] - 2027-01-01
 ### Added
 

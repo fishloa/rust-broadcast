@@ -1,8 +1,8 @@
 # broadcast-bitstream: standards
 
-[broadcast-bitstream README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/README.md) · [docs.rs](https://docs.rs/broadcast-bitstream) · Other pages: [examples](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/EXAMPLES.md) · [facts only](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/FACTS-ONLY.md) · [modules](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/MODULES.md)
+[broadcast-bitstream README][crate-readme] · [docs.rs](https://docs.rs/broadcast-bitstream) · Other pages: [examples][examples] · [facts only][facts_only] · [modules][modules]
 
-What you can use of each standard, whether you can read or write it, and what is still missing. "nothing" means every field of the part named in the row has a type. The types are in [MODULES.md](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/MODULES.md).
+What you can use of each standard, whether you can read or write it, and what is still missing. "nothing" means every field of the part named in the row has a type. The types are in [MODULES.md][modules].
 
 By design, for every row: no decoding of pictures or sound. The crate reads headers, parameter sets and metadata.
 
@@ -75,3 +75,8 @@ HDR10+: the text of CTA-861-H Annex S, which defines the bit layout, is not held
 | RFC 6381, ISO/IEC 14496-15:2017 Annex E | Codec strings `avc1`, `hvc1`, `mp4a.40` | write | reading a string; by design: `av01`, `vp09` and `ac-4` strings, which crate `isobmff` writes |
 | ISO/IEC 14496-15:2022 (text not held; from FFmpeg and GPAC files) | Codec string `vvc1` | write | none known (not compared with the text) |
 | ISO/IEC 14496-15:2017 | Configuration records from parameter sets (`isobmff`): `avcC`, `hvcC`, `vvcC` | write | the profile record of `vvcC`; by design: the boxes themselves, crate `isobmff` |
+
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/README.md
+[examples]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/EXAMPLES.md
+[facts_only]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/FACTS-ONLY.md
+[modules]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/MODULES.md

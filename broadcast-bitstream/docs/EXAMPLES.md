@@ -1,6 +1,6 @@
 # broadcast-bitstream examples
 
-[broadcast-bitstream README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/README.md) · [docs.rs](https://docs.rs/broadcast-bitstream) · Other pages: [facts only](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/FACTS-ONLY.md) · [modules](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/MODULES.md) · [standards](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/STANDARDS.md)
+[broadcast-bitstream README][crate-readme] · [docs.rs](https://docs.rs/broadcast-bitstream) · Other pages: [facts only][facts_only] · [modules][modules] · [standards][editions]
 
 Run with `cargo run -p broadcast-bitstream --example <name>`:
 
@@ -26,3 +26,8 @@ Run with `cargo run -p broadcast-bitstream --example <name>`:
 - `aac_config` takes no input: it parses two `AudioSpecificConfig`s (AAC-LC and
   explicitly signalled HE-AAC), round-trips them, and prints their codec
   strings and the ADTS header each implies.
+
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/README.md
+[editions]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/STANDARDS.md
+[facts_only]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/FACTS-ONLY.md
+[modules]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-bitstream/docs/MODULES.md

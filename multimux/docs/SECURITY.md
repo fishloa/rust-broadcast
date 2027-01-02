@@ -1,6 +1,6 @@
 # multimux: security
 
-[multimux README](https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md) · [docs.rs](https://docs.rs/multimux) · Other pages: [Getting started](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md) · [Configuration](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md) · [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md) · [Outputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md) · **Security** · [Admin API](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md) · [Recording](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md) · [Production](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md) · [Standards](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md)
+[multimux README][crate-readme] · [docs.rs](https://docs.rs/multimux) · Other pages: [Getting started][getting_started] · [Configuration][configuration] · [Inputs][inputs] · [Outputs][outputs] · **Security** · [Admin API][admin_api] · [Recording][recording] · [Production][production] · [Standards][standards]
 
 After this page you know who can watch a stream, how to put a login in front of it, how TLS, tokens
 and signed URLs work, what a reverse proxy needs, and what the log and the admin API show.
@@ -198,7 +198,7 @@ challenge from a redirect target is not answered. An explicit `auth` wins over t
 `BaseURL`, a segment URL, a `<Location>`, a `UTCTiming`, or the MPD's own address after a
 redirect. A hostile manifest cannot make the origin fetch a cloud metadata address or another
 internal URL. Turn it off only with `allow_cross_origin: true`, and only for an MPD you trust
-with a CDN origin (see [Inputs](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md)).
+with a CDN origin (see [Inputs][inputs]).
 
 ## What the log hides
 
@@ -241,5 +241,15 @@ system's CSPRNG. The process never prints them, and a `Debug` rendering never ho
 
 ## See also
 
-- [Admin API](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md): the admin listener has its own required login.
-- [Production](https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md): limits and what to alert on.
+- [Admin API][admin_api]: the admin listener has its own required login.
+- [Production][production]: limits and what to alert on.
+
+[admin_api]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/ADMIN-API.md
+[configuration]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/CONFIGURATION.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/README.md
+[getting_started]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/GETTING-STARTED.md
+[inputs]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/INPUTS.md
+[outputs]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/OUTPUTS.md
+[production]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/PRODUCTION.md
+[recording]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/RECORDING.md
+[standards]: https://github.com/fishloa/rust-broadcast/blob/main/multimux/docs/STANDARDS.md
