@@ -44,7 +44,7 @@ use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale, rescale_u64};
 
 use crate::error::{Error, Result};
-use crate::ir::{Sample, TrackSpec};
+use crate::ir::{CodecConfig, Sample, TrackSpec};
 use crate::media::TimelineOrigin;
 use crate::mux_stage::MuxInput;
 use crate::rebase::BreakRebase;
@@ -75,6 +75,7 @@ enum SampleKind {
 struct PendingSample {
     position: i64,
     duration: u32,
+    stated: bool,
     composition_offset: i32,
     sync: bool,
     size: u32,
@@ -102,6 +103,8 @@ struct TrackState {
     /// backwards (a forward jump is written as given).
     awaiting_break: bool,
     prev: Option<PendingSample>,
+    /// The last `stts` gap this track's planned samples spanned.
+    last_gap: u32,
     /// Σ `stts` deltas, in the track's media timescale.
     media_duration: u64,
     /// Earliest sample presentation time (`dts` + `ctts`, before the timeline
@@ -179,6 +182,7 @@ impl PlanPass {
                 rebase: BreakRebase::NONE,
                 awaiting_break: false,
                 prev: None,
+                last_gap: 0,
                 media_duration: 0,
                 pres_start: 0,
                 pres_end: 0,
@@ -277,9 +281,11 @@ impl PlanPass {
             state.pres_start = state.pres_start.min(presentation);
             state.pres_end = state.pres_end.max(presentation_end);
         }
+        let stated = sample.timing.and_then(|t| t.duration()).is_some();
         let previous = state.prev.replace(PendingSample {
             position,
             duration,
+            stated,
             composition_offset,
             sync,
             size,
@@ -290,6 +296,7 @@ impl PlanPass {
             } else {
                 prev.duration
             };
+            state.last_gap = delta;
             state.media_duration = state.media_duration.saturating_add(u64::from(delta));
             let builder = self
                 .builder
@@ -315,15 +322,17 @@ impl PlanPass {
             );
             let last = self.tracks.get_mut(index).and_then(|t| {
                 let prev = t.prev.take()?;
-                t.media_duration = t.media_duration.saturating_add(u64::from(prev.duration));
-                Some(prev)
+                let derive = matches!(t.spec.config, CodecConfig::Data { .. }) && !prev.stated;
+                let duration = if derive { t.last_gap } else { prev.duration };
+                t.media_duration = t.media_duration.saturating_add(u64::from(duration));
+                Some((prev, duration))
             });
-            if let Some(prev) = last {
+            if let Some((prev, duration)) = last {
                 let builder = self
                     .builder
                     .as_mut()
                     .ok_or(Error::InvalidInput("progressive: no plan builder"))?;
-                builder.push(track_id, plan_sample(prev.duration, prev))?;
+                builder.push(track_id, plan_sample(duration, prev))?;
             }
         }
 

@@ -734,7 +734,7 @@ pub fn build_media_segment_with_events(
     tracks: &[FragmentTrackData<'_>],
     emsgs: &[EmsgBox<'_>],
 ) -> Result<Vec<u8>> {
-    build_chunk(sequence_number, tracks, true, emsgs)
+    build_chunk(sequence_number, tracks, true, emsgs, &[])
 }
 
 /// `styp` major brand of a CMAF segment or low-latency chunk (ISO/IEC 14496-12:2026
@@ -755,6 +755,29 @@ pub(crate) fn cmaf_segment_brands() -> isobmff::writer::SegmentBrands {
     }
 }
 
+/// A sample's own timestamp for deriving a missing span from its neighbours:
+/// its presentation time when it carries one, else its decode time.
+pub(crate) fn sample_timestamp(sample: &Sample) -> Option<i64> {
+    sample.timing.and_then(|t| t.pts().or_else(|| t.dts()))
+}
+
+/// A data sample's stated duration, else the distance to the next sample of
+/// its track (or to the previous one for the last sample), matching the TS
+/// demuxer's old one-behind span rule for a sample with no stated length.
+pub(crate) fn resolved_duration(sample: &Sample, next: Option<i64>, prev: Option<i64>) -> u32 {
+    if let Some(duration) = sample.timing.and_then(|t| t.duration()) {
+        return duration;
+    }
+    let Some(here) = sample_timestamp(sample) else {
+        return 0;
+    };
+    let delta = match next {
+        Some(next) => next.saturating_sub(here).max(0),
+        None => prev.map_or(0, |prev| here.saturating_sub(prev).max(0)),
+    };
+    u32::try_from(delta).unwrap_or(u32::MAX)
+}
+
 /// Map the IR onto the writer's one fragment builder, which emits
 /// `[styp] [emsg]* moof mdat` over a run of samples.
 ///
@@ -769,15 +792,29 @@ pub(crate) fn build_chunk(
     tracks: &[FragmentTrackData<'_>],
     with_styp: bool,
     emsgs: &[EmsgBox<'_>],
+    data_tracks: &[broadcast_core::ids::TrackId],
 ) -> Result<Vec<u8>> {
     let mut metas: Vec<Vec<isobmff::writer::SampleMeta>> = Vec::with_capacity(tracks.len());
     for ft in tracks {
+        let derive = data_tracks.contains(&ft.track_id);
         metas.push(
             ft.samples
                 .iter()
-                .map(|s| {
+                .enumerate()
+                .map(|(i, s)| {
+                    let duration = s.timing.and_then(|t| t.duration()).unwrap_or_else(|| {
+                        if !derive {
+                            return 0;
+                        }
+                        let next = ft.samples.get(i + 1).and_then(sample_timestamp);
+                        let prev = i
+                            .checked_sub(1)
+                            .and_then(|p| ft.samples.get(p))
+                            .and_then(sample_timestamp);
+                        resolved_duration(s, next, prev)
+                    });
                     Ok(isobmff::writer::SampleMeta {
-                        duration: s.timing.and_then(|t| t.duration()).unwrap_or(0),
+                        duration,
                         composition_offset: s.composition_offset()?.unwrap_or(0),
                         sync: s.flags.is_sync,
                         aux: s

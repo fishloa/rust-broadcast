@@ -112,6 +112,16 @@ const CODEC_A_AC3: &str = "A_AC3";
 /// E-AC-3 audio CodecID.
 const CODEC_A_EAC3: &str = "A_EAC3";
 
+/// A data sample's presentation time, its Block timestamp and the previous
+/// sample's gap, held until the next sample states its duration.
+#[derive(Clone, Copy)]
+struct DerivedPending {
+    ts: i64,
+    pts_ticks: i64,
+    raw_ticks: i64,
+    prev_gap: Option<i64>,
+}
+
 /// One announced track, owned so the writer's borrow of it ends with `start`.
 struct OwnedTrack {
     track_id: TrackId,
@@ -124,6 +134,7 @@ struct OwnedTrack {
     audio: Option<(u64, f64)>,
     codec_delay_ns: Option<u64>,
     seek_pre_roll_ns: Option<u64>,
+    data: bool,
 }
 
 /// Convert a tick value in `timescale` units to Matroska ticks; `None` when
@@ -140,6 +151,7 @@ fn map_track(spec: &IrTrackSpec, number: u64) -> Result<OwnedTrack> {
     let track_id = spec.track_id;
     let config = &spec.config;
     let is_video = config.is_video();
+    let data = matches!(config, CodecConfig::Data { .. });
     let track_type = match config {
         CodecConfig::Data { .. } => TRACK_TYPE_METADATA,
         _ if is_video => TRACK_TYPE_VIDEO,
@@ -292,6 +304,7 @@ fn map_track(spec: &IrTrackSpec, number: u64) -> Result<OwnedTrack> {
             spec.pre_roll.map_or(0, |pre_roll| pre_roll.samples()),
             spec.config.audio_sample_rate(),
         ),
+        data,
     })
 }
 
@@ -329,6 +342,11 @@ pub struct MkvMuxStage {
     /// The offset each track's Blocks carry after a break that moved time
     /// backwards, parallel to [`Self::tracks`].
     rebase: Vec<BreakRebase>,
+    /// A data sample's Block timestamp awaiting the next sample of its track
+    /// to give its duration, and the largest end that duration states.
+    derived_pending: Vec<Option<DerivedPending>>,
+    last_ts: Vec<Option<i64>>,
+    derived_end: i64,
 }
 
 impl MkvMuxStage {
@@ -343,6 +361,9 @@ impl MkvMuxStage {
             awaiting_break: Vec::new(),
             last_end: Vec::new(),
             rebase: Vec::new(),
+            derived_pending: Vec::new(),
+            last_ts: Vec::new(),
+            derived_end: 0,
         }
     }
 
@@ -402,6 +423,8 @@ impl MkvMuxStage {
         self.awaiting_break.push(false);
         self.last_end.push(None);
         self.rebase.push(BreakRebase::NONE);
+        self.derived_pending.push(None);
+        self.last_ts.push(None);
         Ok(())
     }
 
@@ -418,6 +441,65 @@ impl MkvMuxStage {
         })
     }
 
+    fn finish_derived(&mut self, index: usize, next_ts: Option<i64>) {
+        let Some(pending) = self.derived_pending[index].take() else {
+            return;
+        };
+        if !self.tracks[index].data {
+            return;
+        }
+        let DerivedPending {
+            ts,
+            pts_ticks,
+            raw_ticks,
+            prev_gap,
+        } = pending;
+        let scale = self.tracks[index].timescale;
+        let end_ts = match next_ts {
+            Some(next) => next.max(ts),
+            None => ts.saturating_add(prev_gap.unwrap_or(0)),
+        };
+        if let Some(end_ticks) = to_matroska_ticks(end_ts, scale) {
+            let end = pts_ticks.saturating_add(end_ticks.saturating_sub(raw_ticks));
+            self.derived_end = self.derived_end.max(end);
+        }
+    }
+
+    fn note_derived(
+        &mut self,
+        index: usize,
+        sample: &Sample,
+        pts_ticks: i64,
+        raw_ticks: i64,
+        duration: Option<u32>,
+    ) {
+        if !self.tracks[index].data {
+            return;
+        }
+        let ts = crate::pipeline::sample_timestamp(sample);
+        let prev = self.last_ts[index];
+        if let Some(ts) = ts {
+            let prev_gap = prev.map(|p| ts.saturating_sub(p));
+            if let Some(duration) = duration {
+                let scale = self.tracks[index].timescale;
+                if let Some(end_ticks) =
+                    to_matroska_ticks(ts.saturating_add(i64::from(duration)), scale)
+                {
+                    let end = pts_ticks.saturating_add(end_ticks.saturating_sub(raw_ticks));
+                    self.derived_end = self.derived_end.max(end);
+                }
+            } else {
+                self.derived_pending[index] = Some(DerivedPending {
+                    ts,
+                    pts_ticks,
+                    raw_ticks,
+                    prev_gap,
+                });
+            }
+            self.last_ts[index] = Some(ts);
+        }
+    }
+
     fn push(&mut self, track: TrackId, sample: Sample) -> Result<Vec<Write>> {
         let Some(index) = self
             .tracks
@@ -430,6 +512,15 @@ impl MkvMuxStage {
         let number = self.tracks[index].number;
         let raw_ticks = self.block_ticks(index, &sample)?;
         let pts_ticks = self.rebase[index].apply(raw_ticks);
+        let sample_ts = crate::pipeline::sample_timestamp(&sample);
+        self.finish_derived(index, sample_ts);
+        self.note_derived(
+            index,
+            &sample,
+            pts_ticks,
+            raw_ticks,
+            sample.timing.and_then(|t| t.duration()),
+        );
         let pts = sample
             .timing
             .and_then(|timing| timing.pts())
@@ -501,6 +592,11 @@ impl Stage for MkvMuxStage {
                 Ok(())
             }
             MuxInput::Discontinuity { track } => {
+                for index in 0..self.tracks.len() {
+                    if track.is_none_or(|broken| self.tracks[index].track_id == broken) {
+                        self.finish_derived(index, None);
+                    }
+                }
                 if let Some(writer) = self.writer.as_mut() {
                     let writes = writer.cut_cluster()?;
                     self.queue(writes);
@@ -525,10 +621,24 @@ impl Stage for MkvMuxStage {
 
     fn finish(&mut self) -> Result<()> {
         self.start()?;
+        for index in 0..self.tracks.len() {
+            self.finish_derived(index, None);
+        }
+        let derived_end = self.derived_end;
         let Some(writer) = self.writer.as_mut() else {
             return Ok(());
         };
-        let writes = writer.finish()?;
+        let mut writes = writer.finish()?;
+        for write in &mut writes {
+            if let Write::At { bytes, .. } = write {
+                let existing = bytes
+                    .get(..8)
+                    .and_then(|b| b.try_into().ok())
+                    .map(f64::from_be_bytes)
+                    .unwrap_or(0.0);
+                *bytes = existing.max(derived_end as f64).to_be_bytes().to_vec();
+            }
+        }
         self.queue(writes);
         Ok(())
     }

@@ -46,8 +46,8 @@ use crate::display_track::{SpsTracker, TrackCodec};
 use crate::error::{Error, Result};
 use crate::ir::{
     CodecConfig, DataIdentity, DecoderPreRoll, DisplayGeometry, DisplayInfo, GaplessSignal,
-    GaplessTrim, GaplessTrimFinding, Sample, SubtitleFormat, SubtitleSampleEntry, TrackSpec,
-    UnrecognisedProtection,
+    GaplessTrim, GaplessTrimFinding, Sample, SampleTiming, SubtitleFormat, SubtitleSampleEntry,
+    TrackSpec, UnrecognisedProtection,
 };
 use broadcast_bitstream::facts::{
     AspectRatioIdc, ColourDescription, EXTENDED_SAR_IDC, PictureRect, VideoFormat, VideoSignalType,
@@ -154,6 +154,9 @@ pub struct CmafMuxStage {
     part_independent: Vec<bool>,
     next_segment_sequence: u64,
     ready: alloc::collections::VecDeque<MuxOutput>,
+    held: Vec<Option<Sample>>,
+    seen_ts: Vec<Option<i64>>,
+    last_gap: Vec<Option<u32>>,
 }
 
 impl core::fmt::Debug for CmafMuxStage {
@@ -200,6 +203,9 @@ impl CmafMuxStage {
             part_independent: Vec::new(),
             next_segment_sequence: 0,
             ready: alloc::collections::VecDeque::new(),
+            held: Vec::new(),
+            seen_ts: Vec::new(),
+            last_gap: Vec::new(),
         }
     }
 
@@ -258,6 +264,9 @@ impl CmafMuxStage {
         self.part_samples.resize(self.tracks.len(), 0);
         self.part_start.resize(self.tracks.len(), None);
         self.part_independent.resize(self.tracks.len(), true);
+        self.held.resize(self.tracks.len(), None);
+        self.seen_ts.resize(self.tracks.len(), None);
+        self.last_gap.resize(self.tracks.len(), None);
         Ok(())
     }
 
@@ -286,13 +295,50 @@ impl CmafMuxStage {
         Ok(())
     }
 
-    fn sample(&mut self, track: TrackId, sample: Sample) -> Result<()> {
+    fn sample(&mut self, track: TrackId, mut sample: Sample) -> Result<()> {
         let index = self
             .tracks
             .iter()
             .position(|t| t.track_id == track)
             .ok_or(Error::UnannouncedTrack { track })?;
         self.ensure_writer()?;
+        let here = crate::pipeline::sample_timestamp(&sample);
+        if let Some(here) = here {
+            if let Some(prev) = self.seen_ts[index] {
+                self.last_gap[index] =
+                    Some(u32::try_from(here.saturating_sub(prev).max(0)).unwrap_or(u32::MAX));
+            }
+            self.seen_ts[index] = Some(here);
+        }
+        if let Some(mut held) = self.held[index].take() {
+            let span = match (crate::pipeline::sample_timestamp(&held), here) {
+                (Some(was), Some(now)) => {
+                    Some(u32::try_from(now.saturating_sub(was).max(0)).unwrap_or(u32::MAX))
+                }
+                _ => self.last_gap[index],
+            };
+            if let Some(span) = span {
+                set_duration(&mut held, span);
+            }
+            self.emit_sample(index, track, held)?;
+        }
+        if matches!(self.tracks[index].config, CodecConfig::Data { .. })
+            && sample.timing.and_then(|t| t.duration()).is_none()
+            && here.is_some()
+        {
+            self.held[index] = Some(sample);
+            return Ok(());
+        }
+        if matches!(self.tracks[index].config, CodecConfig::Data { .. })
+            && sample.timing.and_then(|t| t.duration()).is_none()
+            && let Some(gap) = self.last_gap[index]
+        {
+            set_duration(&mut sample, gap);
+        }
+        self.emit_sample(index, track, sample)
+    }
+
+    fn emit_sample(&mut self, index: usize, track: TrackId, sample: Sample) -> Result<()> {
         let dts = sample.timing.and_then(|t| t.dts()).unwrap_or(0).max(0) as u64;
         let is_anchor = self.anchor == Some(track);
         if is_anchor {
@@ -385,10 +431,25 @@ impl CmafMuxStage {
         Ok(())
     }
 
+    fn flush_held(&mut self) -> Result<()> {
+        for index in 0..self.held.len() {
+            let Some(mut held) = self.held[index].take() else {
+                continue;
+            };
+            if let Some(gap) = self.last_gap[index] {
+                set_duration(&mut held, gap);
+            }
+            let track = self.tracks[index].track_id;
+            self.emit_sample(index, track, held)?;
+        }
+        Ok(())
+    }
+
     fn flush_fragment(&mut self) -> Result<()> {
         if !self.buffered {
             return Ok(());
         }
+        self.flush_held()?;
         let brands = crate::pipeline::cmaf_segment_brands();
         let Some(writer) = self.writer.as_mut() else {
             return Ok(());
@@ -485,6 +546,17 @@ impl CmafMuxStage {
     }
 }
 
+fn set_duration(sample: &mut Sample, duration: u32) {
+    let Some(timing) = sample.timing.as_mut() else {
+        return;
+    };
+    let (dts, pts) = (timing.dts().unwrap_or(0), timing.pts().unwrap_or(0));
+    *timing = match core::num::NonZeroU32::new(duration) {
+        Some(duration) => SampleTiming::timed_with_duration(dts, pts, duration.get()),
+        None => SampleTiming::timed(dts, pts),
+    };
+}
+
 /// `duration` in `timescale` ticks, rounded down.
 fn duration_ticks(duration: core::time::Duration, timescale: u32) -> u64 {
     let seconds = duration.as_secs();
@@ -504,6 +576,7 @@ impl Stage for CmafMuxStage {
             MuxInput::Track(spec) => self.announce(*spec),
             MuxInput::Sample { track, sample } => self.sample(track, sample),
             MuxInput::Discontinuity { .. } => {
+                self.flush_held()?;
                 self.pending_discontinuity = true;
                 Ok(())
             }
