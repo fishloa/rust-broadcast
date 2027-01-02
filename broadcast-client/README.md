@@ -64,20 +64,20 @@ while let Some(action) = session.poll(now) {
 
 ## Pages
 
-- [sources](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/SOURCES.md): source selection and the behaviour of each source (TS-over-HTTP, UDP and RTP, SRT, RTSP and RTSP 2.0, HLS, damage reports)
-- [host contract](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/HOST.md): what the host does for every `Action`, callbacks, client certificates, cookies and custom headers
-- [control and DASH](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md): read-ahead backpressure, buffer events, timeline jumps, encrypted HLS, the clock and `Retry-After` dates, and DASH
-- [mutation tables](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/MUTATION-TABLES.md): the session's and the DASH source's mutants
+- [sources][sources]: source selection and the behaviour of each source (TS-over-HTTP, UDP and RTP, SRT, RTSP and RTSP 2.0, HLS, damage reports)
+- [host contract][host]: what the host does for every `Action`, callbacks, client certificates, cookies and custom headers
+- [control and DASH][control]: read-ahead backpressure, buffer events, timeline jumps, encrypted HLS, the clock and `Retry-After` dates, and DASH
+- [mutation tables][mutation_tables]: the session's and the DASH source's mutants
 
 ## Standards supported
 
-The client defers each protocol to the crate that implements it. The [sources page](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/SOURCES.md) states each source's behaviour, and the table under [DASH](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md#dash) states what is supported and what is not.
+The client defers each protocol to the crate that implements it. The [sources page][sources] states each source's behaviour, and the table under [DASH][control#dash] states what is supported and what is not.
 
 | Standard and edition | What you can use | Read / write | Still missing |
 |---|---|---|---|
 | MPEG-2 transport stream over HTTP (`tshttp` module) | Pull session with reconnect and backoff, start and stall timers, 404 and 410 events | client | See the sources page |
-| IETF RFC 8216 and RFC 8216bis, HLS (`hls-runtime`) | TS and fMP4 segments, VOD and live, variant and audio rendition choice, AES-128 encrypted HLS | client | See [Encrypted HLS](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md#encrypted-hls); subtitle renditions |
-| ISO/IEC 23009-1, DASH (`dash-runtime`) | Static and dynamic MPDs | client | See the table under [DASH](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md#dash) |
+| IETF RFC 8216 and RFC 8216bis, HLS (`hls-runtime`) | TS and fMP4 segments, VOD and live, variant and audio rendition choice, AES-128 encrypted HLS | client | See [Encrypted HLS][control#encrypted-hls]; subtitle renditions |
+| ISO/IEC 23009-1, DASH (`dash-runtime`) | Static and dynamic MPDs | client | See the table under [DASH][control#dash] |
 | MS-SSTR, Smooth Streaming (`smooth-runtime`) | Pull of live and VOD presentations | client | Protected content (refused) |
 | IETF RFC 2326 (`rtsp-runtime`) and RFC 3550 (`rtp-packet`) | RTSP pull, aligned across tracks by RTCP; RTSP 2.0 (RFC 7826) preferred from `Config::for_profile` and chosen by the server's answer (`Config::rtsp_version`, `Rtsp1Only` from `Config::new`) | client | See the sources page |
 | Adobe RTMP 1.0 (`rtmp-runtime`) | RTMP play | client | See `rtmp-runtime` |
@@ -109,3 +109,10 @@ Rust 1.95.0.
 ## Licence
 
 MIT OR Apache-2.0, at your option.
+
+[control]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md
+[control#dash]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md#dash
+[control#encrypted-hls]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md#encrypted-hls
+[host]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/HOST.md
+[mutation_tables]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/MUTATION-TABLES.md
+[sources]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/SOURCES.md

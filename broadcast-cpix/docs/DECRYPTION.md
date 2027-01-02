@@ -1,6 +1,6 @@
 # broadcast-cpix: content-key decryption and the key-to-KID binding
 
-[broadcast-cpix README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/README.md) · [docs.rs](https://docs.rs/broadcast-cpix) · Other pages: [coverage](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/COVERAGE.md) · [reader writer](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/READER-WRITER.md) · [testing](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/TESTING.md)
+[broadcast-cpix README][crate-readme] · [docs.rs](https://docs.rs/broadcast-cpix) · Other pages: [coverage][coverage] · [reader writer][reader_writer] · [testing][testing]
 
 The caller unwraps the 256-bit document key and the MAC key from
 `DeliveryData/DocumentKey` and `MACMethod/Key` with its RSA private key and
@@ -22,3 +22,7 @@ every document, signed or not; a recorded signature changes nothing. A
 `Error::PlainValueWithDeliveryData`. There is no AES-MAC-key-under-document-key
 fallback.
 
+[coverage]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/COVERAGE.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/README.md
+[reader_writer]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/READER-WRITER.md
+[testing]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-cpix/docs/TESTING.md

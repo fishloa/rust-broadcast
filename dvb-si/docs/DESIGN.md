@@ -1,6 +1,6 @@
 # dvb-si design notes
 
-[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md) · [Index](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md) · [Guide](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/GUIDE.md) · [Design](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESIGN.md)
+[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README][crate-readme] · [Index][index] · [Guide][guide] · [Design][design]
 
 - **Zero-copy parse, symmetric serialize.** Every wire structure implements
   `broadcast_core::Parse<'a>` (borrowing from the input — descriptor loops, names and selector
@@ -29,3 +29,8 @@
   collectors and EPG store).
 - **Spec grounding.** Every module's `//!` doc names the standard, clause and tag; every hex
   literal outside tests is a named constant.
+
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md
+[design]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESIGN.md
+[guide]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/GUIDE.md
+[index]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md

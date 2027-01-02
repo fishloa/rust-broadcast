@@ -1,4 +1,4 @@
-[broadcast-client: mutation tables](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/MUTATION-TABLES.md) · [broadcast-client README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/README.md) · [docs.rs](https://docs.rs/broadcast-client) · Other pages: [sources](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/SOURCES.md) · [host contract](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/HOST.md) · [control and DASH](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md)
+[broadcast-client: mutation tables][mutation_tables] · [broadcast-client README][crate-readme] · [docs.rs](https://docs.rs/broadcast-client) · Other pages: [sources][sources] · [host contract][host] · [control and DASH][control]
 
 # broadcast-client mutation tables
 
@@ -157,3 +157,9 @@ playout gate across a variant switch, a clock given to a closed session). The ta
   unsliced instead of failing in the adapter. The core's `Rejection::WrongLength` check rejects exactly that body, so the observable result (one counted
   failure, `Status::Reconnecting`, the retry) is identical: an equivalent mutant at the session boundary. The slicing rule itself (`BodyAcc::finish`) is
   pinned by `source::fetch::body`'s unit tests.
+
+[control]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/CONTROL.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/README.md
+[host]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/HOST.md
+[mutation_tables]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/MUTATION-TABLES.md
+[sources]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-client/docs/SOURCES.md

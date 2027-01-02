@@ -1,6 +1,6 @@
 # smooth-runtime: damage reports
 
-[smooth-runtime README](https://github.com/fishloa/rust-broadcast/blob/main/smooth-runtime/README.md) · [docs.rs](https://docs.rs/smooth-runtime) · Other pages: [origin](https://github.com/fishloa/rust-broadcast/blob/main/smooth-runtime/docs/ORIGIN.md)
+[smooth-runtime README][crate-readme] · [docs.rs](https://docs.rs/smooth-runtime) · Other pages: [origin][origin]
 
 Every drop reaches the caller as `client::Output::Damage`, beside the
 `Output::Dropped`/`Output::Discontinuity` it already produced, and
@@ -16,3 +16,6 @@ demux damage was already reported is not reported twice.
 
 What stays fatal: `<Protection>` (content this crate does not decrypt) and a
 manifest with no usable video or audio stream.
+
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/smooth-runtime/README.md
+[origin]: https://github.com/fishloa/rust-broadcast/blob/main/smooth-runtime/docs/ORIGIN.md

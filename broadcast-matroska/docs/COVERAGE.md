@@ -1,6 +1,6 @@
 # broadcast-matroska: coverage by module
 
-[broadcast-matroska README](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/README.md) · [docs.rs](https://docs.rs/broadcast-matroska) · Other pages: [standards](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/README.md) · [testing](https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/TESTING.md)
+[broadcast-matroska README][crate-readme] · [docs.rs](https://docs.rs/broadcast-matroska) · Other pages: [standards][standards] · [testing][testing]
 
 | Module | Elements |
 |---|---|
@@ -19,3 +19,7 @@
 | `writer` | sans-IO writer: EBML header, unknown-size `Segment`, Clusters, Cues, `Info.Duration` patch |
 | `driver` | blocking `FileReader`/`ForwardReader` (feature `std`) |
 | `limits` | hostile-input caps (`Limits`) for depth, element size, child/track/lace/Cues/Cluster counts and reads |
+
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/README.md
+[standards]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/README.md
+[testing]: https://github.com/fishloa/rust-broadcast/blob/main/broadcast-matroska/docs/TESTING.md

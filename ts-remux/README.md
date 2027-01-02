@@ -14,7 +14,7 @@ broadcast-core = "0.1"
 mpeg-ts = "0.12"
 ```
 
-The `cli` feature (on by default) also builds the `ts-remux` command-line tool, see [docs/CLI.md](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/CLI.md).
+The `cli` feature (on by default) also builds the `ts-remux` command-line tool, see [docs/CLI.md][cli].
 
 ## Quick start
 
@@ -81,7 +81,7 @@ assert!(!output.is_empty() && output.chunks_exact(188).all(|p| p[0] == 0x47));
 - Keeps continuity counters as the input had them, so a loss stays visible.
 - Applies the caller's overload policy per input (`Backpressure`, `DropNewest`, `DisconnectInput`; no default); every drop or repair is a typed `Damage`.
 
-Each item in detail: [docs/BEHAVIOUR.md](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/BEHAVIOUR.md). Pacing and queue sizes: [docs/LIMITS-AND-PACING.md](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/LIMITS-AND-PACING.md).
+Each item in detail: [docs/BEHAVIOUR.md][behaviour]. Pacing and queue sizes: [docs/LIMITS-AND-PACING.md][limits_and_pacing].
 
 ## What it does not do
 
@@ -90,7 +90,7 @@ Each item in detail: [docs/BEHAVIOUR.md](https://github.com/fishloa/rust-broadca
 - No NIT, BAT or EIT-other synthesis; no T2-MI, 204-byte or M2TS output; DVB tables only.
 - The library computes exact PCR values and due times; keeping each packet at its slot time on the wire is the caller's job.
 
-Full list: [docs/GAPS.md](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/GAPS.md).
+Full list: [docs/GAPS.md][gaps].
 
 ## Standards
 
@@ -104,7 +104,7 @@ Full list: [docs/GAPS.md](https://github.com/fishloa/rust-broadcast/blob/main/ts
 
 By design: no input clock recovery, statistical multiplexing or seamless input switching; DVB tables only; no T2-MI, 204-byte or M2TS output. Keeping each packet at its slot time on the wire is the caller's job.
 
-How the output is checked: [docs/VERIFICATION.md](https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/VERIFICATION.md).
+How the output is checked: [docs/VERIFICATION.md][verification].
 
 ## Feature flags
 
@@ -124,3 +124,9 @@ Rust 1.95.0. In the CI bare-metal (`no_std`) build list.
 ## Licence
 
 MIT OR Apache-2.0, at your option.
+
+[behaviour]: https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/BEHAVIOUR.md
+[cli]: https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/CLI.md
+[gaps]: https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/GAPS.md
+[limits_and_pacing]: https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/LIMITS-AND-PACING.md
+[verification]: https://github.com/fishloa/rust-broadcast/blob/main/ts-remux/docs/VERIFICATION.md

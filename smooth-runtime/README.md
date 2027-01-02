@@ -71,8 +71,8 @@ The files are from this repository's `fixtures/smooth/`. In an application the t
 
 - The pull client, `SmoothClient`: fetches and refreshes the manifest, selects streams and the video `QualityLevel` (through a caller `QualitySelector`), enumerates chunks, resolves fragment URLs, joins a live presentation a set number of fragments behind the edge, discovers each stream's track id from its first fragment, synthesizes the init segment from `CodecPrivateData`, and rebases each fragment's samples onto its `tfxd` start.
 - Retries and discontinuities: asks the caller to retry a failed fetch (`Output::Retry`; the caller owns the wait); skips a failed live fragment with a discontinuity, and ends a static presentation.
-- Every drop reaches the caller as `Output::Damage`; see [docs/DAMAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/smooth-runtime/docs/DAMAGE.md).
-- The live origin, `server::SmoothOrigin` (feature `server`): renders the client manifest and resolves fragment requests from a `media_plane::Trunk`; see [docs/ORIGIN.md](https://github.com/fishloa/rust-broadcast/blob/main/smooth-runtime/docs/ORIGIN.md).
+- Every drop reaches the caller as `Output::Damage`; see [docs/DAMAGE.md][damage].
+- The live origin, `server::SmoothOrigin` (feature `server`): renders the client manifest and resolves fragment requests from a `media_plane::Trunk`; see [docs/ORIGIN.md][origin].
 - Manifest syntax is `broadcast-smooth`; init segment and fMP4 demux come from `transmux`. `broadcast-client` and `multimux` are adapters over this crate.
 
 ## What it does not do
@@ -111,3 +111,6 @@ Rust 1.95.0. Needs `std`.
 ## Licence
 
 MIT OR Apache-2.0, at your option.
+
+[damage]: https://github.com/fishloa/rust-broadcast/blob/main/smooth-runtime/docs/DAMAGE.md
+[origin]: https://github.com/fishloa/rust-broadcast/blob/main/smooth-runtime/docs/ORIGIN.md

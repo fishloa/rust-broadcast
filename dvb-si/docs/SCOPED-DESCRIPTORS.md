@@ -1,8 +1,8 @@
 # DVB-SI scoped descriptors
 
-[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md) · [Types](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md) · [Tables](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md) · [Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md) · [Scoped Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md) · [Private Descriptors](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md) · [Carousel](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md) · [Coded Values](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md) · [Standards](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/STANDARDS.md) · [Not Typed](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/NOT-TYPED.md)
+[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README][crate-readme] · [Types][index] · [Tables][tables] · [Descriptors][descriptors] · [Scoped Descriptors][scoped_descriptors] · [Private Descriptors][private_descriptors] · [Carousel][carousel] · [Coded Values][coded_values] · [Standards][standards] · [Not Typed][not_typed]
 
-Descriptor namespaces of their own: the same tag number means a different descriptor in each. Generated: see the [index](https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md).
+Descriptor namespaces of their own: the same tag number means a different descriptor in each. Generated: see the [index][index].
 
 <!-- BEGIN GENERATED: dvb-si-scoped-descriptors (tools/gen-dvbsi-types-doc.py) -->
 ## AIT (application information table) (21)
@@ -93,3 +93,14 @@ Descriptor namespaces of their own: the same tag number means a different descri
 | 0x0A | **SSU module type descriptor**<br>[`SsuModuleTypeDescriptor`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/carousel/ssu_module_type/struct.SsuModuleTypeDescriptor.html)<br>read + write<br><sub>ETSI TS 102 006 §8.2.1, Table 9 (data-carousel tag 0x0A, allocated by EN 301 192 Table 48; module types Table 10)</sub> | `ssu_module_type`: [`SsuModuleType`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/carousel/ssu_module_type/enum.SsuModuleType.html) |
 | 0x0B | **Subgroup association descriptor**<br>[`SubgroupAssociationDescriptor`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/carousel/subgroup_association/struct.SubgroupAssociationDescriptor.html)<br>read + write<br><sub>ETSI TS 102 006 §9.6.2.1, Table 39 (data-carousel tag 0x0B, allocated by EN 301 192 Table 48; DSI GroupInfoBytes)</sub> | `subgroup_tag`: [`SubgroupTag`](https://docs.rs/dvb-si/latest/dvb_si/descriptors/carousel/subgroup_association/struct.SubgroupTag.html) |
 <!-- END GENERATED: dvb-si-scoped-descriptors -->
+
+[carousel]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CAROUSEL.md
+[coded_values]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/CODED-VALUES.md
+[crate-readme]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/README.md
+[descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/DESCRIPTORS.md
+[index]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TYPES.md
+[not_typed]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/NOT-TYPED.md
+[private_descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/PRIVATE-DESCRIPTORS.md
+[scoped_descriptors]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/SCOPED-DESCRIPTORS.md
+[standards]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/STANDARDS.md
+[tables]: https://github.com/fishloa/rust-broadcast/blob/main/dvb-si/docs/TABLES.md

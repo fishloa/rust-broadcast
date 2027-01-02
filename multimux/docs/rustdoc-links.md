@@ -1,0 +1,15 @@
+[admin_api]: crate::pages::admin_api
+[admin_api#admin]: crate::pages::admin_api#admin
+[configuration]: crate::pages::configuration
+[crate-readme]: crate
+[getting_started]: crate::pages::getting_started
+[inputs]: crate::pages::inputs
+[inputs#login]: crate::pages::inputs#login
+[inputs#udp-socket-options]: crate::pages::inputs#udp-socket-options
+[outputs]: crate::pages::outputs
+[production]: crate::pages::production
+[recording]: crate::pages::recording
+[security]: crate::pages::security
+[security#output_auth]: crate::pages::security#output_auth
+[security#reverse-proxy]: crate::pages::security#reverse-proxy
+[standards]: crate::pages::standards
