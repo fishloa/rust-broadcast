@@ -1,11 +1,13 @@
 //! Thin glue over `media_plane::segmenter::program::ProgramSegmenter`.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use broadcast_core::stage;
 use media_plane::ingress::{IngestDriver, IngestSession, ProgramId};
 use media_plane::segmenter::program::{
-    ProgramSegmenter, SegmenterConfig, SegmenterEvent, SegmenterTargets, SiblingTrunks,
+    ProgramSegmenter, SegmenterConfig, SegmenterEvent, SegmenterHost, SegmenterTargets,
+    SiblingTrunks,
 };
 use media_plane::trunk::Trunk;
 
@@ -38,6 +40,25 @@ impl SiblingTrunks for RouteHandle {
         now: stage::Instant,
     ) -> Vec<media_plane::segmenter::subtitle::SubtitleFollower> {
         crate::source::split_subtitle::build_followers(self, trunk, tracks, now)
+    }
+}
+
+impl SegmenterHost for RouteHandle {
+    fn segmenter_events(&self, program: ProgramId, events: Vec<SegmenterEvent>) {
+        apply_segmenter_events(self, program, events);
+    }
+
+    fn set_audio_part_target(&self, trunk: &Trunk, rendition: usize, part_target: Duration) {
+        let servings = self.audio_servings_for_trunk(trunk);
+        if let Some(serving) = servings.get(rendition) {
+            serving.origin.set_part_target(part_target);
+        }
+    }
+
+    fn reconnect_media_start(&self, program: ProgramId) -> Duration {
+        self.epoch(program)
+            .map(|e| Duration::from_nanos(e.media_start_ns))
+            .unwrap_or(Duration::ZERO)
     }
 }
 
@@ -139,18 +160,6 @@ impl SiblingTrunks for &RouteHandle {
     }
 }
 
-fn apply_audio_part_targets(segmenter: &mut ProgramSegmenter, route: &RouteHandle, trunk: &Trunk) {
-    let servings = route.audio_servings_for_trunk(trunk);
-    for follower in segmenter.followers.iter_mut() {
-        let Some(part_target) = follower.take_part_target() else {
-            continue;
-        };
-        if let Some(serving) = follower.rendition().and_then(|r| servings.get(r)) {
-            serving.origin.set_part_target(part_target);
-        }
-    }
-}
-
 /// Pumps one programme segmenter once and reports how many parts and segments it published.
 pub fn pump_segmenter(
     segmenter: &mut ProgramSegmenter,
@@ -159,11 +168,7 @@ pub fn pump_segmenter(
     route: &RouteHandle,
     now: broadcast_core::stage::Instant,
 ) -> (usize, usize) {
-    let mut events: Vec<SegmenterEvent> = Vec::new();
-    let counts = segmenter.pump(program, trunk, &mut events, route, now);
-    apply_audio_part_targets(segmenter, route, trunk);
-    apply_segmenter_events(route, program, events);
-    counts
+    media_plane::segmenter::program::pump_segmenter(segmenter, program, trunk, route, now)
 }
 
 /// Builds segmenters for newly admitted programmes and pumps every existing one; returns whether any programme remains backlogged.
@@ -173,85 +178,33 @@ pub fn drive_program_segmenters<S: IngestSession>(
     segmenters: &mut HashMap<ProgramId, ProgramSegmenter>,
 ) -> bool {
     let config = route_handle.segmenter_config();
-    for program in driver.programs() {
-        if segmenters.contains_key(&program) {
-            continue;
-        }
-        let Some(trunk) = driver.trunk(program) else {
-            continue;
-        };
-        let (segmenter, ctor_events) = ProgramSegmenter::try_new_with_siblings(
-            trunk,
-            config.clone(),
-            route_handle,
-            driver.now(),
-        );
-        apply_segmenter_events(route_handle, program, ctor_events);
-        let Some(mut segmenter) = segmenter else {
-            continue;
-        };
-        segmenter.continue_after_reconnect(
-            route_handle
-                .epoch(program)
-                .map(|e| std::time::Duration::from_nanos(e.media_start_ns))
-                .unwrap_or(std::time::Duration::ZERO),
-        );
-        let mut init_events = Vec::new();
-        // set track specs
-        init_events.push(SegmenterEvent::TrackSpecs(
-            segmenter.published_tracks.to_vec(),
-        ));
-        if let Some(init) = segmenter.init_segment() {
-            init_events.push(SegmenterEvent::Init(init));
-        }
-        apply_segmenter_events(route_handle, program, init_events);
-        segmenters.insert(program, segmenter);
-    }
-
-    let mut parts_total = 0usize;
-    let mut segments_total = 0usize;
-    for (&program, segmenter) in segmenters.iter_mut() {
-        let Some(trunk) = driver.trunk(program) else {
-            continue;
-        };
-        let mut events: Vec<SegmenterEvent> = Vec::new();
-        let (parts, segments) =
-            segmenter.pump_batch(program, trunk, &mut events, route_handle, driver.now());
-        parts_total += parts;
-        segments_total += segments;
-        apply_audio_part_targets(segmenter, route_handle, trunk);
-        apply_segmenter_events(route_handle, program, events);
-    }
-
-    let more = segmenters.values().any(|s| s.backlogged);
-    if !more && !driver.health().is_running() {
-        for segmenter in segmenters.values_mut() {
-            let (parts, segments) = segmenter.flush(driver.now());
-            parts_total += parts;
-            segments_total += segments;
-        }
-    }
-
-    count_produced(route_handle, parts_total, segments_total);
+    let (parts, segments, more) = media_plane::segmenter::program::drive_program_segmenters(
+        driver,
+        route_handle,
+        &config,
+        segmenters,
+    );
+    count_produced(route_handle, parts, segments);
     more
 }
 
 /// Segments what is left in `trunk` and closes `segmenter`, for a programme
 /// the driver no longer holds.
 pub(crate) fn finish_segmenter(
-    mut segmenter: ProgramSegmenter,
+    segmenter: ProgramSegmenter,
     program: ProgramId,
     trunk: &Trunk,
     route_handle: &RouteHandle,
     now: stage::Instant,
 ) {
-    let pumped = pump_segmenter(&mut segmenter, program, trunk, route_handle, now);
-    let flushed = segmenter.flush(now);
-    count_produced(
+    let (parts, segments) = media_plane::segmenter::program::finish_segmenter(
+        segmenter,
+        program,
+        trunk,
         route_handle,
-        pumped.0.saturating_add(flushed.0),
-        pumped.1.saturating_add(flushed.1),
+        now,
     );
+    count_produced(route_handle, parts, segments);
 }
 
 fn count_produced(route_handle: &RouteHandle, parts_total: usize, segments_total: usize) {
