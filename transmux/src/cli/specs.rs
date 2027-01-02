@@ -77,7 +77,8 @@ impl DashStream {
     ) -> CliResult<Self> {
         let target = Duration::from_secs(u64::from(opts.segment_duration.max(1)));
         let mut segmenter =
-            Segmenter::new(specs.clone(), movie_timescale, target, pending_limits())?;
+            Segmenter::new(specs.clone(), movie_timescale, target, pending_limits())?
+                .without_one_behind();
         for (spec, base) in specs.iter().zip(offsets) {
             segmenter.set_start_decode_time(spec.track_id, *base)?;
         }

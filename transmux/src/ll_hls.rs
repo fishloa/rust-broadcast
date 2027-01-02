@@ -101,6 +101,7 @@ use broadcast_hls::MediaSequence;
 
 use crate::error::{Error, Result};
 use crate::mux_stage::MuxInput;
+use crate::one_behind::OneBehind;
 use crate::pipeline::build_chunk;
 use crate::pipeline::{FragmentTrackData, Sample, TrackSpec, build_init_segment};
 use crate::segmenter::{
@@ -582,6 +583,7 @@ pub struct LlHlsSegmenter {
     /// A discontinuity closed the open segment; the next one it emits is
     /// marked [`SegmentInfo::discontinuous`].
     pending_discontinuity: bool,
+    one_behind: OneBehind,
 }
 
 /// What a segmenter hands to the one that follows it after a change of the
@@ -626,6 +628,11 @@ impl Resume {
 }
 
 impl LlHlsSegmenter {
+    pub(crate) fn without_one_behind(mut self) -> Self {
+        self.one_behind = OneBehind::disabled();
+        self
+    }
+
     /// Create an LL-HLS segmenter for `tracks`, cutting segments roughly every
     /// `target_duration` on the anchor track's keyframes, and flushing a
     /// part whenever the anchor buffers `part_target` since the last part.
@@ -690,6 +697,7 @@ impl LlHlsSegmenter {
             / MILLIS_PER_SEC)
             .max(1);
 
+        let one_behind = OneBehind::from_specs(&tracks);
         let tracks = tracks
             .into_iter()
             .map(|spec| TrackState {
@@ -747,6 +755,7 @@ impl LlHlsSegmenter {
             part_deferred: false,
             segment_part_bytes: Vec::new(),
             pending_discontinuity: false,
+            one_behind,
         })
     }
 
@@ -892,7 +901,10 @@ impl LlHlsSegmenter {
     /// to cut on — call [`flush`](Self::flush) to close a trailing partial
     /// segment).
     pub fn push(&mut self, track_id: TrackId, sample: Sample) -> Result<()> {
-        self.push_lasting(track_id, sample, 0)
+        for sample in self.one_behind.push(track_id, sample).into_iter().flatten() {
+            self.push_lasting(track_id, sample, 0)?;
+        }
+        Ok(())
     }
 
     /// [`Self::push`] for a sample that lasts `held` ticks longer than it
@@ -1571,6 +1583,9 @@ impl LlHlsSegmenter {
     /// Propagates a part/segment build failure; in follower mode also
     /// [`Error::InvalidInput`] if samples are buffered with no registered plan.
     pub fn flush(&mut self) -> Result<()> {
+        for (track, sample) in self.one_behind.finish() {
+            self.push_lasting(track, sample, 0)?;
+        }
         if self.incremental {
             return self.close_incremental_segment(None);
         }
@@ -3094,6 +3109,9 @@ impl Stage for LlHlsSegmenter {
                 Ok(())
             }
             MuxInput::Discontinuity { track: Some(track) } => {
+                for (sample_track, sample) in self.one_behind.discontinuity(Some(track)) {
+                    self.push_lasting(sample_track, sample, 0)?;
+                }
                 let Some(index) = self
                     .tracks
                     .iter()

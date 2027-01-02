@@ -47,6 +47,7 @@ use crate::error::{Error, Result};
 use crate::ir::{Sample, TrackSpec};
 use crate::media::TimelineOrigin;
 use crate::mux_stage::MuxInput;
+use crate::one_behind::OneBehind;
 use crate::rebase::BreakRebase;
 use broadcast_core::ids::TrackId;
 use isobmff::Limits;
@@ -134,6 +135,7 @@ pub struct PlanPass {
     builder: Option<PlanBuilder>,
     ready: Option<OwnedPlan>,
     finished: bool,
+    one_behind: OneBehind,
 }
 
 impl PlanPass {
@@ -148,6 +150,7 @@ impl PlanPass {
             builder: None,
             ready: None,
             finished: false,
+            one_behind: OneBehind::new(),
         }
     }
 
@@ -380,8 +383,16 @@ impl Stage for PlanPass {
         input.require_clear("progressive MP4")?;
         match input {
             MuxInput::Track(spec) => self.announce(*spec),
-            MuxInput::Sample { track, sample } => self.push_sample(track, &sample),
+            MuxInput::Sample { track, sample } => {
+                for sample in self.one_behind.push(track, sample).into_iter().flatten() {
+                    self.push_sample(track, &sample)?;
+                }
+                Ok(())
+            }
             MuxInput::Discontinuity { track } => {
+                for (sample_track, sample) in self.one_behind.discontinuity(track) {
+                    self.push_sample(sample_track, &sample)?;
+                }
                 for state in &mut self.tracks {
                     if track.is_none_or(|broken| state.spec.track_id == broken) {
                         state.awaiting_break = true;
@@ -392,7 +403,12 @@ impl Stage for PlanPass {
             MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried {
                 stage: "progressive",
             }),
-            MuxInput::Flush => Ok(()),
+            MuxInput::Flush => {
+                for (sample_track, sample) in self.one_behind.finish() {
+                    self.push_sample(sample_track, &sample)?;
+                }
+                Ok(())
+            }
         }
     }
 
@@ -405,6 +421,9 @@ impl Stage for PlanPass {
             return Ok(());
         }
         self.finished = true;
+        for (track, sample) in self.one_behind.finish() {
+            self.push_sample(track, &sample)?;
+        }
         self.finalize()
     }
 }

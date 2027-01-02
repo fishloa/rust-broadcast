@@ -73,6 +73,7 @@ use broadcast_core::stage::{Demand, Instant, Stage};
 
 use crate::error::{Error, Result};
 use crate::mux_stage::{MuxInput, MuxOutput, SegmentOut, SegmentSummary};
+use crate::one_behind::OneBehind;
 use crate::pipeline::{
     CodecConfig, DataCarriage, DataIdentity, FragmentTrackData, Sample, TrackSpec,
     build_init_segment, build_media_segment,
@@ -680,9 +681,15 @@ pub struct Segmenter {
     /// Reset to `false` after each cut.
     pending_discontinuity: bool,
     pending_limits: PendingLimits,
+    one_behind: OneBehind,
 }
 
 impl Segmenter {
+    pub(crate) fn without_one_behind(mut self) -> Self {
+        self.one_behind = OneBehind::disabled();
+        self
+    }
+
     /// Create a segmenter for `tracks`, cutting segments roughly every
     /// `target_duration` on the anchor track's keyframes.
     ///
@@ -734,6 +741,7 @@ impl Segmenter {
         let target_ticks =
             crate::units::target_ticks_for(target_duration, tracks[anchor].timescale.get());
 
+        let one_behind = OneBehind::from_specs(&tracks);
         let tracks = tracks
             .into_iter()
             .map(|spec| TrackState {
@@ -752,6 +760,7 @@ impl Segmenter {
             ready: VecDeque::new(),
             pending_discontinuity: false,
             pending_limits,
+            one_behind,
         })
     }
 
@@ -949,12 +958,25 @@ impl Stage for Segmenter {
 
     fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         match input {
-            MuxInput::Sample { track, sample } => self.push_sample(track, sample),
-            MuxInput::Discontinuity { .. } => {
+            MuxInput::Sample { track, sample } => {
+                for sample in self.one_behind.push(track, sample).into_iter().flatten() {
+                    self.push_sample(track, sample)?;
+                }
+                Ok(())
+            }
+            MuxInput::Discontinuity { track } => {
+                for (sample_track, sample) in self.one_behind.discontinuity(track) {
+                    self.push_sample(sample_track, sample)?;
+                }
                 self.pending_discontinuity = true;
                 Ok(())
             }
-            MuxInput::Flush => self.flush_segment(),
+            MuxInput::Flush => {
+                for (sample_track, sample) in self.one_behind.finish() {
+                    self.push_sample(sample_track, sample)?;
+                }
+                self.flush_segment()
+            }
             MuxInput::Track(_) => Err(Error::TrackSetFixed { stage: "segmenter" }),
             MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried { stage: "cmaf" }),
         }
@@ -967,6 +989,9 @@ impl Stage for Segmenter {
     }
 
     fn finish(&mut self) -> Result<()> {
+        for (track, sample) in self.one_behind.finish() {
+            self.push_sample(track, sample)?;
+        }
         self.flush_segment()
     }
 

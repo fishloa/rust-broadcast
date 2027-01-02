@@ -76,6 +76,7 @@ use bytes::Bytes;
 use crate::error::{Error, Result};
 use crate::ir::{DataIdentity, Sample, TrackSpec as IrTrackSpec};
 use crate::mux_stage::{MuxInput, MuxOutput};
+use crate::one_behind::OneBehind;
 use crate::pipeline::CodecConfig;
 use crate::rebase::BreakRebase;
 use broadcast_core::ids::TrackId;
@@ -329,9 +330,15 @@ pub struct MkvMuxStage {
     /// The offset each track's Blocks carry after a break that moved time
     /// backwards, parallel to [`Self::tracks`].
     rebase: Vec<BreakRebase>,
+    one_behind: OneBehind,
 }
 
 impl MkvMuxStage {
+    pub(crate) fn without_one_behind(mut self) -> Self {
+        self.one_behind = OneBehind::disabled();
+        self
+    }
+
     /// Create a muxer whose `Cluster`s span at most `cluster_duration`.
     pub fn new(cluster_duration: core::time::Duration) -> Self {
         Self {
@@ -343,6 +350,7 @@ impl MkvMuxStage {
             awaiting_break: Vec::new(),
             last_end: Vec::new(),
             rebase: Vec::new(),
+            one_behind: OneBehind::new(),
         }
     }
 
@@ -418,6 +426,27 @@ impl MkvMuxStage {
         })
     }
 
+    fn feed_sample(&mut self, track: TrackId, sample: Sample) -> Result<()> {
+        sample.require_no_key_group(track, "the Matroska muxer")?;
+        self.start()?;
+        let index = self
+            .tracks
+            .iter()
+            .position(|announced| announced.track_id == track)
+            .ok_or(Error::UnannouncedTrack { track })?;
+        if self.awaiting_break[index] {
+            let natural = self.block_ticks(index, &sample)?;
+            let last_end = self.last_end[index];
+            self.rebase[index] = last_end.map_or(BreakRebase::NONE, |last_end| {
+                BreakRebase::backwards(last_end, natural)
+            });
+            self.awaiting_break[index] = false;
+        }
+        let writes = self.push(track, sample)?;
+        self.queue(writes);
+        Ok(())
+    }
+
     fn push(&mut self, track: TrackId, sample: Sample) -> Result<Vec<Write>> {
         let Some(index) = self
             .tracks
@@ -481,26 +510,15 @@ impl Stage for MkvMuxStage {
         match input {
             MuxInput::Track(spec) => self.announce(*spec),
             MuxInput::Sample { track, sample } => {
-                sample.require_no_key_group(track, "the Matroska muxer")?;
-                self.start()?;
-                let index = self
-                    .tracks
-                    .iter()
-                    .position(|announced| announced.track_id == track)
-                    .ok_or(Error::UnannouncedTrack { track })?;
-                if self.awaiting_break[index] {
-                    let natural = self.block_ticks(index, &sample)?;
-                    let last_end = self.last_end[index];
-                    self.rebase[index] = last_end.map_or(BreakRebase::NONE, |last_end| {
-                        BreakRebase::backwards(last_end, natural)
-                    });
-                    self.awaiting_break[index] = false;
+                for sample in self.one_behind.push(track, sample).into_iter().flatten() {
+                    self.feed_sample(track, sample)?;
                 }
-                let writes = self.push(track, sample)?;
-                self.queue(writes);
                 Ok(())
             }
             MuxInput::Discontinuity { track } => {
+                for (sample_track, sample) in self.one_behind.discontinuity(track) {
+                    self.feed_sample(sample_track, sample)?;
+                }
                 if let Some(writer) = self.writer.as_mut() {
                     let writes = writer.cut_cluster()?;
                     self.queue(writes);
@@ -515,7 +533,12 @@ impl Stage for MkvMuxStage {
             MuxInput::TrackRemoved { .. } => {
                 Err(Error::TrackRemovalNotCarried { stage: "matroska" })
             }
-            MuxInput::Flush => Ok(()),
+            MuxInput::Flush => {
+                for (sample_track, sample) in self.one_behind.finish() {
+                    self.feed_sample(sample_track, sample)?;
+                }
+                Ok(())
+            }
         }
     }
 
@@ -524,6 +547,9 @@ impl Stage for MkvMuxStage {
     }
 
     fn finish(&mut self) -> Result<()> {
+        for (track, sample) in self.one_behind.finish() {
+            self.feed_sample(track, sample)?;
+        }
         self.start()?;
         let Some(writer) = self.writer.as_mut() else {
             return Ok(());
