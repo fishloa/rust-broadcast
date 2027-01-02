@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A live PES-carried data sample (DVB subtitles, teletext, private data) no longer waits for the next sample of its PID to be handed on: it leaves with its own PES and states no duration. A viewer used to see a subtitle only when the next one of its PID arrived, seconds to minutes late (#5419). Writers that need a duration derive it from the next sample of the same track, or from the previous gap for a last sample.
+
 ## [0.35.5] - 2027-01-01
 ### Added
 

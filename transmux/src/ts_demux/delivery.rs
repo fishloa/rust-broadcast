@@ -200,11 +200,7 @@ pub(super) fn flush_stream_live_tail(
             } => {
                 flush_one_behind(pending, *last_duration, live.track_id, provenance, events);
             }
-            LiveKind::Data {
-                pending,
-                last_duration,
-            }
-            | LiveKind::MpegH {
+            LiveKind::MpegH {
                 pending,
                 last_duration,
             } => {
@@ -213,7 +209,7 @@ pub(super) fn flush_stream_live_tail(
             LiveKind::Audio { kind, anchor, .. } => {
                 flush_audio_carry(kind, anchor, live.track_id, events)?;
             }
-            LiveKind::Section => {}
+            LiveKind::Data { .. } | LiveKind::Section => {}
         }
     }
     Ok(())

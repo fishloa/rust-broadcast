@@ -56,8 +56,7 @@ fn probe_backlog_abandons_only_one_byte_past_the_cap() {
         },
         timescale: VIDEO_TIMESCALE,
         kind: LiveKind::Data {
-            pending: None,
-            last_duration: 0,
+            last_wire_dts_uw: None,
         },
         backlog: Vec::new(),
     })));
@@ -345,8 +344,7 @@ fn release_silent_heads_does_not_release_a_parked_pid() {
             },
             timescale: VIDEO_TIMESCALE,
             kind: LiveKind::Data {
-                pending: None,
-                last_duration: 0,
+                last_wire_dts_uw: None,
             },
             backlog: Vec::new(),
         })));
@@ -433,8 +431,7 @@ fn eac3_tail_resolution_ignores_non_eac3_probing_streams() {
             },
             timescale: VIDEO_TIMESCALE,
             kind: LiveKind::Data {
-                pending: None,
-                last_duration: 0,
+                last_wire_dts_uw: None,
             },
             backlog: Vec::new(),
         })));

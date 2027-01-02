@@ -12,9 +12,9 @@ pub(super) struct OneBehindAu {
     pub(super) pending_events: PendingDisplayEvents,
 }
 
-/// Advance a one-behind (video/data) pending slot with a newly-built sample,
+/// Advance a one-behind (video/MPEG-H) pending slot with a newly-built sample,
 /// emitting the *previous* pending sample now that its duration is known
-/// (`duration_from_pts` selects the PTS delta for data tracks, DTS delta for
+/// (`duration_from_pts` selects the PTS delta for MPEG-H tracks, DTS delta for
 /// video).
 ///
 /// The display events an access unit raised travel **inside its slot**

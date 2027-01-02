@@ -192,7 +192,7 @@ pub(super) enum VideoCodec {
 
 /// Split-frame family for a [`LiveKind::Audio`] track — a PES access unit may
 /// carry more than one coded frame (issue #556); each is emitted immediately
-/// with its intrinsic duration (no lookahead needed, unlike video/data).
+/// with its intrinsic duration (no lookahead needed, unlike video/MPEG-H).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AudioKind {
     Aac,
@@ -440,7 +440,7 @@ pub(super) fn dts_behind_program_clock(dts: u64, pcr_base: u64) -> bool {
 }
 
 /// A completed-but-not-yet-durationed sample, held until the *next* access
-/// unit resolves its duration (video: DTS delta; data: PTS delta — mirrors
+/// unit resolves its duration (video: DTS delta; MPEG-H: PTS delta — mirrors
 /// the old batch demuxer's "duration = delta to the next access unit, last
 /// sample reuses the previous duration" rule).
 pub(super) struct PendingOneBehind {
@@ -539,15 +539,15 @@ pub(super) enum LiveKind {
         /// MP3 LAME tag).
         padding: GaplessTrim,
     },
-    /// Opaque PES data (#557): one `Sample` per access unit.
-    Data {
-        pending: Option<PendingOneBehind>,
-        last_duration: u32,
-    },
+    /// Opaque PES data (#557): one `Sample` per access unit, emitted as soon
+    /// as its PES completes and with no stated duration (a data stream has no
+    /// frame period to derive one from). `last_wire_dts_uw` is the most recent
+    /// decode timestamp this track observed on the wire, for the timeline-break
+    /// rule.
+    Data { last_wire_dts_uw: Option<i128> },
     /// MPEG-H 3D Audio (issue #579): one opaque `Sample` per MHAS access
-    /// unit — no MHAS bitstream decode, so (like [`LiveKind::Data`]) there
-    /// is no intrinsic per-sample duration to split on; duration is the
-    /// one-behind PTS delta. `is_sync` is set from whether the access unit's
+    /// unit — no MHAS bitstream decode, so there is no intrinsic per-sample
+    /// duration to split on; duration is the one-behind PTS delta. `is_sync` is set from whether the access unit's
     /// MHAS packets contain a `PACTYP_MPEGH3DACFG` (a random-access point,
     /// ETSI TS 101 154 §6.8.4.1), not hardcoded `true`.
     MpegH {

@@ -82,10 +82,9 @@ pub(super) fn push_live_au(
                     events,
                 );
             }
-            LiveKind::Data {
-                pending,
-                last_duration,
-            } if matches!(dts_source, DtsSource::Unanchored | DtsSource::Interpolated) => {
+            LiveKind::Data { .. }
+                if matches!(dts_source, DtsSource::Unanchored | DtsSource::Interpolated) =>
+            {
                 // A data access unit whose PES carried no stamp (a padding PES
                 // or an unstamped private PES) is delivered untimed, as a
                 // section is. Ahead of the PID's first stamp the placeholder
@@ -94,33 +93,33 @@ pub(super) fn push_live_au(
                 // carried forward was the previous unit's (an opaque data
                 // stream has no frame period), a time the source never gave
                 // this unit (#5035).
-                flush_one_behind(pending, *last_duration, track_id, provenance, events);
                 let mut sample = Sample::new(data.clone(), None, None, None, true)?;
                 sample.flags = sample.flags.with_damaged(live_damaged);
                 events.push_back(DemuxEvent::Sample { track_id, sample });
             }
-            LiveKind::Data {
-                pending,
-                last_duration,
-            } => {
-                advance_one_behind(
-                    pending,
-                    last_duration,
-                    OneBehindAu {
-                        data: data.clone(),
-                        is_sync: true,
-                        damaged: live_damaged,
-                        pts_uw,
-                        dts_uw,
-                        dts_source,
-                        display,
-                        pending_events: PendingDisplayEvents::default(),
-                    },
-                    true,
+            LiveKind::Data { last_wire_dts_uw } => {
+                let dts = to_ticks(dts_uw);
+                let pts = to_ticks(pts_uw);
+                let stepped_back_from = last_wire_dts_uw
+                    .filter(|&last_wire| dts_source == DtsSource::Wire && dts_uw < last_wire);
+                if let Some(last_wire) = stepped_back_from {
+                    report_timeline_break(track_id, last_wire, dts_uw, provenance, events);
+                }
+                if matches!(dts_source, DtsSource::Wire | DtsSource::TrackLocal) {
+                    *last_wire_dts_uw = Some(dts_uw);
+                }
+                events.push_back(DemuxEvent::Sample {
                     track_id,
-                    provenance,
-                    events,
-                );
+                    sample: Sample {
+                        data: data.clone(),
+                        timing: Some(crate::ir::SampleTiming::timed(dts, pts)),
+                        flags: SampleFlags::new(true).with_damaged(live_damaged),
+                        provenance: Some(ts_provenance(dts, pts)),
+                        display,
+                        protection: None,
+                        trim: crate::ir::SampleTrim::NONE,
+                    },
+                });
             }
             LiveKind::Audio {
                 sample_rate,
@@ -494,8 +493,7 @@ pub(super) fn data_track_config(
     let carriage = data_carriage(stream_type);
     let kind = match carriage {
         DataCarriage::Pes => LiveKind::Data {
-            pending: None,
-            last_duration: 0,
+            last_wire_dts_uw: None,
         },
         DataCarriage::Sections => LiveKind::Section,
     };

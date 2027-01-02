@@ -1690,8 +1690,7 @@ fn codec_change_on_shared_pid_does_not_tear_down_other_program_track() {
             },
             timescale: VIDEO_TIMESCALE,
             kind: LiveKind::Data {
-                pending: None,
-                last_duration: 0,
+                last_wire_dts_uw: None,
             },
             backlog: Vec::new(),
         })));
